@@ -469,7 +469,7 @@ spec:
             category: "data"
             manifestPath: "data/cnpg/manifests"
           # Required by the supply-chain package (its verify-supply-chain-images
-          # + kpack-build-ca-trust are kyverno ClusterPolicies, applied by the
+          # + kpack-build-ca-trust are Kyverno CEL policies, applied by the
           # separate supply-chain-kyverno element). The engine stays on locally
           # (the golden path's CA-trust and image-verification policies need
           # it); the policy sets and policy-reporter are off in the local core
@@ -492,7 +492,7 @@ spec:
             namespace: "adhar-system"
             category: "security"
             manifestPath: "security/kyverno/manifests"
-          # Pod Security Standards baseline (~14 ClusterPolicies, all Audit mode)
+          # Pod Security Standards baseline (12 ValidatingPolicies, all Audit mode)
           # + disallow-:latest / restrict-registries, with exceptions for the
           # platform's own namespaces. Cheap: policies are just CRs, no new pods
           # (the kyverno engine is already enabled above).
@@ -600,7 +600,7 @@ spec:
             namespace: "adhar-system"
             category: "application"
             manifestPath: "application/adhar-supply-chain/manifests"
-          # Kyverno ClusterPolicies of supply-chain, split out so supply-chain itself
+          # Kyverno policies (CEL) of supply-chain, split out so supply-chain itself
           # can run without the kyverno package (off in the local curated core).
           # Local profile only: caps CPU REQUESTS at 50m so the platform
           # schedules on a single 4-vCPU Kind node (requests reserved 98% of
@@ -625,7 +625,7 @@ spec:
             namespace: "adhar-system"
             category: "application"
             manifestPath: "application/adhar-preview-environments/manifests"
-          # Kyverno ClusterPolicies of preview-environments, split out so preview-environments itself
+          # Kyverno policies (CEL) of preview-environments, split out so preview-environments itself
           # can run without the kyverno package (off in the local curated core).
           - name: "adhar-preview-environments-kyverno"
             enabled: "false"

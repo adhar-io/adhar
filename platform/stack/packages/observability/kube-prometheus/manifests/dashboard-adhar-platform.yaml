@@ -7199,7 +7199,7 @@ data:
               "id": 93,
               "type": "stat",
               "title": "Policy Failures (range)",
-              "description": "Kyverno rule evaluations that failed in the range (Audit policies report, Enforce policies block).",
+              "description": "Kyverno policy evaluations that failed in the range (Audit policies report, Enforce policies block).",
               "datasource": {
                 "type": "prometheus",
                 "uid": "prometheus"
@@ -7217,7 +7217,7 @@ data:
                     "uid": "prometheus"
                   },
                   "refId": "A",
-                  "expr": "round(sum(increase(kyverno_policy_results_total{rule_result=\"fail\"}[$__range]))) or vector(0)",
+                  "expr": "round(sum(increase({__name__=~\"kyverno_(validating|image_validating|mutating|generating)_policy_results_total\", result=\"fail\"}[$__range]))) or vector(0)",
                   "legendFormat": "__auto",
                   "instant": true,
                   "range": false
@@ -7273,7 +7273,7 @@ data:
               "id": 94,
               "type": "stat",
               "title": "Policy Passes (range)",
-              "description": "Kyverno rule evaluations that passed in the range.",
+              "description": "Kyverno policy evaluations that passed in the range.",
               "datasource": {
                 "type": "prometheus",
                 "uid": "prometheus"
@@ -7291,7 +7291,7 @@ data:
                     "uid": "prometheus"
                   },
                   "refId": "A",
-                  "expr": "round(sum(increase(kyverno_policy_results_total{rule_result=\"pass\"}[$__range]))) or vector(0)",
+                  "expr": "round(sum(increase({__name__=~\"kyverno_(validating|image_validating|mutating|generating)_policy_results_total\", result=\"pass\"}[$__range]))) or vector(0)",
                   "legendFormat": "__auto",
                   "instant": true,
                   "range": false
@@ -7479,7 +7479,7 @@ data:
               "id": 97,
               "type": "table",
               "title": "Policies by Failures",
-              "description": "The policies and rules failing most often over the range.",
+              "description": "The policies failing most often over the range.",
               "datasource": {
                 "type": "prometheus",
                 "uid": "prometheus"
@@ -7497,7 +7497,7 @@ data:
                     "uid": "prometheus"
                   },
                   "refId": "A",
-                  "expr": "topk(15, sum by (policy_name, rule_name) (increase(kyverno_policy_results_total{rule_result=\"fail\"}[$__range])) > 0)",
+                  "expr": "topk(15, sum by (policy_name) (increase({__name__=~\"kyverno_(validating|image_validating|mutating|generating)_policy_results_total\", result=\"fail\"}[$__range])) > 0)",
                   "format": "table",
                   "instant": true,
                   "range": false
@@ -7513,7 +7513,6 @@ data:
                     "renameByName": {
                       "Time": "",
                       "policy_name": "Policy",
-                      "rule_name": "Rule",
                       "Value": "Failures"
                     }
                   }
@@ -7598,7 +7597,7 @@ data:
               "id": 98,
               "type": "timeseries",
               "title": "Policy Results by Outcome",
-              "description": "Kyverno rule results per interval.",
+              "description": "Kyverno policy results per interval.",
               "datasource": {
                 "type": "prometheus",
                 "uid": "prometheus"
@@ -7616,8 +7615,8 @@ data:
                     "uid": "prometheus"
                   },
                   "refId": "A",
-                  "expr": "sum by (rule_result) (increase(kyverno_policy_results_total[$__rate_interval]))",
-                  "legendFormat": "{{rule_result}}"
+                  "expr": "sum by (result) (increase({__name__=~\"kyverno_(validating|image_validating|mutating|generating)_policy_results_total\"}[$__rate_interval]))",
+                  "legendFormat": "{{result}}"
                 }
               ],
               "fieldConfig": {

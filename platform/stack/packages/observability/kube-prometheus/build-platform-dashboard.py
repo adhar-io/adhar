@@ -572,19 +572,24 @@ def build():
 
     # =========================================================== security ====
     b.row("Security & Policy", collapsed=True)
-    b.stat("Policy Failures (range)", 'round(sum(increase(kyverno_policy_results_total{rule_result="fail"}[$__range]))) or vector(0)',
-           "Kyverno rule evaluations that failed in the range (Audit policies report, Enforce policies block).", w=6, th=steps((None, GREEN), (1, AMBER), (100, RED)))
-    b.stat("Policy Passes (range)", 'round(sum(increase(kyverno_policy_results_total{rule_result="pass"}[$__range]))) or vector(0)',
-           "Kyverno rule evaluations that passed in the range.", w=6)
+    # Kyverno 1.20 deleted the legacy engine and its kyverno_policy_* results counter;
+    # every policy here is a policies.kyverno.io type, and each type exports its own
+    # results counter, labelled `result` and per POLICY (kyverno 1.20 pkg/metrics).
+    # Without this the two stats below read a reassuring 0 (`or vector(0)`).
+    KYR = '__name__=~"kyverno_(validating|image_validating|mutating|generating)_policy_results_total"'
+    b.stat("Policy Failures (range)", 'round(sum(increase({' + KYR + ', result="fail"}[$__range]))) or vector(0)',
+           "Kyverno policy evaluations that failed in the range (Audit policies report, Enforce policies block).", w=6, th=steps((None, GREEN), (1, AMBER), (100, RED)))
+    b.stat("Policy Passes (range)", 'round(sum(increase({' + KYR + ', result="pass"}[$__range]))) or vector(0)',
+           "Kyverno policy evaluations that passed in the range.", w=6)
     b.stat("Admission Requests / s", 'sum(rate(kyverno_admission_requests_total[5m])) or vector(0)', "Requests through Kyverno's admission webhooks.",
            unit="reqps", w=6, decimals=1)
     b.stat("Runtime Alerts (range)", 'round(sum(increase(falcosecurity_falcosidekick_falco_events_total[$__range]))) or vector(0)',
            "Falco runtime-security events in the range.", w=6, th=steps((None, GREEN), (1, AMBER), (50, RED)))
-    b.table("Policies by Failures", [('topk(15, sum by (policy_name, rule_name) (increase(kyverno_policy_results_total{rule_result="fail"}[$__range])) > 0)', "Failures")],
-            "The policies and rules failing most often over the range.", w=12, h=9, rename={"policy_name": "Policy", "rule_name": "Rule"},
+    b.table("Policies by Failures", [('topk(15, sum by (policy_name) (increase({' + KYR + ', result="fail"}[$__range])) > 0)', "Failures")],
+            "The policies failing most often over the range.", w=12, h=9, rename={"policy_name": "Policy"},
             units={"Failures": ("none", steps((None, GREEN), (1, AMBER), (100, RED)), "color-text")}, sort=("Failures", True))
-    b.ts("Policy Results by Outcome", [('sum by (rule_result) (increase(kyverno_policy_results_total[$__rate_interval]))', "{{rule_result}}")],
-         "Kyverno rule results per interval.", w=12, h=9, draw="bars", stack=True, decimals=0,
+    b.ts("Policy Results by Outcome", [('sum by (result) (increase({' + KYR + '}[$__rate_interval]))', "{{result}}")],
+         "Kyverno policy results per interval.", w=12, h=9, draw="bars", stack=True, decimals=0,
          overrides=[color_override("pass", GREEN), color_override("fail", RED), color_override("warn", AMBER), color_override("error", RED)])
     b.ts("Runtime Security Events by Priority", [('sum by (priority) (rate(falcosecurity_falcosidekick_falco_events_total[$__rate_interval]))', "{{priority}}")],
          "Falco events per second by priority.", w=12, h=7, unit="ops", decimals=2)

@@ -16,6 +16,14 @@ from dash_common import (KSM, SYS, UIDS, component_logs, controller_runtime, go_
                          pods_resources, pods_table, tags, up_stat)
 
 KY = 'job=~"kyverno-.+-controller"'
+# Kyverno 1.20 deleted the legacy engine and its metrics (the kyverno_policy_* results,
+# execution-duration, rule-info and changes families). Every policy here is a policies.kyverno.io type, and each
+# type has its own families, labelled `result` (not `rule_result`) and per POLICY, not per
+# rule (kyverno 1.20 pkg/metrics/{vpol,ivpol,mpol,gpol}.go). A panel on the old names
+# reads "no data", and a stat with `or vector(0)` reads a reassuring 0.
+KY_POLICY_TYPES = "validating|image_validating|mutating|generating"
+KY_RESULTS = f'__name__=~"kyverno_({KY_POLICY_TYPES})_policy_results_total"'
+KY_DURATION = f'__name__=~"kyverno_({KY_POLICY_TYPES})_policy_execution_duration_seconds_bucket"'
 
 
 # =============================================================================================
@@ -72,31 +80,36 @@ def policy():
 
     d.row("Kyverno: policy results")
     d.line(8,
-           (ts("Results by outcome", "Rule results per second (admission + background) by outcome.",
-               [T(f'sum by (rule_result) (rate(kyverno_policy_results_total{{{KY}}}[$__rate_interval]))', "{{rule_result}}")],
+           (ts("Results by outcome", "Policy results per second (admission + background) by outcome, over every "
+               "policy type (Validating, ImageValidating, Mutating, Generating).",
+               [T(f'sum by (result) (rate({{{KY_RESULTS}, {KY}}}[$__rate_interval]))', "{{result}}")],
                unit="ops", overrides=[ov_color("fail", RED), ov_color("pass", GREEN), ov_color("skip", GREY),
                                       ov_color("error", PURPLE)]), 8),
-           (bargauge("Policies failing most (24h)", "Failed rule evaluations per policy over 24 hours (top 15).",
-                     [T(f'topk(15, sum by (policy_name) (increase(kyverno_policy_results_total{{{KY}, rule_result="fail"}}[24h])))', "{{policy_name}}")],
+           (bargauge("Policies failing most (24h)", "Failed policy evaluations per policy over 24 hours (top 15).",
+                     [T(f'topk(15, sum by (policy_name) (increase({{{KY_RESULTS}, {KY}, result="fail"}}[24h])))', "{{policy_name}}")],
                      unit="short", min=0, max=None, th=steps((AMBER, None), (RED, 100)), decimals=0), 8),
            (ts("Policy execution p99", "99th percentile time to evaluate a policy, by policy (top 10).",
-               [T(f'topk(10, histogram_quantile(0.99, sum by (le, policy_name) (rate(kyverno_policy_execution_duration_seconds_bucket{{{KY}}}[$__rate_interval]))))', "{{policy_name}}")],
+               [T(f'topk(10, histogram_quantile(0.99, sum by (le, policy_name) (rate({{{KY_DURATION}, {KY}}}[$__rate_interval]))))', "{{policy_name}}")],
                unit="s"), 8))
     d.line(8,
-           (table("Policies & rules", "Every policy rule Kyverno has loaded: type, mode (audit / enforce) and "
-                  "background scanning.",
-                  [f'max by (policy_name, rule_name, rule_type, policy_validation_mode, policy_background_mode) (kyverno_policy_rule_info_total{{{KY}}})'],
-                  [("policy_name", "Policy", None, None), ("rule_name", "Rule", None, None),
-                   ("rule_type", "Type", None, None),
+           (table("Policies", "Every policy that has produced a result since its controller started: type, mode "
+                  "(audit / enforce, validating types only) and background scanning. Kyverno 1.20 exports no "
+                  "inventory of loaded policies, so a policy that never matched anything is not listed.",
+                  [f'max by (policy_name, policy_type, policy_validation_mode, policy_background_mode) '
+                   f'(label_replace({{{KY_RESULTS}, {KY}}}, "policy_type", "$1", "__name__", '
+                   f'"kyverno_(.+)_policy_results_total"))'],
+                  [("policy_name", "Policy", None, None),
+                   ("policy_type", "Type", None, None),
                    ("policy_validation_mode", "Mode", None, {"cell": "color-text", "mappings": vmap(("enforce", "enforce", RED), ("audit", "audit", BLUE))}),
                    ("policy_background_mode", "Background", None, None)],
                   hide=("Value",)), 12),
-           (ts("Policy changes & controller health", "Policies created / updated / deleted, reconciles of the "
-               "reports and background controllers, and circuit-breaker trips (Kyverno shedding report load).",
-               [T(f'sum by (policy_change_type) (increase(kyverno_policy_changes_total{{{KY}}}[$__rate_interval]))', "policy {{policy_change_type}}"),
+           (ts("Legacy policies & controller health", "Legacy kyverno.io policies still on the cluster (Kyverno "
+               "1.20 enforces NONE of them), reconciles of the reports and background controllers, and "
+               "circuit-breaker trips (Kyverno shedding report load).",
+               [T(f'sum by (kind) (kyverno_legacy_policies_total{{{KY}}})', "legacy {{kind}}"),
                 T(f'sum by (controller_name) (rate(kyverno_controller_reconcile_total{{{KY}}}[$__rate_interval]))', "{{controller_name}}"),
                 T(f'sum by (circuit_name) (increase(kyverno_breaker_total{{{KY}}}[$__rate_interval]))', "breaker {{circuit_name}}")],
-               overrides=[ov_color("breaker.*", RED)]), 12))
+               overrides=[ov_color("breaker.*", RED), ov_color("legacy.*", RED)]), 12))
     d.line(8, *[(p, 8) for p in pods_resources("kyverno-.+")])
 
     d.row("Policy reports")

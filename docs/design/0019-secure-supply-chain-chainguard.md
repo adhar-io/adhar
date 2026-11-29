@@ -176,7 +176,7 @@ One policy per file, deliberately: each can be staged to Enforce independently (
 | `disallow-latest-tag` / `…-enforce` | `require-image-tag` foreach over `containers` **and** `initContainers` | Denies `*:latest` or untagged images (unreproducible) |
 | `restrict-image-registries` / `…-enforce` | `allowed-registries`, `AnyNotIn` over `images.*.registry` | Image registry must be in the platform allowlist |
 
-The `-enforce` name suffix is what lets both packs run at once: ArgoCD never sees two Applications claiming the same `ClusterPolicy`.
+The `-enforce` name suffix is what lets both packs run at once: ArgoCD never sees two Applications claiming the same policy object.
 
 ### 4.2 `disallow-latest-tag`
 
@@ -203,7 +203,7 @@ The policy that shipped before had `kube-system` excluded from `disallow-latest-
 
 ### 4.4 Exceptions (`manifests/exceptions/*.yaml`)
 
-`kyverno.io/v2beta1` `PolicyException` objects scope the **baseline PSS** policies (not the supply-chain ones) away from platform components that legitimately need host paths / privilege / non-`nonroot` users: `kind.yaml` (kube-system, local-path-storage, coredns, etcd…), `argocd.yaml`, `console.yaml`, `crossplane.yaml`, `ingress-nginx.yaml`. Each lists explicit `policyName`+`ruleNames` (including `autogen-*` variants) and a namespace/name match — the surgical alternative to whole-namespace exclusion.
+`policies.kyverno.io/v1` `PolicyException` objects (`kyverno.io/v2beta1` until the Kyverno 1.20 CEL migration, whose engine no longer reads that kind) scope the **baseline PSS** policies (not the supply-chain ones) away from platform components that legitimately need host paths / privilege / non-`nonroot` users: `kind.yaml` (kube-system, local-path-storage, coredns, etcd…), `argocd.yaml`, `console.yaml`, `crossplane.yaml`, `ingress-nginx.yaml`. Each names the policies it exempts in `policyRefs` and matches the namespace/name in CEL `matchConditions` (covering the Pod-controller autogen variants too) — the surgical alternative to whole-namespace exclusion.
 
 ## 5. Compliance profiles (`security/policy-packs`) 🔜
 
@@ -212,7 +212,7 @@ Two opt-in profiles layered on the baseline, `enabled: "false"` everywhere:
 - `cis.yaml` — 9 `cis-*` ClusterPolicies (`cis-disallow-privileged-containers`, `cis-disallow-host-namespaces`, `cis-disallow-host-path`, `cis-require-run-as-nonroot`, `cis-disallow-privilege-escalation`, `cis-require-drop-all-capabilities`, `cis-require-resource-requests-limits`, `cis-disallow-default-namespace`, `cis-require-seccomp-runtimedefault`).
 - `soc2.yaml` — 5 `soc2-*` ClusterPolicies (`soc2-require-pinned-images`, `soc2-require-workload-labels`, `soc2-restrict-image-registries`, `soc2-require-pod-probes`, `soc2-audit-networkpolicy-presence`).
 
-Every policy is `validationFailureAction: Audit`, labeled `adhar.io/policy-pack: {cis|soc2}` and `app.kubernetes.io/part-of: policy-packs` (so PolicyReports filter per profile), name-prefixed to coexist with the baseline's cluster-scoped policies, and excludes platform namespaces.
+Every policy is `validationActions: [Audit]` (a `ValidatingPolicy`; it was `validationFailureAction: Audit` on the ClusterPolicies Kyverno 1.20 no longer runs), labeled `adhar.io/policy-pack: {cis|soc2}` and `app.kubernetes.io/part-of: policy-packs` (so PolicyReports filter per profile), name-prefixed to coexist with the baseline's cluster-scoped policies, and excludes platform namespaces.
 
 ## 6. Runtime layer 🔜
 
@@ -279,7 +279,7 @@ It is self-contained and repeatable, and it never touches the platform's own key
 2. generates a **throwaway** cosign keypair in a temp dir (never `cosign-key` — the drill must not be able to mint a platform-trusted signature);
 3. `cosign copy`s **two different** tiny public images into the platform Harbor as `library/adhar-supplychain-drill:signed` and `:unsigned` (two different upstream digests — signing is by digest, so one manifest under two tags would prove nothing; the script asserts the digests differ);
 4. signs only `:signed`, with `--tlog-upload=false`, exactly as the Tekton Task does, and proves locally that `cosign verify` accepts it and rejects the other;
-5. applies an **Enforce** `ClusterPolicy` scoped to a scratch namespace and to that one repository, pinned to the throwaway public key, and waits for `.status.ready`. It asks for `failurePolicy: Fail` so a down webhook cannot fake a pass — though the platform's `features.forceFailurePolicyIgnore` overrides that back to `Ignore`, which is why the preflight hard-requires a ready `kyverno-admission-controller` and why the DENY half is the load-bearing assertion (a denial can only come from a webhook that actually ran);
+5. applies an **Enforce** `ImageValidatingPolicy` (`validationActions: [Deny]`) scoped to a scratch namespace and to that one repository, pinned to the throwaway public key, and waits for `.status.conditionStatus.ready`. It asks for `failurePolicy: Fail` so a down webhook cannot fake a pass — though the platform's `features.forceFailurePolicyIgnore` overrides that back to `Ignore`, which is why the preflight hard-requires a ready `kyverno-admission-controller` and why the DENY half is the load-bearing assertion (a denial can only come from a webhook that actually ran);
 6. asserts **unsigned → DENIED**, **signed → ADMITTED** (server-side dry-run: the full admission chain runs, nothing is persisted, no image pull is needed);
 7. deletes the policy, the namespace, the temp keys and — best effort — the Harbor repository, via an `EXIT` trap. `KEEP=1` leaves the scratch objects for inspection.
 

@@ -18,15 +18,36 @@ ui:
   # "Default", which is meaningless on a platform that names its cluster.
   name: adhar
 
-  # The UI renders per SOURCE. With no source declared it loads, queries nothing
-  # and shows an empty dashboard — which is exactly what happened here. `kyverno`
-  # is the source every result in this cluster carries.
+  # The UI renders per SOURCE, and these entries configure each one: results
+  # by category, no "create PolicyException" button, engine noise left out.
+  # The source names are the ones Kyverno 1.20 writes. Its legacy engine
+  # reported everything as `kyverno`; the CEL policies report as
+  # KyvernoValidatingPolicy (ValidatingPolicy and NamespacedValidatingPolicy),
+  # KyvernoImageValidatingPolicy and KyvernoMutatingPolicy (kyverno 1.20
+  # pkg/utils/report/source.go). The chart (configs/ui.tmpl) adds the
+  # `kyverno` and KyvernoValidatingPolicy entries itself when they are not
+  # named here, but not the other two, so image-verification and mutation
+  # results would otherwise get the UI's defaults. The chart's `kyverno` entry
+  # now only configures the stale legacy results 1.20 leaves behind. Guard:
+  # TestPolicyReporterConfiguresTheCELReportSources.
   sources:
-    - name: kyverno
+    - name: KyvernoValidatingPolicy
       type: result
+      # The button writes a PolicyException for the finding; exceptions are
+      # shipped from adhar-system through Git, never made in the UI.
       exceptions: false
       # warn/error are execution problems, not policy findings; including them
       # puts engine noise in a compliance view.
+      excludes:
+        results: [warn, error]
+    - name: KyvernoImageValidatingPolicy
+      type: result
+      exceptions: false
+      excludes:
+        results: [warn, error]
+    - name: KyvernoMutatingPolicy
+      type: result
+      exceptions: false
       excludes:
         results: [warn, error]
 

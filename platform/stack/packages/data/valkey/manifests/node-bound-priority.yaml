@@ -93,3 +93,27 @@ spec:
             priorityClassName: "adhar-node-bound",
             priority: int(resource.Get("scheduling.k8s.io/v1", "priorityclasses", "", "adhar-node-bound").value)
           }}
+---
+# The lookup above runs as Kyverno's OWN identity. A CEL resource.Get is
+# authorised by the controller's RBAC, and none of Kyverno's controllers may read
+# PriorityClasses: on the DigitalOcean cluster (2026-11-29, Kyverno 1.20) every
+# evaluation failed with `priorityclasses "adhar-node-bound" is forbidden`, so —
+# failurePolicy Ignore — adhar-cache-0 was admitted with NO priority class
+# (priority 0), preemptible like any batch pod. One class, read-only, aggregated
+# into the admission controller (the mutation) and the reports controller
+# (background reports). Guard: TestEveryCELLookupIsGrantedToKyverno.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar:kyverno:node-bound-priority
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+    app.kubernetes.io/part-of: adhar
+rules:
+  - apiGroups: [scheduling.k8s.io]
+    resources: [priorityclasses]
+    resourceNames: [adhar-node-bound]
+    verbs: [get]
