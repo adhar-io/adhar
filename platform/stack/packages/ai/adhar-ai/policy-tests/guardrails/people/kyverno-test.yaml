@@ -1,0 +1,21 @@
+# adhar-ai-guardrails as a person: not the agent, so not evaluated.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: guardrails-people}
+policies: [../../../manifests/kyverno-policy.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- policy: adhar-ai-guardrails
+  kind: ConfigMap
+  resources: [adhar-system/unattributed-note]
+  result: skip
+- policy: adhar-ai-guardrails
+  kind: Deployment
+  resources: [adhar-system/direct-deploy]
+  result: skip
+- policy: adhar-ai-guardrails
+  kind: Deployment
+  resources: [adhar-system/direct-deploy]
+  operation: DELETE
+  result: skip

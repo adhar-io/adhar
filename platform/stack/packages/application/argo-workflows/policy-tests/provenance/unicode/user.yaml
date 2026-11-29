@@ -1,0 +1,11 @@
+# A person whose name Go's Unicode lower-casing turns into ASCII: U+0130 (İ)
+# becomes i and U+212A (the Kelvin sign) becomes k. The legacy to_lower did
+# that; CEL's lowerAscii() does not, so the policy maps both first.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: provenance-unicode
+userInfo:
+  username: "oidc:İrem.Kaya@Example.com"
+  groups:
+    - system:authenticated

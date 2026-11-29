@@ -1,0 +1,21 @@
+# Which validation of baseline-require-limits refuses each failing resource: the
+# legacy policy had two named rules (require-cpu-limits, require-memory-limits),
+# the CEL policy has two validations and reports the first that fails. A pod
+# with a CPU limit and no memory limit must be refused for MEMORY, so a
+# validation that stopped checking memory cannot pass behind the CPU one.
+baseline-require-limits:
+  bare: CPU limits are required for all containers
+  limits-cpu-only: Memory limits are required for all containers
+  limits-mem-only: CPU limits are required for all containers
+  limits-requests-only: CPU limits are required for all containers
+  limits-second-container-missing: CPU limits are required for all containers
+  limits-empty-cpu: CPU limits are required for all containers
+  priv-true-string: CPU limits are required for all containers
+  root-container-true-only: CPU limits are required for all containers
+  hostpath-init-only-volume-empty: CPU limits are required for all containers
+  deployment-bad: CPU limits are required for all containers
+  statefulset-bad: CPU limits are required for all containers
+  daemonset-bad: CPU limits are required for all containers
+  replicaset-bad: CPU limits are required for all containers
+  job-bad: CPU limits are required for all containers
+  cronjob-bad: CPU limits are required for all containers

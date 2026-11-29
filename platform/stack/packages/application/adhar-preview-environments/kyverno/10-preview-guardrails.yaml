@@ -1,11 +1,31 @@
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Every ephemeral pull-request preview namespace (adhar.io/preview: "true") gets
+# a ResourceQuota and a LimitRange, so N open pull requests cannot exhaust the
+# cluster (ADR-0017). The why is in ../manifests/10-preview-guardrails.yaml.
+#
+# A CEL GeneratingPolicy since the Kyverno 1.20 migration (1.20 deleted the
+# legacy engine; a ClusterPolicy generates nothing there). Same name, so
+# Kyverno's generate.kyverno.io/policy-name label on the quotas and limit ranges
+# the ClusterPolicy already generated names this policy, which adopts and keeps
+# them in sync instead of colliding with them. The two former generate rules are
+# two `generate` entries:
+#   synchronize: true       evaluation.synchronize: edits to a generated object
+#                           are reverted and a deleted one is recreated; the
+#                           namespace's deletion garbage collects them;
+#   generateExisting: true  evaluation.generateExisting: previews that exist when
+#                           the policy lands get them too;
+#   `data`                  a template, the namespace interpolated as CEL.
+# The trigger is a Namespace with the preview label on CREATE or UPDATE (the
+# legacy rule named no operations). A GeneratingPolicy has no failurePolicy (the
+# legacy one was Ignore): generation runs in Kyverno's background controller
+# after admission, so it cannot block a namespace either way.
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
 metadata:
   name: preview-namespace-guardrails
   annotations:
     argocd.argoproj.io/sync-wave: "5"
     # kyverno's CRDs come from another package; on a fresh cluster this must be
-    # allowed to apply before the dry-run can resolve ClusterPolicy.
+    # allowed to apply before the dry-run can resolve GeneratingPolicy.
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
     policies.kyverno.io/title: Preview Namespace Guardrails
     policies.kyverno.io/category: Adhar Governance
@@ -19,30 +39,40 @@ metadata:
     app.kubernetes.io/name: preview-environments
     app.kubernetes.io/part-of: adhar-platform
 spec:
-  background: true
-  webhookConfiguration:
-    failurePolicy: Ignore
-  # Reporting only where it is a validation; the generate rules below always act.
-  rules:
-    - name: preview-resource-quota
-      match:
-        any:
-          - resources:
-              kinds:
-                - Namespace
-              selector:
-                matchLabels:
-                  adhar.io/preview: "true"
-      generate:
-        apiVersion: v1
-        kind: ResourceQuota
-        name: preview-quota
-        namespace: "{{request.object.metadata.name}}"
-        synchronize: true
-        # Previews that already exist when this policy lands get the quota too.
-        generateExisting: true
-        data:
+  evaluation:
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+    objectSelector:
+      matchLabels:
+        adhar.io/preview: "true"
+  # An objectSelector also matches an UPDATE whose OLD namespace carried the
+  # label, so a namespace that has just LOST it would still be "a preview" and
+  # keep its quota re-synced. The legacy selector read only the new object: the
+  # rule stopped matching and, with synchronize, Kyverno deleted the quota and
+  # the limit range. This condition reads the new object, so dropping the label
+  # takes both away again (a synchronized trigger that no longer matches has its
+  # downstream objects deleted).
+  matchConditions:
+    - name: the-namespace-is-still-a-preview
+      expression: object.metadata.?labels[?'adhar.io/preview'].orValue('') == 'true'
+  generate:
+    # preview-resource-quota
+    - template:
+        interpolate: cel
+        value: |
+          apiVersion: v1
+          kind: ResourceQuota
           metadata:
+            name: preview-quota
+            namespace: ((object.metadata.name))
             labels:
               app.kubernetes.io/managed-by: kyverno
               adhar.io/preview: "true"
@@ -56,32 +86,24 @@ spec:
               persistentvolumeclaims: "2"
               services.nodeports: "0"
               services.loadbalancers: "0"
-    - name: preview-limit-range
-      match:
-        any:
-          - resources:
-              kinds:
-                - Namespace
-              selector:
-                matchLabels:
-                  adhar.io/preview: "true"
-      generate:
-        apiVersion: v1
-        kind: LimitRange
-        name: preview-limits
-        namespace: "{{request.object.metadata.name}}"
-        synchronize: true
-        generateExisting: true
-        data:
+    # preview-limit-range
+    - template:
+        interpolate: cel
+        value: |
+          apiVersion: v1
+          kind: LimitRange
           metadata:
+            name: preview-limits
+            namespace: ((object.metadata.name))
             labels:
               app.kubernetes.io/managed-by: kyverno
               adhar.io/preview: "true"
           spec:
             limits:
               - type: Container
-                # A container that declares nothing still counts against the quota
-                # (a ResourceQuota on requests.cpu rejects pods without requests).
+                # A container that declares nothing still counts against the
+                # quota (a ResourceQuota on requests.cpu rejects pods without
+                # requests).
                 default:
                   cpu: 250m
                   memory: 256Mi

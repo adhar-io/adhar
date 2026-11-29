@@ -1019,17 +1019,27 @@ func TestAffinityRelocatorMatchesTektonsAffinityAssistantLabels(t *testing.T) {
 		}
 	}
 	// The Tekton release the platform pins is the one these labels were read
-	// from (tektoncd/pipeline v0.65.0 pkg/workspace/affinity_assistant_names.go
-	// and pkg/internal/affinityassistant/transformer.go); a bump must re-check.
+	// from (tektoncd/pipeline v1.18.0 pkg/workspace/affinity_assistant_names.go
+	// and pkg/internal/affinityassistant/transformer.go, both byte-identical
+	// to v0.65.0, the release the relocator was written against); a bump must
+	// re-check. Compared for the v0.65.0 -> v1.18.0 move (2026-11-27):
+	// pipelinerun.go still calls createOrUpdateAffinityAssistantsAndPVCs only
+	// while IsBeforeFirstTaskRun, so the reconciler never undoes a relocation.
 	install := readStackFile(t, "application/tekton/manifests/install.yaml")
-	if !strings.Contains(install, "version: v0.65.0") {
-		t.Error("Tekton is no longer v0.65.0: re-check the affinity-assistant labels, its coschedule mode and " +
+	if !strings.Contains(install, "version: v1.18.0") {
+		t.Error("Tekton is no longer v1.18.0: re-check the affinity-assistant labels, its coschedule mode and " +
 			"that the reconciler still leaves an assistant alone after the first TaskRun, then update this guard")
 	}
 	flags := docsOf(t, "application/tekton/manifests/install.yaml")
 	ff := findDoc(t, flags, "ConfigMap", "feature-flags")
-	if sgDig(ff, "data", "coschedule") != "workspaces" || sgDig(ff, "data", "disable-affinity-assistant") != "false" {
+	if sgDig(ff, "data", "coschedule") != "workspaces" {
 		t.Error("the affinity-assistant mode changed; the relocator assumes one assistant per workspace (coschedule: workspaces)")
+	}
+	// `disable-affinity-assistant` was removed in Pipelines v1.0.0 (TEP-0135):
+	// `coschedule` alone picks the mode now. If the key is back in the
+	// manifest, someone is steering the assistant with a flag Tekton ignores.
+	if v := sgDig(ff, "data", "disable-affinity-assistant"); v != nil {
+		t.Errorf("feature-flags sets disable-affinity-assistant=%v, a flag Tekton removed in v1.0.0; only coschedule is read", v)
 	}
 	names := []string{}
 	for _, d := range relocatorDocs(t) {

@@ -1,6 +1,8 @@
 package adharplatform
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,8 +15,9 @@ import (
 // composes. The kyverno CLI proves the rules (make policy-test,
 // policy-tests/queue-binding and policy-tests/volcano-pod-standards); these tests hold
 // the agreements the CLI cannot see: the name both halves compute, the labels one
-// writes and the other reads, where the policies are synced from, and the copy the
-// CLI loads.
+// writes and the other reads, where the policies are synced from, and what the CLI
+// loads. CEL policies (policies.kyverno.io/v1) since the Kyverno 1.20 migration:
+// each legacy rule is one validation or mutation of its policy.
 
 func queuePolicyDir(t *testing.T) string {
 	t.Helper()
@@ -30,58 +33,58 @@ func queuePolicies(t *testing.T) map[string]map[string]any {
 	return out
 }
 
-func policyRules(p map[string]any) []map[string]any {
-	var out []map[string]any
-	for _, r := range dig(p, "spec", "rules").([]any) {
-		out = append(out, r.(map[string]any))
+// celVariables is a CEL policy's variables, by name.
+func celVariables(p map[string]any) map[string]string {
+	out := map[string]string{}
+	for _, v := range toSlice(dig(p, "spec", "variables")) {
+		m := v.(map[string]any)
+		out[toString(m["name"])] = strings.Join(strings.Fields(toString(m["expression"])), " ")
 	}
 	return out
 }
 
-// The policy computes the leaf from the namespace's organisation, team and TIER —
-// exactly the names the Team composition gives its queues — in every rule, and the
-// Environment composition stamps that tier on every namespace.
+// The policies compute the leaf from the namespace's organisation, team and TIER —
+// exactly the names the Team composition gives its queues — for every validation and
+// mutation, and the Environment composition stamps that tier on every namespace.
 func TestQueueBindingComputesTheLeavesTheTeamComposes(t *testing.T) {
-	const want = `join('-', [ns."adhar.io/organisation", ns."adhar.io/team", ns."adhar.io/tier"])`
+	const want = `variables.ns[?'adhar.io/organisation'].orValue('') + '-' + variables.ns[?'adhar.io/team'].orValue('') + '-' + variables.ns[?'adhar.io/tier'].orValue('')`
 	ruled := 0
 	for _, name := range []string{"adhar-batch-queue-default", "adhar-batch-queue-binding"} {
 		p := queuePolicies(t)[name]
 		if p == nil {
-			t.Fatalf("no ClusterPolicy %s", name)
+			t.Fatalf("no policy %s", name)
 		}
-		for _, r := range policyRules(p) {
-			found := false
-			for _, c := range r["context"].([]any) {
-				m := c.(map[string]any)
-				if m["name"] == "leaf" {
-					found = true
-					if got := strings.TrimSpace(dig(m, "variable", "jmesPath").(string)); got != want {
-						t.Errorf("%s/%s computes the leaf as %s", name, r["name"], got)
-					}
+		vars := celVariables(p)
+		if vars["leaf"] != want {
+			t.Errorf("%s computes the leaf as %s", name, vars["leaf"])
+		}
+		if vars["ns"] != "namespaceObject.metadata.?labels.orValue({})" {
+			t.Errorf("%s reads the namespace from %s, not the request's namespace object", name, vars["ns"])
+		}
+		// Only namespaces that carry all three labels have a leaf.
+		keys := map[string]bool{}
+		for _, e := range toSlice(dig(p, "spec", "matchConstraints", "namespaceSelector", "matchExpressions")) {
+			keys[toString(e.(map[string]any)["key"])] = true
+		}
+		if !keys["adhar.io/organisation"] || !keys["adhar.io/team"] || !keys["adhar.io/tier"] {
+			t.Errorf("%s matches namespaces by %v", name, keys)
+		}
+		// Every legacy rule carried the leaf: every validation (its check or its
+		// message) and every mutation uses it.
+		for _, kind := range []string{"validations", "mutations"} {
+			for _, v := range toSlice(dig(p, "spec", kind)) {
+				b, _ := json.Marshal(v)
+				if !strings.Contains(string(b), "variables.leaf") {
+					t.Errorf("%s: a %s entry does not use the leaf: %s", name, kind, b)
 				}
-				if m["name"] == "ns" && dig(m, "apiCall", "urlPath") != "/api/v1/namespaces/{{ request.namespace }}" {
-					t.Errorf("%s/%s reads the namespace from %v", name, r["name"], dig(m, "apiCall", "urlPath"))
-				}
+				ruled++
 			}
-			if !found {
-				t.Errorf("%s/%s has no leaf", name, r["name"])
-			}
-			// Only namespaces that carry all three labels have a leaf.
-			for _, a := range dig(r, "match", "any").([]any) {
-				sel := toSlice(dig(a.(map[string]any), "resources", "namespaceSelector", "matchExpressions"))
-				keys := map[string]bool{}
-				for _, e := range sel {
-					keys[toString(e.(map[string]any)["key"])] = true
-				}
-				if !keys["adhar.io/organisation"] || !keys["adhar.io/team"] || !keys["adhar.io/tier"] {
-					t.Errorf("%s/%s matches namespaces by %v", name, r["name"], keys)
-				}
-			}
-			ruled++
 		}
 	}
-	if ruled < 8 {
-		t.Errorf("only %d rules carry the leaf", ruled)
+	// The legacy policies' 16 rules: 11 validations, and 5 mutations of which the
+	// batch/v1 Job's and CronJob's are one here (the same template, at two paths).
+	if ruled < 15 {
+		t.Errorf("only %d validations and mutations carry the leaf; the legacy policies' rules are 15 of them", ruled)
 	}
 	docs, _ := tqRender(t, tqXR(t), tqCluster(t, nil), nil)
 	for _, tier := range []string{"dev", "test", "prod"} {
@@ -107,34 +110,33 @@ func TestQueueBindingComputesTheLeavesTheTeamComposes(t *testing.T) {
 }
 
 // The controllers that execute an admitted run are excluded by username in the
-// webhook AND in every rule's preconditions, as kyverno-run-integrity.yaml does;
-// nothing is excluded by label. Volcano's controllers everywhere; Kubernetes' Job
-// and CronJob controllers (2026-11-14) only from the binding's rules that see what
-// they create (pods, batch/v1 Jobs), and only for objects whose controller owner is
-// a batch/v1 Job or CronJob, whose template the binding checked: without that, a
-// scheduled single run on Volcano waits for Kyverno, and with the username alone
-// `system:kube-controller-manager` (every controller, without per-controller
-// credentials) would carry a Deployment's pods past the checks. The binding fails
-// closed and the defaulting fails open (DEC-4): a run the default could not fix
-// during an outage is refused by the binding anyway. The binding's last
-// matchCondition only narrows the webhook to what Volcano schedules
-// (TestFailClosedPoliciesReachOnlyWhatTheyCheck proves what all three let through,
+// policies' matchConditions, as kyverno-run-integrity.yaml does; nothing is excluded
+// by label. A CEL policy's matchConditions are the webhook's (Kyverno copies them
+// onto it) AND Kyverno's own (its engine evaluates them on every request), which is
+// what the legacy rules' duplicated preconditions were for. Volcano's controllers
+// everywhere; Kubernetes' Job and CronJob controllers (2026-11-14) only from the
+// binding, and only for objects whose controller owner is a batch/v1 Job or CronJob,
+// whose template the binding checked: without that, a scheduled single run on Volcano
+// waits for Kyverno, and with the username alone `system:kube-controller-manager`
+// (every controller, without per-controller credentials) would carry a Deployment's
+// pods past the checks. The binding fails closed and the defaulting fails open
+// (DEC-4). The binding's last matchCondition only narrows the webhook to what Volcano
+// schedules, and the default's second is its legacy rules' preconditions
+// (TestFailClosedPoliciesReachOnlyWhatTheyCheck proves what the binding's let through,
 // and policy-tests/queue-binding/{job-controller,kube-controller-manager} what the
-// preconditions do).
+// policy does).
 func TestQueueBindingExcludesOnlyTheControllersThatRunWhatItAdmitted(t *testing.T) {
 	const sa = "system:serviceaccount:adhar-system:volcano-controllers"
 	jobControllers := []string{"system:serviceaccount:kube-system:job-controller", "system:serviceaccount:kube-system:cronjob-controller", "system:kube-controller-manager"}
 	failure := map[string]string{"adhar-batch-queue-default": "Ignore", "adhar-batch-queue-binding": "Fail"}
 	conditions := map[string][]string{
-		"adhar-batch-queue-default": {"not-volcanos-own-controllers"},
+		"adhar-batch-queue-default": {"not-volcanos-own-controllers", "names-no-queue"},
 		"adhar-batch-queue-binding": {"not-volcanos-own-controllers", "not-the-job-controllers-own-runs", "only-what-volcano-schedules"},
 	}
-	// The owner test, in CEL (webhook) and JMESPath (preconditions).
 	ownerCEL := "r.apiVersion == 'batch/v1' && (r.kind == 'Job' || r.kind == 'CronJob') && has(r.controller) && r.controller"
-	ownerJMES := "request.object.metadata.ownerReferences[?apiVersion == 'batch/v1' && (kind == 'Job' || kind == 'CronJob') && controller]"
 	for _, name := range []string{"adhar-batch-queue-default", "adhar-batch-queue-binding"} {
 		p := queuePolicies(t)[name]
-		mc := toSlice(dig(p, "spec", "webhookConfiguration", "matchConditions"))
+		mc := toSlice(dig(p, "spec", "matchConditions"))
 		var names []string
 		for _, c := range mc {
 			names = append(names, toString(c.(map[string]any)["name"]))
@@ -146,53 +148,33 @@ func TestQueueBindingExcludesOnlyTheControllersThatRunWhatItAdmitted(t *testing.
 		if !strings.Contains(toString(mc[0].(map[string]any)["expression"]), "request.userInfo.username != '"+sa+"'") {
 			t.Errorf("%s matchConditions[0] = %v", name, mc[0])
 		}
+		all := ""
+		for _, c := range mc {
+			all += strings.Join(strings.Fields(toString(c.(map[string]any)["expression"])), " ")
+		}
+		named := true
+		for _, u := range jobControllers {
+			named = named && strings.Contains(all, "'"+u+"'")
+		}
 		if name == "adhar-batch-queue-binding" {
 			expr := strings.Join(strings.Fields(toString(mc[1].(map[string]any)["expression"])), " ")
-			for _, u := range jobControllers {
-				if !strings.Contains(expr, "'"+u+"'") {
-					t.Errorf("%s/not-the-job-controllers-own-runs does not name %s", name, u)
-				}
+			if !named || !strings.Contains(expr, ownerCEL) || !strings.HasPrefix(expr, "!(") {
+				t.Errorf("%s/not-the-job-controllers-own-runs does not exempt exactly the Job and CronJob controllers' controller-owned objects: %s", name, expr)
 			}
-			if !strings.Contains(expr, ownerCEL) || !strings.HasPrefix(expr, "!(") {
-				t.Errorf("%s/not-the-job-controllers-own-runs does not require the controller owner to be a batch/v1 Job or CronJob: %s", name, expr)
-			}
+		} else if strings.Contains(all, "job-controller") {
+			t.Errorf("%s exempts the Job controllers; only the binding, which checked their templates, may", name)
 		}
-		if got := dig(p, "spec", "webhookConfiguration", "failurePolicy"); got != failure[name] {
+		if got := dig(p, "spec", "failurePolicy"); got != failure[name] {
 			t.Errorf("%s failurePolicy = %v, want %s (DEC-4: the binding fails closed so a person's run cannot slip past an outage; the default fails open)", name, got, failure[name])
 		}
-		for _, r := range policyRules(p) {
-			ok, jobs := false, false
-			for _, c := range toSlice(dig(r, "preconditions", "all")) {
-				m := c.(map[string]any)
-				if m["key"] == "{{ request.userInfo.username }}" && m["operator"] == "NotEquals" && m["value"] == sa {
-					ok = true
-				}
-				key := strings.Join(strings.Fields(toString(m["key"])), " ")
-				named := true
-				for _, u := range jobControllers {
-					named = named && strings.Contains(key, "'"+u+"'")
-				}
-				if named && strings.Contains(key, "request.userInfo.username") && strings.Contains(key, ownerJMES) && m["operator"] == "Equals" && m["value"] == false {
-					jobs = true
-				}
-			}
-			if !ok {
-				t.Errorf("%s/%s does not exclude %s in its own preconditions", name, r["name"], sa)
-			}
-			if dig(r, "exclude") != nil {
-				t.Errorf("%s/%s excludes %v; only the controllers' username may skip it", name, r["name"], r["exclude"])
-			}
-			// The binding's rules that see pods or batch/v1 Jobs hold the Job
-			// controllers' exclusion too; no other rule does.
-			sees := false
-			for _, a := range toSlice(dig(r, "match", "any")) {
-				for _, k := range toSlice(dig(a.(map[string]any), "resources", "kinds")) {
-					sees = sees || k == "Pod" || k == "batch/v1/Job"
-				}
-			}
-			want := name == "adhar-batch-queue-binding" && sees
-			if jobs != want {
-				t.Errorf("%s/%s: excludes the Job and CronJob controllers' own runs in its preconditions = %v, want %v", name, r["name"], jobs, want)
+		if dig(p, "spec", "rules") != nil || dig(p, "spec", "matchConstraints", "objectSelector") != nil {
+			t.Errorf("%s skips by something other than the controllers' username (rules or an object selector)", name)
+		}
+		// Nothing below the matchConditions skips by who is asking.
+		for _, kind := range []string{"validations", "mutations", "variables"} {
+			b, _ := json.Marshal(dig(p, "spec", kind))
+			if strings.Contains(string(b), "userInfo") {
+				t.Errorf("%s's %s read the requester; only the matchConditions may", name, kind)
 			}
 		}
 	}
@@ -208,7 +190,8 @@ func TestQueueBindingIsNotSyncedWithoutVolcano(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	volcanoKinds := regexp.MustCompile(`(batch|scheduling|bus)\.volcano\.sh/v1(alpha1|beta1)/`)
+	// A legacy kind (group/version/Kind) or a CEL resource rule's API group.
+	volcanoKinds := regexp.MustCompile(`(batch|scheduling|bus)\.volcano\.sh(/v1(alpha1|beta1)/|["']\s*[\],])`)
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
 			continue
@@ -216,6 +199,9 @@ func TestQueueBindingIsNotSyncedWithoutVolcano(t *testing.T) {
 		b, err := os.ReadFile(filepath.Join(manifests, e.Name()))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !regexp.MustCompile(`(?m)^apiVersion: (policies\.)?kyverno\.io/`).Match(b) {
+			continue // RBAC may name Volcano's API groups; only a policy is refused
 		}
 		if volcanoKinds.Match([]byte(blankComments(string(b)))) {
 			t.Errorf("manifests/%s names a Volcano kind in a policy, and adhar-batch syncs it on clusters without Volcano", e.Name())
@@ -268,40 +254,37 @@ func TestQueueBindingIsSyncedWhereVolcanoIs(t *testing.T) {
 	}
 }
 
-// The kyverno CLI cannot load matchConditions (it panics), so the tests load a copy
-// without them: the copy must be the shipped policies in everything else.
+// The suites run the shipped policies (the 1.20 CLI evaluates a CEL policy's
+// matchConditions, which the legacy copy had to strip); only pod-update runs a copy,
+// generate-policies.sh's, whose prior object is mocked
+// (TestBatchPolicyCopiesAreTheShippedPolicies holds it to the manifest). The
+// defaulting and binding policies keep their matchConditions.
 func TestQueueBindingFixtureIsTheShippedPolicy(t *testing.T) {
-	shipped, err := os.ReadFile(filepath.Join(queuePolicyDir(t), "manifests", "volcano", "kyverno-queue.yaml"))
+	dir := filepath.Join(queuePolicyDir(t), "policy-tests", "queue-binding")
+	suites, err := filepath.Glob(filepath.Join(dir, "*", "kyverno-test.yaml"))
+	if err != nil || len(suites) < 7 {
+		t.Fatalf("found %d queue-binding suites (%v)", len(suites), err)
+	}
+	for _, f := range suites {
+		want := "[../../../manifests/volcano/kyverno-queue.yaml]"
+		if filepath.Base(filepath.Dir(f)) == "pod-update" {
+			want = "[../policy-under-test.yaml]"
+		}
+		if got := fmt.Sprint(readYAMLDocs(t, f)[0]["policies"]); got != want {
+			t.Errorf("%s runs %s, want %s", rel(t, f), got, want)
+		}
+	}
+	script, err := os.ReadFile(filepath.Join(queuePolicyDir(t), "policy-tests", "generate-policies.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var want []string
-	want = append(want, "# GENERATED by generate-policy.sh from manifests/volcano/kyverno-queue.yaml, without matchConditions.")
-	skip := false
-	for _, line := range strings.Split(strings.TrimSuffix(string(shipped), "\n"), "\n") {
-		switch {
-		case line == "    matchConditions:":
-			skip = true
-			continue
-		case skip && line == "  rules:":
-			skip = false
+	if !strings.Contains(string(script), "gen ../manifests/volcano/kyverno-queue.yaml queue-binding/pod-update/old-objects.yaml queue-binding/policy-under-test.yaml") {
+		t.Error("generate-policies.sh no longer writes queue-binding/policy-under-test.yaml from the manifest")
+	}
+	for name, p := range queuePolicies(t) {
+		if name != "adhar-batch-volcano-pod-standards" && len(toSlice(dig(p, "spec", "matchConditions"))) == 0 {
+			t.Errorf("%s has no matchConditions", name)
 		}
-		if !skip {
-			want = append(want, line)
-		}
-	}
-	got, err := os.ReadFile(filepath.Join(queuePolicyDir(t), "policy-tests", "queue-binding", "policy-under-test.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.TrimSuffix(string(got), "\n") != strings.Join(want, "\n") {
-		t.Error("policy-tests/queue-binding/policy-under-test.yaml is not the shipped policy without matchConditions; run its generate-policy.sh")
-	}
-	if strings.Contains(string(got), "\n    matchConditions:") {
-		t.Error("the CLI copy still carries matchConditions")
-	}
-	if strings.Count(string(shipped), "matchConditions:") != 2 {
-		t.Errorf("kyverno-queue.yaml has %d matchConditions blocks; the default and the binding policy each need one", strings.Count(string(shipped), "matchConditions:"))
 	}
 }
 

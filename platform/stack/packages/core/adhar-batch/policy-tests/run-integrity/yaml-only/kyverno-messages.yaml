@@ -1,0 +1,3 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the legacy message.
+adhar-batch-run-integrity:
+  deny-image: This run does not match ConfigMap reconciler-run, the BatchJob's deployed template. It differs in ["the image"]

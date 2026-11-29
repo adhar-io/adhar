@@ -55,7 +55,8 @@ images; this package is the standard manifest set that installs it via the Appli
 | `manifests/agent-runtime.yaml` | `adhar-ai-runtime` Deployment + `adhar-ai-config` ConfigMap (staged autonomy, default `suggest`) |
 | `manifests/httproute.yaml` | HTTPRoute for `agent.adhar.localtest.me` (the runtime) on `adhar-gateway`. `ai.<host>` and `mcp.<host>` belong to `agentgateway` |
 | `manifests/oidc-client.yaml` | Keycloak `adhar-ai` client payload ConfigMap + registration Job (identity on agent actions) |
-| `manifests/kyverno-policy.yaml` | `adhar-ai-guardrails` ClusterPolicy (**Audit**): require origin label, block direct mutation |
+| `manifests/kyverno-policy.yaml` | `adhar-ai-guardrails` ValidatingPolicy (CEL, **Audit**): require origin label, block direct mutation |
+| `manifests/agent-workload-guardrails.yaml` | ValidatingPolicy `agent-workload-guardrails` (CEL, **Audit**) for pods in AgentWorkload namespaces + MutatingPolicy `agent-workload-identity` (injects ADHAR_AGENT / ADHAR_ENVIRONMENT) |
 | `manifests/runtime-database.yaml` | `Database` → CNPG `adhar-ai-rag` for the runtime's own state (threads, runs, task queue) |
 | `manifests/stores.yaml` | `Vector` → Qdrant collection `adhar_knowledge` (1536-d, cosine) for retrieval; the graph is the platform's shared Neo4j |
 

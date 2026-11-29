@@ -1,0 +1,211 @@
+# Admission requests for agent-workload-guardrails (ValidatingPolicy) and
+# agent-workload-identity (MutatingPolicy), manifests/agent-workload-guardrails.yaml.
+# The CLI applies the mutation first, as the API server does, so a CREATE is
+# validated with ADHAR_AGENT / ADHAR_ENVIRONMENT already injected.
+#
+# An agent pod as the golden path writes it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: agent
+  namespace: checkout-prod
+  labels: {adhar.io/agent: checkout}
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true}
+  containers:
+    - name: agent
+      image: ghcr.io/adhar-io/agent:1.0.0
+      env:
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy.adhar-system.svc.cluster.local:4318"}
+        - {name: ADHAR_AGENT, value: typed-by-hand}
+---
+# No agent label.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: anonymous
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true}
+  containers:
+    - name: agent
+      image: ghcr.io/adhar-io/agent:1.0.0
+      env: [{name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4318"}]
+---
+# One container of two is non-root: the pod is not.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: half-root
+  namespace: checkout-prod
+  labels: {adhar.io/agent: checkout}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: agent
+      image: ghcr.io/adhar-io/agent:1.0.0
+      securityContext: {runAsNonRoot: true}
+      env: [{name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4318"}]
+    - name: sidecar
+      image: ghcr.io/adhar-io/sidecar:1.0.0
+      env: [{name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4318"}]
+---
+# Every container non-root, no pod-level setting: allowed.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: containers-non-root
+  namespace: checkout-prod
+  labels: {adhar.io/agent: checkout}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: agent
+      image: ghcr.io/adhar-io/agent:1.0.0
+      securityContext: {runAsNonRoot: true}
+      env: [{name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4318"}]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: host-network
+  namespace: checkout-prod
+  labels: {adhar.io/agent: checkout}
+spec:
+  hostNetwork: true
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true}
+  containers:
+    - name: agent
+      image: ghcr.io/adhar-io/agent:1.0.0
+      env: [{name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4318"}]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: api-token
+  namespace: checkout-prod
+  labels: {adhar.io/agent: checkout}
+spec:
+  automountServiceAccountToken: true
+  securityContext: {runAsNonRoot: true}
+  containers:
+    - name: agent
+      image: ghcr.io/adhar-io/agent:1.0.0
+      env: [{name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4318"}]
+---
+# Exports nothing: an environment without the OTLP endpoint.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: untraced
+  namespace: checkout-prod
+  labels: {adhar.io/agent: checkout}
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true}
+  containers:
+    - name: agent
+      image: ghcr.io/adhar-io/agent:1.0.0
+      env: [{name: LOG_LEVEL, value: debug}]
+---
+# No `env` at all. The legacy `^(env)` anchor did not check such a container;
+# on CREATE the injection gives it one, which then lacks the endpoint.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-env
+  namespace: checkout-prod
+  labels: {adhar.io/agent: checkout}
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true}
+  containers:
+    - name: agent
+      image: ghcr.io/adhar-io/agent:1.0.0
+---
+# The same checks on a workload's pod template, and the injection into it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-deployment
+  namespace: checkout-prod
+spec:
+  selector: {matchLabels: {app: agent}}
+  template:
+    metadata: {labels: {app: agent, adhar.io/agent: checkout}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true}
+      containers:
+        - name: agent
+          image: ghcr.io/adhar-io/agent:1.0.0
+          env: [{name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4318"}]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: agent-cron
+  namespace: checkout-prod
+spec:
+  schedule: "0 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata: {labels: {adhar.io/agent: checkout}}
+        spec:
+          restartPolicy: Never
+          hostPID: true
+          automountServiceAccountToken: false
+          securityContext: {runAsNonRoot: true}
+          containers:
+            - name: agent
+              image: ghcr.io/adhar-io/agent:1.0.0
+              env: [{name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4318"}]
+---
+# Outside an agent namespace nothing applies.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: team-pod
+  namespace: shop-dev
+spec:
+  containers: [{name: app, image: docker.io/library/busybox:1.37.0}]
+---
+# Wrong in all five ways. A ValidatingPolicy reports only its first failing
+# validation; the legacy policy reported every failing rule, so the five checks
+# are one validation and its message must name all five, in the rules' order.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: everything-wrong
+  namespace: checkout-prod
+spec:
+  hostPID: true
+  automountServiceAccountToken: true
+  containers:
+    - name: agent
+      image: ghcr.io/adhar-io/agent:1.0.0
+      env: [{name: LOG_LEVEL, value: debug}]
+---
+# The agent's identity typed twice. The namespace's identity replaces BOTH
+# entries (one ADHAR_AGENT, the namespace's). The legacy strategic merge kept the
+# second hand-typed value, so an agent could name itself; that is not carried.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: duplicate-identity
+  namespace: checkout-prod
+  labels: {adhar.io/agent: checkout}
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true}
+  containers:
+    - name: agent
+      image: ghcr.io/adhar-io/agent:1.0.0
+      env:
+        - {name: ADHAR_AGENT, value: someone-else}
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy:4318"}
+        - {name: ADHAR_AGENT, value: someone-else-again}

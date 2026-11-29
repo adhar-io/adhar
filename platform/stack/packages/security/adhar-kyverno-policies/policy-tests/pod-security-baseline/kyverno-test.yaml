@@ -1,0 +1,200 @@
+# The Pod Security baseline (manifests/install.yaml, rendered from the
+# kyverno-policies chart) with the platform's PolicyExceptions applied, against
+# one corpus (resources.yaml): a pod per baseline control, each pod controller
+# Kyverno generates a variant for, and the platform's own agents.
+#
+# Every row but the last block is the verdict the LEGACY kyverno.io ClusterPolicy
+# and kyverno.io/v2 PolicyExceptions gave the same resource under the 1.19 CLI,
+# before both became CEL (ValidatingPolicy, policies.kyverno.io PolicyException;
+# the Kyverno 1.20 migration): the conversion changed no verdict. A `skip` is an
+# exception at work, and an agent that is `fail` for a policy its exception does
+# not name shows the exception lifts that policy and no other. Rows carry no
+# `rule`: a CEL policy has no named rules, and reports one verdict per resource.
+# disallow-host-probes is new in chart 3.10.0 and has no legacy verdict.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: pod-security-baseline
+policies:
+  - ../../manifests/install.yaml
+resources:
+  - resources.yaml
+exceptions:
+  - ../../manifests/exceptions-argocd.yaml
+  - ../../manifests/exceptions-console.yaml
+  - ../../manifests/exceptions-crossplane.yaml
+  - ../../manifests/exceptions-ingress-nginx.yaml
+  - ../../manifests/exceptions-kind.yaml
+  - ../../manifests/exceptions-platform-agents.yaml
+results:
+  - { policy: disallow-capabilities, kind: Pod, resources: [plain, explicitly-safe, host-pid, host-ipc, host-network, hostpath-volume, host-port, host-port-init, host-process, privileged, privileged-init, proc-mount-unmasked, selinux-type, selinux-container-type, selinux-user, selinux-role, apparmor-unconfined, apparmor-localhost, seccomp-unconfined, seccomp-container-unconfined, sysctl-unsafe, probe-host, probe-lifecycle-host, probe-no-host], result: pass }
+  - { policy: disallow-capabilities, kind: Pod, resources: [caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, everything-wrong, opensearch-bootstrap-0], result: fail }
+  - { policy: disallow-capabilities, kind: Pod, resources: [cilium-x7k2p, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: skip }
+  - { policy: disallow-capabilities, kind: Deployment, resources: [deployment-plain], result: pass }
+  - { policy: disallow-capabilities, kind: Deployment, resources: [deployment-everything-wrong, digitalocean-cloud-controller-manager, metrics-server, ingress-nginx-controller, adhar-console], result: fail }
+  - { policy: disallow-capabilities, kind: Deployment, resources: [cilium-operator, coredns, local-path-provisioner], result: skip }
+  - { policy: disallow-capabilities, kind: StatefulSet, resources: [statefulset-plain], result: pass }
+  - { policy: disallow-capabilities, kind: StatefulSet, resources: [statefulset-everything-wrong, opensearch-nodes], result: fail }
+  - { policy: disallow-capabilities, kind: DaemonSet, resources: [daemonset-plain], result: pass }
+  - { policy: disallow-capabilities, kind: DaemonSet, resources: [daemonset-everything-wrong, ciliumx, shop-dev/cilium, falco, tetragon, prometheus-prometheus-node-exporter, node-agent, harbor-node-registry-trust, oidc-loopback-proxy, do-csi-node, csi-do-node], result: fail }
+  - { policy: disallow-capabilities, kind: DaemonSet, resources: [adhar-system/cilium, kindnet], result: skip }
+  - { policy: disallow-capabilities, kind: ReplicaSet, resources: [replicaset-plain], result: pass }
+  - { policy: disallow-capabilities, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: disallow-capabilities, kind: Job, resources: [job-plain], result: pass }
+  - { policy: disallow-capabilities, kind: Job, resources: [job-everything-wrong, cilium-migrate, kube-proxy-cleanup], result: fail }
+  - { policy: disallow-capabilities, kind: CronJob, resources: [cronjob-plain], result: pass }
+  - { policy: disallow-capabilities, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: disallow-host-namespaces, kind: Pod, resources: [plain, explicitly-safe, caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, hostpath-volume, host-port, host-port-init, host-process, privileged, privileged-init, proc-mount-unmasked, selinux-type, selinux-container-type, selinux-user, selinux-role, apparmor-unconfined, apparmor-localhost, seccomp-unconfined, seccomp-container-unconfined, sysctl-unsafe, probe-host, probe-lifecycle-host, probe-no-host], result: pass }
+  - { policy: disallow-host-namespaces, kind: Pod, resources: [host-pid, host-ipc, host-network, everything-wrong, opensearch-bootstrap-0], result: fail }
+  - { policy: disallow-host-namespaces, kind: Pod, resources: [cilium-x7k2p, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: skip }
+  - { policy: disallow-host-namespaces, kind: Deployment, resources: [deployment-plain], result: pass }
+  - { policy: disallow-host-namespaces, kind: Deployment, resources: [deployment-everything-wrong, metrics-server, ingress-nginx-controller, adhar-console], result: fail }
+  - { policy: disallow-host-namespaces, kind: Deployment, resources: [cilium-operator, digitalocean-cloud-controller-manager, coredns, local-path-provisioner], result: skip }
+  - { policy: disallow-host-namespaces, kind: StatefulSet, resources: [statefulset-plain], result: pass }
+  - { policy: disallow-host-namespaces, kind: StatefulSet, resources: [statefulset-everything-wrong, opensearch-nodes], result: fail }
+  - { policy: disallow-host-namespaces, kind: DaemonSet, resources: [daemonset-plain], result: pass }
+  - { policy: disallow-host-namespaces, kind: DaemonSet, resources: [daemonset-everything-wrong, ciliumx, shop-dev/cilium, falco, node-agent, harbor-node-registry-trust], result: fail }
+  - { policy: disallow-host-namespaces, kind: DaemonSet, resources: [adhar-system/cilium, tetragon, prometheus-prometheus-node-exporter, oidc-loopback-proxy, do-csi-node, csi-do-node, kindnet], result: skip }
+  - { policy: disallow-host-namespaces, kind: ReplicaSet, resources: [replicaset-plain], result: pass }
+  - { policy: disallow-host-namespaces, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: disallow-host-namespaces, kind: Job, resources: [job-plain], result: pass }
+  - { policy: disallow-host-namespaces, kind: Job, resources: [job-everything-wrong, cilium-migrate, kube-proxy-cleanup], result: fail }
+  - { policy: disallow-host-namespaces, kind: CronJob, resources: [cronjob-plain], result: pass }
+  - { policy: disallow-host-namespaces, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: disallow-host-path, kind: Pod, resources: [plain, explicitly-safe, caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, host-pid, host-ipc, host-network, host-port, host-port-init, host-process, privileged, privileged-init, proc-mount-unmasked, selinux-type, selinux-container-type, selinux-user, selinux-role, apparmor-unconfined, apparmor-localhost, seccomp-unconfined, seccomp-container-unconfined, sysctl-unsafe, probe-host, probe-lifecycle-host, probe-no-host], result: pass }
+  - { policy: disallow-host-path, kind: Pod, resources: [hostpath-volume, everything-wrong, opensearch-bootstrap-0], result: fail }
+  - { policy: disallow-host-path, kind: Pod, resources: [cilium-x7k2p, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: skip }
+  - { policy: disallow-host-path, kind: Deployment, resources: [deployment-plain], result: pass }
+  - { policy: disallow-host-path, kind: Deployment, resources: [deployment-everything-wrong, metrics-server, ingress-nginx-controller, adhar-console], result: fail }
+  - { policy: disallow-host-path, kind: Deployment, resources: [cilium-operator, digitalocean-cloud-controller-manager, coredns, local-path-provisioner], result: skip }
+  - { policy: disallow-host-path, kind: StatefulSet, resources: [statefulset-plain], result: pass }
+  - { policy: disallow-host-path, kind: StatefulSet, resources: [statefulset-everything-wrong, opensearch-nodes], result: fail }
+  - { policy: disallow-host-path, kind: DaemonSet, resources: [daemonset-plain], result: pass }
+  - { policy: disallow-host-path, kind: DaemonSet, resources: [daemonset-everything-wrong, ciliumx, shop-dev/cilium, oidc-loopback-proxy], result: fail }
+  - { policy: disallow-host-path, kind: DaemonSet, resources: [adhar-system/cilium, falco, tetragon, prometheus-prometheus-node-exporter, node-agent, harbor-node-registry-trust, do-csi-node, csi-do-node, kindnet], result: skip }
+  - { policy: disallow-host-path, kind: ReplicaSet, resources: [replicaset-plain], result: pass }
+  - { policy: disallow-host-path, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: disallow-host-path, kind: Job, resources: [job-plain], result: pass }
+  - { policy: disallow-host-path, kind: Job, resources: [job-everything-wrong, cilium-migrate, kube-proxy-cleanup], result: fail }
+  - { policy: disallow-host-path, kind: CronJob, resources: [cronjob-plain], result: pass }
+  - { policy: disallow-host-path, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: disallow-host-ports, kind: Pod, resources: [plain, explicitly-safe, caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, host-pid, host-ipc, host-network, hostpath-volume, host-process, privileged, privileged-init, proc-mount-unmasked, selinux-type, selinux-container-type, selinux-user, selinux-role, apparmor-unconfined, apparmor-localhost, seccomp-unconfined, seccomp-container-unconfined, sysctl-unsafe, probe-host, probe-lifecycle-host, probe-no-host], result: pass }
+  - { policy: disallow-host-ports, kind: Pod, resources: [host-port, host-port-init, everything-wrong, opensearch-bootstrap-0], result: fail }
+  - { policy: disallow-host-ports, kind: Pod, resources: [cilium-x7k2p, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: skip }
+  - { policy: disallow-host-ports, kind: Deployment, resources: [deployment-plain], result: pass }
+  - { policy: disallow-host-ports, kind: Deployment, resources: [deployment-everything-wrong, digitalocean-cloud-controller-manager, metrics-server, adhar-console], result: fail }
+  - { policy: disallow-host-ports, kind: Deployment, resources: [cilium-operator, coredns, local-path-provisioner, ingress-nginx-controller], result: skip }
+  - { policy: disallow-host-ports, kind: StatefulSet, resources: [statefulset-plain], result: pass }
+  - { policy: disallow-host-ports, kind: StatefulSet, resources: [statefulset-everything-wrong, opensearch-nodes], result: fail }
+  - { policy: disallow-host-ports, kind: DaemonSet, resources: [daemonset-plain], result: pass }
+  - { policy: disallow-host-ports, kind: DaemonSet, resources: [daemonset-everything-wrong, ciliumx, shop-dev/cilium, falco, tetragon, node-agent, harbor-node-registry-trust, oidc-loopback-proxy, do-csi-node, csi-do-node], result: fail }
+  - { policy: disallow-host-ports, kind: DaemonSet, resources: [adhar-system/cilium, prometheus-prometheus-node-exporter, kindnet], result: skip }
+  - { policy: disallow-host-ports, kind: ReplicaSet, resources: [replicaset-plain], result: pass }
+  - { policy: disallow-host-ports, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: disallow-host-ports, kind: Job, resources: [job-plain], result: pass }
+  - { policy: disallow-host-ports, kind: Job, resources: [job-everything-wrong, cilium-migrate, kube-proxy-cleanup], result: fail }
+  - { policy: disallow-host-ports, kind: CronJob, resources: [cronjob-plain], result: pass }
+  - { policy: disallow-host-ports, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: disallow-host-process, kind: Pod, resources: [plain, explicitly-safe, caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, host-pid, host-ipc, host-network, hostpath-volume, host-port, host-port-init, privileged, privileged-init, proc-mount-unmasked, selinux-type, selinux-container-type, selinux-user, selinux-role, apparmor-unconfined, apparmor-localhost, seccomp-unconfined, seccomp-container-unconfined, sysctl-unsafe, probe-host, probe-lifecycle-host, probe-no-host, everything-wrong, cilium-x7k2p, opensearch-bootstrap-0, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: pass }
+  - { policy: disallow-host-process, kind: Pod, resources: [host-process], result: fail }
+  - { policy: disallow-host-process, kind: Deployment, resources: [deployment-plain, deployment-everything-wrong, cilium-operator, digitalocean-cloud-controller-manager, coredns, local-path-provisioner, metrics-server, ingress-nginx-controller, adhar-console], result: pass }
+  - { policy: disallow-host-process, kind: StatefulSet, resources: [statefulset-plain, statefulset-everything-wrong, opensearch-nodes], result: pass }
+  - { policy: disallow-host-process, kind: DaemonSet, resources: [daemonset-plain, daemonset-everything-wrong, adhar-system/cilium, ciliumx, shop-dev/cilium, falco, tetragon, prometheus-prometheus-node-exporter, node-agent, harbor-node-registry-trust, oidc-loopback-proxy, do-csi-node, csi-do-node, kindnet], result: pass }
+  - { policy: disallow-host-process, kind: ReplicaSet, resources: [replicaset-plain, replicaset-everything-wrong], result: pass }
+  - { policy: disallow-host-process, kind: Job, resources: [job-plain, job-everything-wrong, cilium-migrate, kube-proxy-cleanup], result: pass }
+  - { policy: disallow-host-process, kind: CronJob, resources: [cronjob-plain, cronjob-everything-wrong], result: pass }
+  - { policy: disallow-privileged-containers, kind: Pod, resources: [plain, explicitly-safe, caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, host-pid, host-ipc, host-network, hostpath-volume, host-port, host-port-init, host-process, proc-mount-unmasked, selinux-type, selinux-container-type, selinux-user, selinux-role, apparmor-unconfined, apparmor-localhost, seccomp-unconfined, seccomp-container-unconfined, sysctl-unsafe, probe-host, probe-lifecycle-host, probe-no-host], result: pass }
+  - { policy: disallow-privileged-containers, kind: Pod, resources: [privileged, privileged-init, everything-wrong], result: fail }
+  - { policy: disallow-privileged-containers, kind: Pod, resources: [cilium-x7k2p, opensearch-bootstrap-0, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: skip }
+  - { policy: disallow-privileged-containers, kind: Deployment, resources: [deployment-plain], result: pass }
+  - { policy: disallow-privileged-containers, kind: Deployment, resources: [deployment-everything-wrong, metrics-server, ingress-nginx-controller, adhar-console], result: fail }
+  - { policy: disallow-privileged-containers, kind: Deployment, resources: [cilium-operator, digitalocean-cloud-controller-manager, coredns, local-path-provisioner], result: skip }
+  - { policy: disallow-privileged-containers, kind: StatefulSet, resources: [statefulset-plain], result: pass }
+  - { policy: disallow-privileged-containers, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: disallow-privileged-containers, kind: StatefulSet, resources: [opensearch-nodes], result: skip }
+  - { policy: disallow-privileged-containers, kind: DaemonSet, resources: [daemonset-plain], result: pass }
+  - { policy: disallow-privileged-containers, kind: DaemonSet, resources: [daemonset-everything-wrong, ciliumx, shop-dev/cilium, prometheus-prometheus-node-exporter, node-agent, harbor-node-registry-trust, oidc-loopback-proxy], result: fail }
+  - { policy: disallow-privileged-containers, kind: DaemonSet, resources: [adhar-system/cilium, falco, tetragon, do-csi-node, csi-do-node, kindnet], result: skip }
+  - { policy: disallow-privileged-containers, kind: ReplicaSet, resources: [replicaset-plain], result: pass }
+  - { policy: disallow-privileged-containers, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: disallow-privileged-containers, kind: Job, resources: [job-plain], result: pass }
+  - { policy: disallow-privileged-containers, kind: Job, resources: [job-everything-wrong, cilium-migrate, kube-proxy-cleanup], result: fail }
+  - { policy: disallow-privileged-containers, kind: CronJob, resources: [cronjob-plain], result: pass }
+  - { policy: disallow-privileged-containers, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: disallow-proc-mount, kind: Pod, resources: [plain, explicitly-safe, caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, host-pid, host-ipc, host-network, hostpath-volume, host-port, host-port-init, host-process, privileged, privileged-init, selinux-type, selinux-container-type, selinux-user, selinux-role, apparmor-unconfined, apparmor-localhost, seccomp-unconfined, seccomp-container-unconfined, sysctl-unsafe, probe-host, probe-lifecycle-host, probe-no-host, cilium-x7k2p, opensearch-bootstrap-0, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: pass }
+  - { policy: disallow-proc-mount, kind: Pod, resources: [proc-mount-unmasked, everything-wrong], result: fail }
+  - { policy: disallow-proc-mount, kind: Deployment, resources: [deployment-plain, cilium-operator, digitalocean-cloud-controller-manager, coredns, local-path-provisioner, metrics-server, ingress-nginx-controller, adhar-console], result: pass }
+  - { policy: disallow-proc-mount, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: disallow-proc-mount, kind: StatefulSet, resources: [statefulset-plain, opensearch-nodes], result: pass }
+  - { policy: disallow-proc-mount, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: disallow-proc-mount, kind: DaemonSet, resources: [daemonset-plain, adhar-system/cilium, ciliumx, shop-dev/cilium, falco, tetragon, prometheus-prometheus-node-exporter, node-agent, harbor-node-registry-trust, oidc-loopback-proxy, do-csi-node, csi-do-node, kindnet], result: pass }
+  - { policy: disallow-proc-mount, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: disallow-proc-mount, kind: ReplicaSet, resources: [replicaset-plain], result: pass }
+  - { policy: disallow-proc-mount, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: disallow-proc-mount, kind: Job, resources: [job-plain, cilium-migrate, kube-proxy-cleanup], result: pass }
+  - { policy: disallow-proc-mount, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: disallow-proc-mount, kind: CronJob, resources: [cronjob-plain], result: pass }
+  - { policy: disallow-proc-mount, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: disallow-selinux, kind: Pod, resources: [plain, explicitly-safe, caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, host-pid, host-ipc, host-network, hostpath-volume, host-port, host-port-init, host-process, privileged, privileged-init, proc-mount-unmasked, apparmor-unconfined, apparmor-localhost, seccomp-unconfined, seccomp-container-unconfined, sysctl-unsafe, probe-host, probe-lifecycle-host, probe-no-host], result: pass }
+  - { policy: disallow-selinux, kind: Pod, resources: [selinux-type, selinux-container-type, selinux-user, selinux-role, everything-wrong, opensearch-bootstrap-0, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: fail }
+  - { policy: disallow-selinux, kind: Pod, resources: [cilium-x7k2p], result: skip }
+  - { policy: disallow-selinux, kind: Deployment, resources: [deployment-plain], result: pass }
+  - { policy: disallow-selinux, kind: Deployment, resources: [deployment-everything-wrong, digitalocean-cloud-controller-manager, coredns, local-path-provisioner, metrics-server, ingress-nginx-controller, adhar-console], result: fail }
+  - { policy: disallow-selinux, kind: Deployment, resources: [cilium-operator], result: skip }
+  - { policy: disallow-selinux, kind: StatefulSet, resources: [statefulset-plain], result: pass }
+  - { policy: disallow-selinux, kind: StatefulSet, resources: [statefulset-everything-wrong, opensearch-nodes], result: fail }
+  - { policy: disallow-selinux, kind: DaemonSet, resources: [daemonset-plain], result: pass }
+  - { policy: disallow-selinux, kind: DaemonSet, resources: [daemonset-everything-wrong, ciliumx, shop-dev/cilium, falco, tetragon, prometheus-prometheus-node-exporter, node-agent, harbor-node-registry-trust, oidc-loopback-proxy, do-csi-node, csi-do-node, kindnet], result: fail }
+  - { policy: disallow-selinux, kind: DaemonSet, resources: [adhar-system/cilium], result: skip }
+  - { policy: disallow-selinux, kind: ReplicaSet, resources: [replicaset-plain], result: pass }
+  - { policy: disallow-selinux, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: disallow-selinux, kind: Job, resources: [job-plain], result: pass }
+  - { policy: disallow-selinux, kind: Job, resources: [job-everything-wrong, cilium-migrate, kube-proxy-cleanup], result: fail }
+  - { policy: disallow-selinux, kind: CronJob, resources: [cronjob-plain], result: pass }
+  - { policy: disallow-selinux, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: restrict-apparmor-profiles, kind: Pod, resources: [plain, explicitly-safe, caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, host-pid, host-ipc, host-network, hostpath-volume, host-port, host-port-init, host-process, privileged, privileged-init, proc-mount-unmasked, selinux-type, selinux-container-type, selinux-user, selinux-role, apparmor-localhost, seccomp-unconfined, seccomp-container-unconfined, sysctl-unsafe, probe-host, probe-lifecycle-host, probe-no-host, everything-wrong, opensearch-bootstrap-0, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: pass }
+  - { policy: restrict-apparmor-profiles, kind: Pod, resources: [apparmor-unconfined], result: fail }
+  - { policy: restrict-apparmor-profiles, kind: Pod, resources: [cilium-x7k2p], result: skip }
+  - { policy: restrict-apparmor-profiles, kind: Deployment, resources: [deployment-plain, deployment-everything-wrong, digitalocean-cloud-controller-manager, coredns, local-path-provisioner, metrics-server, ingress-nginx-controller, adhar-console], result: pass }
+  - { policy: restrict-apparmor-profiles, kind: Deployment, resources: [cilium-operator], result: skip }
+  - { policy: restrict-apparmor-profiles, kind: StatefulSet, resources: [statefulset-plain, statefulset-everything-wrong, opensearch-nodes], result: pass }
+  - { policy: restrict-apparmor-profiles, kind: DaemonSet, resources: [daemonset-plain, daemonset-everything-wrong, ciliumx, shop-dev/cilium, falco, tetragon, prometheus-prometheus-node-exporter, node-agent, harbor-node-registry-trust, oidc-loopback-proxy, do-csi-node, csi-do-node, kindnet], result: pass }
+  - { policy: restrict-apparmor-profiles, kind: DaemonSet, resources: [adhar-system/cilium], result: skip }
+  - { policy: restrict-apparmor-profiles, kind: ReplicaSet, resources: [replicaset-plain, replicaset-everything-wrong], result: pass }
+  - { policy: restrict-apparmor-profiles, kind: Job, resources: [job-plain, job-everything-wrong, cilium-migrate, kube-proxy-cleanup], result: pass }
+  - { policy: restrict-apparmor-profiles, kind: CronJob, resources: [cronjob-plain, cronjob-everything-wrong], result: pass }
+  - { policy: restrict-seccomp, kind: Pod, resources: [plain, explicitly-safe, caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, host-pid, host-ipc, host-network, hostpath-volume, host-port, host-port-init, host-process, privileged, privileged-init, proc-mount-unmasked, selinux-type, selinux-container-type, selinux-user, selinux-role, apparmor-unconfined, apparmor-localhost, sysctl-unsafe, probe-host, probe-lifecycle-host, probe-no-host], result: pass }
+  - { policy: restrict-seccomp, kind: Pod, resources: [seccomp-unconfined, seccomp-container-unconfined, everything-wrong, opensearch-bootstrap-0, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: fail }
+  - { policy: restrict-seccomp, kind: Pod, resources: [cilium-x7k2p], result: skip }
+  - { policy: restrict-seccomp, kind: Deployment, resources: [deployment-plain], result: pass }
+  - { policy: restrict-seccomp, kind: Deployment, resources: [deployment-everything-wrong, digitalocean-cloud-controller-manager, coredns, local-path-provisioner, metrics-server, ingress-nginx-controller, adhar-console], result: fail }
+  - { policy: restrict-seccomp, kind: Deployment, resources: [cilium-operator], result: skip }
+  - { policy: restrict-seccomp, kind: StatefulSet, resources: [statefulset-plain], result: pass }
+  - { policy: restrict-seccomp, kind: StatefulSet, resources: [statefulset-everything-wrong, opensearch-nodes], result: fail }
+  - { policy: restrict-seccomp, kind: DaemonSet, resources: [daemonset-plain], result: pass }
+  - { policy: restrict-seccomp, kind: DaemonSet, resources: [daemonset-everything-wrong, ciliumx, shop-dev/cilium, falco, tetragon, prometheus-prometheus-node-exporter, node-agent, harbor-node-registry-trust, oidc-loopback-proxy, do-csi-node, csi-do-node, kindnet], result: fail }
+  - { policy: restrict-seccomp, kind: DaemonSet, resources: [adhar-system/cilium], result: skip }
+  - { policy: restrict-seccomp, kind: ReplicaSet, resources: [replicaset-plain], result: pass }
+  - { policy: restrict-seccomp, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: restrict-seccomp, kind: Job, resources: [job-plain], result: pass }
+  - { policy: restrict-seccomp, kind: Job, resources: [job-everything-wrong, cilium-migrate, kube-proxy-cleanup], result: fail }
+  - { policy: restrict-seccomp, kind: CronJob, resources: [cronjob-plain], result: pass }
+  - { policy: restrict-seccomp, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: restrict-sysctls, kind: Pod, resources: [plain, explicitly-safe, caps-net-admin, caps-init-sys-admin, caps-ephemeral-net-raw, host-pid, host-ipc, host-network, hostpath-volume, host-port, host-port-init, host-process, privileged, privileged-init, proc-mount-unmasked, selinux-type, selinux-container-type, selinux-user, selinux-role, apparmor-unconfined, apparmor-localhost, seccomp-unconfined, seccomp-container-unconfined, probe-host, probe-lifecycle-host, probe-no-host, cilium-x7k2p, opensearch-bootstrap-0, kube-apiserver-adhar-control-plane, etcd-adhar-control-plane], result: pass }
+  - { policy: restrict-sysctls, kind: Pod, resources: [sysctl-unsafe, everything-wrong], result: fail }
+  - { policy: restrict-sysctls, kind: Deployment, resources: [deployment-plain, cilium-operator, digitalocean-cloud-controller-manager, coredns, local-path-provisioner, metrics-server, ingress-nginx-controller, adhar-console], result: pass }
+  - { policy: restrict-sysctls, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: restrict-sysctls, kind: StatefulSet, resources: [statefulset-plain, opensearch-nodes], result: pass }
+  - { policy: restrict-sysctls, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: restrict-sysctls, kind: DaemonSet, resources: [daemonset-plain, adhar-system/cilium, ciliumx, shop-dev/cilium, falco, tetragon, prometheus-prometheus-node-exporter, node-agent, harbor-node-registry-trust, oidc-loopback-proxy, do-csi-node, csi-do-node, kindnet], result: pass }
+  - { policy: restrict-sysctls, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: restrict-sysctls, kind: ReplicaSet, resources: [replicaset-plain], result: pass }
+  - { policy: restrict-sysctls, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: restrict-sysctls, kind: Job, resources: [job-plain, cilium-migrate, kube-proxy-cleanup], result: pass }
+  - { policy: restrict-sysctls, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: restrict-sysctls, kind: CronJob, resources: [cronjob-plain], result: pass }
+  - { policy: restrict-sysctls, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  # New with chart 3.10.0: no exception names it, so it is evaluated for everyone.
+  - { policy: disallow-host-probes, kind: Pod, resources: [probe-host, probe-lifecycle-host], result: fail }
+  - { policy: disallow-host-probes, kind: Pod, resources: [probe-no-host, plain, everything-wrong, cilium-x7k2p], result: pass }
+  - { policy: disallow-host-probes, kind: Deployment, resources: [deployment-plain, cilium-operator], result: pass }

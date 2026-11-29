@@ -1,0 +1,17 @@
+# The job controller may create a reserved identity's Pod only for a Job that owns it.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: reserved-serviceaccount-workloads-job-controller}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Pod
+  resources: [shop/shop-cart-resilience-abc12-x7k2p]
+  result: pass
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Pod
+  resources: [shop/borrowed-gate, shop/gameday-checkout-fault-1234567890]
+  result: fail

@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: cert-manager
 category: security
-version: "v1.21.1"
+version: "v1.21.3"
 description: cert-manager issues and renews the platform's X.509 certificates from Issuers, CAs and ACME.
 maintainer:
   name: Adhar Platform Team

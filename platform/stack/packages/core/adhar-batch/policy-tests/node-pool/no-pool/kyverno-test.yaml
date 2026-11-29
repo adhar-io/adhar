@@ -7,15 +7,15 @@ policies:
   - ../../../manifests/kyverno-node-pool.yaml
 resources:
   - ../resources.yaml
-variables: values.yaml
+context: cluster.yaml
 results:
   - policy: adhar-batch-node-pool
-    rule: a-run-pod-tolerates-and-prefers-the-batch-pool
+    isMutatingPolicy: true
     kind: Pod
-    resources: [run-plain, run-with-its-own, run-already-tolerating]
+    resources: [run-plain, run-with-its-own, run-already-tolerating, run-with-pod-anti-affinity, run-with-required-only]
     result: skip
   - policy: adhar-batch-node-pool
-    rule: a-run-pod-tolerates-and-prefers-the-batch-pool
+    isMutatingPolicy: true
     kind: Pod
     resources: [web, service-pod]
     result: skip

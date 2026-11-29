@@ -432,23 +432,48 @@ func TestOnlyReviewersCanRelaxTheScanGate(t *testing.T) {
 		t.Error("the realm job does not ensure the security-reviewer group on existing realms")
 	}
 
+	// CEL since the Kyverno 1.20 migration (1.20 enforces no kyverno.io
+	// ClusterPolicy): one ValidatingPolicy for both legacy rules, and the
+	// attribution MutatingPolicy in a file of its own.
 	kyv := docsOf(t, "application/adhar-supply-chain/kyverno/50-scan-governance.yaml")
-	pol := findDoc(t, kyv, "ClusterPolicy", "scan-governance")
-	if sgDig(pol, "spec", "validationFailureAction") != "Enforce" {
-		t.Error("scan-governance must Enforce; an Audit guard lets a developer waive their own finding")
+	pol := findDoc(t, kyv, "ValidatingPolicy", "scan-governance")
+	if acts := strList(sgDig(pol, "spec", "validationActions")); len(acts) != 1 || acts[0] != "Deny" {
+		t.Errorf("scan-governance must Deny (validationActions %v); an Audit guard lets a developer waive their own finding", acts)
 	}
-	rules := sgDig(pol, "spec", "rules").([]any)
-	names := strList(sgDig(rules[0], "match", "any", 0, "resources", "names"))
-	if len(names) != 4 || !sgHas(names, "scan-waivers") || !sgHas(names, "scan-policy-global") {
-		t.Errorf("scan-governance guards ConfigMaps %v; it must guard all four governance names", names)
+	conds := map[string]string{}
+	for _, c := range sgList(sgDig(pol, "spec", "matchConditions")) {
+		conds[sgDig(c, "name").(string)], _ = sgDig(c, "expression").(string)
 	}
-	body := readStackFile(t, "application/adhar-supply-chain/kyverno/50-scan-governance.yaml")
-	if !strings.Contains(body, `{kind: Group, name: "oidc:security-reviewer"}`) || !strings.Contains(body, `{kind: Group, name: "oidc:security-admin"}`) ||
-		strings.Contains(body, "oidc:platform-developer") {
+	governed := strings.Join(strings.Fields(conds["a-governed-change"]), " ")
+	if !strings.Contains(governed, `["scan-policy", "scan-waivers", "scan-policy-global", "scan-waivers-global"]`) {
+		t.Errorf("scan-governance must guard all four governance ConfigMaps by name; it matches %q", governed)
+	}
+	exempt := conds["not-a-reviewer"]
+	if !strings.Contains(exempt, `"oidc:security-reviewer"`) || !strings.Contains(exempt, `"oidc:security-admin"`) ||
+		strings.Contains(readStackFile(t, "application/adhar-supply-chain/kyverno/50-scan-governance.yaml"), "oidc:platform-developer") {
 		t.Error("scan-governance must exempt oidc:security-reviewer and must never exempt platform-developer")
 	}
-	if !strings.Contains(body, `adhar.io/scan-approval-by: "{{ request.userInfo.username }}"`) {
+	// The legacy `clusterRoles: [cluster-admin]` exclusion, resolved from RBAC
+	// the way Kyverno's GetRoleRef did: every ClusterRoleBinding, plus the
+	// RoleBindings of the request's namespace, that bind the ClusterRole.
+	byAdmin := strings.Join(strings.Fields(conds["not-bound-to-cluster-admin"]), " ")
+	for _, lookup := range []string{
+		`resource.List("rbac.authorization.k8s.io/v1", "clusterrolebindings", "").items.orValue([]).exists(b, b.roleRef.kind == "ClusterRole" && b.roleRef.name == "cluster-admin" &&`,
+		`resource.List("rbac.authorization.k8s.io/v1", "rolebindings", request.namespace).items.orValue([]).exists(b, b.roleRef.kind == "ClusterRole" && b.roleRef.name == "cluster-admin" &&`,
+	} {
+		if !strings.Contains(byAdmin, lookup) {
+			t.Errorf("scan-governance no longer exempts what is bound to cluster-admin (kubeadm admins, break-glass): it lacks %q", lookup)
+		}
+	}
+	att := findDoc(t, docsOf(t, "application/adhar-supply-chain/kyverno/51-scan-review-attribution.yaml"), "MutatingPolicy", "scan-review-attribution")
+	patch := strings.Join(strings.Fields(sgDig(att, "spec", "mutations", 0, "jsonPatch", "expression").(string)), " ")
+	if !strings.Contains(patch, `jsonpatch.escapeKey("adhar.io/scan-approval-by"), value: request.userInfo.username}`) {
 		t.Error("the reviewer is not stamped from the request; the approver would be whatever the client claimed")
+	}
+	// time_now_utc()'s shape (RFC 3339, UTC, whole seconds). time.now() is in the
+	// process's local zone; Unix seconds render as UTC.
+	if !strings.Contains(patch, `jsonpatch.escapeKey("adhar.io/scan-approval-at"), value: string(timestamp(int(time.now())))}`) {
+		t.Error("scan-approval-at is no longer stamped as RFC 3339 UTC whole seconds, the legacy time_now_utc() shape")
 	}
 }
 
@@ -485,11 +510,11 @@ func TestScanReportsAreSignedAttestations(t *testing.T) {
 		t.Error("the OpenVEX statements must only cite APPROVED waiver records")
 	}
 
-	audit := findDoc(t, docsOf(t, "application/adhar-supply-chain/kyverno/45-verify-scan-attestation.yaml"), "ClusterPolicy", "verify-scan-attestation")
-	if sgDig(audit, "spec", "validationFailureAction") != "Audit" {
-		t.Error("verify-scan-attestation must be Audit: admission is the signature policy's decision")
+	audit := findDoc(t, docsOf(t, "application/adhar-supply-chain/kyverno/45-verify-scan-attestation.yaml"), "ImageValidatingPolicy", "verify-scan-attestation")
+	if acts := strList(sgDig(audit, "spec", "validationActions")); len(acts) != 1 || acts[0] != "Audit" {
+		t.Errorf("verify-scan-attestation must be Audit (validationActions %v): admission is the signature policy's decision", acts)
 	}
-	if sgDig(audit, "spec", "rules", 0, "verifyImages", 0, "mutateDigest") != false {
+	if sgDig(audit, "spec", "validationConfigurations", "mutateDigest") != false {
 		t.Error("verify-scan-attestation must not rewrite images; 40-verify-images.yaml owns that")
 	}
 }
@@ -516,7 +541,7 @@ func TestScanPolicyGlobalIsSeededWithTheDefaults(t *testing.T) {
 		}
 	}
 	if !strings.Contains(readStackFile(t, "application/adhar-supply-chain/kyverno/50-scan-governance.yaml"),
-		"{kind: ServiceAccount, name: scan-policy-seed, namespace: adhar-system}") {
+		`"system:serviceaccount:adhar-system:scan-policy-seed"`) {
 		t.Error("scan-governance would refuse the seed Job's create")
 	}
 }

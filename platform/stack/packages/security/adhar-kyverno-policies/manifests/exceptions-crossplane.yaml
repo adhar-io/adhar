@@ -1,36 +1,88 @@
-apiVersion: kyverno.io/v2
+# Crossplane and its providers in a namespace of their own.
+# A policies.kyverno.io PolicyException since the Kyverno 1.20 migration (the
+# kyverno.io/v2 kind binds only to the legacy engine 1.20 deleted). What changed
+# shape, not meaning:
+#   * `policyRefs` names whole policies. The legacy form named rules, and named
+#     every rule of each policy here but one: of disallow-capabilities-strict
+#     (restricted profile) it lifted `require-drop-all` and NOT
+#     `adding-capabilities-strict`, and the CEL policy is both checks in one
+#     expression. That policy therefore has an exception of its own below
+#     (`*-capabilities`), which also requires every container to add nothing
+#     but NET_BIND_SERVICE: a pod that adds more is not excepted and fails, as
+#     it failed `adding-capabilities-strict` before. One exception for all
+#     four would have excused SYS_ADMIN;
+#   * kinds, namespaces and name patterns are matchConditions, ALL of which must
+#     hold. A pod a controller creates has no name at admission, only a
+#     generateName, which the legacy name match read too;
+#   * the pod-controller variants Kyverno generates for a Pod policy are covered
+#     by the same exception: it is evaluated against the controller itself.
+# Proven by policy-tests/pod-security-baseline and, for the restricted
+# profile's capabilities policy, policy-tests/restricted-capabilities-exceptions.
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: crossplane-system-adhar-operation
   namespace: adhar-system
 spec:
-  exceptions:
-  - policyName: disallow-capabilities-strict
-    ruleNames:
-    - require-drop-all
-    - autogen-require-drop-all
-  - policyName: disallow-privilege-escalation
-    ruleNames:
-    - privilege-escalation
-    - autogen-privilege-escalation
-  - policyName: require-run-as-nonroot
-    ruleNames:
-    - run-as-non-root
-    - autogen-run-as-non-root
-  - policyName: restrict-seccomp-strict
-    ruleNames:
-    - check-seccomp-strict
-    - autogen-check-seccomp-strict
-  match:
-    any:
-    - resources:
-        kinds:
-        - Pod
-        - Deployment
-        - ReplicaSet
-        namespaces:
-        - crossplane-system
-        names:
-        # TODO: this should be more targeted than blanket *
-        - crossplane*
-        - upbound-provider-*
+  policyRefs:
+  - name: disallow-privilege-escalation
+    kind: ValidatingPolicy
+  - name: require-run-as-nonroot
+    kind: ValidatingPolicy
+  - name: restrict-seccomp-strict
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'Deployment', 'ReplicaSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['crossplane-system']
+  - name: name
+    # TODO: this should be more targeted than a name prefix
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.startsWith('crossplane') ||
+        n.startsWith('upbound-provider-'))
+---
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: crossplane-system-adhar-operation-capabilities
+  namespace: adhar-system
+spec:
+  policyRefs:
+  - name: disallow-capabilities-strict
+    kind: ValidatingPolicy
+  # The legacy report said `skip` for require-drop-all and `pass` for
+  # adding-capabilities-strict; a CEL policy reports one result, and the one
+  # check still evaluated passed, so this exception reports `pass`.
+  reportResult: pass
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'Deployment', 'ReplicaSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['crossplane-system']
+  - name: name
+    # TODO: this should be more targeted than a name prefix
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.startsWith('crossplane') ||
+        n.startsWith('upbound-provider-'))
+  # The legacy exception lifted require-drop-all only; adding-capabilities-strict
+  # still applied (deny when any added capability is not NET_BIND_SERVICE or '').
+  # Both pod specs are read on purpose. For a Deployment or ReplicaSet, Kyverno
+  # 1.20 rewrites `object.spec` in an exception to the pod template's spec
+  # (and `object.spec.?template...` to a path that does not exist); 1.19 does
+  # not rewrite, and there the pod spec is `object.spec.template.spec`. Reading
+  # only one of the two would let a controller that adds SYS_ADMIN be excepted
+  # on the other engine.
+  - name: adds-only-net-bind-service
+    expression: >-
+      [object.spec, object.spec.?template.?spec.orValue({})].all(s,
+        (s.?ephemeralContainers.orValue([]) +
+         s.?initContainers.orValue([]) +
+         s.?containers.orValue([])).all(c,
+          c.?securityContext.?capabilities.?add.orValue([]).all(cap, cap in ['NET_BIND_SERVICE', ''])))

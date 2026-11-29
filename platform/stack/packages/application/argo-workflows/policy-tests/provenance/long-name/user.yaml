@@ -1,0 +1,11 @@
+# An identity longer than a label value may be (63 characters): the API server
+# would refuse the whole Workflow if the stamp did not fit, and a value may not
+# end in a separator, which is where this one's 63rd character falls.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: provenance-long-name
+userInfo:
+  username: oidc:a.very.long.first.name.and.a.longer.family.names@platform.example-company.com
+  groups:
+    - system:authenticated

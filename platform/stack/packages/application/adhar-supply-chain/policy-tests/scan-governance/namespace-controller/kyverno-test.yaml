@@ -1,0 +1,41 @@
+# The namespace controller deletes a namespace's ConfigMaps with it: exempt.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scan-governance-namespace-controller
+policies:
+- ../../../kyverno/50-scan-governance.yaml
+resources:
+- ../resources.yaml
+variables: ../../values.yaml
+context: ../cluster.yaml
+userinfo: user.yaml
+results:
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy
+  result: skip
+  operation: DELETE
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-waivers
+  result: skip
+  operation: DELETE
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy-global
+  result: skip
+  operation: DELETE
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-waivers-global
+  result: skip
+  operation: DELETE

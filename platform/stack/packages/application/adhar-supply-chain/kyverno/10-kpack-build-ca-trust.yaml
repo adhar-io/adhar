@@ -5,8 +5,22 @@
 # NOTE: requires the platform Kyverno to admit adhar-system (see security/kyverno):
 # the webhook namespaceSelector must not exclude adhar-system, and the Enforce
 # verify-supply-chain-images policy must exclude adhar-system.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# CEL (Kyverno 1.20): this was a kyverno.io/v1 ClusterPolicy whose rule was a
+# patchStrategicMerge; 1.20 removed that engine, so it is now a MutatingPolicy of
+# the SAME name whose JSON patches reproduce the strategic merge exactly (proven
+# against the legacy policy on the 1.19 CLI, see policy-tests/kpack-build-ca-trust):
+#   - every init container and container gets the /etc/adhar-ca mount and
+#     SSL_CERT_DIR; a list that is missing is created, a list without the entry
+#     gets it at the FRONT, and an entry already there (matched by mountPath /
+#     env name, as the strategic merge keys them) is merged with ours and moved
+#     to the front — which is where the strategic merge put patched entries;
+#   - the pod gets the adhar-ca-bundle volume the same way (merged by name);
+#   - a Pod with no init containers is not given any.
+# Pods only, exactly as before: the label selector made the legacy rule
+# ineligible for Pod-controller autogen, and `autogen.podControllers` says so here.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: kpack-build-ca-trust
   annotations:
@@ -15,42 +29,98 @@ metadata:
       Inject the adhar CA + SSL_CERT_DIR into kpack build pods so the buildpacks
       lifecycle trusts Harbor's internal TLS when it pushes/pulls images.
 spec:
-  background: false
-  webhookConfiguration:
-    failurePolicy: Ignore
-  rules:
-    - name: inject-adhar-ca
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaces: [adhar-system]
-              selector:
-                matchExpressions:
-                  - key: image.kpack.io/image
-                    operator: Exists
-      mutate:
-        patchStrategicMerge:
-          spec:
-            volumes:
-              - name: adhar-ca-bundle
-                configMap:
-                  name: adhar-ca-bundle
-            initContainers:
-              - (name): "?*"
-                volumeMounts:
-                  - name: adhar-ca-bundle
-                    mountPath: /etc/adhar-ca
-                    readOnly: true
-                env:
-                  - name: SSL_CERT_DIR
-                    value: /etc/ssl/certs:/etc/adhar-ca
-            containers:
-              - (name): "?*"
-                volumeMounts:
-                  - name: adhar-ca-bundle
-                    mountPath: /etc/adhar-ca
-                    readOnly: true
-                env:
-                  - name: SSL_CERT_DIR
-                    value: /etc/ssl/certs:/etc/adhar-ca
+  failurePolicy: Ignore
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [adhar-system]
+    objectSelector:
+      matchExpressions:
+        - key: image.kpack.io/image
+          operator: Exists
+  variables:
+    - name: caVolume
+      expression: >-
+        {"name": dyn("adhar-ca-bundle"), "configMap": dyn({"name": "adhar-ca-bundle"})}
+    - name: caMount
+      expression: >-
+        {"name": dyn("adhar-ca-bundle"), "mountPath": dyn("/etc/adhar-ca"), "readOnly": dyn(true)}
+    - name: caEnv
+      expression: >-
+        {"name": "SSL_CERT_DIR", "value": "/etc/ssl/certs:/etc/adhar-ca"}
+    # The JSON patches that give one container (at path `p`) the mount and the
+    # variable. An existing entry keeps the fields the strategic merge kept
+    # (it overwrote only the keys our patch names).
+    - name: containerPatches
+      expression: >-
+        ["initContainers", "containers"].map(list,
+          object.spec[?list].orValue([]).size() == 0 ? [] :
+          lists.range(object.spec[list].size()).map(i,
+            cel.bind(c, object.spec[list][i],
+            cel.bind(p, "/spec/" + list + "/" + string(i),
+            cel.bind(k, c.?volumeMounts.orValue([]).map(m, m.mountPath).indexOf("/etc/adhar-ca"),
+            cel.bind(e, c.?env.orValue([]).map(v, v.name).indexOf("SSL_CERT_DIR"),
+              (!has(c.volumeMounts)
+                ? [JSONPatch{op: "add", path: p + "/volumeMounts", value: [variables.caMount]}]
+                : k < 0
+                  ? [JSONPatch{op: "add", path: p + "/volumeMounts/0", value: variables.caMount}]
+                  : [
+                    JSONPatch{op: "remove", path: p + "/volumeMounts/" + string(k)},
+                    JSONPatch{op: "add", path: p + "/volumeMounts/0", value: {
+                      "name": dyn("adhar-ca-bundle"), "mountPath": dyn("/etc/adhar-ca"), "readOnly": dyn(true),
+                      ?"subPath": c.volumeMounts[k].?subPath,
+                      ?"subPathExpr": c.volumeMounts[k].?subPathExpr,
+                      ?"mountPropagation": c.volumeMounts[k].?mountPropagation,
+                      ?"recursiveReadOnly": c.volumeMounts[k].?recursiveReadOnly}}
+                    ]) +
+              (!has(c.env)
+                ? [JSONPatch{op: "add", path: p + "/env", value: [variables.caEnv]}]
+                : e < 0
+                  ? [JSONPatch{op: "add", path: p + "/env/0", value: variables.caEnv}]
+                  : [
+                    JSONPatch{op: "remove", path: p + "/env/" + string(e)},
+                    JSONPatch{op: "add", path: p + "/env/0", value: {
+                      "name": dyn("SSL_CERT_DIR"), "value": dyn("/etc/ssl/certs:/etc/adhar-ca"),
+                      ?"valueFrom": c.env[e].?valueFrom}}
+                    ])
+            )))))
+        ).flatten().flatten()
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !has(object.spec.volumes)
+            ? [JSONPatch{op: "add", path: "/spec/volumes", value: [variables.caVolume]}]
+            : cel.bind(j, object.spec.volumes.map(v, v.name).indexOf("adhar-ca-bundle"),
+                j < 0
+                  ? [JSONPatch{op: "add", path: "/spec/volumes/0", value: variables.caVolume}]
+                  : [
+                    JSONPatch{op: "remove", path: "/spec/volumes/" + string(j)},
+                    JSONPatch{op: "add", path: "/spec/volumes/0", value: {
+                      "name": dyn("adhar-ca-bundle"),
+                      "configMap": dyn({
+                        "name": dyn("adhar-ca-bundle"),
+                        ?"defaultMode": object.spec.volumes[j].?configMap.?defaultMode,
+                        ?"items": object.spec.volumes[j].?configMap.?items,
+                        ?"optional": object.spec.volumes[j].?configMap.?optional})}}
+                    ])
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: variables.containerPatches

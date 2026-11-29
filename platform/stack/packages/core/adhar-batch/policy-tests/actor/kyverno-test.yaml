@@ -1,4 +1,5 @@
-# The actor comes from the request, overwriting whatever the client forged.
+# The actor comes from the request, overwriting whatever the client forged, and
+# keeping every other annotation; a Job that is no batch run is left alone.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
@@ -10,13 +11,13 @@ resources:
 userinfo: user.yaml
 results:
   - policy: adhar-batch-actor
-    rule: stamp-the-actor
+    isMutatingPolicy: true
     kind: Job
-    resources: [importer-09932cb3]
+    resources: [importer-09932cb3, importer-unannotated, importer-bare]
     patchedResources: patched.yaml
     result: pass
   - policy: adhar-batch-actor
-    rule: stamp-the-actor
+    isMutatingPolicy: true
     kind: Job
     resources: [not-batch]
     result: skip

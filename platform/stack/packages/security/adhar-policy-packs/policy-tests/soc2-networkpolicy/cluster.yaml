@@ -1,0 +1,24 @@
+# What the cluster holds when the policy asks it for a namespace's NetworkPolicies.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: cluster
+spec:
+  resources:
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata: { name: default-deny, namespace: segmented }
+      spec: { podSelector: {}, policyTypes: [Ingress] }
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata: { name: default-deny, namespace: two-policies }
+      spec: { podSelector: {}, policyTypes: [Ingress] }
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata: { name: allow-gateway, namespace: two-policies }
+      spec: { podSelector: {}, policyTypes: [Ingress], ingress: [{}] }
+    # Named like the namespace `neighbour-has-one`, but it lives in another one.
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata: { name: neighbour-has-one, namespace: segmented }
+      spec: { podSelector: {}, policyTypes: [Egress] }

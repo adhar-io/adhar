@@ -1,0 +1,285 @@
+# What agent-workload-identity makes of each object in resources.yaml on CREATE:
+# ADHAR_AGENT and ADHAR_ENVIRONMENT from the namespace labels, first, then the
+# container's own variables (a hand-typed ADHAR_AGENT is overwritten). Identical,
+# byte for byte, to what the legacy strategic-merge rule produced.
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    adhar.io/agent: checkout
+  name: agent
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://alloy.adhar-system.svc.cluster.local:4318
+    image: ghcr.io/adhar-io/agent:1.0.0
+    name: agent
+  securityContext:
+    runAsNonRoot: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: anonymous
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://alloy:4318
+    image: ghcr.io/adhar-io/agent:1.0.0
+    name: agent
+  securityContext:
+    runAsNonRoot: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    adhar.io/agent: checkout
+  name: half-root
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://alloy:4318
+    image: ghcr.io/adhar-io/agent:1.0.0
+    name: agent
+    securityContext:
+      runAsNonRoot: true
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://alloy:4318
+    image: ghcr.io/adhar-io/sidecar:1.0.0
+    name: sidecar
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    adhar.io/agent: checkout
+  name: containers-non-root
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://alloy:4318
+    image: ghcr.io/adhar-io/agent:1.0.0
+    name: agent
+    securityContext:
+      runAsNonRoot: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    adhar.io/agent: checkout
+  name: host-network
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://alloy:4318
+    image: ghcr.io/adhar-io/agent:1.0.0
+    name: agent
+  hostNetwork: true
+  securityContext:
+    runAsNonRoot: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    adhar.io/agent: checkout
+  name: api-token
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: true
+  containers:
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://alloy:4318
+    image: ghcr.io/adhar-io/agent:1.0.0
+    name: agent
+  securityContext:
+    runAsNonRoot: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    adhar.io/agent: checkout
+  name: untraced
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    - name: LOG_LEVEL
+      value: debug
+    image: ghcr.io/adhar-io/agent:1.0.0
+    name: agent
+  securityContext:
+    runAsNonRoot: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    adhar.io/agent: checkout
+  name: no-env
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    image: ghcr.io/adhar-io/agent:1.0.0
+    name: agent
+  securityContext:
+    runAsNonRoot: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-deployment
+  namespace: checkout-prod
+spec:
+  selector:
+    matchLabels:
+      app: agent
+  template:
+    metadata:
+      labels:
+        adhar.io/agent: checkout
+        app: agent
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - env:
+        - name: ADHAR_AGENT
+          value: checkout
+        - name: ADHAR_ENVIRONMENT
+          value: prod
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: http://alloy:4318
+        image: ghcr.io/adhar-io/agent:1.0.0
+        name: agent
+      securityContext:
+        runAsNonRoot: true
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: agent-cron
+  namespace: checkout-prod
+spec:
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            adhar.io/agent: checkout
+        spec:
+          automountServiceAccountToken: false
+          containers:
+          - env:
+            - name: ADHAR_AGENT
+              value: checkout
+            - name: ADHAR_ENVIRONMENT
+              value: prod
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://alloy:4318
+            image: ghcr.io/adhar-io/agent:1.0.0
+            name: agent
+          hostPID: true
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+  schedule: 0 * * * *
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: everything-wrong
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: true
+  containers:
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    - name: LOG_LEVEL
+      value: debug
+    image: ghcr.io/adhar-io/agent:1.0.0
+    name: agent
+  hostPID: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    adhar.io/agent: checkout
+  name: duplicate-identity
+  namespace: checkout-prod
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - env:
+    - name: ADHAR_AGENT
+      value: checkout
+    - name: ADHAR_ENVIRONMENT
+      value: prod
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://alloy:4318
+    image: ghcr.io/adhar-io/agent:1.0.0
+    name: agent
+  securityContext:
+    runAsNonRoot: true

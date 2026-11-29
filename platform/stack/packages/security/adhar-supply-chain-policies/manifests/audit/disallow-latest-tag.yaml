@@ -8,8 +8,8 @@
 # deliberately tracked at `:latest` (adhar-console is pinned to the rolling
 # image on purpose), and gating the platform's own control loop is an
 # ADR-0012-class cluster-wide risk.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: disallow-latest-tag
   annotations:
@@ -21,54 +21,46 @@ metadata:
       Workload images must carry an explicit, immutable tag. AUDIT stage:
       `:latest` and untagged images are reported, not blocked.
 spec:
-  background: true
+  validationActions: [Audit]
   failurePolicy: Ignore
-  rules:
-    - name: require-image-tag
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - adhar-system
-                - kube-system
-                - kube-public
-                - kube-node-lease
-                - local-path-storage
-                - crossplane-system
-                - kpack-system
-                - cert-manager
-                - cosign-system
-          - resources:
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/plane: control
-      validate:
-        failureAction: Audit
-        message: "An explicit image tag is required (':latest' or untagged images are not reproducible). The platform build pipeline publishes every image as <repo>:<commit sha> — use that."
-        foreach:
-          - list: "request.object.spec.containers"
-            deny:
-              conditions:
-                any:
-                  - key: "{{ element.image }}"
-                    operator: Equals
-                    value: "*:latest"
-                  - key: "{{ contains(element.image, ':') }}"
-                    operator: Equals
-                    value: false
-          # initContainers are part of the workload too; a `foreach` over an
-          # absent list is a no-op, so this is safe for Pods that have none.
-          - list: "request.object.spec.initContainers"
-            deny:
-              conditions:
-                any:
-                  - key: "{{ element.image }}"
-                    operator: Equals
-                    value: "*:latest"
-                  - key: "{{ contains(element.image, ':') }}"
-                    operator: Equals
-                    value: false
+  evaluation:
+    background:
+      enabled: true
+  # One core/v1 pods rule, no objectSelector, no excludeResourceRules: the shape
+  # Kyverno's CEL autogen needs to derive the Deployment / DaemonSet /
+  # StatefulSet / ReplicaSet / Job / CronJob twins (`object.spec` is rewritten
+  # to the pod template), as the legacy ClusterPolicy's Pod rule did.
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    # NEVER gate the platform's own control loop. Two independent guards, so a
+    # namespace that loses the plane label is still covered by name
+    # (`kubernetes.io/metadata.name` is set on every namespace by the API
+    # server). NotIn also matches a namespace that lacks the label.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - adhar-system
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - local-path-storage
+            - crossplane-system
+            - kpack-system
+            - cert-manager
+            - cosign-system
+        - key: adhar.io/plane
+          operator: NotIn
+          values: ["control"]
+  validations:
+    # initContainers are part of the workload too. `:latest` and an image with
+    # no `:` at all are the two refused shapes, exactly as before.
+    - expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([])).all(c,
+          !c.image.endsWith(':latest') && c.image.contains(':'))
+      message: "An explicit image tag is required (':latest' or untagged images are not reproducible). The platform build pipeline publishes every image as <repo>:<commit sha> — use that."

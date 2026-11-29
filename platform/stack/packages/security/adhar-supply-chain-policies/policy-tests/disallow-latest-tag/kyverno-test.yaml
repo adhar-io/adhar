@@ -1,0 +1,36 @@
+# disallow-latest-tag, both stages (the pair differ only in validationActions): an
+# image on `:latest` or with no tag at all is refused, in a container or an init
+# container; the platform namespaces are skipped by name and by the plane label; and
+# the Pod rule still reaches Deployments, StatefulSets and CronJobs through autogen.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: disallow-latest-tag
+policies:
+  - ../../manifests/audit/disallow-latest-tag.yaml
+  - ../../manifests/enforce/disallow-latest-tag.yaml
+resources:
+  - resources.yaml
+variables: ../values.yaml
+results:
+  - { policy: disallow-latest-tag, isValidatingPolicy: true, kind: Pod, resources: [pinned], result: pass }
+  - { policy: disallow-latest-tag, isValidatingPolicy: true, kind: Pod, resources: [latest, untagged, init-latest], result: fail }
+  - { policy: disallow-latest-tag, isValidatingPolicy: true, kind: Pod, resources: [console-on-latest, labelled-on-latest], result: skip }
+  - { policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [deployment-on-latest], result: fail }
+  - { policy: disallow-latest-tag, isValidatingPolicy: true, kind: StatefulSet, resources: [statefulset-pinned], result: pass }
+  - { policy: disallow-latest-tag, isValidatingPolicy: true, kind: CronJob, resources: [cronjob-init-untagged], result: fail }
+  - { policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [platform-deployment-on-latest], result: skip }
+  - { policy: disallow-latest-tag-enforce, isValidatingPolicy: true, kind: Pod, resources: [pinned], result: pass }
+  - { policy: disallow-latest-tag-enforce, isValidatingPolicy: true, kind: Pod, resources: [latest, untagged, init-latest], result: fail }
+  - { policy: disallow-latest-tag-enforce, isValidatingPolicy: true, kind: Pod, resources: [console-on-latest, labelled-on-latest], result: skip }
+  - { policy: disallow-latest-tag-enforce, isValidatingPolicy: true, kind: Deployment, resources: [deployment-on-latest], result: fail }
+  - { policy: disallow-latest-tag-enforce, isValidatingPolicy: true, kind: StatefulSet, resources: [statefulset-pinned], result: pass }
+  - { policy: disallow-latest-tag-enforce, isValidatingPolicy: true, kind: CronJob, resources: [cronjob-init-untagged], result: fail }
+  - { policy: disallow-latest-tag-enforce, isValidatingPolicy: true, kind: Deployment, resources: [platform-deployment-on-latest], result: skip }
+  # UPDATE of an object that already violated (the CLI's old object is the new one): the
+  # Audit stage still reports it; the Enforce stage lets it through, as the legacy
+  # rule's allowExistingViolations did for an enforcing rule.
+  - { policy: disallow-latest-tag, isValidatingPolicy: true, kind: Pod, resources: [latest], operation: UPDATE, result: fail }
+  - { policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [deployment-on-latest], operation: UPDATE, result: fail }
+  - { policy: disallow-latest-tag-enforce, isValidatingPolicy: true, kind: Pod, resources: [latest], operation: UPDATE, result: pass }
+  - { policy: disallow-latest-tag-enforce, isValidatingPolicy: true, kind: Deployment, resources: [deployment-on-latest], operation: UPDATE, result: pass }

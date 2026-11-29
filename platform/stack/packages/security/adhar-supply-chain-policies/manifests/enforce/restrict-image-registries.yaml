@@ -10,15 +10,15 @@
 # Workload images should come from the platform registry (Harbor — scans on
 # push, proxy-caches upstreams) or an explicitly trusted registry. The match is
 # on the NORMALISED registry Kyverno parses out of each image reference
-# (`images.containers.*.registry`), so a bare `nginx:1.27` is correctly seen as
+# (`parseImageReference(image).registry()`), so a bare `nginx:1.27` is correctly seen as
 # `docker.io` instead of failing every prefix comparison — which is what the
 # earlier string-prefix form did, and why it could never have been enforced.
 #
 # Tighten this list before moving to Enforce: `docker.io`, `ghcr.io` and
 # `quay.io` are broad enough that the rule verifies very little. The intended
 # end state is Harbor (including its proxy-cache projects) plus `cgr.dev`.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: restrict-image-registries-enforce
   annotations:
@@ -30,51 +30,67 @@ metadata:
       Workload images must come from the platform registry or a trusted
       registry. ENFORCE stage: everything else is reported, not blocked.
 spec:
-  background: true
+  validationActions: [Deny]
   failurePolicy: Ignore
-  rules:
-    - name: allowed-registries
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - adhar-system
-                - kube-system
-                - kube-public
-                - kube-node-lease
-                - local-path-storage
-                - crossplane-system
-                - kpack-system
-                - cert-manager
-                - cosign-system
-          - resources:
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/plane: control
-      validate:
-        failureAction: Enforce
-        message: "Image registry is not in the platform allowlist (Harbor / trusted registries)."
-        deny:
-          conditions:
-            any:
-              - key: "{{ images.containers.*.registry }}"
-                operator: AnyNotIn
-                value: &allowed
-                  - "harbor-core.adhar-system.svc.cluster.local"
-                  - "harbor.adhar.localtest.me"
-                  - "harbor.adhar.localtest.me:8443"
-                  - "cgr.dev"
-                  - "registry.k8s.io"
-                  - "gcr.io"
-                  - "ghcr.io"
-                  - "quay.io"
-                  - "docker.io"
-                  - "index.docker.io"
-                  - "public.ecr.aws"
-              - key: "{{ images.initContainers.*.registry }}"
-                operator: AnyNotIn
-                value: *allowed
+  evaluation:
+    background:
+      enabled: true
+  # One core/v1 pods rule, no objectSelector, no excludeResourceRules: the shape
+  # Kyverno's CEL autogen needs to derive the Deployment / DaemonSet /
+  # StatefulSet / ReplicaSet / Job / CronJob twins (`object.spec` is rewritten
+  # to the pod template), as the legacy ClusterPolicy's Pod rule did.
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    # NEVER gate the platform's own control loop. Two independent guards, so a
+    # namespace that loses the plane label is still covered by name
+    # (`kubernetes.io/metadata.name` is set on every namespace by the API
+    # server). NotIn also matches a namespace that lacks the label.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - adhar-system
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - local-path-storage
+            - crossplane-system
+            - kpack-system
+            - cert-manager
+            - cosign-system
+        - key: adhar.io/plane
+          operator: NotIn
+          values: ["control"]
+  variables:
+    - name: allowedRegistries
+      expression: >-
+        [
+          "harbor-core.adhar-system.svc.cluster.local",
+          "harbor.adhar.localtest.me",
+          "harbor.adhar.localtest.me:8443",
+          "cgr.dev",
+          "registry.k8s.io",
+          "gcr.io",
+          "ghcr.io",
+          "quay.io",
+          "docker.io",
+          "index.docker.io",
+          "public.ecr.aws"
+        ]
+  validations:
+    # Legacy `allowExistingViolations` (on by default for an Enforce rule): an
+    # UPDATE of an object that ALREADY violated is not refused, so a workload
+    # admitted before this stage was enforced can still be labelled, scaled or
+    # restarted. A violation the UPDATE introduces is refused.
+    - expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([])).all(c,
+          parseImageReference(c.image).registry() in variables.allowedRegistries) ||
+        (request.operation == "UPDATE" &&
+          !(oldObject.spec.containers + oldObject.spec.?initContainers.orValue([])).all(c,
+            parseImageReference(c.image).registry() in variables.allowedRegistries))
+      message: "Image registry is not in the platform allowlist (Harbor / trusted registries)."

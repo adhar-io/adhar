@@ -98,12 +98,15 @@ func TestTheLocalProfileCapsCPURequestsAndProductionDoesNot(t *testing.T) {
 		t.Error("production enables adhar-local-budget; capping requests there would starve the node autoscaler of its signal")
 	}
 	policy := readStackFile(t, "security/kyverno/local-budget/cpu-request-cap.yaml")
-	for _, want := range []string{"failurePolicy: Ignore", "cpu: 50m", "operator: GreaterThan"} {
+	// A CEL MutatingPolicy since Kyverno 1.20: requests above 20m are replaced by 20m.
+	for _, want := range []string{"failurePolicy: Ignore", `value: "20m"`, `.isGreaterThan(quantity("20m"))`} {
 		if !strings.Contains(policy, want) {
 			t.Errorf("the local CPU request cap lacks %q", want)
 		}
 	}
-	if strings.Contains(policy, "limits:") {
+	// "limits:" is how a strategic-merge or ApplyConfiguration patch names the
+	// field; "/limits" is how a JSON Patch path does.
+	if strings.Contains(policy, "limits:") || strings.Contains(policy, "/limits") {
 		t.Error("the local CPU request cap touches limits; it must only lower requests")
 	}
 }

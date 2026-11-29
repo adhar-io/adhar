@@ -1,0 +1,21 @@
+# ../values.yaml plus a namespace that carries only the control-plane label.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: namespaces-with-planes
+namespaces:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: adhar-system
+      labels: { kubernetes.io/metadata.name: adhar-system }
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: team-a
+      labels: { kubernetes.io/metadata.name: team-a, adhar.io/plane: workload }
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: platform-by-label
+      labels: { kubernetes.io/metadata.name: platform-by-label, adhar.io/plane: control }

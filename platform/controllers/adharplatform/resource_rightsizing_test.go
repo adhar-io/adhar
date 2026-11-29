@@ -266,7 +266,7 @@ func TestPostHogWorkerLimitHoldsTheFloorAndItsChildren(t *testing.T) {
 func TestForbidCronJobsHaveADeadline(t *testing.T) {
 	// chart-rendered CronJobs whose chart offers no knob for it
 	exempt := map[string]string{
-		"kargo-garbage-collector": "kargo chart 1.11.4 renders no activeDeadlineSeconds and has no value for one",
+		"kargo-garbage-collector": "kargo chart 1.12.7 renders no activeDeadlineSeconds and has no value for one",
 	}
 	walkProductionManifests(t, func(pkg, file string, obj map[string]interface{}) {
 		if obj["kind"] != "CronJob" {

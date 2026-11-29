@@ -3,8 +3,8 @@
 # WHY THIS EXISTS
 # ---------------
 # Tekton is installed here from the vendored upstream release YAML
-# (generate-manifests.sh: pipeline v0.65.0 / triggers v0.30.0 / dashboard
-# v0.52.0), NOT from the Tekton Operator. `TektonConfig.spec.pruner` — the
+# (generate-manifests.sh: pipeline v1.18.0 / triggers v0.37.3 / dashboard
+# v0.74.0), NOT from the Tekton Operator. `TektonConfig.spec.pruner` — the
 # usual place to set `keep` / `keep-since` — is an `operator.tekton.dev` API,
 # so it does not exist on this platform. Plain Tekton Pipelines ships no GC of
 # its own: a PipelineRun lives until something deletes it.

@@ -29,24 +29,29 @@
 #   carries no toleration and can never use one — not even the node its own demand
 #   would buy — so a pool that could scale to zero would buy nodes nothing runs on.
 #
-# The node lookup is a plain LIST of /api/v1/nodes filtered in JMESPath, once per
-# batch pod admission (a few a minute at most). A label selector in the urlPath
-# would be cheaper and is left out until it is verified that the pinned Kyverno
-# passes query parameters through; the lookup's default (0) keeps an unreadable node
-# list from mutating anything. Kyverno's admission controller may list nodes through
-# the aggregated ClusterRole adhar-batch-kyverno-nodes (rbac.yaml).
+# The node lookup is a LIST of nodes by the pool's label, once per batch pod
+# admission (a few a minute at most); the label is checked again on what comes back,
+# so a list that ignored the selector could not invent a pool. Kyverno's admission
+# controller may list nodes through the aggregated ClusterRole
+# adhar-batch-kyverno-nodes (rbac.yaml).
+#
+# A CEL MutatingPolicy since the Kyverno 1.20 migration (1.20 deleted the legacy
+# engine). The legacy rule's two preconditions are the two matchConditions; its
+# patchStrategicMerge rebuilt the two lists whole, which is a JSON patch here that
+# adds each list (or the affinity above it) only where the pod has none, so every
+# other part of the pod's affinity is kept, as the merge kept it. An unreadable node
+# list was the legacy lookup's default, 0, and mutated nothing; here it is an error in
+# a matchCondition, which under failurePolicy Ignore also mutates nothing.
+# policy-tests/node-pool holds the result to the legacy policy's, byte for byte.
 #
 # Fails OPEN (failurePolicy: Ignore): a run admitted during a Kyverno outage simply
 # runs on the general workers, which is what it did before pools existed.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: adhar-batch-node-pool
   annotations:
     argocd.argoproj.io/sync-wave: "1"
-    # Pods only: a workload's pods are mutated as they are created, never its
-    # template (no Argo CD diff, no run-integrity difference).
-    pod-policies.kyverno.io/autogen-controllers: none
     policies.kyverno.io/title: "Batch: run pods use the batch node pool"
     policies.kyverno.io/category: Batch
     policies.kyverno.io/subject: Pod
@@ -56,66 +61,55 @@ metadata:
       and a preferred node affinity for the pool. A cluster without a batch pool,
       and every pod that is not a batch run, is left alone.
 spec:
-  background: false
-  webhookConfiguration:
-    failurePolicy: Ignore
-  rules:
-    - name: a-run-pod-tolerates-and-prefers-the-batch-pool
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-              operations: ["CREATE"]
-              selector:
-                matchLabels:
-                  adhar.io/workload: batch
-      context:
-        - name: poolNodes
-          apiCall:
-            urlPath: "/api/v1/nodes"
-            jmesPath: "items[?metadata.labels.\"adhar.io/node-pool\" == 'batch'] | length(@)"
-            default: 0
-        # The pool's entries as YAML values, not JSON literals inside the expressions
-        # below: Kyverno recognises a variable only while the braces inside it nest
-        # one level deep, so a preferred term written as a literal ({"preference":
-        # {"matchExpressions": [{...}]}}) leaves the whole expression an unsubstituted
-        # string.
-        - name: poolToleration
-          variable:
-            value:
-              - key: adhar.io/batch
-                operator: Equal
-                value: "true"
-                effect: NoSchedule
-        - name: poolPreference
-          variable:
-            value:
-              - weight: 100
-                preference:
-                  matchExpressions:
-                    - key: adhar.io/node-pool
-                      operator: In
-                      values: ["batch"]
-      preconditions:
-        all:
-          # A cluster without a pool is unaffected.
-          - key: "{{ poolNodes }}"
-            operator: GreaterThan
-            value: 0
-          # Idempotent: a pod that already tolerates the pool's taint (a re-invocation,
-          # or a template that says so itself) is left as it is.
-          - key: "{{ length(request.object.spec.tolerations[?key == 'adhar.io/batch'] || `[]`) }}"
-            operator: Equals
-            value: 0
-      mutate:
-        # Both lists are rebuilt whole from what the pod had plus the pool's entry:
-        # neither tolerations nor preferred terms have a strategic-merge key, so a
-        # bare list here would REPLACE the pod's own (the Job controller's, Volcano's,
-        # a template's) instead of adding to them.
-        patchStrategicMerge:
-          spec:
-            tolerations: "{{ [request.object.spec.tolerations || `[]`, poolToleration][] }}"
-            affinity:
-              nodeAffinity:
-                preferredDuringSchedulingIgnoredDuringExecution: >-
-                  {{ [request.object.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution || `[]`, poolPreference][] }}
+  evaluation:
+    background:
+      enabled: false
+  failurePolicy: Ignore
+  # Pods only: a workload's pods are mutated as they are created, never its
+  # template (no Argo CD diff, no run-integrity difference).
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    objectSelector:
+      matchLabels:
+        adhar.io/workload: batch
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["pods"]
+        operations: ["CREATE"]
+  matchConditions:
+    # Idempotent: a pod that already tolerates the pool's taint (a re-invocation,
+    # or a template that says so itself) is left as it is.
+    - name: not-already-tolerating-the-pool
+      expression: "!object.spec.?tolerations.orValue([]).exists(t, t.?key.orValue('') == 'adhar.io/batch')"
+    # A cluster without a pool is unaffected.
+    - name: a-batch-pool-exists
+      expression: >-
+        dyn(resource.List('v1', 'nodes', '', {'adhar.io/node-pool': 'batch'}).items).exists(n,
+        n.metadata.?labels[?'adhar.io/node-pool'].orValue('') == 'batch')
+  variables:
+    - name: poolToleration
+      expression: "{'key': 'adhar.io/batch', 'operator': 'Equal', 'value': 'true', 'effect': 'NoSchedule'}"
+    - name: poolPreference
+      expression: >-
+        {'weight': dyn(100), 'preference': dyn({'matchExpressions': [{'key': dyn('adhar.io/node-pool'),
+        'operator': dyn('In'), 'values': dyn(['batch'])}]})}
+  mutations:
+    # Both lists are rebuilt whole from what the pod had plus the pool's entry:
+    # neither tolerations nor preferred terms may lose the pod's own (the Job
+    # controller's, Volcano's, a template's).
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: 'add', path: '/spec/tolerations',
+            value: object.spec.?tolerations.orValue([]) + [variables.poolToleration]}] +
+          (!has(object.spec.affinity) ?
+            [JSONPatch{op: 'add', path: '/spec/affinity',
+              value: {'nodeAffinity': {'preferredDuringSchedulingIgnoredDuringExecution': [variables.poolPreference]}}}] :
+          !has(object.spec.affinity.nodeAffinity) ?
+            [JSONPatch{op: 'add', path: '/spec/affinity/nodeAffinity',
+              value: {'preferredDuringSchedulingIgnoredDuringExecution': [variables.poolPreference]}}] :
+            [JSONPatch{op: 'add', path: '/spec/affinity/nodeAffinity/preferredDuringSchedulingIgnoredDuringExecution',
+              value: object.spec.affinity.nodeAffinity.?preferredDuringSchedulingIgnoredDuringExecution.orValue([]) + [variables.poolPreference]}])

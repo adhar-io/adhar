@@ -1,0 +1,100 @@
+# Policy #4 of docs/design/0026 §5.8, in a file of its own because it is the
+# engine's one MUTATING policy (a MutatingPolicy since the Kyverno 1.20
+# migration; the validating policies are policies.yaml). The split keeps
+# `make policy-test` able to prove each file on its own.
+#
+# 4 — Every run records who started it (T16, T17; W1).
+#
+# On Workflow CREATE, the annotation adhar.io/submitted-by is set to the
+# identity the API server authenticated, and the label adhar.io/submitter to a
+# label-safe form of it (the console's "My runs" filter). Whatever the client
+# wrote is overwritten, so approvals can enforce separation of duties against it.
+#
+# The one exception is the console's argo-server identity (adhar-console-argo,
+# design §4.4): when the API server will not take a user's token, the console
+# acts through argo-server as that account, after asking the API server AS THE
+# USER whether they may; it then writes the person's identity into the
+# annotation itself. That value is kept (and the label derived from it); with
+# none, the account's own name is stamped.
+#
+# The two former rules (the console's `exclude` on one, its `subjects` match on
+# the other) are one variable, `submitter`. The label is the legacy
+#   trim(truncate(trim(regex_replace_all('[^a-z0-9._-]+', to_lower(x), '-'), '-._'), 63), '-._')
+# written out: to_lower was Go's Unicode strings.ToLower, and the only runes it
+# turns into a character the label keeps are U+0130 (İ -> i) and U+212A (the
+# Kelvin sign -> k); CEL's lowerAscii() leaves both alone, so they are mapped
+# first, and every other non-ASCII rune is replaced by `-` either way. The patch
+# is a JSON patch: an `add` of each key into the annotations and labels, or of
+# the whole map when the object has none, which is what the strategic-merge
+# patch produced.
+#
+# Neither key may change after CREATE: policies.yaml, adhar-workflow-provenance-
+# is-final.
+#
+# failurePolicy Ignore: a Kyverno outage must not stop a run over a provenance
+# stamp. A run admitted while Kyverno is down carries whatever the client wrote,
+# or nothing.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: adhar-workflow-provenance
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Stamp who submitted a workflow
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Workflow
+    policies.kyverno.io/description: >-
+      Records the identity that created a Workflow in the adhar.io/submitted-by
+      annotation and the adhar.io/submitter label, overwriting anything the
+      client wrote, except for the console's argo-server identity, which carries
+      the authenticated person's name.
+spec:
+  failurePolicy: Ignore
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE]
+        resources: [workflows]
+  variables:
+    - name: console
+      expression: request.userInfo.username == 'system:serviceaccount:adhar-system:adhar-console-argo'
+    - name: submitter
+      expression: >-
+        variables.console && object.metadata.?annotations[?'adhar.io/submitted-by'].orValue('') != ''
+        ? object.metadata.annotations['adhar.io/submitted-by']
+        : request.userInfo.username
+    # to_lower, then regex_replace_all('[^a-z0-9._-]+', ..., '-'), then
+    # trim(..., '-._').
+    - name: slug
+      expression: >-
+        regex.replace(
+          regex.replace(variables.submitter.replace('\u0130', 'i').replace('\u212A', 'k').lowerAscii(), '[^a-z0-9._-]+', '-'),
+          '^[-._]+|[-._]+$', '')
+    # truncate(..., 63), then trim(..., '-._') again.
+    - name: label
+      expression: >-
+        regex.replace(variables.slug.size() > 63 ? variables.slug.substring(0, 63) : variables.slug, '^[-._]+|[-._]+$', '')
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          (has(object.metadata.annotations)
+            ? [JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("adhar.io/submitted-by"), value: variables.submitter}]
+            : [JSONPatch{op: "add", path: "/metadata/annotations", value: {"adhar.io/submitted-by": variables.submitter}}])
+          + (has(object.metadata.labels)
+            ? [JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("adhar.io/submitter"), value: variables.label}]
+            : [JSONPatch{op: "add", path: "/metadata/labels", value: {"adhar.io/submitter": variables.label}}])

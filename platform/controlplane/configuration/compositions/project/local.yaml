@@ -125,6 +125,11 @@ spec:
             {{- $resolved = append $resolved (dict "name" $en "tier" $et "namespace" $ens "autoPromote" $auto "access" $access "cpu" (default $cpu (get $e "cpuQuota")) "mem" (default $mem (get $e "memoryQuota")) "pods" (default $pods (get $e "podQuota"))) -}}
             {{- end -}}
             {{- $labels := dict "platform.adhar.io/self-service" "true" "adhar.io/organisation" $org "adhar.io/team" $team "adhar.io/project" $name -}}
+            {{- /* Argo Workflows runs project automation and game days in the HOME namespace
+                   (docs/design/0026 §4.3, §5.6), as the same adhar-workflow identity each
+                   Environment composes for itself. Only where the engine runs: its
+                   workflows CRD exists (requested below). */ -}}
+            {{- $argoInstalled := gt (len (default (list) (getExtraResources . "argoWorkflowsCRD"))) 0 -}}
             {{- /* The smoke runs (design 0025 D6, A3.7). In a TEST-tier environment every
                    BatchJob of a verified application that declares `smoke` is run once per
                    build, as `adhar batch run <job> --smoke --wait`, and a build whose smoke
@@ -305,6 +310,57 @@ spec:
                           - namespaceSelector:
                               matchLabels:
                                 kubernetes.io/metadata.name: adhar-system
+            {{- if $argoInstalled }}
+            ---
+            # The workflow executor identity in the home namespace (see the
+            # Environment composition for the three roles it holds). The namespace's
+            # parallelism stays the controller's namespaceParallelism: the home
+            # namespace may be the organisation's, which this project does not label.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-sa
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: adhar-workflow
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/part-of: argo-workflows
+            {{- range $wf := list (dict "res" "workflow-executor" "role" "adhar-workflow-executor") (dict "res" "workflow-view" "role" "view") (dict "res" "workflow-launcher" "role" "adhar-workflow-launcher") }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $wf.res }}
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: {{ printf "adhar-%s" $wf.res }}
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/part-of: argo-workflows
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $wf.role }} }
+                  subjects:
+                    - { kind: ServiceAccount, name: adhar-workflow, namespace: {{ $name }} }
+            {{- end }}
+            {{- end }}
             {{- range $resolved }}
             ---
             # One environment of the project: an XR composing an XR.
@@ -345,6 +401,11 @@ spec:
                 apiVersion: platform.adhar.io/v1alpha1
                 kind: Application
                 matchLabels: {}
+              # Whether Argo Workflows runs here (the executor identity above).
+              argoWorkflowsCRD:
+                apiVersion: apiextensions.k8s.io/v1
+                kind: CustomResourceDefinition
+                matchName: workflows.argoproj.io
               {{- $testEnvs := list }}
               {{- range $resolved }}{{ if eq .tier "test" }}{{ $testEnvs = append $testEnvs . }}{{ end }}{{ end }}
               {{- if and $verifyApps $testEnvs }}
@@ -420,11 +481,13 @@ spec:
             ---
             # Credentials Kargo discovers by label in the project namespace:
             # `git` for cloning/pushing application repositories, `image` for
-            # listing Harbor tags. Materialised by ESO from the platform's own
-            # Secrets through `platform-delivery`, a ClusterSecretStore that can
-            # read only gitea-ci-creds and harbor-push and serves only workload
-            # and preview namespaces, so no composition ever copies a password
-            # and a tenant cannot reach any other platform Secret through it.
+            # listing Harbor tags. Both are the ORGANISATION's own (its
+            # Organisation composes them): a Gitea bot that can write only the
+            # repositories its Repositories registered, and a Harbor robot that
+            # can only pull and list. They arrive through `tenant-<org>`, a store
+            # that reads one Secret and serves only this organisation's
+            # namespaces. Until 2026-11-29 these were the platform's Gitea and
+            # Harbor ADMIN passwords, readable by every team member here.
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
             metadata:
@@ -442,7 +505,7 @@ spec:
                     labels: { adhar.io/project: {{ $name | quote }} }
                   spec:
                     refreshInterval: 1h
-                    secretStoreRef: { kind: ClusterSecretStore, name: platform-delivery }
+                    secretStoreRef: { kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }} }
                     target:
                       name: kargo-git
                       template:
@@ -460,9 +523,9 @@ spec:
                           password: {{ `{{ .password }}` | quote }}
                     data:
                       - secretKey: username
-                        remoteRef: { key: gitea-ci-creds, property: username }
+                        remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: gitUsername }
                       - secretKey: password
-                        remoteRef: { key: gitea-ci-creds, property: password }
+                        remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: gitPassword }
             ---
             # The promotion gate's identity (see the `<app>-resilience` metric in
             # the test environment's AnalysisTemplate). Kargo's controller creates
@@ -663,7 +726,7 @@ spec:
                     labels: { adhar.io/project: {{ $name | quote }} }
                   spec:
                     refreshInterval: 1h
-                    secretStoreRef: { kind: ClusterSecretStore, name: platform-delivery }
+                    secretStoreRef: { kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }} }
                     target:
                       name: kargo-image
                       template:
@@ -677,9 +740,9 @@ spec:
                           password: {{ `{{ .password }}` | quote }}
                     data:
                       - secretKey: username
-                        remoteRef: { key: harbor-push, property: username }
+                        remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: imageUsername }
                       - secretKey: password
-                        remoteRef: { key: harbor-push, property: password }
+                        remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: imagePassword }
             ---
             # Argo CD AppProject — deployment guardrails scoped to this project:
             # only the organisation's repositories, only into this project's
@@ -799,6 +862,23 @@ spec:
                              its end fails on the last two samples (failureLimit 1). */ -}}
                       {{- $vc := int (default 8 (get $v "count")) -}}
                       {{- $vf := int (default 1 (get $v "failureLimit")) -}}
+                      {{- /* The eventual-health check counts failures only at the END
+                             (2026-11-25). failureLimit counts EVERY failed sample, and
+                             each sample's settle window reaches back before the
+                             verification began: on a first deployment whose previous
+                             revision never became Healthy — or one the gate's own k6
+                             load is still scaling up — the first two samples saw a whole
+                             window of not-Healthy and failed the Stage although the
+                             release was fine minutes later (transaction-service, dev,
+                             DigitalOcean: failed at 23:59/00:00, Healthy 3/3 by 00:31).
+                             So the Rollout fails this check only if it was never Healthy
+                             in ANY sample's window: count-1 failures are allowed. A
+                             broken release still fails fast on `-not-degraded` (strict,
+                             $vf). verification.failureLimit governs the STRICT checks
+                             (not-degraded, pods-ready, no-restarts) only: the Application
+                             composition always publishes it (XRD default 1), so it cannot
+                             tell "set" from "defaulted" and must not reach this check. */ -}}
+                      {{- $vfh := sub $vc 1 | int -}}
                       {{- /* Verification starts the moment the promotion is synced,
                              while the new pod may still be pulling its image and
                              booting — a JVM on a busy node took ~4 minutes, so
@@ -951,7 +1031,21 @@ spec:
                             {{- end }}
                       {{- else }}
                       # Argo Rollouts labels a finished canary "Completed" and a stable one "Healthy".
+                      # Eventually healthy: Healthy at some point in the settle window of at
+                      # least one sample. Failures count only at the end ($vfh, above).
                       - name: {{ quote (printf "%s-rollout-healthy" $app) }}
+                        initialDelay: {{ $vd }}
+                        interval: {{ $vi }}
+                        count: {{ $vc }}
+                        failureLimit: {{ $vfh }}
+                        successCondition: result[0] < 1
+                        provider:
+                          prometheus:
+                            address: {{ $prom }}
+                            query: {{ quote (printf "min_over_time(((count(rollout_info{namespace=\"%s\",name=\"%s\",phase!~\"Healthy|Completed\"} == 1)) or vector(0))[%ds:30s])" $ens $app $vs) }}
+                      # Never Degraded: an aborted canary or a missed progress deadline is a
+                      # broken release, and fails the Stage on the strict limit.
+                      - name: {{ quote (printf "%s-not-degraded" $app) }}
                         initialDelay: {{ $vd }}
                         interval: {{ $vi }}
                         count: {{ $vc }}
@@ -960,7 +1054,7 @@ spec:
                         provider:
                           prometheus:
                             address: {{ $prom }}
-                            query: {{ quote (printf "(count(rollout_info{namespace=\"%s\",name=\"%s\",phase=\"Degraded\"} == 1) or vector(0)) + min_over_time(((count(rollout_info{namespace=\"%s\",name=\"%s\",phase!~\"Healthy|Completed\"} == 1)) or vector(0))[%ds:30s])" $ens $app $ens $app $vs) }}
+                            query: {{ quote (printf "count(rollout_info{namespace=\"%s\",name=\"%s\",phase=\"Degraded\"} == 1) or vector(0)" $ens $app) }}
                       - name: {{ quote (printf "%s-pods-ready" $app) }}
                         initialDelay: {{ $vd }}
                         interval: {{ $vi }}

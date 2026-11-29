@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: external-secrets
 category: security
-version: "2.10.0"
+version: "2.15.0"
 description: External Secrets Operator syncing secrets from Vault and cloud secret managers into native Kubernetes Secrets.
 maintainer:
   name: Adhar Platform Team

@@ -3,7 +3,7 @@
 # verify-supply-chain.sh — prove ADR-0019 signature enforcement actually works
 # on THIS cluster.
 #
-# The three supply-chain ClusterPolicies ship in Audit mode by default
+# The three supply-chain policies ship in Audit mode by default
 # (platform/stack/packages/security/adhar-supply-chain-policies/manifests/audit). Audit
 # can only ever tell you what it *would* have done — and the parts that silently
 # fail in practice are exactly the parts Audit hides: can Kyverno reach the
@@ -19,7 +19,7 @@
 #      signing one does not sign the other)
 #   3. sign only :signed, with the throwaway key, exactly as the Tekton
 #      cosign-sign Task does (--key, --tlog-upload=false)
-#   4. apply an Enforce ClusterPolicy scoped to ONE scratch namespace, pinned to
+#   4. apply an Enforce ImageValidatingPolicy scoped to ONE scratch namespace, pinned to
 #      the throwaway public key, with failurePolicy: Fail so the result is
 #      deterministic rather than fail-open
 #   5. assert: unsigned Pod -> admission DENIED, signed Pod -> ADMITTED
@@ -50,8 +50,12 @@ CONTEXT="${KUBE_CONTEXT:-kind-adhar}"
 KUBECTL=(kubectl --context "${CONTEXT}")
 NS="adhar-supplychain-drill"
 POLICY="adhar-supplychain-drill"
+# Kyverno 1.20 removed the kyverno.io ClusterPolicy engine: the drill proves the
+# engine the platform's signature policies now run on, the CEL
+# ImageValidatingPolicy.
+IVPOL="imagevalidatingpolicies.policies.kyverno.io"
 # A DEDICATED Harbor project, not `library`. The platform's own
-# `verify-supply-chain-images` ClusterPolicy (application/supply-chain) Enforces
+# `verify-supply-chain-images` ImageValidatingPolicy (application/supply-chain) Enforces
 # signature verification against the PLATFORM's cosign key for
 # `harbor.*/library/*` — the images its supply chain builds. A drill image
 # pushed under `library/` is matched by that policy and rejected, because it is
@@ -78,12 +82,12 @@ TMP=""
 cleanup() {
   local rc=$?
   if [[ "${KEEP:-0}" == "1" ]]; then
-    warn "KEEP=1 — leaving namespace/${NS} and clusterpolicy/${POLICY} in place"
+    warn "KEEP=1 — leaving namespace/${NS} and imagevalidatingpolicy/${POLICY} in place"
   else
     step "Cleanup"
-    "${KUBECTL[@]}" delete clusterpolicy "${POLICY}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+    "${KUBECTL[@]}" delete "${IVPOL}" "${POLICY}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
     "${KUBECTL[@]}" delete namespace "${NS}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-    info "removed clusterpolicy/${POLICY} and namespace/${NS}"
+    info "removed imagevalidatingpolicy/${POLICY} and namespace/${NS}"
     # Best effort: drop the drill repository from Harbor so repeated runs do not
     # accumulate artifacts. Harbor serves a self-signed cert locally (-k).
     if [[ -n "${HARBOR_HOST:-}" && -n "${HARBOR_USER:-}" ]]; then
@@ -117,7 +121,7 @@ info "cosign: $(cosign version 2>/dev/null | awk '/GitVersion/{print $2}' | head
   || die "no cluster reachable at context '${CONTEXT}' — bring the platform up first (adhar up)"
 info "cluster: $("${KUBECTL[@]}" config current-context) ($("${KUBECTL[@]}" get nodes --no-headers | wc -l | tr -d ' ') node(s))"
 
-"${KUBECTL[@]}" get crd clusterpolicies.kyverno.io >/dev/null 2>&1 \
+"${KUBECTL[@]}" get crd "${IVPOL}" >/dev/null 2>&1 \
   || die "Kyverno CRDs are not installed — the security/kyverno package must be synced first"
 
 READY_KYVERNO=$("${KUBECTL[@]}" get deploy -n "${PLATFORM_NS}" kyverno-admission-controller \
@@ -269,15 +273,17 @@ pass "cosign verify (local) rejects ${IMG}:unsigned"
 # ---------------------------------------------------------------------------
 # 4. Scratch namespace + an Enforce policy scoped to it and nothing else.
 # ---------------------------------------------------------------------------
-step "4/6  Apply an Enforce ClusterPolicy scoped to namespace/${NS}"
-"${KUBECTL[@]}" delete clusterpolicy "${POLICY}" --ignore-not-found >/dev/null 2>&1 || true
+step "4/6  Apply an Enforce ImageValidatingPolicy scoped to namespace/${NS}"
+"${KUBECTL[@]}" delete "${IVPOL}" "${POLICY}" --ignore-not-found >/dev/null 2>&1 || true
+# A ClusterPolicy left by a drill that ran before the CEL migration.
+"${KUBECTL[@]}" delete clusterpolicies.kyverno.io "${POLICY}" --ignore-not-found >/dev/null 2>&1 || true
 "${KUBECTL[@]}" delete namespace "${NS}" --ignore-not-found --wait=true >/dev/null 2>&1 || true
 "${KUBECTL[@]}" create namespace "${NS}" >/dev/null
 
-PUBKEY_INDENTED="$(sed 's/^/                      /' "${TMP}/cosign.pub")"
+PUBKEY_INDENTED="$(sed 's/^/            /' "${TMP}/cosign.pub")"
 cat <<EOF | "${KUBECTL[@]}" apply -f - >/dev/null
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
 metadata:
   name: ${POLICY}
   annotations:
@@ -287,8 +293,12 @@ metadata:
       that cosign signature verification actually blocks at admission on this
       cluster. Scoped to namespace ${NS} and to one throwaway repository.
 spec:
-  background: false
-  webhookTimeoutSeconds: 30
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  webhookConfiguration:
+    timeoutSeconds: 30
   # Ask to fail CLOSED: a fail-open policy would report a false PASS on the
   # "signed image is admitted" half. NOTE the platform's kyverno values set
   # features.forceFailurePolicyIgnore.enabled=true (ADR-0012 webhook hygiene on
@@ -297,50 +307,53 @@ spec:
   # DENY assertion is the load-bearing one: a denial can only come from a
   # webhook that actually ran.
   failurePolicy: Fail
-  rules:
-    - name: drill-verify-signature
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-              namespaces: ["${NS}"]
-      verifyImages:
-        - failureAction: Enforce
-          imageReferences:
-            - "${IMG}:*"
-          imageRegistryCredentials:
-            allowInsecureRegistry: true
-          required: true
-          mutateDigest: true
-          verifyDigest: true
-          attestors:
-            - count: 1
-              entries:
-                - keys:
-                    publicKeys: |-
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ${NS}
+  matchImageReferences:
+    - glob: "${IMG}:*"
+  credentials:
+    allowInsecureRegistry: true
+  attestors:
+    - name: drill
+      cosign:
+        key:
+          data: |-
 ${PUBKEY_INDENTED}
-                    rekor:
-                      ignoreTlog: true
-                    ctlog:
-                      ignoreSCT: true
+        ctlog:
+          insecureIgnoreTlog: true
+          insecureIgnoreSCT: true
+  validationConfigurations:
+    required: true
+    mutateDigest: true
+    verifyDigest: true
+  validations:
+    - expression: >-
+        images.all(category, images[category].all(image,
+          verifyImageSignatures(image, [attestors.drill]) > 0))
+      message: image signature verification failed for the supply-chain drill
 EOF
-info "clusterpolicy/${POLICY} applied"
+info "imagevalidatingpolicy/${POLICY} applied"
 
-# Readiness moved: current Kyverno reports it as a standard `Ready` condition and
-# no longer sets the older top-level `.status.ready` boolean. Reading only the
-# old field made this drill fail on a policy that was in fact Ready — a false
-# negative that looks exactly like a broken policy. Accept either, newest first.
+# A CEL policy reports readiness under .status.conditionStatus: the `ready`
+# boolean, or a `Ready` condition. Accept either.
 for _ in $(seq 1 30); do
-  READY="$("${KUBECTL[@]}" get clusterpolicy "${POLICY}" \
-    -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
+  READY="$("${KUBECTL[@]}" get "${IVPOL}" "${POLICY}" \
+    -o jsonpath='{.status.conditionStatus.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
   [[ "${READY}" == "True" ]] && break
-  READY="$("${KUBECTL[@]}" get clusterpolicy "${POLICY}" -o jsonpath='{.status.ready}' 2>/dev/null || true)"
+  READY="$("${KUBECTL[@]}" get "${IVPOL}" "${POLICY}" -o jsonpath='{.status.conditionStatus.ready}' 2>/dev/null || true)"
   [[ "${READY}" == "true" ]] && break
   sleep 2
 done
 [[ "${READY:-}" == "True" || "${READY:-}" == "true" ]] \
-  || die "clusterpolicy/${POLICY} never became ready: $("${KUBECTL[@]}" get clusterpolicy "${POLICY}" -o jsonpath='{.status}' 2>/dev/null)"
-info "clusterpolicy/${POLICY} is ready"
+  || die "imagevalidatingpolicy/${POLICY} never became ready: $("${KUBECTL[@]}" get "${IVPOL}" "${POLICY}" -o jsonpath='{.status}' 2>/dev/null)"
+info "imagevalidatingpolicy/${POLICY} is ready"
 
 pod_manifest() { # $1 = pod name, $2 = image
   cat <<EOF
@@ -372,7 +385,7 @@ set -e
 # Be specific about WHY it was denied: a non-zero exit alone could come from an
 # unrelated policy or a malformed manifest, which would be a false PASS.
 if [[ ${DENY_RC} -ne 0 ]] && grep -qEi "${POLICY}|image verification failed|signature" <<<"${DENY_OUT}"; then
-  pass "unsigned image rejected by clusterpolicy/${POLICY}"
+  pass "unsigned image rejected by imagevalidatingpolicy/${POLICY}"
   info "$(tr '\n' ' ' <<<"${DENY_OUT}" | cut -c1-400)"
 else
   fail "unsigned image was NOT denied (exit ${DENY_RC})"

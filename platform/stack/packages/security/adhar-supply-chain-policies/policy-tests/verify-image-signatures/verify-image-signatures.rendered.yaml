@@ -1,0 +1,175 @@
+# GENERATED — do not edit. ../../manifests/audit/verify-image-signatures.yaml.tmpl rendered
+# for host adhar.localtest.me (the kyverno CLI cannot load a .tmpl). Re-copy it
+# after changing the template; TestSignaturePolicyFixturesAreTheRenderedTemplates
+# fails until this file is exactly that render below these four lines.
+# ADR-0019 supply-chain admission — signature verification (AUDIT stage).
+#
+# WHAT THE PLATFORM ACTUALLY SIGNS WITH
+# -------------------------------------
+# The Tekton `cosign-sign` Task (application/supply-chain/manifests/60-build-pipelines.yaml)
+# runs:
+#
+#     cosign sign --key=k8s://adhar-system/cosign-key \
+#                 --tlog-upload=false --allow-http-registry=true <image>:<tag>
+#
+# so platform builds are signed with a KEY, not keylessly, and the signature is
+# NOT recorded in a transparency log. The keypair is durable and platform-owned:
+# the `cosign-keygen` Sync-hook Job in application/supply-chain/manifests/00-foundation.yaml
+# runs `cosign generate-key-pair` ONCE and stores cosign.key / cosign.pub /
+# cosign.password in Secret `cosign-key` (adhar-system); re-syncs are no-ops, so
+# the key survives for the life of the cluster. Kyverno runs in adhar-system and
+# its admission-controller Role already grants `get secrets` there, so the
+# `platformKey` attestor below reads that exact public half at admission time
+# (`resource.Get` of the Secret, base64-decoded) — no copy to keep in sync, no
+# ephemeral key. This is what the legacy `keys.secret` attestor did.
+#
+# Because the pipeline passes --tlog-upload=false there is no Rekor entry to
+# look up: `ctlog.insecureIgnoreTlog: true` is REQUIRED here. (The policy that
+# shipped before this file pointed at https://rekor.sigstore.dev, which made
+# every platform-built image fail verification — it only ever "passed" because
+# the policy was Audit.)
+#
+# The second attestor is the KEYLESS identity used for the platform's own
+# releases: .goreleaser.yaml `docker_signs` runs `cosign sign --yes` inside the
+# `release` GitHub Actions workflow with `id-token: write`, so ghcr.io/adhar-io/*
+# images carry a Fulcio certificate issued to that workflow. The validation
+# accepts an image that EITHER attestor verifies — the legacy `count: 1` over
+# the two entries — and asks the key first, so a platform-built image never
+# pays for a Fulcio/Rekor round trip.
+#
+# CEL (Kyverno 1.20): this was a kyverno.io/v1 ClusterPolicy `verifyImages`
+# rule; 1.20 removed that engine, so it is now an ImageValidatingPolicy of the
+# SAME name. The one core/v1 pods rule (no objectSelector, no excluded rules) is
+# what lets Kyverno autogen the Deployment / DaemonSet / StatefulSet /
+# ReplicaSet / Job / CronJob twins, as the legacy Pod rule did.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-image-signatures
+  annotations:
+    policies.kyverno.io/title: Verify Image Signatures (Audit)
+    policies.kyverno.io/category: Supply Chain (ADR-0019)
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Images built by the platform pipelines (pushed to the adhar-controlplane Harbor)
+      or released by the Adhar project (ghcr.io/adhar-io) must carry a valid
+      cosign signature — from the platform signing key (Secret cosign-key) or
+      from the project's GitHub Actions keyless identity. AUDIT stage: failures
+      appear in PolicyReports, nothing is blocked. The identical policy with
+      validationActions [Deny] ships in ../enforce.
+spec:
+  # AUDIT stage. The enforce variant differs ONLY in this field and in
+  # validationConfigurations.mutateDigest/verifyDigest, so Audit findings
+  # predict Enforce behaviour.
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: false
+  webhookConfiguration:
+    timeoutSeconds: 15
+  # Fail OPEN. A restarting Kyverno on a single node must never wedge the
+  # apiserver (ADR-0012 webhook hygiene).
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        # The subresource too: `kubectl debug` adds an ephemeral container
+        # through it, and the legacy Pod rule saw that (Kyverno registered it
+        # beside every pods rule). A CEL policy matches only what it lists.
+        resources: ["pods", "pods/ephemeralcontainers"]
+    # NEVER gate the platform's own control loop. Two independent guards, so a
+    # namespace that loses the plane label is still covered by name
+    # (`kubernetes.io/metadata.name` is set on every namespace by the API
+    # server). NotIn also matches a namespace that lacks the label.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - adhar-system
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - local-path-storage
+            - crossplane-system
+            - kpack-system
+            - cert-manager
+            - cosign-system
+        - key: adhar.io/plane
+          operator: NotIn
+          values: ["control"]
+  # An UPDATE that leaves every image as it was is not verified again — the
+  # legacy verifyImages rule skipped an unchanged image it had already verified
+  # (the kyverno.io/verify-images annotation), so labelling, scaling or
+  # restarting a workload never depended on the registry being reachable.
+  # (Any changed image re-verifies them all; the legacy rule re-verified only
+  # the changed one.)
+  matchConditions:
+    - name: images-changed-or-created
+      expression: >-
+        request.operation != "UPDATE" ||
+        object.spec.containers.map(c, c.image) != oldObject.spec.containers.map(c, c.image) ||
+        object.spec.?initContainers.orValue([]).map(c, c.image) !=
+          oldObject.spec.?initContainers.orValue([]).map(c, c.image) ||
+        object.spec.?ephemeralContainers.orValue([]).map(c, c.image) !=
+          oldObject.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+  # Only these images are verified; every other image in the Pod is left alone,
+  # exactly as the legacy rule's imageReferences. A glob `*` crosses `/`.
+  matchImageReferences:
+    # In-cluster registry name used by the Tekton pipelines and by the
+    # workload manifests they write back.
+    - glob: "harbor-core.adhar-system.svc.cluster.local/library/*"
+    # The platform-edge Harbor name, with or without a URL port (":8443"
+    # locally, none behind a 443 LoadBalancer) — the trailing wildcard covers
+    # both.
+    - glob: "harbor.adhar.localtest.me*/library/*"
+    # The Adhar project's own release images.
+    - glob: "ghcr.io/adhar-io/*"
+  credentials:
+    # Harbor serves the adhar-controlplane registry over TLS signed by the
+    # per-cluster `adhar` CA, which Kyverno does not trust; the library project
+    # is anonymous-pull, so no credential is needed.
+    allowInsecureRegistry: true
+  attestors:
+    # (a) The platform signing key — what the Tekton cosign-sign Task actually
+    #     uses. No tlog: --tlog-upload=false.
+    - name: platformKey
+      cosign:
+        key:
+          expression: >-
+            string(base64.decode(resource.Get("v1", "secrets", "adhar-system", "cosign-key").data["cosign.pub"]))
+        ctlog:
+          insecureIgnoreTlog: true
+          insecureIgnoreSCT: true
+    # (b) Cosign keyless, GitHub Actions — the identity .goreleaser.yaml
+    #     `docker_signs` produces for ghcr.io/adhar-io/* release images.
+    - name: releaseIdentity
+      cosign:
+        keyless:
+          identities:
+            - issuer: "https://token.actions.githubusercontent.com"
+              subjectRegExp: "^https://github\\.com/adhar-io/adhar/\\.github/workflows/release\\.yaml@refs/tags/.*$"
+        ctlog:
+          url: "https://rekor.sigstore.dev"
+  validationConfigurations:
+    # Report unsigned images (rather than silently passing them) so the Audit
+    # stage is an honest preview of Enforce.
+    required: true
+    # Kept off at the Audit stage, as before: the enforce variant turns both on
+    # so what runs is what was verified.
+    mutateDigest: false
+    verifyDigest: false
+  validations:
+    # Every matched image (containers, initContainers, ephemeralContainers) must
+    # be verified by at least one attestor.
+    - expression: >-
+        images.all(category, images[category].all(image,
+          verifyImageSignatures(image, [attestors.platformKey]) > 0 ||
+          verifyImageSignatures(image, [attestors.releaseIdentity]) > 0))
+      message: >-
+        image signature verification failed: platform-built (Harbor library) and
+        Adhar release (ghcr.io/adhar-io) images must be signed with the platform
+        key (Secret adhar-system/cosign-key) or by the Adhar release workflow.

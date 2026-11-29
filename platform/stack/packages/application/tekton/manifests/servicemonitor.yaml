@@ -1,12 +1,14 @@
 # Tekton Prometheus ServiceMonitors
-# Not emitted by the upstream release manifests. Tekton Pipelines (v0.65.0) ships a
+# Not emitted by the upstream release manifests. Tekton Pipelines (v1.18.0) ships a
 # Service per component, each with an "http-metrics" port (9090):
-#   controller (tekton_pipelines_controller_* pipelinerun/taskrun metrics),
+#   controller (tekton_pipelines_controller_* pipelinerun/taskrun metrics, plus
+#   knative's kn_workqueue_* / go_* since the v1.10.0 OpenTelemetry migration:
+#   the old tekton_pipelines_controller_workqueue_*/reconcile_* names are gone),
 #   webhook, events, resolvers.
 # The install.yaml was re-namespaced to adhar-system, which also rewrote the
 # app.kubernetes.io/part-of label from "tekton-pipelines" to "adhar-system"; the
 # selector below follows that label and narrows on the component names so nothing
-# else that might carry part-of=adhar-system is matched. Tekton Triggers (v0.30.0)
+# else that might carry part-of=adhar-system is matched. Tekton Triggers (v0.37.3)
 # exposes "http-metrics" (9000) on its controller Service only. The dashboard
 # (tekton-dashboard) has no Prometheus endpoint. Prometheus serviceMonitorSelector
 # is empty ({}), so these are scraped as-is and feed the Tekton Grafana dashboard.

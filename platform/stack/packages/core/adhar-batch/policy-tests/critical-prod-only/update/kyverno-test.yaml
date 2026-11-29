@@ -1,0 +1,21 @@
+# allowExistingViolations, which the legacy rules inherited (Kyverno's default is true)
+# and CEL has no switch for: an UPDATE is refused only when it makes an object that
+# kept a rule break THAT rule. Expected results follow the legacy engine's own logic
+# (kyverno 1.19 pkg/engine/handlers/validation validateOldObject: the prior object is
+# matched and validated as a CREATE, and a rule failing on both is skipped); the 1.19
+# CLI cannot show it, since it hands a legacy policy no old resource either.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: critical-prod-only-update
+policies:
+  - policy-under-test.yaml
+resources:
+  - resources.yaml
+variables: ../values.yaml
+results:
+  - { isValidatingPolicy: true, policy: adhar-batch-critical-prod-only, kind: Pod, resources: [finish-a-critical-pod, relabel-a-scale-up-pod], operation: UPDATE, result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-critical-prod-only, kind: CronJob, resources: [suspend-a-critical-schedule], operation: UPDATE, result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-critical-prod-only, kind: Pod, resources: [label-a-pod-for-scale-up], operation: UPDATE, result: fail }
+  - { isValidatingPolicy: true, policy: adhar-batch-critical-prod-only, kind: Job, resources: [scale-up-a-critical-run], operation: UPDATE, result: fail }
+  - { isValidatingPolicy: true, policy: adhar-batch-critical-prod-only, kind: CronJob, resources: [make-a-schedule-critical], operation: UPDATE, result: fail }

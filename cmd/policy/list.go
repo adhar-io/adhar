@@ -10,19 +10,28 @@ import (
 	"adhar-io/adhar/cmd/helpers"
 
 	"github.com/spf13/cobra"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 )
 
 var (
 	listCmd = &cobra.Command{
 		Use:   "list",
 		Short: "List current policies",
-		Long: `List Kyverno policies applied to the platform: cluster-wide ClusterPolicies
-and namespaced Policies (kyverno.io/v1), read via the dynamic client.
+		Long: `List the Kyverno policies applied to the platform: the CEL policy types of
+policies.kyverno.io/v1 (ValidatingPolicy, ImageValidatingPolicy, MutatingPolicy,
+GeneratingPolicy, DeletingPolicy and their Namespaced variants), read via the
+dynamic client.
+
+Kyverno 1.20 removed the legacy engine: a kyverno.io ClusterPolicy or Policy is
+still accepted by the API server but enforces nothing. They are not listed; if
+any remain, a note says how many, so a cluster is never mistaken for guarded.
 
 Examples:
   adhar policy list                     # All Kyverno policies
-  adhar policy list --namespace=prod    # Namespaced Policies in prod`,
+  adhar policy list --namespace=prod    # Namespaced policies in prod (cluster-wide ones too)
+  adhar policy list --type=validating   # Only ValidatingPolicy / NamespacedValidatingPolicy`,
 		RunE: runListPolicies,
 	}
 
@@ -34,7 +43,7 @@ Examples:
 
 func init() {
 	listCmd.Flags().BoolVarP(&showDetails, "detailed", "d", false, "Show detailed policy information")
-	listCmd.Flags().StringVarP(&filterType, "type", "t", "", "Filter by policy type")
+	listCmd.Flags().StringVarP(&filterType, "type", "t", "", "Filter by policy type (validating, imagevalidating, mutating, generating, deleting)")
 	listCmd.Flags().StringVarP(&output, "output", "o", "table", "Output format: table, json, yaml")
 }
 
@@ -48,8 +57,28 @@ type policyRow struct {
 	Age        string
 }
 
+// listedKinds are the policy kinds `adhar policy list` reads, narrowed by --type:
+// "validating" matches ValidatingPolicy and NamespacedValidatingPolicy, not
+// ImageValidatingPolicy.
+func listedKinds(filter string) []helpers.KyvernoPolicyKind {
+	f := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(filter), "policy"))
+	var out []helpers.KyvernoPolicyKind
+	for _, k := range helpers.KyvernoPolicyKinds {
+		base := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(k.Kind), "namespaced"), "policy")
+		if f == "" || f == base || f == strings.ToLower(strings.TrimSuffix(k.Kind, "Policy")) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 func runListPolicies(cmd *cobra.Command, args []string) error {
 	fmt.Println(helpers.TitleStyle.Render("▸ Kyverno Policies"))
+
+	kinds := listedKinds(filterType)
+	if len(kinds) == 0 {
+		return fmt.Errorf("unknown policy type %q: use validating, imagevalidating, mutating, generating or deleting", filterType)
+	}
 
 	dyn, err := getDynamicClient()
 	if err != nil {
@@ -59,43 +88,10 @@ func runListPolicies(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	var rows []policyRow
-	var notes []string
-
-	// Cluster-wide policies.
-	cps, err := dyn.Resource(clusterPolicyGVR).List(ctx, metav1.ListOptions{})
+	rows, notes, err := collectPolicyRows(ctx, dyn, kinds, namespace)
 	if err != nil {
-		if strings.Contains(err.Error(), "could not find") {
-			notes = append(notes, "ClusterPolicy CRD not installed (Kyverno not present)")
-		} else {
-			return fmt.Errorf("failed to list ClusterPolicies: %w", err)
-		}
-	} else {
-		for _, p := range cps.Items {
-			rows = append(rows, policyRowFrom("ClusterPolicy", p.Object, p.GetName(), "", p.GetCreationTimestamp().Time))
-		}
+		return err
 	}
-
-	// Namespaced policies.
-	pl, err := dyn.Resource(policyGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		if strings.Contains(err.Error(), "could not find") {
-			notes = append(notes, "Policy CRD not installed (Kyverno not present)")
-		} else {
-			return fmt.Errorf("failed to list Policies: %w", err)
-		}
-	} else {
-		for _, p := range pl.Items {
-			rows = append(rows, policyRowFrom("Policy", p.Object, p.GetName(), p.GetNamespace(), p.GetCreationTimestamp().Time))
-		}
-	}
-
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].Kind != rows[j].Kind {
-			return rows[i].Kind < rows[j].Kind
-		}
-		return rows[i].Name < rows[j].Name
-	})
 
 	if output == "json" {
 		return helpers.PrintJSON(rows)
@@ -107,18 +103,15 @@ func runListPolicies(cmd *cobra.Command, args []string) error {
 	if len(rows) == 0 {
 		fmt.Println(helpers.CreateMuted("   No Kyverno policies found"))
 	} else {
-		var b strings.Builder
-		b.WriteString(fmt.Sprintf("%-16s %-32s %-14s %-10s %-8s %-8s\n", "KIND", "NAME", "NAMESPACE", "ACTION", "READY", "AGE"))
-		b.WriteString(strings.Repeat("─", 96) + "\n")
+		t := helpers.NewTable("KIND", "NAME", "NAMESPACE", "ACTION", "READY", "AGE")
 		for _, r := range rows {
 			ns := r.Namespace
 			if ns == "" {
 				ns = "<cluster>"
 			}
-			b.WriteString(fmt.Sprintf("%-16s %-32s %-14s %-10s %-8s %-8s\n",
-				r.Kind, truncate(r.Name, 30), truncate(ns, 12), r.Action, r.Ready, r.Age))
+			t.Row(r.Kind, r.Name, ns, r.Action, r.Ready, r.Age)
 		}
-		fmt.Print(helpers.Indent(b.String()))
+		fmt.Println(t.Render())
 	}
 
 	for _, n := range notes {
@@ -127,31 +120,78 @@ func runListPolicies(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func policyRowFrom(kind string, obj map[string]interface{}, name, ns string, created time.Time) policyRow {
-	action := nestedString(obj, "spec", "validationFailureAction")
-	if action == "" {
-		action = "-"
-	}
-	ready := "◍"
-	conds := nestedSlice(obj, "status", "conditions")
-	for _, c := range conds {
-		if cm, ok := c.(map[string]interface{}); ok {
-			if fmt.Sprintf("%v", cm["type"]) == "Ready" {
-				if fmt.Sprintf("%v", cm["status"]) == "True" {
-					ready = "✓"
-				} else {
-					ready = "✖"
-				}
+// collectPolicyRows lists every given kind (namespaced kinds in ns, all namespaces
+// when ns is empty) and counts the legacy kyverno.io policies Kyverno no longer
+// enforces. A kind whose CRD is absent becomes a note, never an error: the CEL
+// CRDs arrive with Kyverno 1.14+, and a cluster without Kyverno has none.
+func collectPolicyRows(ctx context.Context, dyn dynamic.Interface, kinds []helpers.KyvernoPolicyKind, ns string) ([]policyRow, []string, error) {
+	var rows []policyRow
+	var notes []string
+	missing := 0
+	for _, k := range kinds {
+		ri := dynamic.ResourceInterface(dyn.Resource(k.GVR))
+		if k.Namespaced {
+			ri = dyn.Resource(k.GVR).Namespace(ns)
+		}
+		list, err := ri.List(ctx, metav1.ListOptions{})
+		if err != nil {
+			if crdMissing(err) {
+				missing++
+				continue
 			}
+			return nil, nil, fmt.Errorf("failed to list %s: %w", k.Kind, err)
+		}
+		for _, p := range list.Items {
+			rows = append(rows, policyRowFrom(k.Kind, p.Object, p.GetName(), p.GetNamespace(), p.GetCreationTimestamp().Time))
 		}
 	}
+	if missing == len(kinds) {
+		notes = append(notes, "Kyverno policy CRDs (policies.kyverno.io) not installed (Kyverno not present)")
+	}
+
+	legacy := 0
+	for _, k := range helpers.LegacyKyvernoPolicyKinds {
+		if list, err := dyn.Resource(k.GVR).Namespace("").List(ctx, metav1.ListOptions{}); err == nil {
+			legacy += len(list.Items)
+		}
+	}
+	if legacy > 0 {
+		notes = append(notes, fmt.Sprintf("%d legacy kyverno.io ClusterPolicy/Policy object(s) remain; Kyverno 1.20 does not enforce them (adhar policy delete <name> --kind=ClusterPolicy)", legacy))
+	}
+
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Kind != rows[j].Kind {
+			return rows[i].Kind < rows[j].Kind
+		}
+		if rows[i].Namespace != rows[j].Namespace {
+			return rows[i].Namespace < rows[j].Namespace
+		}
+		return rows[i].Name < rows[j].Name
+	})
+	return rows, notes, nil
+}
+
+// crdMissing reports whether a List error is just an absent CRD.
+func crdMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	if apierrors.IsNotFound(err) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "could not find") || strings.Contains(msg, "no matches for kind")
+}
+
+func policyRowFrom(kind string, obj map[string]interface{}, name, ns string, created time.Time) policyRow {
 	return policyRow{
-		Kind:      kind,
-		Name:      name,
-		Namespace: ns,
-		Action:    action,
-		Ready:     ready,
-		Age:       policyAge(created),
+		Kind:       kind,
+		Name:       name,
+		Namespace:  ns,
+		Background: fmt.Sprintf("%t", helpers.KyvernoPolicyBackground(obj)),
+		Action:     helpers.KyvernoPolicyAction(obj),
+		Ready:      helpers.KyvernoPolicyReady(obj),
+		Age:        policyAge(created),
 	}
 }
 

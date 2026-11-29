@@ -885,108 +885,115 @@ func TestArgoWorkflowsHasNoControllerWideArtifactRepository(t *testing.T) {
 // upstream names; policy adhar-argo-single-controller refuses its images and every
 // write to the controller, its ConfigMap or the CRDs that is not Argo CD's. `make
 // policy-test` proves the behaviour; this holds the policy to the names the package
-// actually ships, and to the settings the kyverno CLI cannot demonstrate.
+// actually ships, and to the settings the kyverno CLI cannot demonstrate. (A CEL
+// ValidatingPolicy since the Kyverno 1.20 migration: its former rules are
+// validations, the names it guards are resourceNames and name tests.)
 func TestOnlyOneWorkflowControllerCanExist(t *testing.T) {
 	docs := argoDocs(t, "manifests/platform/policies.yaml")
-	pol := argoFind(docs, "ClusterPolicy", "adhar-argo-single-controller")
+	pol := argoFind(docs, "ValidatingPolicy", "adhar-argo-single-controller")
 	if pol == nil {
-		t.Fatal("policies.yaml no longer declares adhar-argo-single-controller")
+		t.Fatal("policies.yaml no longer declares ValidatingPolicy adhar-argo-single-controller")
 	}
-	rules := map[string]map[string]any{}
-	list, _ := dig(pol, "spec", "rules").([]any)
-	for _, r := range list {
-		rm := r.(map[string]any)
-		rules[argoStr(rm["name"])] = rm
-	}
-	litmus := []string{"*litmuschaos/workflow-controller*", "*litmuschaos/argoexec*", "*litmusportal-subscriber*", "*litmusportal-event-tracker*"}
-	for name, wantLists := range map[string][]string{
-		"refuse-litmus-chaos-infrastructure-images": {"request.object.spec.containers", "request.object.spec.initContainers"},
-		"refuse-litmus-chaos-infrastructure-workloads": {
-			"request.object.spec.template.spec.containers", "request.object.spec.template.spec.initContainers",
-			"request.object.spec.jobTemplate.spec.template.spec.containers"},
-	} {
-		r := rules[name]
-		if r == nil {
-			t.Errorf("rule %s is missing", name)
-			continue
-		}
-		foreach, _ := dig(r, "validate", "foreach").([]any)
-		lists := map[string]bool{}
-		for _, f := range foreach {
-			fm := f.(map[string]any)
-			lists[argoStr(fm["list"])] = true
-			raw, _ := json.Marshal(fm["deny"])
-			for _, img := range litmus {
-				if !strings.Contains(string(raw), img) {
-					t.Errorf("%s: the %v entry does not refuse %s", name, fm["list"], img)
-				}
-			}
-		}
-		for _, l := range wantLists {
-			if !lists[l] {
-				t.Errorf("%s does not check %s", name, l)
-			}
-		}
-	}
-	if kinds, _ := json.Marshal(dig(rules["refuse-litmus-chaos-infrastructure-workloads"], "match")); !strings.Contains(string(kinds), "Deployment") || !strings.Contains(string(kinds), "CronJob") {
-		t.Error("the workload rule must match the controllers that create pods (Deployment ... CronJob)")
+	if got := mustJSON(dig(pol, "spec", "validationActions")); got != `["Deny"]` {
+		t.Errorf("adhar-argo-single-controller validationActions = %s; it must refuse ([Deny]), as the legacy Enforce did", got)
 	}
 
+	// The images: every Litmus pattern, in every list the legacy foreach read.
+	litmus := celVariable(pol, "litmus")
+	for _, img := range []string{"litmuschaos/workflow-controller", "litmuschaos/argoexec", "litmusportal-subscriber", "litmusportal-event-tracker"} {
+		if !strings.Contains(litmus, "'"+img+"'") {
+			t.Errorf("adhar-argo-single-controller does not refuse %s", img)
+		}
+	}
+	runs := celVariable(pol, "runsLitmus")
+	for _, l := range []string{
+		"object.spec.?containers", "object.spec.?initContainers",
+		"object.spec.?template.?spec.?containers", "object.spec.?template.?spec.?initContainers",
+		"object.spec.?jobTemplate.?spec.?template.?spec.?containers",
+	} {
+		if !strings.Contains(runs, l) {
+			t.Errorf("adhar-argo-single-controller does not check %s", l)
+		}
+	}
+	podRule := celResourceRule(pol, "pods")
+	for _, w := range []string{"deployments", "statefulsets", "daemonsets", "jobs", "cronjobs"} {
+		if celResourceRule(pol, w) == nil {
+			t.Errorf("the image check must match the controllers that create pods; %s is not matched", w)
+		}
+	}
+	if podRule == nil || !strings.Contains(mustJSON(podRule["apiGroups"]), `"*"`) {
+		t.Error("the image check must match Pods (and the controllers) of any API group, as the group-less legacy kinds did")
+	}
+	// The one check that KEEPS Kyverno's legacy allowExistingViolations default:
+	// an UPDATE to an object that already ran a Litmus image goes through.
+	if !strings.Contains(celVariable(pol, "ranLitmus"), "oldObject") ||
+		!strings.Contains(argoStr(celValidation(t, pol, "runs a LitmusChaos")["expression"]), "variables.ranLitmus") {
+		t.Error("the image check must let an UPDATE of an object that already ran a Litmus image through (legacy allowExistingViolations default)")
+	}
+
+	// The controller and its ConfigMap, and the eight workflow CRDs.
 	var crdNames []string
 	for _, d := range argoDocs(t, "manifests/base/crds-minimal.yaml") {
 		crdNames = append(crdNames, argoStr(dig(d, "metadata", "name")))
 	}
 	sort.Strings(crdNames)
-	for name, want := range map[string][]string{
-		"only-argocd-writes-the-controller":    {"workflow-controller", "workflow-controller-configmap"},
-		"only-argocd-writes-the-workflow-crds": crdNames,
+	crdRule := celResourceRule(pol, "customresourcedefinitions")
+	var gotCRDs []string
+	for _, n := range asList(dig(crdRule, "resourceNames")) {
+		gotCRDs = append(gotCRDs, argoStr(n))
+	}
+	sort.Strings(gotCRDs)
+	if strings.Join(gotCRDs, ",") != strings.Join(crdNames, ",") {
+		t.Errorf("adhar-argo-single-controller guards CRDs %v, want %v", gotCRDs, crdNames)
+	}
+	if ops := mustJSON(dig(crdRule, "operations")); !strings.Contains(ops, "DELETE") || !strings.Contains(ops, "UPDATE") {
+		t.Errorf("deleting the workflow CRDs deletes every team's templates and runs; the CRD check must refuse UPDATE and DELETE: %s", ops)
+	}
+	cmRule := celResourceRule(pol, "configmaps")
+	if got := mustJSON(dig(cmRule, "resourceNames")); got != `["workflow-controller-configmap"]` || !strings.Contains(mustJSON(dig(cmRule, "operations")), "UPDATE") {
+		t.Errorf("adhar-argo-single-controller must guard ConfigMap workflow-controller-configmap on CREATE and UPDATE (resourceNames %s)", got)
+	}
+	for frag, names := range map[string][]string{
+		"belongs to the":                 {"workflow-controller", "workflow-controller-configmap"},
+		"workflow CRDs are owned by the": nil,
 	} {
-		r := rules[name]
-		if r == nil {
-			t.Errorf("rule %s is missing", name)
-			continue
-		}
-		var got []string
-		matches, _ := dig(r, "match", "any").([]any)
-		for _, a := range matches {
-			names, _ := dig(a.(map[string]any), "resources", "names").([]any)
-			for _, n := range names {
-				got = append(got, argoStr(n))
+		v := celValidation(t, pol, frag)
+		expr := argoStr(v["expression"])
+		for _, n := range names {
+			if !strings.Contains(expr, "object.metadata.name == '"+n+"'") {
+				t.Errorf("the controller check does not guard %s", n)
 			}
 		}
-		sort.Strings(got)
-		if strings.Join(got, ",") != strings.Join(want, ",") {
-			t.Errorf("%s guards %v, want %v", name, got, want)
+		// Every UPDATE is checked: a CEL check that consulted the old object
+		// could let an edit of an existing object through, which is what
+		// allowExistingViolations: false prevented.
+		if strings.Contains(expr, "oldObject") || strings.Contains(expr, "ranLitmus") {
+			t.Errorf("a write guard must check every UPDATE, not skip one for its old object: %s", expr)
 		}
-		if dig(r, "validate", "allowExistingViolations") != false {
-			t.Errorf("%s must set allowExistingViolations: false, or Kyverno skips every UPDATE to an object "+
-				"that already exists (all of them)", name)
-		}
-		excl, _ := json.Marshal(dig(r, "exclude"))
-		if !strings.Contains(string(excl), `"name":"argocd-application-controller"`) || strings.Count(string(excl), `"kind":`) != 1 {
-			t.Errorf("%s must exclude Argo CD's application controller, and only it: %s", name, excl)
+		if !strings.Contains(expr, "variables.fromArgoCD") || !strings.Contains(expr, "variables.beingDeleted") {
+			t.Errorf("a write guard must exempt Argo CD and an object being deleted: %s", expr)
 		}
 	}
-	if ops, _ := json.Marshal(dig(rules["only-argocd-writes-the-workflow-crds"], "match")); !strings.Contains(string(ops), "DELETE") {
-		t.Error("deleting the workflow CRDs deletes every team's templates and runs; the CRD rule must refuse DELETE")
+	if got := celVariable(pol, "fromArgoCD"); got != "request.userInfo.username == 'system:serviceaccount:adhar-system:argocd-application-controller'" {
+		t.Errorf("adhar-argo-single-controller must exempt Argo CD's application controller: %s", got)
 	}
-	for name, r := range rules {
-		if dig(r, "validate", "failureAction") != "Enforce" {
-			t.Errorf("%s is not Enforce", name)
-		}
+	if u := celUsernames(pol); len(u) != 1 {
+		t.Errorf("adhar-argo-single-controller must exempt Argo CD's application controller, and only it: %v", u)
 	}
 
-	cwt := argoFind(docs, "ClusterPolicy", "adhar-cwt-platform-only")
+	cwt := argoFind(docs, "ValidatingPolicy", "adhar-cwt-platform-only")
 	if cwt == nil {
-		t.Fatal("policies.yaml no longer declares adhar-cwt-platform-only")
+		t.Fatal("policies.yaml no longer declares ValidatingPolicy adhar-cwt-platform-only")
 	}
-	r := dig(cwt, "spec", "rules").([]any)[0].(map[string]any)
-	m, _ := json.Marshal(r["match"])
-	if !strings.Contains(string(m), "ClusterWorkflowTemplate") || !strings.Contains(string(m), "DELETE") {
-		t.Errorf("adhar-cwt-platform-only must refuse create, update and delete of ClusterWorkflowTemplates: %s", m)
+	r := celResourceRule(cwt, "clusterworkflowtemplates")
+	if ops := mustJSON(dig(r, "operations")); r == nil || !strings.Contains(ops, "CREATE") || !strings.Contains(ops, "UPDATE") || !strings.Contains(ops, "DELETE") {
+		t.Errorf("adhar-cwt-platform-only must refuse create, update and delete of ClusterWorkflowTemplates: %v", r)
 	}
-	if dig(r, "validate", "allowExistingViolations") != false || dig(r, "validate", "failureAction") != "Enforce" {
-		t.Error("adhar-cwt-platform-only must Enforce with allowExistingViolations: false")
+	if mustJSON(dig(cwt, "spec", "validationActions")) != `["Deny"]` || strings.Contains(mustJSON(cwt["spec"]), "oldObject") {
+		t.Error("adhar-cwt-platform-only must refuse ([Deny]) every write, an UPDATE of an existing template included")
+	}
+	if u := celUsernames(cwt); len(u) != 1 || u[0] != "system:serviceaccount:adhar-system:argocd-application-controller" {
+		t.Errorf("adhar-cwt-platform-only must exempt Argo CD's application controller, and only it: %v", u)
 	}
 }
 
@@ -994,14 +1001,20 @@ func TestOnlyOneWorkflowControllerCanExist(t *testing.T) {
 
 // Admission-only: a background scan writes a PolicyReport per matched object, and
 // this API server already holds ~1,200 of them. Covers the engine's policies and
-// every Argo or game-day policy elsewhere in the stack, by name.
+// every Argo or game-day policy elsewhere in the stack, by name: a legacy
+// ClusterPolicy by spec.background, a CEL policy by
+// spec.evaluation.background.enabled, which DEFAULTS TO TRUE when it is not set.
+// (The draft janitor, a DeletingPolicy, runs on a schedule and writes no report
+// per object; it has no background switch.)
 func TestArgoPoliciesAddNoPolicyReports(t *testing.T) {
 	prefixes := []string{"adhar-argo-", "adhar-workflow", "adhar-cwt-", "adhar-gameday", "adhar-chaosengine"}
+	cel := map[string]bool{"ValidatingPolicy": true, "MutatingPolicy": true, "NamespacedValidatingPolicy": true, "NamespacedMutatingPolicy": true}
 	found := 0
 	for _, f := range stackPackageManifests(t) {
 		inPkg := strings.Contains(f, string(filepath.Separator)+"argo-workflows"+string(filepath.Separator)+"manifests"+string(filepath.Separator))
 		for _, doc := range yamlDocs(t, f) {
-			if doc["kind"] != "ClusterPolicy" && doc["kind"] != "Policy" {
+			kind := fmt.Sprint(doc["kind"])
+			if kind != "ClusterPolicy" && kind != "Policy" && !cel[kind] {
 				continue
 			}
 			name := fmt.Sprint(metaName(doc))
@@ -1013,8 +1026,12 @@ func TestArgoPoliciesAddNoPolicyReports(t *testing.T) {
 				continue
 			}
 			found++
-			if bg := dig(doc, "spec", "background"); bg != false {
-				t.Errorf("%s: %s %s has background %v; workflow and game-day policies are admission-only", rel(t, f), doc["kind"], name, bg)
+			bg := dig(doc, "spec", "background")
+			if cel[kind] {
+				bg = dig(doc, "spec", "evaluation", "background", "enabled")
+			}
+			if bg != false {
+				t.Errorf("%s: %s %s has background %v; workflow and game-day policies are admission-only", rel(t, f), kind, name, bg)
 			}
 		}
 	}

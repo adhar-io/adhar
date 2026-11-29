@@ -1,0 +1,252 @@
+# One resource per behaviour of adhar-local-probe-budget (kyverno-test.yaml
+# asserts the result, patched.yaml the outcome). No fixture names a 1 s
+# timeout literally (TestNoProbeShipsAOneSecondTimeout scans every package
+# file); an UNSET timeout is the case that reads as the API server's 1.
+---
+# Every field below its floor, every field already above it, exactly at it,
+# no probes, an unset timeout/threshold, and a probe with no periodSeconds
+# (which the legacy rule, and this policy, treat as no probe at all).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: slow
+  namespace: adhar-system
+spec:
+  containers:
+    - name: tight
+      image: nginx:1.27
+      livenessProbe:
+        httpGet: {path: /healthz, port: 8080}
+        periodSeconds: 10
+        timeoutSeconds: 2
+        failureThreshold: 3
+      readinessProbe:
+        httpGet: {path: /ready, port: 8080}
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 3
+      startupProbe:
+        httpGet: {path: /healthz, port: 8080}
+        periodSeconds: 3
+        timeoutSeconds: 9
+        failureThreshold: 40
+    - name: generous
+      image: nginx:1.27
+      livenessProbe:
+        tcpSocket: {port: 9090}
+        periodSeconds: 10
+        timeoutSeconds: 30
+        failureThreshold: 10
+      readinessProbe:
+        tcpSocket: {port: 9090}
+        periodSeconds: 10
+        timeoutSeconds: 10
+        failureThreshold: 1
+      startupProbe:
+        tcpSocket: {port: 9090}
+        periodSeconds: 5
+        timeoutSeconds: 15
+        failureThreshold: 300
+    - name: at-the-floor
+      image: nginx:1.27
+      livenessProbe:
+        tcpSocket: {port: 9091}
+        periodSeconds: 10
+        timeoutSeconds: 10
+        failureThreshold: 6
+      startupProbe:
+        tcpSocket: {port: 9091}
+        periodSeconds: 5
+        timeoutSeconds: 10
+        failureThreshold: 200
+    - name: no-probes
+      image: nginx:1.27
+    - name: liveness-only
+      image: nginx:1.27
+      livenessProbe:
+        exec: {command: [cat, /tmp/healthy]}
+        periodSeconds: 10
+        timeoutSeconds: 0
+        failureThreshold: 5
+    - name: undefaulted
+      image: nginx:1.27
+      livenessProbe:
+        exec: {command: [cat, /tmp/healthy]}
+        periodSeconds: 10
+      startupProbe:
+        exec: {command: [cat, /tmp/healthy]}
+        periodSeconds: 10
+    - name: no-period
+      image: nginx:1.27
+      livenessProbe:
+        exec: {command: [cat, /tmp/healthy]}
+        timeoutSeconds: 2
+        failureThreshold: 3
+      readinessProbe:
+        exec: {command: [cat, /tmp/healthy]}
+        periodSeconds: 0
+        timeoutSeconds: 2
+---
+# Matched, nothing to raise: comes out unchanged.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: relaxed
+  namespace: adhar-system
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27
+      livenessProbe:
+        tcpSocket: {port: 9090}
+        periodSeconds: 10
+        timeoutSeconds: 30
+        failureThreshold: 10
+    - name: bare
+      image: nginx:1.27
+---
+# Containers only: a (native sidecar) init container keeps its probes, and the
+# patched app container keeps its place after the unpatched one.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: with-init
+  namespace: team-a
+spec:
+  initContainers:
+    - name: proxy
+      image: nginx:1.27
+      restartPolicy: Always
+      livenessProbe:
+        tcpSocket: {port: 15000}
+        periodSeconds: 10
+        timeoutSeconds: 2
+        failureThreshold: 3
+  containers:
+    - name: side
+      image: nginx:1.27
+    - name: app
+      image: nginx:1.27
+      readinessProbe:
+        tcpSocket: {port: 8080}
+        periodSeconds: 10
+        timeoutSeconds: 3
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coredns
+  namespace: kube-system
+spec:
+  containers:
+    - name: coredns
+      image: registry.k8s.io/coredns/coredns:v1.12.0
+      livenessProbe:
+        httpGet: {path: /health, port: 8080}
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 3
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: provisioner
+  namespace: local-path-storage
+spec:
+  containers:
+    - name: provisioner
+      image: rancher/local-path-provisioner:v0.0.30
+      livenessProbe:
+        httpGet: {path: /health, port: 8080}
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 3
+---
+# Pod controllers: the legacy rule was auto-generated for them, and so is this
+# policy (its template is raised at admission, as the legacy one was).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: adhar-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      containers:
+        - name: sidecar
+          image: nginx:1.27
+        - name: web
+          image: nginx:1.27
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: adhar-system
+spec:
+  serviceName: db
+  selector:
+    matchLabels: {app: db}
+  template:
+    metadata:
+      labels: {app: db}
+    spec:
+      containers:
+        - name: db
+          image: postgres:18
+          readinessProbe:
+            exec: {command: [pg_isready]}
+            periodSeconds: 10
+            timeoutSeconds: 5
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly
+  namespace: adhar-system
+spec:
+  schedule: "0 2 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: job
+              image: nginx:1.27
+              startupProbe:
+                httpGet: {path: /healthz, port: 8080}
+                periodSeconds: 3
+                timeoutSeconds: 2
+                failureThreshold: 40
+---
+# A controller in an excluded namespace is left alone too.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-agent
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels: {app: node-agent}
+  template:
+    metadata:
+      labels: {app: node-agent}
+    spec:
+      containers:
+        - name: agent
+          image: nginx:1.27
+          livenessProbe:
+            tcpSocket: {port: 9000}
+            periodSeconds: 10
+            timeoutSeconds: 2

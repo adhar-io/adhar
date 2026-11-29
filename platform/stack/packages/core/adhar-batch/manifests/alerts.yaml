@@ -8,7 +8,10 @@
 # `validate.kyverno.svc-fail-finegrained-…` and such a run is REFUSED, never admitted.
 # The fail-open alert stays as the record if that ever changes again (the flag back on,
 # or the policy set to Ignore): the API server's own counter is the only trace, Kyverno
-# publishes nothing about requests it never received. adhar-batch-run-integrity-volcano
+# publishes nothing about requests it never received. Since the Kyverno 1.20 migration
+# the three are CEL ValidatingPolicies, whose webhooks Kyverno names
+# `vpol.validate.kyverno.svc-(fail|ignore)-finegrained-<policy>`
+# (pkg/config ValidatingPolicyWebhookName); the matcher takes either prefix. adhar-batch-run-integrity-volcano
 # (the same check for Volcano runs) and adhar-batch-queue-binding are the other policies
 # that fail closed and are counted the same way (TestEveryFailClosedPolicyHasAFailOpenAlert).
 apiVersion: monitoring.coreos.com/v1
@@ -26,7 +29,7 @@ spec:
     - name: adhar.batch.integrity
       rules:
         - alert: BatchRunAdmittedUnchecked
-          expr: sum(increase(apiserver_admission_webhook_fail_open_count{name=~"validate\\.kyverno\\.svc-(ignore|fail)-finegrained-adhar-batch-(run-integrity|run-integrity-volcano|queue-binding)"}[15m])) > 0
+          expr: sum(increase(apiserver_admission_webhook_fail_open_count{name=~"(vpol\\.)?validate\\.kyverno\\.svc-(ignore|fail)-finegrained-adhar-batch-(run-integrity|run-integrity-volcano|queue-binding)"}[15m])) > 0
           labels: {severity: critical, source: adhar-batch}
           annotations:
             summary: "A batch run was admitted without its template check"

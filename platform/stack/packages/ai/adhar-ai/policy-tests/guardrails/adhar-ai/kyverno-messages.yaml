@@ -1,0 +1,14 @@
+# Which validation flagged each `fail` row (hack/policy-test.sh).
+adhar-ai-guardrails:
+  adhar-system/unattributed-note: Resources created by the adhar-ai ServiceAccount must carry the label
+  adhar-system/mislabelled-pod: Resources created by the adhar-ai ServiceAccount must carry the label
+  adhar-system/direct-deploy: The adhar-ai agent may not directly create/update/delete platform workloads.
+  adhar-system/direct-cron: The adhar-ai agent may not directly create/update/delete platform workloads.
+  adhar-system/direct-app: The adhar-ai agent may not directly create/update/delete platform workloads.
+  # Both checks, in the rules' order.
+  adhar-system/unattributed-deploy: >-
+    Resources created by the adhar-ai ServiceAccount must carry the label
+    adhar.io/origin=adhar-ai for attribution and audit. The adhar-ai agent may not
+    directly create/update/delete platform workloads. Changes must be proposed as
+    a Gitea PR and applied by ArgoCD after human review (ADR-0024 PR-only write
+    path).

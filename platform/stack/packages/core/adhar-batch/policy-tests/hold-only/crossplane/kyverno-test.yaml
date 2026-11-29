@@ -5,10 +5,9 @@ kind: Test
 metadata:
   name: hold-only-crossplane
 policies:
-  - ../../../manifests/kyverno-hold-only.yaml
+  - ../policy-under-test.yaml
 resources:
   - ../resources.yaml
-variables: ../values.yaml
 userinfo: user.yaml
 results:
-  - { policy: adhar-batch-hold-only, rule: only-the-hold-annotation-changes, kind: BatchJob, resources: [change-the-image, change-a-label], operation: UPDATE, result: skip }
+  - { isValidatingPolicy: true, policy: adhar-batch-hold-only, kind: BatchJob, resources: [change-the-image, change-a-label, drop-the-labels], operation: UPDATE, result: skip }

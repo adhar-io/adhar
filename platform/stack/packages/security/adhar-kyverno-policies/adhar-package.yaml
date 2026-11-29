@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: adhar-kyverno-policies
 category: security
-version: "3.9.0"
+version: "3.10.0"
 description: 'The always-on Kyverno baseline: pod-security policies plus namespace plane-governance rules, all in Audit mode.'
 maintainer:
   name: Adhar Platform Team

@@ -1,0 +1,19 @@
+# Environment namespaces (the Environment composition labels them
+# adhar.io/environment) get both copies; a namespace without the label gets
+# nothing, and adhar-system — where the sources live — is never a target even if
+# it carried the label.
+apiVersion: v1
+kind: Namespace
+metadata: { name: shop-dev, labels: { adhar.io/environment: dev, adhar.io/project: shop } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: shop-prod, labels: { adhar.io/environment: prod } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: team-a, labels: { adhar.io/plane: workload } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: adhar-system, labels: { adhar.io/environment: platform } }

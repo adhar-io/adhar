@@ -202,10 +202,52 @@ func ensureApp(t *testing.T, e *env, spec appSpec) (*RunTemplate, error) {
 }
 
 // errNoTemplate is a scaffold whose template the repository does not offer.
-type errNoTemplate struct{ ids []string }
+// It carries what the CLI said for each id: CI once reported only "none of the
+// templates … is in the platform's template repository" for templates that
+// were upstream, with nothing to tell a missing mirror from an unreachable
+// Gitea or a failed login (2026-11-24).
+type errNoTemplate struct {
+	ids  []string
+	said []string
+}
 
 func (e errNoTemplate) Error() string {
-	return fmt.Sprintf("none of the templates %v is in the platform's template repository", e.ids)
+	msg := fmt.Sprintf("none of the templates %v is in the platform's template repository", e.ids)
+	if len(e.said) > 0 {
+		msg += "; the CLI said: " + strings.Join(e.said, " | ")
+	}
+	return msg
+}
+
+// findTemplate asks the CLI for each id until one is offered. The templates
+// repository is a Gitea pull mirror the controller creates during the
+// bring-up, so a scaffold that starts as soon as the apps converge can find it
+// not yet populated: the lookup is retried for a few minutes before it fails.
+func findTemplate(ctx context.Context, ids []string, within time.Duration) (string, error) {
+	deadline := time.Now().Add(within)
+	var said []string
+	for {
+		said = said[:0]
+		for _, id := range ids {
+			r, err := Adhar(ctx, 2*time.Minute, "application", "templates", id)
+			if err == nil && r.ExitCode == 0 {
+				return id, nil
+			}
+			out := strings.TrimSpace(r.String())
+			if len(out) > 300 {
+				out = out[len(out)-300:]
+			}
+			said = append(said, fmt.Sprintf("%s: %v %s", id, err, out))
+		}
+		if time.Now().After(deadline) {
+			return "", errNoTemplate{ids: ids, said: said}
+		}
+		select {
+		case <-ctx.Done():
+			return "", errNoTemplate{ids: ids, said: append(said, ctx.Err().Error())}
+		case <-time.After(15 * time.Second):
+		}
+	}
 }
 
 func scaffoldApp(t *testing.T, e *env, spec appSpec) (*RunTemplate, error) {
@@ -214,15 +256,9 @@ func scaffoldApp(t *testing.T, e *env, spec appSpec) (*RunTemplate, error) {
 	if spec.Reuse {
 		t.Logf("reusing %s", app)
 	} else {
-		template := ""
-		for _, id := range spec.Templates {
-			if r, err := Adhar(ctx, 2*time.Minute, "application", "templates", id); err == nil && r.ExitCode == 0 {
-				template = id
-				break
-			}
-		}
-		if template == "" {
-			return nil, errNoTemplate{spec.Templates}
+		template, err := findTemplate(ctx, spec.Templates, 5*time.Minute)
+		if err != nil {
+			return nil, err
 		}
 		args := append([]string{"application", "deploy", app, "--template", template}, spec.Params...)
 		r, err := Adhar(ctx, 10*time.Minute, args...)

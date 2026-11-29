@@ -1,0 +1,21 @@
+# Triggers for preview-namespace-guardrails (kyverno/10-preview-guardrails.yaml):
+# a preview namespace as the preview ApplicationSet creates it, and two that are
+# not previews.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: preview-shop-pr-42
+  labels: {adhar.io/preview: "true", adhar.io/plane: preview}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop-dev
+  labels: {adhar.io/plane: workload}
+---
+# The label must be exactly "true".
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: preview-shop-pr-43
+  labels: {adhar.io/preview: "false"}

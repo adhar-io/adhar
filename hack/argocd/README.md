@@ -2,12 +2,16 @@
 
 This directory contains Helm values files for deploying ArgoCD (GitOps Continuous Delivery) in different environments, optimized for both local development and production use cases.
 
-## 🔼 Version: Argo CD v3.6.1 (argo-cd chart 10.12.1)
+## 🔼 Version: Argo CD v3.6.3 (argo-cd chart 10.20.0)
 
-Bumped from v3.5.1 (chart 10.3.3) on 2026-11-05. 3.6.0 went GA on 2026-11-03;
-3.6.1 (2026-11-04) fixes a 3.6.0 UI regression that broke `--rootpath` /
-`--basehref`. Regenerate with `./generate-manifests.sh` (`ARGOCD_VERSION` pins
-the **chart**; chart 10.12.1 → app v3.6.1) using the Makefile-pinned Helm
+Bumped from v3.6.1 (chart 10.12.1) on 2026-11-27 — a patch bump; chart 10.20.0
+also sets a pod-level `seccompProfile: RuntimeDefault` and drops the notifications
+controller's ClusterRole. v3.5.1 (chart 10.3.3) → v3.6.1 was 2026-11-05: 3.6.0 went
+GA on 2026-11-03 and 3.6.1 (2026-11-04) fixed a UI regression that broke
+`--rootpath` / `--basehref`. Before bumping, regenerate at the CURRENT chart
+version into a scratch directory and diff it against the committed manifests: a
+difference beyond a `checksum/cm` annotation is a hand-edit the bump would revert. Regenerate with `./generate-manifests.sh` (`ARGOCD_VERSION` pins
+the **chart**; chart 10.20.0 → app v3.6.3) using the Makefile-pinned Helm
 (`make helm`, v4.2.4 — `make embedded-resources` puts it first on `PATH`).
 
 **The values files are the only source.** Never edit `install.yaml` /
@@ -51,7 +55,7 @@ placeholder in a raw string — ``{{`{{ .Host }}`}}`` — while `oidc.config` (n
   Schedules) evaluates Healthy under it.
 - **Refresh/hydrate requests carry a companion timestamp annotation**
   (`argocd.argoproj.io/refresh-timestamp`, `hydrate-timestamp`), now ignored in
-  `ignoreResourceUpdates.argoproj.io_Application` as upstream's own v3.6.1
+  `ignoreResourceUpdates.argoproj.io_Application` as upstream's own v3.6.3
   install does. A bare `argocd.argoproj.io/refresh` — what the console and the
   convergence driver write — still triggers a refresh; the timestamp is optional.
 - **CRDs are additive only** — `v1alpha1` stays the only served/storage version;

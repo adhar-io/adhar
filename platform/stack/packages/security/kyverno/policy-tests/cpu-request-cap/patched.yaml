@@ -1,0 +1,115 @@
+# What adhar-local-cpu-request-cap leaves each matched pod as. The CONTENT is
+# what the legacy ClusterPolicy produced under the 1.19 CLI; the container
+# ORDER is the original one (the legacy strategic-merge patch moved capped
+# containers to the front, the JSONPatch does not).
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    app: prometheus
+  name: capped
+  namespace: adhar-system
+spec:
+  containers:
+  - image: nginx:1.27
+    name: no-request
+  - image: nginx:1.27
+    name: big
+    resources:
+      limits:
+        cpu: '2'
+        memory: 512Mi
+      requests:
+        cpu: 20m
+        memory: 256Mi
+  - image: nginx:1.27
+    name: whole-core
+    resources:
+      requests:
+        cpu: 20m
+  - image: nginx:1.27
+    name: at-the-cap
+    resources:
+      requests:
+        cpu: 20m
+  - image: nginx:1.27
+    name: same-as-the-cap
+    resources:
+      requests:
+        cpu: '0.02'
+  - image: nginx:1.27
+    name: below-the-cap
+    resources:
+      requests:
+        cpu: 10m
+  - image: nginx:1.27
+    name: just-above
+    resources:
+      requests:
+        cpu: 20m
+  - image: nginx:1.27
+    name: limit-only
+    resources:
+      limits:
+        cpu: '2'
+  - image: nginx:1.27
+    name: memory-only
+    resources:
+      requests:
+        memory: 64Mi
+  - image: nginx:1.27
+    name: decimal
+    resources:
+      requests:
+        cpu: 20m
+  initContainers:
+  - image: busybox:1.36
+    name: init
+    resources:
+      requests:
+        cpu: 500m
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: small
+  namespace: adhar-system
+spec:
+  containers:
+  - image: nginx:1.27
+    name: app
+    resources:
+      requests:
+        cpu: 15m
+  - image: nginx:1.27
+    name: sidecar
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: team-app
+  namespace: team-a
+spec:
+  containers:
+  - image: nginx:1.27
+    name: app
+    resources:
+      requests:
+        cpu: 20m
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    adhar.io/e2e-suite: batch
+    e2e: 'true'
+  name: e2e-lookalike
+  namespace: adhar-system
+spec:
+  containers:
+  - image: nginx:1.27
+    name: app
+    resources:
+      requests:
+        cpu: 20m

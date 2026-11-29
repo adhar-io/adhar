@@ -1,0 +1,25 @@
+# adhar-cache-node-bound-priority when the PriorityClass CANNOT be read. This
+# suite names no `context:`, so resource.Get errors, which is what the
+# admission controller sees when the class is absent or the API server cannot
+# be reached. The legacy apiCall errored the same way; with failurePolicy
+# Ignore the pod is then admitted UNMUTATED, never refused (and never given a
+# class without its value, which the Priority admission plugin would refuse).
+# Pods the policy does not match never make the lookup, so they are still a
+# plain skip.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: node-bound-priority-lookup-fails
+policies:
+  - ../../manifests/node-bound-priority.yaml
+resources:
+  - ../node-bound-priority/resources.yaml
+results:
+  - policy: adhar-cache-node-bound-priority
+    kind: Pod
+    resources: [adhar-cache-0, adhar-cache-1]
+    result: error
+  - policy: adhar-cache-node-bound-priority
+    kind: Pod
+    resources: [adhar-cache-classed, team-cache-0, adhar-cache-elsewhere, not-valkey]
+    result: skip

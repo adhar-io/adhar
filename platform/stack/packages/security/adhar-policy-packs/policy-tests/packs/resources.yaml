@@ -1,0 +1,428 @@
+# The corpus the CIS and SOC2 packs are held to (kyverno-test.yaml): one compliant
+# workload, then one per way of being wrong, the excluded namespaces, and every
+# pod controller Kyverno generates a variant for. Flow style keeps a pod on a line.
+# Compliant with every pack policy.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "good", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# runAsNonRoot and seccomp at POD level only; an init and an ephemeral container that are fine too.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "good-pod-level", "namespace": "shop-dev"}
+spec: {"securityContext": {"runAsNonRoot": true, "seccompProfile": {"type": "Localhost", "localhostProfile": "p.json"}}, "initContainers": [{"name": "init", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "ephemeralContainers": [{"name": "debug", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "privileged": false, "capabilities": {"drop": ["ALL"]}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "privileged": false, "capabilities": {"drop": ["NET_RAW", "ALL"], "add": ["NET_BIND_SERVICE"]}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "hostPID": false, "hostIPC": false, "hostNetwork": false, "volumes": [{"name": "tmp", "emptyDir": {}}]}
+---
+# securityContext.privileged: true on a container.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "privileged-container", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}, "privileged": true}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# …on an initContainer.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "privileged-init", "namespace": "shop-dev"}
+spec: {"initContainers": [{"name": "init", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}, "privileged": true}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# …on an ephemeralContainer.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "privileged-ephemeral", "namespace": "shop-dev"}
+spec: {"ephemeralContainers": [{"name": "debug", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}, "privileged": true}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# hostPID: true.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "host-pid", "namespace": "shop-dev"}
+spec: {"hostPID": true, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# hostIPC: true.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "host-ipc", "namespace": "shop-dev"}
+spec: {"hostIPC": true, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# hostNetwork: true.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "host-network", "namespace": "shop-dev"}
+spec: {"hostNetwork": true, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# One hostPath volume among others.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "hostpath-volume", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "volumes": [{"name": "tmp", "emptyDir": {}}, {"name": "host", "hostPath": {"path": "/var/log"}}]}
+---
+# runAsNonRoot set nowhere.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "root-nowhere-said", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# Every container says runAsNonRoot except the initContainer.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "root-init-unsaid", "namespace": "shop-dev"}
+spec: {"initContainers": [{"name": "init", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# Pod level says false, every container says true: the second alternative holds.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "root-pod-false-containers-true", "namespace": "shop-dev"}
+spec: {"securityContext": {"runAsNonRoot": false}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# Pod level says true, a container says false: the first alternative holds (as it did).
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "root-pod-true-container-false", "namespace": "shop-dev"}
+spec: {"securityContext": {"runAsNonRoot": true}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": false, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# allowPrivilegeEscalation not set (the kubelet reads that as true).
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "escalation-unset", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# allowPrivilegeEscalation: true.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "escalation-true", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": true, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# …unset on an initContainer only.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "escalation-init-unset", "namespace": "shop-dev"}
+spec: {"initContainers": [{"name": "init", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# A container with no securityContext at all.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "no-security-context", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# No capabilities block.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "caps-drop-missing", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# Drops NET_RAW only.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "caps-drop-some", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["NET_RAW"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# An ephemeralContainer that drops nothing.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "caps-ephemeral-missing", "namespace": "shop-dev"}
+spec: {"ephemeralContainers": [{"name": "debug", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# No resources.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "resources-none", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# Everything but limits.cpu.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "resources-no-cpu-limit", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# The second container has requests only.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "resources-second-container", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}, {"name": "sidecar", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "10m", "memory": "16Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# Quantities written as numbers.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "resources-numeric", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": 1, "memory": 134217728}, "limits": {"cpu": 2, "memory": 268435456}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# An initContainer without resources is not checked.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "resources-init-none", "namespace": "shop-dev"}
+spec: {"initContainers": [{"name": "init", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# In the default namespace.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "in-default", "namespace": "default"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# No seccomp profile anywhere.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "seccomp-unset", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# Unconfined on the container, nothing at pod level.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "seccomp-unconfined", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "Unconfined"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# Pod level Unconfined, every container RuntimeDefault: the second alternative holds.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "seccomp-pod-unconfined-containers-set", "namespace": "shop-dev"}
+spec: {"securityContext": {"seccompProfile": {"type": "Unconfined"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# :latest.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "image-latest", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:latest", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# No tag and no digest.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "image-untagged", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# Pinned by digest.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "image-digest", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app@sha256:0000000000000000000000000000000000000000000000000000000000000000", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# A registry port is a colon: the legacy check accepted it, and so does this one.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "image-port-no-tag", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "harbor.adhar.localtest.me:8443/library/app", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# The second container is :latest.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "image-second-latest", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}, {"name": "sidecar", "image": "quay.io/acme/sidecar:latest", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# An initContainer on :latest from a foreign registry is not checked (containers only, as before).
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "image-init-latest", "namespace": "shop-dev"}
+spec: {"initContainers": [{"name": "init", "image": "registry.example.com/x:latest", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# A registry outside the allowlist.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "registry-foreign", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "registry.example.com/acme/app:1.0", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# A bare image name is Docker Hub to the kubelet, but not `docker.io/…` as written.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "registry-bare-name", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "nginx:1.27", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# Harbor by its in-cluster Service.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "registry-harbor-in-cluster", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "harbor-core.adhar-system.svc.cluster.local/library/app:1", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# A host that only starts like Harbor's in-cluster name.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "registry-harbor-lookalike", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "harbor-core.adhar-system.svc.cluster.local.evil.example/app:1", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# The platform Gitea registry.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "registry-gitea", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "gitea.adhar.localtest.me:8443/adhar/app:1", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# No probes.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "probes-none", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}}]}
+---
+# Liveness only.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "probes-liveness-only", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}
+---
+# The second container has none.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "probes-second-container", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}, {"name": "sidecar", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}}]}
+---
+# A batch run has nothing to probe.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "probes-batch-run", "namespace": "shop-dev", "labels": {"adhar.io/workload": "batch"}}
+spec: {"restartPolicy": "Never", "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}}]}
+---
+# Excluded namespace.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "everything-wrong-in-kube-system", "namespace": "kube-system"}
+spec: {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}]}
+---
+# Excluded namespace.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "everything-wrong-in-adhar-system", "namespace": "adhar-system"}
+spec: {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}]}
+---
+# Excluded namespace.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "everything-wrong-in-crossplane-system", "namespace": "crossplane-system"}
+spec: {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}]}
+---
+# Excluded namespace.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "everything-wrong-in-local-path-storage", "namespace": "local-path-storage"}
+spec: {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}]}
+---
+# Wrong for every Pod policy at once.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "everything-wrong", "namespace": "shop-dev"}
+spec: {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}]}
+---
+# A compliant Deployment.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-good", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/owner": "payments"}}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}}}
+---
+# A Deployment whose pod template is wrong for every Pod policy, with no ownership labels.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-everything-wrong", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}]}}}
+---
+# A compliant StatefulSet.
+apiVersion: "apps/v1"
+kind: "StatefulSet"
+metadata: {"name": "statefulset-good", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/owner": "payments"}}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}}, "serviceName": "statefulset-good"}
+---
+# A StatefulSet whose pod template is wrong for every Pod policy, with no ownership labels.
+apiVersion: "apps/v1"
+kind: "StatefulSet"
+metadata: {"name": "statefulset-everything-wrong", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}]}}, "serviceName": "statefulset-everything-wrong"}
+---
+# A compliant DaemonSet.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "daemonset-good", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/owner": "payments"}}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}}}
+---
+# A DaemonSet whose pod template is wrong for every Pod policy, with no ownership labels.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "daemonset-everything-wrong", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}]}}}
+---
+# A compliant ReplicaSet.
+apiVersion: "apps/v1"
+kind: "ReplicaSet"
+metadata: {"name": "replicaset-good", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/owner": "payments"}}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}}}
+---
+# A ReplicaSet whose pod template is wrong for every Pod policy, with no ownership labels.
+apiVersion: "apps/v1"
+kind: "ReplicaSet"
+metadata: {"name": "replicaset-everything-wrong", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}]}}}
+---
+# A compliant Job.
+apiVersion: "batch/v1"
+kind: "Job"
+metadata: {"name": "job-good", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/owner": "payments"}}
+spec: {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "restartPolicy": "Never"}}}
+---
+# A Job whose pod template is wrong for every Pod policy, with no ownership labels.
+apiVersion: "batch/v1"
+kind: "Job"
+metadata: {"name": "job-everything-wrong", "namespace": "shop-dev"}
+spec: {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}], "restartPolicy": "Never"}}}
+---
+# A compliant CronJob.
+apiVersion: "batch/v1"
+kind: "CronJob"
+metadata: {"name": "cronjob-good", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/owner": "payments"}}
+spec: {"schedule": "0 1 * * *", "jobTemplate": {"spec": {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "restartPolicy": "Never"}}}}}
+---
+# A CronJob whose pod template is wrong for every Pod policy, with no ownership labels.
+apiVersion: "batch/v1"
+kind: "CronJob"
+metadata: {"name": "cronjob-everything-wrong", "namespace": "shop-dev"}
+spec: {"schedule": "0 1 * * *", "jobTemplate": {"spec": {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}], "restartPolicy": "Never"}}}}}
+---
+# Excluded namespace.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-everything-wrong-in-adhar-system", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "containers": [{"name": "app", "image": "registry.example.com/acme/app:latest", "securityContext": {"privileged": true}}]}}}
+---
+# A compliant Deployment in the default namespace.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-in-default", "namespace": "default", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/owner": "payments"}}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}}}
+---
+# Owned through the hierarchy's adhar.io/team.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-team-owner", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/team": "payments"}}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}}}
+---
+# An owner but no app.kubernetes.io/name.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-owner-no-name", "namespace": "shop-dev", "labels": {"adhar.io/owner": "payments"}}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}}}
+---
+# A name but no owner.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-name-no-owner", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop"}}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}}}
+---
+# An empty owner label.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-empty-owner", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/owner": ""}}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}}}
+---
+# Ownership labels on the pod template, not on the Deployment.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-labels-on-template-only", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b", "app.kubernetes.io/name": "shop", "adhar.io/owner": "payments"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}]}}}
+---
+# A batch run: the label is on the POD TEMPLATE, which is what the generated controller variant reads.
+apiVersion: "batch/v1"
+kind: "Job"
+metadata: {"name": "job-batch-label-on-template", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/owner": "payments"}}
+spec: {"template": {"metadata": {"labels": {"a": "b", "adhar.io/workload": "batch"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}}], "restartPolicy": "Never"}}}
+---
+# The label on the Job but not on its pods: the pods are not batch runs.
+apiVersion: "batch/v1"
+kind: "Job"
+metadata: {"name": "job-batch-label-on-job-only", "namespace": "shop-dev", "labels": {"app.kubernetes.io/name": "shop", "adhar.io/owner": "payments", "adhar.io/workload": "batch"}}
+spec: {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}}], "restartPolicy": "Never"}}}
+---
+# Volcano's Job shares the kind name: the rules that name kinds with no API group reach it.
+apiVersion: "batch.volcano.sh/v1alpha1"
+kind: "Job"
+metadata: {"name": "volcano-job-no-owner", "namespace": "shop-dev"}
+spec: {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"allowPrivilegeEscalation": false, "runAsNonRoot": true, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}, "livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}, "readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}}}], "restartPolicy": "Never"}}}

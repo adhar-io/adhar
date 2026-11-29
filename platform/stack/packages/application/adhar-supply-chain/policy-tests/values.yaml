@@ -1,0 +1,19 @@
+# The namespaces the fixtures run in. `kubernetes.io/metadata.name` is written out
+# because the kyverno CLI has no API server to stamp it, and the policies select on
+# it: `adhar-system` is where kpack builds and the platform run, `team-a` is a
+# workload namespace.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: namespaces
+namespaces:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: adhar-system
+      labels: { kubernetes.io/metadata.name: adhar-system }
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: team-a
+      labels: { kubernetes.io/metadata.name: team-a, adhar.io/plane: workload }

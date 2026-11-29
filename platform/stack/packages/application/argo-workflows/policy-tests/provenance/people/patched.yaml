@@ -1,0 +1,22 @@
+# What the API server stores: the authenticated identity, whatever the client
+# wrote, and a label-safe form of it (lower case, runs of other characters as one
+# hyphen).
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: forged
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "oidc:Alice@Example.com"}
+  labels: {adhar.io/submitter: oidc-alice-example.com}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: unnamed
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "oidc:Alice@Example.com"}
+  labels: {adhar.io/submitter: oidc-alice-example.com}
+spec:
+  workflowTemplateRef: {name: nightly-report}

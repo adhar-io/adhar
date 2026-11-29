@@ -1,0 +1,12 @@
+# Which validation refused each `fail` row (hack/policy-test.sh): a CEL policy
+# reports one result per resource, so the opening words of its message are what
+# say which former rule fired.
+adhar-workflow-drafts-dev-only:
+  shop-test/release-check-draft-bob: WorkflowTemplate release-check-draft-bob is a draft (adhar.io/workflow-draft), and drafts
+  shop-prod/release-check-draft-carol: WorkflowTemplate release-check-draft-carol is a draft (adhar.io/workflow-draft), and drafts
+  adhar-system/platform-draft: WorkflowTemplate platform-draft is a draft (adhar.io/workflow-draft), and drafts
+  shop-dev/yes-draft-alice: WorkflowTemplate yes-draft-alice sets adhar.io/workflow-draft to something other than
+  shop-dev/forever-draft-alice: Draft WorkflowTemplate forever-draft-alice must carry adhar.io/draft-expires, an RFC
+  shop-dev/garbled-draft-alice: Draft WorkflowTemplate garbled-draft-alice must carry adhar.io/draft-expires, an RFC
+  shop-dev/zoneless-draft-alice: Draft WorkflowTemplate zoneless-draft-alice must carry adhar.io/draft-expires, an RFC
+  shop-dev/longlived-draft-alice: Draft WorkflowTemplate longlived-draft-alice must carry adhar.io/draft-expires, an RFC

@@ -29,6 +29,8 @@ var consoleWatchedResources = []groupResource{
 	{"batch", "jobs"},
 	{"argoproj.io", "applications"},
 	{"argoproj.io", "rollouts"},
+	// The workflow recorder (design 0026 §7.4): run lifecycle and approvals.
+	{"argoproj.io", "workflows"},
 	{"tekton.dev", "pipelineruns"},
 	{"kargo.akuity.io", "freights"},
 	{"kargo.akuity.io", "promotions"},
@@ -217,6 +219,19 @@ func TestConsoleWatchListMatchesTheConsoleSource(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.ts"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The workflow recorder (design 0026 §7.4) runs the same runWatch as the
+	// same ServiceAccount from its own module; its watches need the same grant.
+	recorder := filepath.Join(dir, "..", "workflows", "recorder.ts")
+	if _, err := os.Stat(recorder); err == nil {
+		files = append(files, recorder)
+		b, err := os.ReadFile(recorder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tsSourceRe.FindAllStringSubmatch(string(b), -1)) == 0 {
+			t.Errorf("parsed no watch from %s — its WatchSpec literal shape changed; update tsSourceRe", recorder)
+		}
 	}
 	watched := map[groupResource]bool{}
 	var xrKinds []string

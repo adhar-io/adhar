@@ -86,6 +86,19 @@ spec:
             {{- $daprConfigDB := get (dict "dev" "9" "test" "10" "prod" "11") $tier | default "9" -}}
             {{- $daprLabels := dict "adhar.io/organisation" $org "adhar.io/team" $team "adhar.io/environment" $env "app.kubernetes.io/part-of" "dapr" -}}
             {{- if $project }}{{ $_ := set $daprLabels "adhar.io/project" $project }}{{ end -}}
+            {{- /* Argo Workflows (docs/design/0026 §4.3, §5.6): team workflows run HERE, as
+                   the adhar-workflow ServiceAccount the controller's workflowDefaults name,
+                   and at most `workflowParallelism` at a time (the namespace label the
+                   controller reads; dev 3, test 3, prod 5). Composed only where the engine
+                   runs — its workflows CRD exists (ExtraResources below) — so a cluster
+                   without Argo Workflows (the local profile) composes the environment it
+                   always did. The CRD outlives the package (INV-11), so switching the
+                   package off leaves these in place: they bind roles that then grant
+                   nothing, and running workflows keep their identity. */ -}}
+            {{- $argoInstalled := gt (len (default (list) (getExtraResources . "argoWorkflowsCRD"))) 0 -}}
+            {{- $wfParallelism := int (dig "workflowParallelism" (get (dict "dev" 3 "test" 3 "prod" 5) $tier | default 3) $p) -}}
+            {{- $wfLabels := dict "adhar.io/organisation" $org "adhar.io/team" $team "adhar.io/environment" $env "app.kubernetes.io/part-of" "argo-workflows" -}}
+            {{- if $project }}{{ $_ := set $wfLabels "adhar.io/project" $project }}{{ end -}}
             ---
             # Namespace (cluster-scoped) wrapped in a provider-kubernetes Object
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -113,6 +126,9 @@ spec:
                       {{- end }}
                       adhar.io/environment: {{ $env | quote }}
                       adhar.io/tier: {{ $tier | quote }}
+                      {{- if $argoInstalled }}
+                      workflows.argoproj.io/parallelism-limit: {{ $wfParallelism | toString | quote }}
+                      {{- end }}
                       {{- range $k, $v := (dig "labels" dict $p) }}
                       {{ $k }}: {{ $v | quote }}
                       {{- end }}
@@ -308,12 +324,78 @@ spec:
                   roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: admin }
                   subjects:
                     - { apiGroup: rbac.authorization.k8s.io, kind: Group, name: {{ printf "oidc:org-%s-admin" $org | quote }} }
+            {{- if $argoInstalled }}
+            {{- /* The executor identity (docs/design/0026 §5.6). Three bindings, each a
+                   ClusterRole held in this namespace only:
+                     adhar-workflow-executor  what Argo's wait/agent containers need to
+                                              report a step (workflowtaskresults,
+                                              workflowtasksets) — the documented minimum;
+                     view                     read what the workflow acts on here (no
+                                              Secrets: `view` holds none);
+                     adhar-workflow-launcher  start Workflows and Jobs in THIS namespace
+                                              (Kyverno decides which templates).
+                   The roles ship with application/argo-workflows (manifests/platform/
+                   rbac.yaml). Workflow authors may not pick a reserved platform identity
+                   instead (Kyverno adhar-workflow-reserved-serviceaccounts). */}}
+            {{- range $wf := list (dict "res" "workflow-executor" "role" "adhar-workflow-executor") (dict "res" "workflow-view" "role" "view") (dict "res" "workflow-launcher" "role" "adhar-workflow-launcher") }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $wf.res }}
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: {{ printf "adhar-%s" $wf.res }}
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $wf.role }} }
+                  subjects:
+                    - { kind: ServiceAccount, name: adhar-workflow, namespace: {{ $name }} }
+            {{- end }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-sa
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: adhar-workflow
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+            {{- end }}
             ---
             # What the Dapr block below reads from the cluster: whether Dapr runs
-            # here at all, and whether the platform's Kafka does.
+            # here at all, and whether the platform's Kafka does; and whether Argo
+            # Workflows does (its workflows CRD).
             apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
             kind: ExtraResources
             requirements:
+              argoWorkflowsCRD:
+                apiVersion: apiextensions.k8s.io/v1
+                kind: CustomResourceDefinition
+                matchName: workflows.argoproj.io
               daprComponentsCRD:
                 apiVersion: apiextensions.k8s.io/v1
                 kind: CustomResourceDefinition
@@ -710,6 +792,15 @@ spec:
                 message: "Dapr is not installed on this cluster (no components.dapr.io)"
                 {{- else }}
                 message: "parameters.dapr.enabled is false"
+                {{- end }}
+              workflows:
+                enabled: {{ $argoInstalled }}
+                {{- if $argoInstalled }}
+                serviceAccount: adhar-workflow
+                parallelism: {{ $wfParallelism }}
+                message: {{ printf "workflows run as adhar-workflow, at most %d at a time" $wfParallelism | quote }}
+                {{- else }}
+                message: "Argo Workflows is not installed on this cluster (no workflows.argoproj.io)"
                 {{- end }}
     - step: ready
       functionRef:

@@ -1,0 +1,143 @@
+# compliancepolicy-local/update: allowExistingViolations, which every legacy Enforce rule had
+# (Kyverno's default is true) and CEL has no switch for. An UPDATE is refused only
+# when it makes the object break a rule it kept; an object that already broke it can
+# still be updated (labelled, finalizer removed, debugged). Expected results are the
+# LEGACY engine's (kyverno 1.19 pkg/engine/handlers/validation/validate_resource.go:
+# the prior object is validated as a CREATE and a rule failing on both is skipped),
+# computed from the 1.19 CLI's verdict on each new and each old object; a legacy
+# skip is an allowed update, which the CEL policy reports as pass. Legacy skips:
+#   baseline-disallow-host-path/host-path-kept
+#   baseline-disallow-privileged/debug-privileged-kept
+#   baseline-disallow-privileged/privileged-kept
+#   baseline-require-limits/limits-kept
+#   baseline-require-limits/memory-dropped-while-cpu-missing
+#   baseline-require-non-root/non-root-kept
+# policy-under-test.yaml is ../policies.yaml with every `oldObject.` read through
+# `variables.old` (old-objects.yaml), which TestComposedKyvernoPolicyFixturesAreWhatTheCompositionsEmit
+# holds to exactly that. Pods only: the variable is not rewritten for the Pod-controller
+# variants (their oldObject path is proven by ../ 's unchanged UPDATE rows).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: compliancepolicy-local-update
+policies:
+- policy-under-test.yaml
+resources:
+- resources.yaml
+results:
+- isValidatingPolicy: true
+  policy: baseline-require-limits
+  kind: Pod
+  resources:
+  - unchanged-good
+  - limits-kept
+  - limits-fixed
+  - privileged-introduced
+  - privileged-kept
+  - privileged-fixed
+  - debug-privileged-introduced
+  - debug-privileged-kept
+  - debug-privileged-fixed
+  - non-root-introduced
+  - non-root-kept
+  - non-root-fixed
+  - host-path-introduced
+  - host-path-kept
+  - host-path-fixed
+  - memory-dropped-while-cpu-missing
+  operation: UPDATE
+  result: pass
+- isValidatingPolicy: true
+  policy: baseline-require-limits
+  kind: Pod
+  resources:
+  - limits-introduced
+  operation: UPDATE
+  result: fail
+- isValidatingPolicy: true
+  policy: baseline-disallow-privileged
+  kind: Pod
+  resources:
+  - unchanged-good
+  - limits-introduced
+  - limits-kept
+  - limits-fixed
+  - privileged-kept
+  - privileged-fixed
+  - debug-privileged-kept
+  - debug-privileged-fixed
+  - non-root-introduced
+  - non-root-kept
+  - non-root-fixed
+  - host-path-introduced
+  - host-path-kept
+  - host-path-fixed
+  - memory-dropped-while-cpu-missing
+  operation: UPDATE
+  result: pass
+- isValidatingPolicy: true
+  policy: baseline-disallow-privileged
+  kind: Pod
+  resources:
+  - privileged-introduced
+  - debug-privileged-introduced
+  operation: UPDATE
+  result: fail
+- isValidatingPolicy: true
+  policy: baseline-require-non-root
+  kind: Pod
+  resources:
+  - unchanged-good
+  - limits-introduced
+  - limits-kept
+  - limits-fixed
+  - privileged-introduced
+  - privileged-kept
+  - privileged-fixed
+  - debug-privileged-introduced
+  - debug-privileged-kept
+  - debug-privileged-fixed
+  - non-root-kept
+  - non-root-fixed
+  - host-path-introduced
+  - host-path-kept
+  - host-path-fixed
+  - memory-dropped-while-cpu-missing
+  operation: UPDATE
+  result: pass
+- isValidatingPolicy: true
+  policy: baseline-require-non-root
+  kind: Pod
+  resources:
+  - non-root-introduced
+  operation: UPDATE
+  result: fail
+- isValidatingPolicy: true
+  policy: baseline-disallow-host-path
+  kind: Pod
+  resources:
+  - unchanged-good
+  - limits-introduced
+  - limits-kept
+  - limits-fixed
+  - privileged-introduced
+  - privileged-kept
+  - privileged-fixed
+  - debug-privileged-introduced
+  - debug-privileged-kept
+  - debug-privileged-fixed
+  - non-root-introduced
+  - non-root-kept
+  - non-root-fixed
+  - host-path-kept
+  - host-path-fixed
+  - memory-dropped-while-cpu-missing
+  operation: UPDATE
+  result: pass
+- isValidatingPolicy: true
+  policy: baseline-disallow-host-path
+  kind: Pod
+  resources:
+  - host-path-introduced
+  operation: UPDATE
+  result: fail

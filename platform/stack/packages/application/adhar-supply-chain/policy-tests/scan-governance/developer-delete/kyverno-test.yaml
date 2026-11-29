@@ -1,0 +1,56 @@
+# A developer DELETING: the governed ConfigMaps are refused; deleting a PipelineRun is not
+# a review decision.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scan-governance-developer-delete
+policies:
+- ../../../kyverno/50-scan-governance.yaml
+resources:
+- ../resources.yaml
+variables: ../../values.yaml
+context: ../cluster.yaml
+userinfo: user.yaml
+results:
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy
+  result: fail
+  operation: DELETE
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-waivers
+  result: fail
+  operation: DELETE
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy-global
+  result: fail
+  operation: DELETE
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-waivers-global
+  result: fail
+  operation: DELETE
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - app-settings
+  result: skip
+  operation: DELETE
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: PipelineRun
+  resources:
+  - review-approved
+  result: skip
+  operation: DELETE

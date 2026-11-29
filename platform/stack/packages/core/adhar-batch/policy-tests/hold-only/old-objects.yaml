@@ -1,0 +1,27 @@
+# The BatchJob before each update in resources.yaml, by name: the kyverno CLI has no
+# old resource for a CEL policy, so generate-policies.sh writes these into the copy
+# of the policy the suites run (policy-under-test.yaml).
+oldObjects:
+  set-the-hold: &deployed
+    metadata:
+      labels: { team: payments }
+      annotations: { example.io/note: "kept" }
+    spec: { parameters: { job: importJob, image: "harbor/importer@sha256:aaaa", database: { secretRef: importer-db-app } } }
+  change-the-image: *deployed
+  hold-and-change-the-image: *deployed
+  change-a-label: *deployed
+  change-another-annotation: *deployed
+  release-the-hold:
+    metadata:
+      labels: { team: payments }
+      annotations: { adhar.io/batch-hold: quarter-end freeze, example.io/note: "kept" }
+    spec: { parameters: { job: importJob, image: "harbor/importer@sha256:aaaa", database: { secretRef: importer-db-app } } }
+  # A BatchJob that had no annotations at all: holding it creates the map.
+  hold-the-unannotated:
+    metadata:
+      labels: { team: payments }
+    spec: { parameters: { job: importJob, image: "harbor/importer@sha256:aaaa", database: { secretRef: importer-db-app } } }
+  # Dropping every label is changing them; an absent map is not an empty one.
+  drop-the-labels: *deployed
+  # Dropping another annotation is changing the annotations.
+  drop-another-annotation: *deployed

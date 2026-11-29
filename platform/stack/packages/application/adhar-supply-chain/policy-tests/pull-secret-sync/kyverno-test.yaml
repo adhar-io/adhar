@@ -1,0 +1,18 @@
+# sync-harbor-pull-secret (a CEL GeneratingPolicy since the Kyverno 1.20
+# migration): every namespace labelled adhar.io/environment receives
+# harbor-dockercfg and root-creds cloned from adhar-system — the legacy policy
+# under the 1.19 CLI generated the same two Secrets from the same sources. A
+# namespace without the label, and adhar-system itself, receive nothing.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: pull-secret-sync
+policies:
+  - ../../manifests/55-pull-secret-sync.yaml
+resources:
+  - resources.yaml
+context: cluster.yaml
+results:
+  - { policy: sync-harbor-pull-secret, isGeneratingPolicy: true, kind: Namespace, resources: [shop-dev], generatedResource: generated-shop-dev.yaml, result: pass }
+  - { policy: sync-harbor-pull-secret, isGeneratingPolicy: true, kind: Namespace, resources: [shop-prod], generatedResource: generated-shop-prod.yaml, result: pass }
+  - { policy: sync-harbor-pull-secret, isGeneratingPolicy: true, kind: Namespace, resources: [team-a, adhar-system], result: skip }

@@ -1,0 +1,24 @@
+# The namespaces the fixtures run in. `kubernetes.io/metadata.name` is written out
+# because the kyverno CLI has no API server to stamp it, and the policies select on
+# it: `team-a` is a workload namespace, `adhar-system` is excluded by NAME, and
+# `platform-by-label` only by the `adhar.io/plane: control` label.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: namespaces
+namespaces:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: team-a
+      labels: { kubernetes.io/metadata.name: team-a, adhar.io/plane: workload }
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: adhar-system
+      labels: { kubernetes.io/metadata.name: adhar-system }
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: platform-by-label
+      labels: { kubernetes.io/metadata.name: platform-by-label, adhar.io/plane: control }

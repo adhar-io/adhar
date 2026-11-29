@@ -1,17 +1,22 @@
 # Admission gate — only cosign-signed images from our Harbor may run.
 #
-# SCOPED on purpose: imageReferences matches ONLY
-# harbor-core.adhar-system.svc.cluster.local/library/* — i.e. images this
-# supply chain builds. Every other image (upstream platform components, which are
-# not signed by us) is simply not matched by this rule, so nothing else is
-# blocked. mutateDigest rewrites the admitted tag to the verified digest, so what
-# runs is exactly what was verified.
+# SCOPED on purpose: matchImageReferences matches ONLY the Harbor `library`
+# project — i.e. images this supply chain builds. Every other image (upstream
+# platform components, which are not signed by us) is simply not matched by
+# this policy, so nothing else is blocked. mutateDigest rewrites the admitted
+# tag to the verified digest, so what runs is exactly what was verified.
 #
-# The publicKey below is the cosign.pub generated into the `cosign-key` secret by
-# 00-foundation.yaml. Keep it in sync if the key is rotated:
-#   kubectl get secret cosign-key -n adhar-system -o jsonpath='{.data.cosign\.pub}' | base64 -d
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# The key is the cosign.pub generated into the `cosign-key` Secret by
+# 00-foundation.yaml, read from that Secret at admission time — a rotated key is
+# picked up without editing this file.
+#
+# CEL (Kyverno 1.20): this was a kyverno.io/v1 ClusterPolicy `verifyImages`
+# rule; 1.20 removed that engine, so it is now an ImageValidatingPolicy of the
+# SAME name. The one core/v1 pods rule (no objectSelector, no excluded rules) is
+# what lets Kyverno autogen the Deployment / DaemonSet / StatefulSet /
+# ReplicaSet / Job / CronJob twins, as the legacy Pod rule did.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
 metadata:
   name: verify-supply-chain-images
   annotations:
@@ -20,55 +25,85 @@ metadata:
     policies.kyverno.io/category: Software Supply Chain Security
     policies.kyverno.io/severity: high
 spec:
-  validationFailureAction: Enforce
-  background: false
-  webhookTimeoutSeconds: 30
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  webhookConfiguration:
+    timeoutSeconds: 30
   failurePolicy: Ignore
-  rules:
-    - name: verify-harbor-library-signature
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-      exclude:
-        # adhar-system is where kpack build pods run (and is now admitted by
-        # Kyverno so the build-pod CA mutate can fire — see security/kyverno).
-        # Harbor's registry is HTTPS now, so signature verification here would
-        # require the Kyverno admission controller itself to trust the adhar CA
-        # and reach Harbor at admission time; to avoid coupling platform-namespace
-        # admission to Harbor availability, verification is scoped to workload
-        # namespaces and skipped for adhar-system (its images are still signed by
-        # kpack at build time).
-        any:
-          - resources:
-              namespaces: [adhar-system]
-      verifyImages:
-        - imageReferences:
-            # The name the Tekton pipelines push to (adhar-controlplane Service DNS).
-            - "harbor-core.adhar-system.svc.cluster.local/library/*"
-            # The name workloads PULL by. A node kubelet resolves through the
-            # host resolver, which cannot see *.svc.cluster.local, so every pod
-            # referencing the adhar-controlplane name sat in ImagePullBackOff with "no
-            # such host". Workload manifests use the platform-edge Harbor name
-            # instead; both point at the same repository, so one signature
-            # satisfies either. The trailing wildcard covers the local ":8443"
-            # form and the port-less form behind a 443 LoadBalancer.
-            - "harbor.*/library/*"
-          mutateDigest: true
-          verifyDigest: true
-          required: true
-          attestors:
-            - count: 1
-              entries:
-                - keys:
-                    # The key the platform's cosign-sign Task signs with — Secret/cosign-key,
-                    # generated per cluster by security/cosign. This used to be an INLINE public
-                    # key that could never match a cluster-generated private key, so every
-                    # signed image was refused as "no matching signatures: invalid signature"
-                    # (2026-09-15 DO bring-up) — the enforce policy blocked the very images the
-                    # platform had just signed.
-                    secret:
-                      name: cosign-key
-                      namespace: adhar-system
-                    rekor:
-                      ignoreTlog: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        # The subresource too: `kubectl debug` adds an ephemeral container
+        # through it, and the legacy Pod rule saw that (Kyverno registered it
+        # beside every pods rule). A CEL policy matches only what it lists.
+        resources: ["pods", "pods/ephemeralcontainers"]
+    # adhar-system is where kpack build pods run (and is now admitted by
+    # Kyverno so the build-pod CA mutate can fire — see security/kyverno).
+    # Harbor's registry is HTTPS now, so signature verification here would
+    # require the Kyverno admission controller itself to trust the adhar CA
+    # and reach Harbor at admission time; to avoid coupling platform-namespace
+    # admission to Harbor availability, verification is scoped to workload
+    # namespaces and skipped for adhar-system (its images are still signed by
+    # kpack at build time).
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [adhar-system]
+  # An UPDATE that leaves every image as it was is not verified again — the
+  # legacy verifyImages rule skipped an unchanged image it had already verified
+  # (the kyverno.io/verify-images annotation), so labelling, scaling or
+  # restarting a workload never depended on the registry being reachable.
+  # (Any changed image re-verifies them all; the legacy rule re-verified only
+  # the changed one.)
+  matchConditions:
+    - name: images-changed-or-created
+      expression: >-
+        request.operation != "UPDATE" ||
+        object.spec.containers.map(c, c.image) != oldObject.spec.containers.map(c, c.image) ||
+        object.spec.?initContainers.orValue([]).map(c, c.image) !=
+          oldObject.spec.?initContainers.orValue([]).map(c, c.image) ||
+        object.spec.?ephemeralContainers.orValue([]).map(c, c.image) !=
+          oldObject.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+  matchImageReferences:
+    # The name the Tekton pipelines push to (adhar-controlplane Service DNS).
+    - glob: "harbor-core.adhar-system.svc.cluster.local/library/*"
+    # The name workloads PULL by. A node kubelet resolves through the
+    # host resolver, which cannot see *.svc.cluster.local, so every pod
+    # referencing the adhar-controlplane name sat in ImagePullBackOff with "no
+    # such host". Workload manifests use the platform-edge Harbor name
+    # instead; both point at the same repository, so one signature
+    # satisfies either. The trailing wildcard covers the local ":8443"
+    # form and the port-less form behind a 443 LoadBalancer.
+    - glob: "harbor.*/library/*"
+  attestors:
+    # The key the platform's cosign-sign Task signs with — Secret/cosign-key,
+    # generated per cluster by security/cosign. This used to be an INLINE public
+    # key that could never match a cluster-generated private key, so every
+    # signed image was refused as "no matching signatures: invalid signature"
+    # (2026-09-15 DO bring-up) — the enforce policy blocked the very images the
+    # platform had just signed.
+    - name: platformKey
+      cosign:
+        key:
+          expression: >-
+            string(base64.decode(resource.Get("v1", "secrets", "adhar-system", "cosign-key").data["cosign.pub"]))
+        ctlog:
+          insecureIgnoreTlog: true
+  validationConfigurations:
+    mutateDigest: true
+    verifyDigest: true
+    required: true
+  validations:
+    # Every matched image (containers, initContainers, ephemeralContainers).
+    - expression: >-
+        images.all(category, images[category].all(image,
+          verifyImageSignatures(image, [attestors.platformKey]) > 0))
+      message: >-
+        image signature verification failed: images from the Harbor library
+        project must be signed with the platform key (Secret
+        adhar-system/cosign-key) by the supply-chain pipeline.

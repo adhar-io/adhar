@@ -158,7 +158,7 @@ CURATED = {
    license="MIT", homepage="https://posthog.com",
    keywords="analytics product events clickhouse"),
  "application/preview-environments": dict(
-   description="Guardrails for ephemeral preview namespaces (ADR-0017): Kyverno rules that stamp every preview namespace with a ResourceQuota and a LimitRange.",
+   description="Guardrails for ephemeral preview namespaces (ADR-0017): a Kyverno GeneratingPolicy that stamps every preview namespace with a ResourceQuota and a LimitRange.",
    license="Apache-2.0", homepage=ADHAR_REPO, version="0.1.0",
    keywords="preview ephemeral quota kyverno"),
  "application/scorecards": dict(
@@ -206,7 +206,7 @@ CURATED = {
    keywords="elt ingestion data-integration"),
  "data/cnpg": dict(
    description="CloudNativePG operator — the platform's PostgreSQL: HA clusters, scheduled barman backups and a Prometheus exporter.",
-   license="Apache-2.0", homepage="https://cloudnative-pg.io", appVersion="1.30.0",
+   license="Apache-2.0", homepage="https://cloudnative-pg.io", appVersion="1.30.2",
    keywords="postgresql database operator cnpg"),
  "data/dagster": dict(
    description="Dagster orchestration for data assets and pipelines, with the webserver behind Keycloak SSO.",
@@ -420,7 +420,7 @@ VENDORED = {
  "application/argo-workflows": "https://github.com/argoproj/argo-workflows/releases",
  "application/buildpack": "https://github.com/buildpacks-community/kpack/releases",
  "application/knative": "https://github.com/knative/operator/releases",
- "application/tekton": "https://storage.googleapis.com/tekton-releases",
+ "application/tekton": "https://infra.tekton.dev/tekton-releases",
  "data/kubeflow": "https://github.com/kubeflow/pipelines/releases",
  "data/valkey": "https://github.com/hyperspike/valkey-operator/releases",
 }

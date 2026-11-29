@@ -2,7 +2,7 @@
 
 This directory contains Helm values files for deploying Gitea (Git hosting platform) in different environments, optimized for both local development and production use cases.
 
-## 🔼 Version: Gitea v1.27.0 (gitea chart 12.7.0)
+## 🔼 Version: Gitea v1.27.3 (gitea chart 12.7.0)
 
 Bumped from v1.26.1 (chart 12.6.0). Regenerate with `./generate-manifests.sh`
 (optional arg overrides the chart version). Minor bump, same chart major — the
@@ -22,6 +22,40 @@ manifest and were silently lost on any regen):
   `postgresql-ha` subchart and points `gitea.config.database` at the CNPG
   `gitea-db-rw` service (roadmap P1.2b), matching `resources/cnpg/gitea-db.yaml`.
   Asserted by `ha_test.go`.
+
+- **Per-cluster host** (2026-11-27) — `gitea.config.server.DOMAIN`/`SSH_DOMAIN`/`ROOT_URL`
+  carry the `{{ .Host }}`/`{{ .PortSuffix }}` tokens the controller renders
+  (`gitea.go` → `renderEmbedded`). They were the last hand-edit on the rendered
+  output: a same-version regeneration put `adhar.localtest.me:8443` back. The
+  chart does not `tpl` these values, so the tokens pass through verbatim.
+- **Bundled PostgreSQL admin password** — pinned in `values.yaml`; unset, the
+  subchart drew a new random one on every `helm template`.
+
+`generate-manifests.sh` renders to a temporary directory and replaces the
+committed manifests only if the rendering still carries the host tokens, the
+2-CPU limit and the Velero backup annotation. `gitea_generator_test.go` pins the
+same things on the embedded output AND on the values files.
+
+**App 1.27.3 on chart 12.7.0 (2026-11-28).** 12.7.0 is the newest chart
+published and packages app 1.27.0; upstream has since released 1.27.1–1.27.3
+(1.27.3 alone carries 18 security fixes), so `image.tag: "1.27.3"` is set in
+BOTH values files and the chart stays where it is. Set the tag back to `""`
+when a chart whose appVersion is at least 1.27.3 is taken. What was checked
+before taking it: the `-rootless` image exists for amd64 and arm64; the fix
+"enforce repository creation token authorization" tightens access-token
+scopes, and bootstrap creates the org, repos and the pull mirror with the
+admin's BASIC credentials (`createGiteaRepository`, `mirrorGiteaRepository`),
+while the one token the controller mints has scope `all` (`utils/gitea.go`).
+**Not yet proven on a cluster** — the first bring-up on this version must show
+org + repo creation, the seeding push (the release also restricts git hook
+permissions), the `adhar-templates` pull mirror and the app-ci webhook.
+
+Upstream then renumbered to v28.x, which no chart packages either. v28.0.0 is
+NOT a drop-in: it routes every Git network operation through
+an internal proxy and removes the `external` host-list preset, which
+`webhook.ALLOWED_HOST_LIST: external,private,*.svc.cluster.local` here relies on
+(CI and Argo CD webhooks) and which the `adhar-templates` pull mirror passes
+through. Re-read those settings before taking a chart that packages v28.
 
 **New in chart 12.7.0, available but not enabled:** `gatewayAPI.*` renders a
 native Gateway API `HTTPRoute`/`BackendTLSPolicy`. Left **disabled** — Adhar
@@ -46,7 +80,7 @@ not replicate); enabling the chart's would create a conflicting duplicate.
 - **Gitea Application**: 1 replica
 - **Database**: Single PostgreSQL instance
 - **Cache**: Single Redis/Valkey instance
-- **Resource Allocation**: CPU 50m-200m, Memory 128Mi-512Mi
+- **Resource Allocation**: CPU 200m-2 (the limit is what lets the GitOps seed push finish in seconds), Memory 256Mi-1Gi
 - **Storage**: PostgreSQL 5Gi (minimal for development)
 - **Metrics**: Disabled (reduces overhead)
 - **Pod Disruption Budget**: Disabled (not needed for single instances)

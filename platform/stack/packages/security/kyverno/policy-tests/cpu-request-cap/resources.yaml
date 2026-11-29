@@ -1,0 +1,200 @@
+# One pod per behaviour of adhar-local-cpu-request-cap (kyverno-test.yaml
+# asserts the result, patched.yaml the outcome).
+---
+# Every kind of request: above the cap (milli, whole and decimal cores), at
+# it, below it, none, limits only, memory only. Only the ones above 20m
+# change, limits are untouched, the init container keeps its request, and a
+# container without a request gets none (no floor).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: capped
+  namespace: adhar-system
+  labels:
+    app: prometheus
+spec:
+  initContainers:
+    - name: init
+      image: busybox:1.36
+      resources:
+        requests:
+          cpu: 500m
+  containers:
+    - name: no-request
+      image: nginx:1.27
+    - name: big
+      image: nginx:1.27
+      resources:
+        requests:
+          cpu: 500m
+          memory: 256Mi
+        limits:
+          cpu: "2"
+          memory: 512Mi
+    - name: whole-core
+      image: nginx:1.27
+      resources:
+        requests:
+          cpu: "1"
+    - name: at-the-cap
+      image: nginx:1.27
+      resources:
+        requests:
+          cpu: 20m
+    - name: same-as-the-cap
+      image: nginx:1.27
+      resources:
+        requests:
+          cpu: "0.02"
+    - name: below-the-cap
+      image: nginx:1.27
+      resources:
+        requests:
+          cpu: 10m
+    - name: just-above
+      image: nginx:1.27
+      resources:
+        requests:
+          cpu: 20001u
+    - name: limit-only
+      image: nginx:1.27
+      resources:
+        limits:
+          cpu: "2"
+    - name: memory-only
+      image: nginx:1.27
+      resources:
+        requests:
+          memory: 64Mi
+    - name: decimal
+      image: nginx:1.27
+      resources:
+        requests:
+          cpu: "0.25"
+---
+# Matched, nothing above the cap: comes out unchanged.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: small
+  namespace: adhar-system
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27
+      resources:
+        requests:
+          cpu: 15m
+    - name: sidecar
+      image: nginx:1.27
+---
+# Any namespace but the two node-system ones.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: team-app
+  namespace: team-a
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27
+      resources:
+        requests:
+          cpu: 250m
+---
+# A label that only looks like the exemption is not one.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-lookalike
+  namespace: adhar-system
+  labels:
+    adhar.io/e2e-suite: batch
+    e2e: "true"
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27
+      resources:
+        requests:
+          cpu: 300m
+---
+# The E2E suites' ballast keeps its exact request, whatever the label's value.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-ballast
+  namespace: adhar-system
+  labels:
+    adhar.io/e2e: batch
+spec:
+  containers:
+    - name: ballast
+      image: registry.k8s.io/pause:3.10
+      resources:
+        requests:
+          cpu: 500m
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-gang
+  namespace: team-a
+  labels:
+    adhar.io/e2e: ""
+spec:
+  containers:
+    - name: member
+      image: registry.k8s.io/pause:3.10
+      resources:
+        requests:
+          cpu: 250m
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coredns
+  namespace: kube-system
+spec:
+  containers:
+    - name: coredns
+      image: registry.k8s.io/coredns/coredns:v1.12.0
+      resources:
+        requests:
+          cpu: 100m
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: provisioner
+  namespace: local-path-storage
+spec:
+  containers:
+    - name: provisioner
+      image: rancher/local-path-provisioner:v0.0.30
+      resources:
+        requests:
+          cpu: 100m
+---
+# Pods only: the legacy policy generated no Pod-controller rules (its
+# `exclude` held a selector), so a Deployment's template keeps its request and
+# only the pods it creates are capped.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: adhar-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27
+          resources:
+            requests:
+              cpu: 500m

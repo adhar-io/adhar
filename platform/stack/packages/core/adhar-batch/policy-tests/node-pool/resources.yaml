@@ -95,3 +95,41 @@ spec:
   containers:
     - name: svc
       image: registry.example/svc@sha256:0000000000000000000000000000000000000000000000000000000000000000
+---
+# Affinity of other kinds only: the node affinity is added beside them.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: run-with-pod-anti-affinity
+  namespace: acme-payments-prod
+  labels: { adhar.io/workload: batch }
+spec:
+  restartPolicy: Never
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          podAffinityTerm: { topologyKey: kubernetes.io/hostname, labelSelector: { matchLabels: { adhar.io/batch-job: importer } } }
+  containers:
+    - name: run
+      image: registry.example/importer@sha256:0000000000000000000000000000000000000000000000000000000000000000
+---
+# A required node affinity and no preferred one: the required one is kept.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: run-with-required-only
+  namespace: acme-payments-prod
+  labels: { adhar.io/workload: batch }
+spec:
+  restartPolicy: Never
+  tolerations:
+    - { key: adhar.io/batchx, operator: Exists }
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions: [ { key: kubernetes.io/arch, operator: In, values: [arm64] } ]
+  containers:
+    - name: run
+      image: registry.example/importer@sha256:0000000000000000000000000000000000000000000000000000000000000000

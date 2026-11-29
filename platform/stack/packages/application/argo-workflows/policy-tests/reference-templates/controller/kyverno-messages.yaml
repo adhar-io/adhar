@@ -1,0 +1,3 @@
+# Which validation refused each `fail` row (hack/policy-test.sh).
+adhar-workflows-reference-templates:
+  shop-test/inline-steps: Workflow inline-steps does not start a saved template.

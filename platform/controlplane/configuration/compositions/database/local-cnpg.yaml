@@ -77,6 +77,18 @@ spec:
             {{- $bucket := dig "backupBucket" "adhar-backups" $p -}}
             {{- $component := dig "component" "" $p -}}
             {{- $org := dig "organisation" "adhar" $p -}}
+            {{- /* Backup credentials (2026-11-29). A platform database (adhar-system)
+                   uses RustFS's root credential, Secret root-creds beside it (design
+                   0025 R5, narrowed to platform namespaces). A TENANT database has no
+                   root-creds in its namespace — its backups could never start — and must
+                   not get one: it uses the ORGANISATION's own object-store identity
+                   (may write only adhar-backups/<org>/), projected beside it by the
+                   organisation's store, and backs up under that prefix. */ -}}
+            {{- $platformNs := eq $ns "adhar-system" -}}
+            {{- $backupPrefix := ternary "" (printf "%s/" $org) $platformNs -}}
+            {{- $s3Secret := ternary "root-creds" (printf "%s-backup-s3" $name) $platformNs -}}
+            {{- $s3AccessKey := ternary "rootUser" "accessKey" $platformNs -}}
+            {{- $s3SecretKey := ternary "rootPassword" "secretKey" $platformNs -}}
             {{- $team := dig "team" "platform" $p -}}
             {{- $project := dig "project" "" $p -}}
             {{- $env := dig "environment" "dev" $p -}}
@@ -171,18 +183,40 @@ spec:
                 # filled the shared object store once already.
                 retentionPolicy: {{ printf "%dd" $keepDays }}
                 barmanObjectStore:
-                  destinationPath: s3://{{ $bucket }}/cnpg/{{ $name }}
+                  destinationPath: s3://{{ $bucket }}/{{ $backupPrefix }}cnpg/{{ $name }}
                   endpointURL: http://rustfs.adhar-system.svc.cluster.local:9000
                   s3Credentials:
                     accessKeyId:
-                      name: root-creds
-                      key: rootUser
+                      name: {{ $s3Secret }}
+                      key: {{ $s3AccessKey }}
                     secretAccessKey:
-                      name: root-creds
-                      key: rootPassword
+                      name: {{ $s3Secret }}
+                      key: {{ $s3SecretKey }}
                   wal:
                     compression: gzip
               {{- end }}
+            {{- if and $backup (not $platformNs) }}
+            ---
+            # The organisation's object-store keys for this database's backups,
+            # through the organisation's own store (see the note above).
+            apiVersion: external-secrets.io/v1
+            kind: ExternalSecret
+            metadata:
+              name: {{ $name }}-backup-s3
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: backup-credentials
+            spec:
+              refreshInterval: 1h
+              secretStoreRef: { kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }} }
+              target:
+                name: {{ $name }}-backup-s3
+              data:
+                - secretKey: accessKey
+                  remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: s3AccessKey }
+                - secretKey: secretKey
+                  remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: s3SecretKey }
+            {{- end }}
             {{- if $backup }}
             ---
             apiVersion: postgresql.cnpg.io/v1

@@ -1,0 +1,12 @@
+# A namespace that carries the three labels the binding selects on, but empty: its
+# leaf is "--dev", which no Queue is (a Queue name is a DNS label).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: queue-binding-empty-team-labels
+namespaceSelector:
+- name: orgless-dev
+  labels:
+    adhar.io/organisation: ""
+    adhar.io/team: ""
+    adhar.io/tier: dev

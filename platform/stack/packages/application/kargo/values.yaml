@@ -90,3 +90,11 @@ controller:
   # otherwise "refused to get credentials for insecure HTTP endpoint" and every
   # promotion's git-push failed with "could not read Username".
   allowCredentialsOverHTTP: true
+  # Chart 1.12.0 changed this default to RebaseOrMerge, which exists to keep
+  # SIGNED commits intact when the remote has moved. Nothing here signs
+  # promotion commits, and the branches promotions write (`stage/<env>` in an
+  # application's repo, `main` of adhar/environments) are the ones Argo CD
+  # syncs and `adhar upgrade` pushes: they stay linear, as they were verified.
+  # manifests/install.yaml carries the value as GIT_PUSH_INTEGRATION_POLICY.
+  gitClient:
+    pushIntegrationPolicy: AlwaysRebase

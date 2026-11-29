@@ -1,0 +1,5 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the legacy rule's message.
+adhar-batch-critical-prod-only:
+  label-a-pod-for-scale-up: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test backlog never buys a node.
+  scale-up-a-critical-run: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test backlog never buys a node.
+  make-a-schedule-critical: The PriorityClasses adhar-batch-critical and adhar-batch-volcano-critical are for prod environment namespaces only.

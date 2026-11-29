@@ -2,7 +2,7 @@
 #
 # Scan policy and waivers are ConfigMaps (74-scan-governance.yaml), and the
 # platform-developer group holds the built-in `edit` role cluster-wide — which
-# includes writing ConfigMaps and patching PipelineRuns. Without these rules a
+# includes writing ConfigMaps and patching PipelineRuns. Without these guards a
 # developer could waive their own finding, switch their project to `warn`, or
 # approve their own paused run with kubectl, skipping the review the Console
 # records. Developers REQUEST waivers in the Console; only a reviewer's
@@ -15,8 +15,21 @@
 # Enforce with failurePolicy Ignore (ADR-0012): a Kyverno outage must not
 # wedge the apiserver, so during one these guards are absent. On the local
 # curated core Kyverno is off and RBAC alone applies — document, not hide.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# CEL (Kyverno 1.20): these were kyverno.io/v1 ClusterPolicies; 1.20 removed
+# that engine, so each is now a CEL policy of the SAME name. scan-governance's
+# two rules are one ValidatingPolicy matching both kinds, each kind keeping its
+# own scope, exemptions and message. The legacy `clusterRoles: [cluster-admin]`
+# exclusion has no CEL field: the last match condition asks the cluster the same
+# question Kyverno's legacy engine did (pkg/userinfo GetRoleRef) — is the
+# requester a subject of a ClusterRoleBinding to cluster-admin, or of a
+# RoleBinding to it in the request's namespace — through resource.List, which
+# the admission controller's RBAC (kyverno:admission-controller:core) allows.
+# It is the LAST condition, so only a change these guards would refuse pays for
+# the lookup; a lookup that fails is a policy error, which failurePolicy Ignore
+# turns into "not enforced" — the same fail-open the policy already declares.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: scan-governance
   annotations:
@@ -28,102 +41,77 @@ metadata:
       Only security reviewers and platform administrators may change scan
       policy or waivers, or approve/reject a scan review on a PipelineRun.
 spec:
-  validationFailureAction: Enforce
-  background: false
+  validationActions: [Deny]
   failurePolicy: Ignore
-  rules:
-    - name: only-reviewers-change-scan-policy-and-waivers
-      match:
-        any:
-          - resources:
-              kinds: [ConfigMap]
-              names: [scan-policy, scan-waivers, scan-policy-global, scan-waivers-global]
-              operations: [CREATE, UPDATE, DELETE]
-      exclude:
-        any:
-          - clusterRoles: [cluster-admin]
-          - subjects:
-              - {kind: Group, name: "oidc:security-reviewer"}
-              - {kind: Group, name: "oidc:security-admin"}
-              - {kind: Group, name: "oidc:super-admin"}
-              - {kind: Group, name: "oidc:platform-admin"}
-              - {kind: Group, name: "oidc:platform-engineer"}
-              - {kind: Group, name: "system:masters"}
-              # Deleting a namespace deletes its ConfigMaps.
-              - {kind: ServiceAccount, name: namespace-controller, namespace: kube-system}
-              # Creates scan-policy-global once, with the defaults, if absent.
-              - {kind: ServiceAccount, name: scan-policy-seed, namespace: adhar-system}
-      validate:
-        message: >-
-          Scan policy and waivers are changed through a review: request the
-          waiver in the Console and a security reviewer approves it.
-        deny: {}
-    - name: only-reviewers-decide-scan-reviews
-      match:
-        any:
-          - resources:
-              kinds: [tekton.dev/v1/PipelineRun]
-              namespaces: [adhar-system]
-              operations: [CREATE, UPDATE]
-      exclude:
-        any:
-          - clusterRoles: [cluster-admin]
-          - subjects:
-              - {kind: Group, name: "oidc:security-reviewer"}
-              - {kind: Group, name: "oidc:security-admin"}
-              - {kind: Group, name: "oidc:super-admin"}
-              - {kind: Group, name: "oidc:platform-admin"}
-              - {kind: Group, name: "oidc:platform-engineer"}
-              - {kind: Group, name: "system:masters"}
-      preconditions:
-        all:
-          - key: '{{ request.object.metadata.annotations."adhar.io/scan-approval" || '''' }}'
-            operator: AnyIn
-            value: [approved, rejected]
-          - key: '{{ request.object.metadata.annotations."adhar.io/scan-approval" || '''' }}'
-            operator: NotEquals
-            value: '{{ request.oldObject.metadata.annotations."adhar.io/scan-approval" || '''' }}'
-      validate:
-        message: >-
-          Only a security reviewer can approve or reject a scan review
-          (annotation adhar.io/scan-approval).
-        deny: {}
----
-# Who decided, from the request itself rather than from whatever the client
-# claimed: the Console impersonates the reviewer, so request.userInfo is them.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
-metadata:
-  name: scan-review-attribution
-  annotations:
-    argocd.argoproj.io/sync-wave: "5"
-    policies.kyverno.io/title: Scan Review Attribution
-    policies.kyverno.io/category: Software Supply Chain Security
-    policies.kyverno.io/description: >-
-      Stamps adhar.io/scan-approval-by and adhar.io/scan-approval-at with the
-      requester and time whenever a scan review is approved or rejected.
-spec:
-  background: false
-  failurePolicy: Ignore
-  rules:
-    - name: stamp-reviewer
-      match:
-        any:
-          - resources:
-              kinds: [tekton.dev/v1/PipelineRun]
-              namespaces: [adhar-system]
-              operations: [UPDATE]
-      preconditions:
-        all:
-          - key: '{{ request.object.metadata.annotations."adhar.io/scan-approval" || '''' }}'
-            operator: AnyIn
-            value: [approved, rejected]
-          - key: '{{ request.object.metadata.annotations."adhar.io/scan-approval" || '''' }}'
-            operator: NotEquals
-            value: '{{ request.oldObject.metadata.annotations."adhar.io/scan-approval" || '''' }}'
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            annotations:
-              adhar.io/scan-approval-by: "{{ request.userInfo.username }}"
-              adhar.io/scan-approval-at: "{{ time_now_utc() }}"
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      # only-reviewers-change-scan-policy-and-waivers
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["configmaps"]
+      # only-reviewers-decide-scan-reviews
+      - apiGroups: ["tekton.dev"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pipelineruns"]
+  matchConditions:
+    # WHAT is guarded: the four scan ConfigMaps by name, in any namespace; a
+    # PipelineRun in adhar-system whose adhar.io/scan-approval annotation BECOMES
+    # approved or rejected (the legacy rule's two preconditions).
+    - name: a-governed-change
+      expression: >-
+        request.resource.resource == "configmaps"
+          ? (request.operation == "DELETE" ? oldObject : object).metadata.name in
+              ["scan-policy", "scan-waivers", "scan-policy-global", "scan-waivers-global"]
+          : request.namespace == "adhar-system" &&
+            object.metadata.?annotations[?"adhar.io/scan-approval"].orValue("") in ["approved", "rejected"] &&
+            object.metadata.?annotations[?"adhar.io/scan-approval"].orValue("") !=
+              (request.operation == "CREATE" ? "" : oldObject.metadata.?annotations[?"adhar.io/scan-approval"].orValue(""))
+    # WHO is exempt: the reviewer groups; for the ConfigMaps also the namespace
+    # controller (deleting a namespace deletes its ConfigMaps) and the seed Job
+    # that creates scan-policy-global once, with the defaults, if absent.
+    - name: not-a-reviewer
+      expression: >-
+        !request.userInfo.?groups.orValue([]).exists(g, g in [
+          "oidc:security-reviewer", "oidc:security-admin", "oidc:super-admin",
+          "oidc:platform-admin", "oidc:platform-engineer", "system:masters"]) &&
+        !(request.resource.resource == "configmaps" && request.userInfo.username in [
+          "system:serviceaccount:kube-system:namespace-controller",
+          "system:serviceaccount:adhar-system:scan-policy-seed"])
+    # ... and anything bound to cluster-admin (legacy `clusterRoles: [cluster-admin]`).
+    - name: not-bound-to-cluster-admin
+      expression: >-
+        !(
+          resource.List("rbac.authorization.k8s.io/v1", "clusterrolebindings", "").items.orValue([]).exists(b,
+            b.roleRef.kind == "ClusterRole" && b.roleRef.name == "cluster-admin" &&
+            b.?subjects.orValue([]).exists(s,
+              s.kind == "ServiceAccount"
+                ? s.?namespace.orValue("") != "" &&
+                  request.userInfo.username == "system:serviceaccount:" + s.namespace + ":" + s.name
+                : s.kind == "Group"
+                  ? s.name in request.userInfo.?groups.orValue([])
+                  : s.kind == "User" && s.name == request.userInfo.username)) ||
+          resource.List("rbac.authorization.k8s.io/v1", "rolebindings", request.namespace).items.orValue([]).exists(b,
+            b.roleRef.kind == "ClusterRole" && b.roleRef.name == "cluster-admin" &&
+            b.?subjects.orValue([]).exists(s,
+              s.kind == "ServiceAccount"
+                ? request.userInfo.username == "system:serviceaccount:" +
+                    s.?namespace.orValue(b.metadata.namespace) + ":" + s.name
+                : s.kind == "Group"
+                  ? s.name in request.userInfo.?groups.orValue([])
+                  : s.kind == "User" && s.name == request.userInfo.username))
+        )
+  validations:
+    # Matched means refused (the legacy `deny: {}`); one message per kind.
+    - expression: request.resource.resource != "configmaps"
+      message: >-
+        Scan policy and waivers are changed through a review: request the
+        waiver in the Console and a security reviewer approves it.
+    - expression: request.resource.resource != "pipelineruns"
+      message: >-
+        Only a security reviewer can approve or reject a scan review
+        (annotation adhar.io/scan-approval).

@@ -1,0 +1,6 @@
+# Which refusal each `fail` row carries (hack/policy-test.sh).
+scan-governance:
+  scan-policy: Scan policy and waivers are changed through a review
+  scan-waivers: Scan policy and waivers are changed through a review
+  scan-policy-global: Scan policy and waivers are changed through a review
+  scan-waivers-global: Scan policy and waivers are changed through a review

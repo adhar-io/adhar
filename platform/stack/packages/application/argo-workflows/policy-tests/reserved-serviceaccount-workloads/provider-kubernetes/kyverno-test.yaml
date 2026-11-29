@@ -1,0 +1,17 @@
+# provider-kubernetes may create a Release's promotion Job, and not the gate's.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: reserved-serviceaccount-workloads-provider-kubernetes}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Job
+  resources: [shop/promote-cart-test-1a2b3c]
+  result: pass
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Job
+  resources: [shop/shop-cart-resilience-abc12]
+  result: fail

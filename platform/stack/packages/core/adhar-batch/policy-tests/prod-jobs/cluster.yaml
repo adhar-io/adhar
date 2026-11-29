@@ -1,0 +1,47 @@
+# The role bindings the suites' cluster holds (a kyverno CLI Context): the
+# cluster-admin ClusterRole bound as a fresh cluster binds it (system:masters, and the
+# kubeadm:cluster-admins group kubeadm's admin.conf carries), to a break-glass user
+# directly, to a user inside the prod namespace only, and to one inside dev only; and
+# the operator role a prod operator actually has. The legacy policy's
+# `exclude.clusterRoles: [cluster-admin]` read these same bindings.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: prod-jobs
+spec:
+  resources:
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: { name: cluster-admin }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin }
+      subjects: [ { apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:masters" } ]
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: { name: kubeadm:cluster-admins }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin }
+      subjects: [ { apiGroup: rbac.authorization.k8s.io, kind: Group, name: "kubeadm:cluster-admins" } ]
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: { name: break-glass }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin }
+      subjects: [ { apiGroup: rbac.authorization.k8s.io, kind: User, name: "oidc:breakglass@example.com" } ]
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: { name: prod-admin, namespace: prod }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin }
+      subjects: [ { apiGroup: rbac.authorization.k8s.io, kind: User, name: "oidc:prod-admin@example.com" } ]
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: { name: dev-admin, namespace: dev }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin }
+      subjects: [ { apiGroup: rbac.authorization.k8s.io, kind: User, name: "oidc:dev-admin@example.com" } ]
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: { name: batch-operator, namespace: prod }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: adhar-batch-operator }
+      subjects: [ { apiGroup: rbac.authorization.k8s.io, kind: Group, name: "oidc:ws-team-acme.payments" } ]
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: { name: acme-payments-view }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view }
+      subjects: [ { apiGroup: rbac.authorization.k8s.io, kind: Group, name: "oidc:ws-team-acme.payments" } ]

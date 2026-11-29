@@ -1,0 +1,26 @@
+# Which validation refused each `fail` row (hack/policy-test.sh): a CEL policy
+# reports one result per resource, so the opening words of its message are what
+# say which former rule fired.
+adhar-workflows-reference-templates:
+  shop-test/inline-steps: Workflow inline-steps does not start a saved template.
+  shop-test/template-plus-overrides: Workflow template-plus-overrides does not start a saved template.
+  shop-test/cron-inline: CronWorkflow cron-inline does not start a saved template.
+  shop-test/two-days: WorkflowTemplate/two-days asks for an activeDeadlineSeconds over 86400. A
+  shop-test/wildcard-key: Workflow wildcard-key does not start a saved template.
+  shop-test/two-days-as-text: WorkflowTemplate/two-days-as-text asks for an activeDeadlineSeconds over 86400.
+  shop-test/cron-two-days: CronWorkflow/cron-two-days asks for an activeDeadlineSeconds over 86400.
+  # Both failing checks, in the rules' order.
+  shop-test/inline-two-days: >-
+    Workflow inline-two-days does not start a saved template. In team namespaces
+    a Workflow sets workflowTemplateRef and only arguments, entrypoint,
+    podMetadata, workflowMetadata, priority, shutdown and suspend; put everything
+    else in a WorkflowTemplate (docs/WORKFLOWS.md). This will be refused from W3.
+    Workflow/inline-two-days asks for an activeDeadlineSeconds over 86400.
+  shop-test/cron-inline-two-days: >-
+    CronWorkflow cron-inline-two-days does not start a saved template. Its
+    workflowSpec sets workflowTemplateRef and only arguments, entrypoint,
+    podMetadata, workflowMetadata, priority, shutdown and suspend
+    (docs/WORKFLOWS.md). This will be refused from W3.
+    CronWorkflow/cron-inline-two-days asks for an activeDeadlineSeconds over 86400.
+  # An UPDATE: the deadline is the only finding.
+  shop-test/inline-two-days-updated: Workflow/inline-two-days-updated asks for an activeDeadlineSeconds over 86400.

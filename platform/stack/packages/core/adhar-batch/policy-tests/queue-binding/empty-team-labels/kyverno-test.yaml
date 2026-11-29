@@ -1,0 +1,23 @@
+# The leaf of a namespace whose team labels are empty names no Queue. The legacy rule
+# compared the Queue's labels as JMESPath values, so a label the (missing) Queue does
+# not carry is null and equals no namespace label, not even an empty one: refused,
+# as a missing Queue always is.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: queue-binding-empty-team-labels}
+policies: [../../../manifests/volcano/kyverno-queue.yaml]
+resources: [resources.yaml]
+variables: values.yaml
+clusterResources: [../cluster.yaml]
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: Job
+  resources: [orgless-run]
+  result: fail
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: Pod
+  resources: [orgless-pod]
+  result: fail

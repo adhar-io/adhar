@@ -1,0 +1,4 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the legacy rule's message.
+adhar-batch-queue-binding:
+  orgless-run: "Queue --dev is not team  of organisation 's (it is labelled organisation '' team '', or does not exist): the Team's BatchQueuesReady condition says why."
+  orgless-pod: "Queue --dev is not team  of organisation 's (it is labelled organisation '' team '', or does not exist): the Team's BatchQueuesReady condition says why."

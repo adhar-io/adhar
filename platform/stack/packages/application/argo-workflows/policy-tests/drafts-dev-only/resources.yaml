@@ -1,0 +1,187 @@
+# Admission requests for policy adhar-workflow-drafts-dev-only
+# (manifests/platform/policies.yaml #7, Enforce, W2).
+#
+# Expiry times are fixed dates, so each fixture means the same thing on every
+# day it runs: a date already past, or within a week of 2026-11-27 (when these
+# were written), stays "at most a week ahead" forever; 2099 stays too far.
+#
+# What the designer's test-run route applies: a dev namespace, the label,
+# an expiry within the week.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: release-check-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-11-30T09:15:00Z"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# An offset instead of Z, and fractional seconds: still RFC 3339.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: offset-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-11-30T17:15:00.250+08:00"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# Already expired: admitted (the cleanup policy deletes it on its next pass).
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: stale-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-01-01T00:00:00Z"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# Not a draft at all: none of #7 applies.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: nightly-report
+  namespace: shop-test
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# A draft in a test namespace: definitions there come from Git.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: release-check-draft-bob
+  namespace: shop-test
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-11-30T09:15:00Z"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: release-check-draft-carol
+  namespace: shop-prod
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-11-30T09:15:00Z"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# A namespace with no tier (the platform's own) is not dev either.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: platform-draft
+  namespace: adhar-system
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-11-30T09:15:00Z"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# The label spelled another way: it would escape the cleanup policy.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: yes-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "yes"}
+  annotations: {adhar.io/draft-expires: "2026-11-30T09:15:00Z"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# No expiry: it would live until someone remembers it.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: forever-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# An expiry no clock can read.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: garbled-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "next friday"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# A date with no time zone is not RFC 3339 either.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: zoneless-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-11-30T09:15:00"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# More than a week ahead.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: longlived-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2099-01-01T00:00:00Z"}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# A draft in prod being deleted: the garbage collector's finalizer removal is an
+# UPDATE that must go through.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: deleting-draft-carol
+  namespace: shop-prod
+  labels: {adhar.io/workflow-draft: "true"}
+  deletionTimestamp: "2026-11-05T10:00:00Z"
+  finalizers: [foregroundDeletion]
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}

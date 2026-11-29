@@ -1,0 +1,19 @@
+# allowExistingViolations, which the legacy rules stated and CEL has no switch for: an
+# UPDATE is refused only when it makes a batch run that complied with a standard stop
+# complying with THAT standard. Expected results follow the legacy engine's own logic
+# (kyverno 1.19 pkg/engine/handlers/validation validateOldObject: the prior object is
+# matched and validated as a CREATE, and a rule failing on both is skipped); the 1.19
+# CLI cannot show it, since it hands a legacy policy no old resource either.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: pod-standards-update
+policies:
+  - policy-under-test.yaml
+resources:
+  - resources.yaml
+results:
+  - { isValidatingPolicy: true, policy: adhar-batch-pod-standards, kind: Job, resources: [suspend-an-old-run, fix-a-bad-run, suspend-an-overcommitted-run], operation: UPDATE, result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-pod-standards, kind: CronJob, resources: [suspend-an-old-schedule], operation: UPDATE, result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-pod-standards, kind: Job, resources: [break-a-good-run, break-another-standard, label-a-bad-job, drop-the-ttl-of-an-overcommitted-run], operation: UPDATE, result: fail }
+  - { isValidatingPolicy: true, policy: adhar-batch-pod-standards, kind: CronJob, resources: [break-a-good-schedule], operation: UPDATE, result: fail }

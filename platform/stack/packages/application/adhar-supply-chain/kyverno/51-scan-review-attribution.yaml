@@ -1,0 +1,62 @@
+# Who decided, from the request itself rather than from whatever the client
+# claimed: the Console impersonates the reviewer, so request.userInfo is them.
+#
+# CEL (Kyverno 1.20): this was the second ClusterPolicy in 50-scan-governance.yaml;
+# 1.20 removed that engine, so it is now a MutatingPolicy of the SAME name, in a
+# file of its own — the kyverno CLI drops every DELETE result of a run that also
+# loads a MutatingPolicy, which would leave the ConfigMap-deletion guard and the
+# namespace-controller exemption beside it unprovable. Argo CD applies the whole
+# directory as one Application, so the old object is pruned and the new one
+# created in the same sync. The legacy patchStrategicMerge of the two
+# annotations is a JSON patch here; `add` on an annotation that is already set
+# replaces it, as the strategic merge did — a value the client set is
+# overwritten. The time is the legacy time_now_utc() shape, RFC 3339 in UTC with
+# whole seconds ("2026-11-28T17:46:19Z"): time.now() carries the process's local
+# zone, so it goes through Unix seconds, which a CEL timestamp renders in UTC.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: scan-review-attribution
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    policies.kyverno.io/title: Scan Review Attribution
+    policies.kyverno.io/category: Software Supply Chain Security
+    policies.kyverno.io/description: >-
+      Stamps adhar.io/scan-approval-by and adhar.io/scan-approval-at with the
+      requester and time whenever a scan review is approved or rejected.
+spec:
+  failurePolicy: Ignore
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["tekton.dev"]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pipelineruns"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [adhar-system]
+  matchConditions:
+    - name: a-scan-review-was-decided
+      expression: >-
+        object.metadata.?annotations[?"adhar.io/scan-approval"].orValue("") in ["approved", "rejected"] &&
+        object.metadata.?annotations[?"adhar.io/scan-approval"].orValue("") !=
+          oldObject.metadata.?annotations[?"adhar.io/scan-approval"].orValue("")
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [
+            JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("adhar.io/scan-approval-by"),
+              value: request.userInfo.username},
+            JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("adhar.io/scan-approval-at"),
+              value: string(timestamp(int(time.now())))}
+          ]

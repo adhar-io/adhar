@@ -1,0 +1,4 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the legacy rule's message.
+adhar-batch-volcano-classes:
+  give-a-schedule-a-volcano-class: The PriorityClasses adhar-batch-volcano and adhar-batch-volcano-critical are for pods that name schedulerName volcano; kube-scheduler would preempt for this one (design 0025 INV-5). Use adhar-batch or adhar-batch-critical.
+  take-volcano-off-a-schedule: The PriorityClasses adhar-batch-volcano and adhar-batch-volcano-critical are for pods that name schedulerName volcano; kube-scheduler would preempt for this one (design 0025 INV-5). Use adhar-batch or adhar-batch-critical.

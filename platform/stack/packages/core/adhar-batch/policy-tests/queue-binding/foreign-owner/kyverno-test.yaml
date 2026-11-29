@@ -2,33 +2,29 @@
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata: {name: queue-binding-foreign-owner}
-policies: [../policy-under-test.yaml]
+policies: [../../../manifests/volcano/kyverno-queue.yaml]
 resources: [../resources.yaml]
-variables: values.yaml
+variables: ../values.yaml
+clusterResources: [cluster.yaml]
 userinfo: user.yaml
 results:
-- policy: adhar-batch-queue-binding
-  rule: a-volcano-job-names-its-team-queue
-  kind: Job
-  resources: [own-queue]
-  result: pass
-- policy: adhar-batch-queue-binding
-  rule: the-team-queue-belongs-to-the-team
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
   kind: Job
   resources: [own-queue]
   result: fail
-- policy: adhar-batch-queue-binding
-  rule: the-team-queue-belongs-to-the-team
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
   kind: CronJob
   resources: [cron-own-queue]
   result: fail
-- policy: adhar-batch-queue-binding
-  rule: the-team-queue-belongs-to-the-team
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
   kind: PodGroup
   resources: [podgroup-own-queue]
   result: fail
-- policy: adhar-batch-queue-binding
-  rule: the-team-queue-belongs-to-the-team
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
   kind: Pod
   resources: [volcano-pod-own-queue]
   result: fail

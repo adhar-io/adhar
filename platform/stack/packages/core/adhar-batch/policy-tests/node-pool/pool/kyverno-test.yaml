@@ -1,6 +1,7 @@
 # A cluster WITH a batch pool: a batch run pod gets the pool's toleration and a
 # preferred affinity for it, added to whatever it already had; a pod that already
 # tolerates the pool is left alone; a pod that is not a batch run never gets either.
+# patched.yaml is what the legacy ClusterPolicy produced for the same pods.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
@@ -9,21 +10,21 @@ policies:
   - ../../../manifests/kyverno-node-pool.yaml
 resources:
   - ../resources.yaml
-variables: values.yaml
+context: cluster.yaml
 results:
   - policy: adhar-batch-node-pool
-    rule: a-run-pod-tolerates-and-prefers-the-batch-pool
+    isMutatingPolicy: true
     kind: Pod
-    resources: [run-plain, run-with-its-own]
+    resources: [run-plain, run-with-its-own, run-with-pod-anti-affinity, run-with-required-only]
     patchedResources: ../patched.yaml
     result: pass
   - policy: adhar-batch-node-pool
-    rule: a-run-pod-tolerates-and-prefers-the-batch-pool
+    isMutatingPolicy: true
     kind: Pod
     resources: [run-already-tolerating]
     result: skip
   - policy: adhar-batch-node-pool
-    rule: a-run-pod-tolerates-and-prefers-the-batch-pool
+    isMutatingPolicy: true
     kind: Pod
     resources: [web, service-pod]
     result: skip

@@ -1,0 +1,16 @@
+# Why the composition must render template.json beside template.yaml before Kyverno
+# 1.20: 1.20 refuses to yaml.parse more than 4,882 bytes, every composed Volcano run
+# template is larger, and run integrity fails closed, so a person's run of a BatchJob
+# whose ConfigMap carries only YAML is refused with an evaluation error, honest or not.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: volcano-run-integrity-yaml-only
+policies:
+  - ../../../manifests/volcano/kyverno-run-integrity.yaml
+resources:
+  - ../resources.yaml
+context: cluster.yaml
+userinfo: ../people/user.yaml
+results:
+  - { isValidatingPolicy: true, policy: adhar-batch-run-integrity-volcano, kind: Job, resources: [run-ok, deny-image], result: error }

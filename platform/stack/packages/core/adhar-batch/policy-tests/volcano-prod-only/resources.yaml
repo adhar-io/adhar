@@ -193,3 +193,41 @@ metadata:
 spec:
   minMember: 1
   queue: acme-payments-dev
+---
+# Edges of the legacy patterns: no tasks, a task without a template or a template
+# without a spec, a CronJob whose job template has no spec (all refused, as the
+# legacy patterns refused them), and an empty task list (admitted).
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: no-tasks-in-dev, namespace: shop-dev }
+spec: { schedulerName: volcano }
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: empty-tasks-in-dev, namespace: shop-dev }
+spec: { schedulerName: volcano, tasks: [] }
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: task-without-template-in-dev, namespace: shop-dev }
+spec: { schedulerName: volcano, tasks: [ { name: a, replicas: 1 } ] }
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: task-without-spec-in-dev, namespace: shop-dev }
+spec: { schedulerName: volcano, tasks: [ { name: a, replicas: 1, template: { metadata: { labels: { a: b } } } } ] }
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: CronJob
+metadata: { name: cron-no-jobtemplate-spec-in-dev, namespace: shop-dev }
+spec: { schedule: "* * * * *", jobTemplate: { metadata: { labels: { a: b } } } }
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: CronJob
+metadata: { name: cron-no-tasks-in-dev, namespace: shop-dev }
+spec: { schedule: "* * * * *", jobTemplate: { spec: { schedulerName: volcano } } }
+---
+apiVersion: scheduling.volcano.sh/v1beta1
+kind: PodGroup
+metadata: { name: podgroup-plain-in-dev, namespace: shop-dev }
+spec: { minMember: 1, priorityClassName: adhar-batch-volcano-critical }

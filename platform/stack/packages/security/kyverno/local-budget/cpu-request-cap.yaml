@@ -9,13 +9,57 @@
 # `adhar up` converged depended on which pods won the race. The E2E jobs failed
 # that way on Docker and Podman alike (2026-10-21).
 #
-# This caps every container's CPU REQUEST at 50m as pods are admitted, and
-# gives a container that has none a 25m floor (second rule, below). LIMITS
+# This caps every container's CPU REQUEST at 20m as pods are admitted. LIMITS
 # are untouched, so a busy pod still gets the CPU it needs; it simply no
 # longer reserves CPU it is not using. Pods that already ran before Kyverno
 # (Cilium, Argo CD, Gitea, the control plane) keep theirs.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# 20m, not 50m (2026-11-25): at 50m the ~100 capped containers of the local
+# profile still reserved ~5 CPU — more than a 4-vCPU GitHub runner has once the
+# delivery chain joined the profile (2026-11-17), so the nightly batch E2E found
+# 15m of its Kind node unreserved and could not fit a 4-member gang. CPU shares
+# are RELATIVE, so lowering every capped container alike changes no pod's share
+# of a contended CPU against another capped pod; it only frees scheduling room.
+#
+# Pods the E2E suites create (label adhar.io/e2e) are NOT capped: ballast and
+# synthetic gangs are sized by their exact requests — capping them silently
+# broke the Volcano scenarios' room arithmetic.
+#
+# No FLOOR for containers that have no request (tried 2026-11-22, reverted the
+# same day): a 25m floor on ~70 such containers reserves ~1.75 CPU, and on a
+# 4-vCPU GitHub runner or laptop the node already sits within 15m of its
+# allocatable CPU (CI, Test_BatchOnVolcano A2.1) — the floor would leave pods
+# unschedulable, the exact failure this cap exists to prevent. A pod that a
+# busy node starves gets an explicit request in its own package instead
+# (harbor-database, application/harbor/values.yaml).
+#
+# A CEL MutatingPolicy since the Kyverno 1.20 migration (1.20 removed the
+# engine that ran the kyverno.io ClusterPolicy this was). The legacy rule's
+# parts, one for one:
+#   * match Pod CREATE                    -> matchConstraints (pods, CREATE);
+#   * exclude kube-system/local-path-storage -> a matchCondition on the
+#     request's namespace;
+#   * exclude label adhar.io/e2e (Exists)  -> the matchCondition
+#     `not-an-e2e-pod`, which is what decides. The objectSelector beside it
+#     says the same thing but cannot be relied on alone: Kyverno's CEL engine
+#     matches a selector against the old object as well, and on a CREATE that
+#     is an EMPTY object, which satisfies "adhar.io/e2e DoesNotExist" — so the
+#     selector by itself would cap the very pods it exempts (the 1.20 CLI
+#     does exactly that). It stays because a selector is what turns Kyverno's
+#     Pod-controller autogen off, as the legacy one did, and lets the API
+#     server skip the webhook call for an E2E pod;
+#   * foreach container whose request is set and > 20m -> JSONPatch `replace`
+#     of exactly that container's requests.cpu with "20m". Containers only, as
+#     before: init containers keep theirs, and a container with no request
+#     still gets none (no floor).
+# The legacy policy generated no Pod-controller rules (a selector in `exclude`
+# turns Kyverno's autogen off), so neither does this one (the selector, and
+# autogen.podControllers.controllers: [] stated outright): the cap applies to
+# Pods only. A JSONPatch keeps container order; the legacy strategic-merge
+# patch moved every capped container to the front of the list.
+# Proven by policy-tests/cpu-request-cap.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: adhar-local-cpu-request-cap
   annotations:
@@ -25,76 +69,54 @@ metadata:
     policies.kyverno.io/category: Adhar Local
     policies.kyverno.io/subject: Pod
     policies.kyverno.io/description: >-
-      Lowers every container's CPU request to 50m at admission on the local
+      Lowers every container's CPU request to 20m at admission on the local
       (Kind) profile, so the platform schedules on a 4-vCPU machine. Limits
       are unchanged.
   labels:
     app.kubernetes.io/part-of: adhar-platform
     app.kubernetes.io/name: adhar-local-budget
 spec:
-  background: false
   # A missed mutation is a pod that keeps its original request — never a pod
   # that cannot be created.
   failurePolicy: Ignore
-  rules:
-    - name: cap-container-cpu-requests
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              operations: [CREATE]
-      exclude:
-        any:
-          - resources:
-              namespaces: [kube-system, local-path-storage]
-      mutate:
-        foreach:
-          - list: request.object.spec.containers
-            preconditions:
-              all:
-                - key: "{{ element.resources.requests.cpu || '' }}"
-                  operator: NotEquals
-                  value: ""
-                - key: "{{ element.resources.requests.cpu }}"
-                  operator: GreaterThan
-                  value: 50m
-            patchStrategicMerge:
-              spec:
-                containers:
-                  - (name): "{{ element.name }}"
-                    resources:
-                      requests:
-                        cpu: 50m
-    # FLOOR (2026-11-22): a container with NO cpu request gets the smallest CPU
-    # share on the node (2 shares, against 51 for every container the cap above
-    # leaves at 50m). On a busy single node those containers are the ones that
-    # miss their probes: Harbor's database (5 restarts, Harbor then 401s every
-    # registry login), Harbor's jobservice, both CI EventListeners and Kargo's
-    # webhooks restarted 6 times each in one bring-up. 25m brings them within
-    # 2x of the rest while reserving little enough (~2.5 CPU across ~100
-    # containers) that a 4-vCPU machine still schedules everything.
-    - name: floor-missing-container-cpu-requests
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              operations: [CREATE]
-      exclude:
-        any:
-          - resources:
-              namespaces: [kube-system, local-path-storage]
-      mutate:
-        foreach:
-          - list: request.object.spec.containers
-            preconditions:
-              all:
-                - key: "{{ element.resources.requests.cpu || '' }}"
-                  operator: Equals
-                  value: ""
-            patchStrategicMerge:
-              spec:
-                containers:
-                  - (name): "{{ element.name }}"
-                    resources:
-                      requests:
-                        cpu: 25m
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+    objectSelector:
+      matchExpressions:
+        - {key: adhar.io/e2e, operator: DoesNotExist}
+  matchConditions:
+    - name: outside-the-node-system-namespaces
+      expression: '!(request.namespace in ["kube-system", "local-path-storage"])'
+    # The E2E suites' ballast and synthetic gangs keep their exact requests.
+    - name: not-an-e2e-pod
+      expression: '!("adhar.io/e2e" in object.metadata.?labels.orValue({}))'
+  variables:
+    # Indexes of the containers whose CPU request is set and above the cap.
+    - name: overTheCap
+      expression: >-
+        lists.range(size(object.spec.containers)).filter(i,
+          object.spec.containers[i].?resources.?requests[?"cpu"].hasValue() &&
+          quantity(string(object.spec.containers[i].resources.requests["cpu"])).isGreaterThan(quantity("20m")))
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.overTheCap.map(i, JSONPatch{
+            op: "replace",
+            path: "/spec/containers/" + string(i) + "/resources/requests/cpu",
+            value: "20m"
+          })

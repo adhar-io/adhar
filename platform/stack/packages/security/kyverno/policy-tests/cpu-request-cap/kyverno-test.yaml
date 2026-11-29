@@ -1,0 +1,36 @@
+# adhar-local-cpu-request-cap (a CEL MutatingPolicy since the Kyverno 1.20
+# migration): every pod comes out with the content the legacy ClusterPolicy
+# gave it (checked against the 1.19 CLI's output); resources.yaml says what each
+# one exercises. Exempt pods (label adhar.io/e2e, kube-system,
+# local-path-storage) are a skip, and so is a Deployment: the legacy policy had
+# no Pod-controller rules and neither does this one.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: cpu-request-cap
+policies:
+  - ../../local-budget/cpu-request-cap.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: adhar-local-cpu-request-cap
+    kind: Pod
+    resources: [capped, small, team-app, e2e-lookalike]
+    patchedResources: patched.yaml
+    result: pass
+  - policy: adhar-local-cpu-request-cap
+    kind: Pod
+    resources: [e2e-ballast, e2e-gang, coredns, provisioner]
+    result: skip
+  - policy: adhar-local-cpu-request-cap
+    kind: Deployment
+    resources: [web]
+    result: skip
+  # CREATE only, like the legacy rule: a running pod's requests are immutable,
+  # so capping them on UPDATE would turn every label or annotation patch of an
+  # uncapped pod into a refused request.
+  - policy: adhar-local-cpu-request-cap
+    kind: Pod
+    resources: [capped, team-app]
+    operation: UPDATE
+    result: skip

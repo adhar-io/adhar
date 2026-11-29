@@ -362,7 +362,11 @@ spec:
                           failureLimit:
                             type: integer
                             default: 1
-                            description: Failed samples tolerated before the run fails.
+                            description: Failed samples tolerated before a STRICT check fails the run (Degraded,
+                              pods not ready past the settle window, restarts, error rate). The eventual-health
+                              check (Rollout Healthy at some point in a sample's settle window) ignores it and fails
+                              only when no sample saw the Rollout Healthy, because its early samples look back to
+                              before the verification began.
                           errorRateQuery:
                             type: string
                             description: Optional PromQL returning the application's error ratio (0-1), e.g. over

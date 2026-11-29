@@ -1,0 +1,15 @@
+# The kyverno CLI sees no cluster, so the namespaces' labels are stated here: an
+# AgentWorkload namespace as the agent composition labels it, and a team one.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: agent-workloads
+namespaceSelector:
+  - name: checkout-prod
+    labels:
+      adhar.io/agent-isolation: "true"
+      adhar.io/agent: checkout
+      adhar.io/environment: prod
+  - name: shop-dev
+    labels:
+      adhar.io/plane: workload

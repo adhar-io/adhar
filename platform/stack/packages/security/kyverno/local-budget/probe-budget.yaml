@@ -22,8 +22,28 @@
 # Nothing is lowered, no probe is added, and the handlers are untouched. Pods
 # that start before Kyverno (Cilium, Argo CD, Gitea, the control plane) keep
 # theirs. Guard: TestTheLocalBudgetRelaxesProbesOnlyUpward.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# A CEL MutatingPolicy since the Kyverno 1.20 migration (1.20 removed the
+# engine that ran the kyverno.io ClusterPolicy this was). Each of the five
+# mutations is one of the legacy rule's five foreach entries: it lists the
+# containers whose probe exists (periodSeconds > 0) and whose value is below
+# the floor (an unset value reads as the API server's default of 1, as the
+# legacy `|| 1` did), and sets exactly that field on exactly those containers.
+# An ApplyConfiguration merges containers by name, so container ORDER is kept;
+# the legacy strategic-merge patch moved every patched container to the front
+# of the list. When no container needs a field the mutation applies nothing
+# (`?containers: optional.none()`), never an empty list.
+#
+# ApplyConfiguration, not JSONPatch, for the Pod CONTROLLERS: Kyverno
+# auto-generates this policy for Deployments, StatefulSets, DaemonSets,
+# ReplicaSets, Jobs and CronJobs (as the legacy autogen did — it also covered
+# ReplicationControllers, which the CEL autogen does not; the platform ships
+# none) and rewrites `object.spec`/`Object.spec` to the pod template in
+# matchConditions and ApplyConfiguration expressions ONLY — a JSONPatch
+# expression or a variable would still read the Deployment as if it were a Pod.
+# Hence no `variables:` here. Proven by policy-tests/probe-budget.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: adhar-local-probe-budget
   annotations:
@@ -40,95 +60,78 @@ metadata:
     app.kubernetes.io/part-of: adhar-platform
     app.kubernetes.io/name: adhar-local-budget
 spec:
-  background: false
   # A missed mutation is a pod that keeps its original probes — never a pod
   # that cannot be created.
   failurePolicy: Ignore
-  rules:
-    - name: relax-probes
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              operations: [CREATE]
-      exclude:
-        any:
-          - resources:
-              namespaces: [kube-system, local-path-storage]
-      mutate:
-        foreach:
-          - list: request.object.spec.containers
-            preconditions:
-              all:
-                - key: "{{ element.livenessProbe.periodSeconds || `0` }}"
-                  operator: GreaterThan
-                  value: 0
-                - key: "{{ element.livenessProbe.timeoutSeconds || `1` }}"
-                  operator: LessThan
-                  value: 10
-            patchStrategicMerge:
-              spec:
-                containers:
-                  - (name): "{{ element.name }}"
-                    livenessProbe:
-                      timeoutSeconds: 10
-          - list: request.object.spec.containers
-            preconditions:
-              all:
-                - key: "{{ element.livenessProbe.periodSeconds || `0` }}"
-                  operator: GreaterThan
-                  value: 0
-                - key: "{{ element.livenessProbe.failureThreshold || `1` }}"
-                  operator: LessThan
-                  value: 6
-            patchStrategicMerge:
-              spec:
-                containers:
-                  - (name): "{{ element.name }}"
-                    livenessProbe:
-                      failureThreshold: 6
-          - list: request.object.spec.containers
-            preconditions:
-              all:
-                - key: "{{ element.readinessProbe.periodSeconds || `0` }}"
-                  operator: GreaterThan
-                  value: 0
-                - key: "{{ element.readinessProbe.timeoutSeconds || `1` }}"
-                  operator: LessThan
-                  value: 10
-            patchStrategicMerge:
-              spec:
-                containers:
-                  - (name): "{{ element.name }}"
-                    readinessProbe:
-                      timeoutSeconds: 10
-          - list: request.object.spec.containers
-            preconditions:
-              all:
-                - key: "{{ element.startupProbe.periodSeconds || `0` }}"
-                  operator: GreaterThan
-                  value: 0
-                - key: "{{ element.startupProbe.timeoutSeconds || `1` }}"
-                  operator: LessThan
-                  value: 10
-            patchStrategicMerge:
-              spec:
-                containers:
-                  - (name): "{{ element.name }}"
-                    startupProbe:
-                      timeoutSeconds: 10
-          - list: request.object.spec.containers
-            preconditions:
-              all:
-                - key: "{{ element.startupProbe.periodSeconds || `0` }}"
-                  operator: GreaterThan
-                  value: 0
-                - key: "{{ element.startupProbe.failureThreshold || `1` }}"
-                  operator: LessThan
-                  value: 200
-            patchStrategicMerge:
-              spec:
-                containers:
-                  - (name): "{{ element.name }}"
-                    startupProbe:
-                      failureThreshold: 200
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  matchConditions:
+    - name: outside-the-node-system-namespaces
+      expression: '!(request.namespace in ["kube-system", "local-path-storage"])'
+  mutations:
+    # livenessProbe.timeoutSeconds: at least 10.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?containers: cel.bind(raised,
+            object.spec.containers.filter(c,
+              c.?livenessProbe.?periodSeconds.orValue(0) > 0 &&
+              c.?livenessProbe.?timeoutSeconds.orValue(1) < 10
+            ).map(c, Object.spec.containers{name: c.name,
+              livenessProbe: Object.spec.containers.livenessProbe{timeoutSeconds: 10}}),
+            size(raised) > 0 ? optional.of(raised) : optional.none())}}
+    # livenessProbe.failureThreshold: at least 6.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?containers: cel.bind(raised,
+            object.spec.containers.filter(c,
+              c.?livenessProbe.?periodSeconds.orValue(0) > 0 &&
+              c.?livenessProbe.?failureThreshold.orValue(1) < 6
+            ).map(c, Object.spec.containers{name: c.name,
+              livenessProbe: Object.spec.containers.livenessProbe{failureThreshold: 6}}),
+            size(raised) > 0 ? optional.of(raised) : optional.none())}}
+    # readinessProbe.timeoutSeconds: at least 10.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?containers: cel.bind(raised,
+            object.spec.containers.filter(c,
+              c.?readinessProbe.?periodSeconds.orValue(0) > 0 &&
+              c.?readinessProbe.?timeoutSeconds.orValue(1) < 10
+            ).map(c, Object.spec.containers{name: c.name,
+              readinessProbe: Object.spec.containers.readinessProbe{timeoutSeconds: 10}}),
+            size(raised) > 0 ? optional.of(raised) : optional.none())}}
+    # startupProbe.timeoutSeconds: at least 10.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?containers: cel.bind(raised,
+            object.spec.containers.filter(c,
+              c.?startupProbe.?periodSeconds.orValue(0) > 0 &&
+              c.?startupProbe.?timeoutSeconds.orValue(1) < 10
+            ).map(c, Object.spec.containers{name: c.name,
+              startupProbe: Object.spec.containers.startupProbe{timeoutSeconds: 10}}),
+            size(raised) > 0 ? optional.of(raised) : optional.none())}}
+    # startupProbe.failureThreshold: at least 200.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?containers: cel.bind(raised,
+            object.spec.containers.filter(c,
+              c.?startupProbe.?periodSeconds.orValue(0) > 0 &&
+              c.?startupProbe.?failureThreshold.orValue(1) < 200
+            ).map(c, Object.spec.containers{name: c.name,
+              startupProbe: Object.spec.containers.startupProbe{failureThreshold: 200}}),
+            size(raised) > 0 ? optional.of(raised) : optional.none())}}

@@ -1,0 +1,77 @@
+# INV-2 / D-7 (reported, W1): a run in a team namespace starts a saved template
+# with run-form fields only; nothing asks for more than a day.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: reference-templates}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-workflows-reference-templates
+  kind: Workflow
+  resources: [shop-test/from-template, shop-test/from-catalogue]
+  result: pass
+- policy: adhar-workflows-reference-templates
+  kind: Workflow
+  resources: [shop-test/inline-steps, shop-test/template-plus-overrides]
+  result: fail
+- policy: adhar-workflows-reference-templates
+  kind: Workflow
+  resources: [adhar-system/platform-inline]
+  result: skip
+- policy: adhar-workflows-reference-templates
+  kind: CronWorkflow
+  resources: [shop-test/cron-from-template]
+  result: pass
+- policy: adhar-workflows-reference-templates
+  kind: CronWorkflow
+  resources: [shop-test/cron-inline]
+  result: fail
+- policy: adhar-workflows-reference-templates
+  kind: WorkflowTemplate
+  resources: [shop-test/day-long]
+  result: pass
+- policy: adhar-workflows-reference-templates
+  kind: WorkflowTemplate
+  resources: [shop-test/two-days]
+  result: fail
+- policy: adhar-workflows-reference-templates
+  kind: Workflow
+  resources: [shop-test/wildcard-key]
+  result: fail
+- policy: adhar-workflows-reference-templates
+  kind: WorkflowTemplate
+  resources: [shop-test/two-days-as-text]
+  result: fail
+- policy: adhar-workflows-reference-templates
+  kind: WorkflowTemplate
+  resources: [shop-test/deadline-from-parameter]
+  result: pass
+- policy: adhar-workflows-reference-templates
+  kind: CronWorkflow
+  resources: [shop-test/cron-two-days]
+  result: fail
+# The saved-template check of a Workflow is a CREATE check: the workflow
+# controller's (and anyone's) later updates are not held to it.
+- policy: adhar-workflows-reference-templates
+  kind: Workflow
+  resources: [shop-test/inline-steps]
+  operation: UPDATE
+  result: pass
+# Two failing checks: both are reported (kyverno-messages.yaml holds both).
+- policy: adhar-workflows-reference-templates
+  kind: Workflow
+  resources: [shop-test/inline-two-days]
+  result: fail
+- policy: adhar-workflows-reference-templates
+  kind: CronWorkflow
+  resources: [shop-test/cron-inline-two-days]
+  result: fail
+# On UPDATE the saved-template check of a Workflow does not apply; the deadline
+# check still does, and is then the only finding.
+- policy: adhar-workflows-reference-templates
+  kind: Workflow
+  resources: [shop-test/inline-two-days-updated]
+  operation: UPDATE
+  result: fail

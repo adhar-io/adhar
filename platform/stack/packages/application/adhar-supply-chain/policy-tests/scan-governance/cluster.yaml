@@ -1,0 +1,38 @@
+# Who the cluster binds to cluster-admin — what the legacy `clusterRoles:
+# [cluster-admin]` exclusion resolved from RBAC, and what the CEL policy now lists.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: cluster
+spec:
+  resources:
+    # kubeadm's admin.conf identity, and a break-glass user.
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: { name: kubeadm:cluster-admins }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin }
+      subjects:
+        - { apiGroup: rbac.authorization.k8s.io, kind: Group, name: "kubeadm:cluster-admins" }
+        - { apiGroup: rbac.authorization.k8s.io, kind: User, name: "break-glass" }
+    # A service account bound cluster-wide.
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: { name: ops-bot-admin }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin }
+      subjects:
+        - { kind: ServiceAccount, name: ops-bot, namespace: ops }
+    # Bound to a DIFFERENT cluster role: not a reviewer.
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata: { name: developers-edit }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edit }
+      subjects:
+        - { apiGroup: rbac.authorization.k8s.io, kind: Group, name: "oidc:platform-developer" }
+    # cluster-admin through a RoleBinding counts only in ITS namespace (team-a),
+    # as Kyverno's legacy role resolution did.
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: { name: team-a-admin, namespace: team-a }
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin }
+      subjects:
+        - { apiGroup: rbac.authorization.k8s.io, kind: User, name: "oidc:team-a-lead@noreply.com" }

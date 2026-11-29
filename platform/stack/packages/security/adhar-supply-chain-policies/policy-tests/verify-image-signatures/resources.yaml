@@ -1,0 +1,78 @@
+# Nothing in scope: images the policy does not verify, including names that only
+# LOOK like the platform's (another Harbor project, docker.io's `library`, an
+# organisation that merely starts with adhar-io).
+apiVersion: v1
+kind: Pod
+metadata: { name: out-of-scope-images, namespace: team-a }
+spec:
+  containers:
+    - { name: app, image: "harbor.adhar.localtest.me:8443/team/app:1.0.0" }
+    - { name: hub, image: "docker.io/library/nginx:1.27" }
+    - { name: lookalike, image: "ghcr.io/adhar-io-fork/console:1.0.0" }
+  initContainers:
+    - { name: init, image: "busybox:1.36" }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: deployment-out-of-scope, namespace: team-a }
+spec:
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      containers: [{ name: app, image: "registry.example.com/team/app:1.0.0" }]
+---
+# In scope (the edge Harbor's library project), on a registry that cannot be
+# reached: `.invalid` never resolves (RFC 6761), so this is decided offline.
+# Audit: the verification ERRORS (reported, not blocked). Enforce: a tag is
+# refused before any lookup — mutateDigest pins a tag at admission, and an image
+# still carrying one was not pinned (the CLI never runs that mutation).
+apiVersion: v1
+kind: Pod
+metadata: { name: unreachable-by-tag, namespace: team-a }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.localtest.me.invalid/library/app:1.0.0" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: unreachable-by-digest, namespace: team-a }
+spec:
+  containers:
+    - name: app
+      image: "harbor.adhar.localtest.me.invalid/library/app@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: cronjob-init-unreachable, namespace: team-a }
+spec:
+  schedule: "0 2 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers: [{ name: app, image: "busybox:1.36" }]
+          initContainers: [{ name: prep, image: "harbor.adhar.localtest.me.invalid/library/prep:1.0.0" }]
+---
+# The platform's own namespaces are never gated: by name, and by plane label.
+apiVersion: v1
+kind: Pod
+metadata: { name: unsigned-in-adhar-system, namespace: adhar-system }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.localtest.me.invalid/library/app:1.0.0" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: unsigned-in-labelled, namespace: platform-by-label }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.localtest.me.invalid/library/app:1.0.0" }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: platform-deployment, namespace: adhar-system }
+spec:
+  selector: { matchLabels: { app: x } }
+  template:
+    metadata: { labels: { app: x } }
+    spec:
+      containers: [{ name: app, image: "harbor.adhar.localtest.me.invalid/library/app:1.0.0" }]

@@ -1,0 +1,96 @@
+# What a team's workflows run as, and what everyone may read of the platform's
+# step catalogue (docs/design/0026 §5.6).
+#
+# Team workflows run in the team's own namespaces as the `adhar-workflow`
+# ServiceAccount, which the controller's workflowDefaults name. The control plane
+# composes it in every Environment namespace and every Project home namespace
+# (compositions/env/local.yaml, compositions/project/local.yaml), only on a
+# cluster that runs this engine, and binds it IN THAT NAMESPACE to:
+#   adhar-workflow-executor  below
+#   view                     built in: read what the workflow acts on (no Secrets)
+#   adhar-workflow-launcher  below
+# provider-kubernetes may `bind` the two roles below by name
+# (providers/provider-runtime-rbac.yaml): it holds neither, and the API server
+# refuses a binding to a role its creator neither holds nor may bind.
+#
+# Not shipped: the aggregated `watch` role the design proposed (F-11). The
+# upstream aggregate-to-view/edit/admin roles in ../base/install.yaml grant
+# `watch` on workflows, templates, cron workflows and event bindings at v4.1.6,
+# so a team member's console already watches its runs live;
+# TestTeamRolesCanWatchWorkflows fails if a regeneration ever drops it.
+---
+# The documented minimum for Argo's own containers in a workflow pod: the wait
+# container reports each step's outputs as a WorkflowTaskResult, and the
+# per-workflow agent (HTTP and plugin templates) reads its WorkflowTaskSet and
+# writes its status.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-workflow-executor
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: rbac
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflowtaskresults]
+    verbs: [create, patch]
+  - apiGroups: [argoproj.io]
+    resources: [workflowtasksets]
+    verbs: [list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [workflowtasksets/status]
+    verbs: [patch]
+---
+# Steps that start other things in their OWN namespace: a child Workflow (Kyverno
+# decides which templates it may start), a batch run (a Job, design 0025) or a
+# game-day run, and read the plan or job definition it was given.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-workflow-launcher
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: rbac
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflows]
+    verbs: [create, get, watch]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [platform.adhar.io]
+    resources: [gamedays, batchjobs]
+    verbs: [get]
+---
+# The platform's step catalogue (ClusterWorkflowTemplates, ../catalog). Since
+# v4.0 the controller checks a ClusterWorkflowTemplate reference against the
+# submitter's CLUSTER-WIDE read, and a RoleBinding cannot grant a cluster-scoped
+# read, so every authenticated identity may read the catalogue. It holds step
+# definitions and no secrets; writing it is Argo CD's alone (policies.yaml #2).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-workflow-catalog-reader
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: rbac
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [clusterworkflowtemplates]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: adhar-workflow-catalog-reader
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: adhar-workflow-catalog-reader
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:authenticated

@@ -1,0 +1,181 @@
+# Pods and controllers in the namespaces the argocd, console and crossplane
+# exceptions name; the comment above each says what it proves.
+---
+# argocd/argocd-adds-sys-admin: drops ALL but adds SYS_ADMIN: NOT excepted, fails (legacy: adding-capabilities-strict fail)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argocd-adds-sys-admin
+  namespace: argocd
+spec:
+  containers:
+  - name: a
+    image: ghcr.io/example/x:1
+    securityContext:
+      capabilities:
+        add:
+        - SYS_ADMIN
+        drop:
+        - ALL
+---
+# argocd/argocd-adds-net-bind: adds only NET_BIND_SERVICE, drops nothing: excepted (legacy: require-drop-all lifted, adding-capabilities-strict pass)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argocd-adds-net-bind
+  namespace: argocd
+spec:
+  containers:
+  - name: a
+    image: ghcr.io/example/x:1
+    securityContext:
+      capabilities:
+        add:
+        - NET_BIND_SERVICE
+---
+# argocd/argocd-plain: no securityContext: excepted
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argocd-plain
+  namespace: argocd
+spec:
+  containers:
+  - name: a
+    image: ghcr.io/example/x:1
+---
+# argocd/argocd-server: the controller variant reads the pod template: adds SYS_ADMIN, not excepted
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-server
+  namespace: argocd
+spec:
+  selector:
+    matchLabels:
+      app: argocd-server
+  template:
+    metadata:
+      labels:
+        app: argocd-server
+    spec:
+      containers:
+      - name: a
+        image: ghcr.io/example/x:1
+        securityContext:
+          capabilities:
+            add:
+            - SYS_ADMIN
+---
+# argocd/argocd-repo-server-5d9f: same for a ReplicaSet
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: argocd-repo-server-5d9f
+  namespace: argocd
+spec:
+  selector:
+    matchLabels:
+      app: argocd-repo-server-5d9f
+  template:
+    metadata:
+      labels:
+        app: argocd-repo-server-5d9f
+    spec:
+      containers:
+      - name: a
+        image: ghcr.io/example/x:1
+        securityContext:
+          capabilities:
+            add:
+            - NET_ADMIN
+            drop:
+            - ALL
+---
+# argocd/argocd-dex-server: a plain controller: excepted
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-dex-server
+  namespace: argocd
+spec:
+  selector:
+    matchLabels:
+      app: argocd-dex-server
+  template:
+    metadata:
+      labels:
+        app: argocd-dex-server
+    spec:
+      containers:
+      - name: a
+        image: ghcr.io/example/x:1
+---
+# adhar-system/adhar-console-init-net-raw: an INIT container that adds NET_RAW: not excepted
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adhar-console-init-net-raw
+  namespace: adhar-system
+spec:
+  containers:
+  - name: a
+    image: ghcr.io/example/x:1
+  initContainers:
+  - name: i
+    image: ghcr.io/example/x:1
+    securityContext:
+      capabilities:
+        add:
+        - NET_RAW
+---
+# adhar-system/adhar-console-plain: excepted
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adhar-console-plain
+  namespace: adhar-system
+spec:
+  containers:
+  - name: a
+    image: ghcr.io/example/x:1
+---
+# crossplane-system/crossplane-ephemeral-ptrace: an EPHEMERAL container that adds SYS_PTRACE: not excepted
+apiVersion: v1
+kind: Pod
+metadata:
+  name: crossplane-ephemeral-ptrace
+  namespace: crossplane-system
+spec:
+  containers:
+  - name: a
+    image: ghcr.io/example/x:1
+  ephemeralContainers:
+  - name: e
+    image: ghcr.io/example/x:1
+    securityContext:
+      capabilities:
+        add:
+        - SYS_PTRACE
+---
+# crossplane-system/upbound-provider-aws-plain: excepted
+apiVersion: v1
+kind: Pod
+metadata:
+  name: upbound-provider-aws-plain
+  namespace: crossplane-system
+spec:
+  containers:
+  - name: a
+    image: ghcr.io/example/x:1
+---
+# shop/argocd-elsewhere: named like Argo CD in a team namespace: no exception applies, fails for not dropping ALL
+apiVersion: v1
+kind: Pod
+metadata:
+  name: argocd-elsewhere
+  namespace: shop
+spec:
+  containers:
+  - name: a
+    image: ghcr.io/example/x:1

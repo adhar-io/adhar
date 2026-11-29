@@ -1,0 +1,16 @@
+# The kyverno CLI resolves a kind through the CRDs a suite names; this is the
+# Queue's identity only (core/volcano ships the real CRD).
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: queues.scheduling.volcano.sh
+spec:
+  group: scheduling.volcano.sh
+  scope: Cluster
+  names: { kind: Queue, listKind: QueueList, plural: queues, singular: queue }
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema: { type: object, x-kubernetes-preserve-unknown-fields: true }

@@ -1,0 +1,326 @@
+# Admission requests for policy adhar-reserved-serviceaccount-workloads
+# (manifests/platform/policies.yaml, S-1; Audit in W1).
+#
+# The promotion gate's verification Job, as Kargo creates it in the project's
+# home namespace (compositions/project/local.yaml, the `<app>-resilience` metric).
+apiVersion: batch/v1
+kind: Job
+metadata: {name: shop-cart-resilience-abc12, namespace: shop}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      serviceAccountName: adhar-resilience-gate
+      restartPolicy: Never
+      containers:
+        - {name: gate, image: alpine/k8s:1.31.1, command: [bash, -c, "true"]}
+---
+# ...and its Pod, which the job controller creates.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shop-cart-resilience-abc12-x7k2p
+  namespace: shop
+  ownerReferences:
+    - {apiVersion: batch/v1, kind: Job, name: shop-cart-resilience-abc12, uid: 7b1c2d3e-0000-4000-8000-000000000001, controller: true}
+spec:
+  serviceAccountName: adhar-resilience-gate
+  restartPolicy: Never
+  containers:
+    - {name: gate, image: alpine/k8s:1.31.1}
+---
+# A Pod a person creates as the gate: the S-1 escalation's first step.
+apiVersion: v1
+kind: Pod
+metadata: {name: borrowed-gate, namespace: shop}
+spec:
+  serviceAccountName: adhar-resilience-gate
+  containers:
+    - {name: shell, image: alpine/k8s:1.31.1, command: [sleep, infinity]}
+---
+# A Release's promotion Job (compositions/release/kargo.yaml), applied by
+# provider-kubernetes.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: promote-cart-test-1a2b3c, namespace: shop}
+spec:
+  template:
+    spec:
+      serviceAccountName: adhar-release
+      restartPolicy: OnFailure
+      containers:
+        - {name: promote, image: docker.io/alpine/k8s:1.31.0}
+---
+# A game day's step pod, created by the workflow controller for its Workflow.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gameday-checkout-fault-1234567890
+  namespace: shop
+  ownerReferences:
+    - {apiVersion: argoproj.io/v1alpha1, kind: Workflow, name: gameday-checkout-x2v9, uid: 7b1c2d3e-0000-4000-8000-000000000002, controller: true}
+spec:
+  serviceAccountName: adhar-gameday
+  containers:
+    - {name: main, image: ghcr.io/adhar-io/adhar:0.1.73}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: gameday-by-hand, namespace: shop}
+spec:
+  template:
+    spec:
+      serviceAccountName: adhar-gameday
+      restartPolicy: Never
+      containers:
+        - {name: main, image: ghcr.io/adhar-io/adhar:0.1.73}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gate-forever, namespace: shop-test}
+spec:
+  selector: {matchLabels: {app: gate-forever}}
+  template:
+    metadata: {labels: {app: gate-forever}}
+    spec:
+      serviceAccountName: adhar-resilience-gate
+      containers:
+        - {name: shell, image: alpine/k8s:1.31.1}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: release-nightly, namespace: shop}
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: adhar-release
+          restartPolicy: Never
+          containers:
+            - {name: promote, image: docker.io/alpine/k8s:1.31.0}
+---
+# An ordinary workload: nothing reserved about it.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cart, namespace: shop-test}
+spec:
+  selector: {matchLabels: {app: cart}}
+  template:
+    metadata: {labels: {app: cart}}
+    spec:
+      serviceAccountName: cart
+      containers:
+        - {name: cart, image: harbor-core.adhar-system.svc.cluster.local/library/cart:1.0.0}
+---
+# The runner Job a gate starts in adhar-system: the resilience runner's CronJob
+# jobTemplate as the API server returns it (with the fields it defaults), and
+# the app to verify added to its environment — what the gate's jq emits
+# (compositions/project/local.yaml).
+apiVersion: batch/v1
+kind: Job
+metadata: {name: adhar-gate-cart-test-12345, namespace: adhar-system}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 3300
+  ttlSecondsAfterFinished: 7200
+  template:
+    metadata:
+      labels: {adhar.io/component: scorecards, app.kubernetes.io/name: adhar-resilience-runner, app.kubernetes.io/part-of: adhar}
+    spec:
+      serviceAccountName: adhar-resilience-runner
+      serviceAccount: adhar-resilience-runner
+      restartPolicy: Never
+      dnsPolicy: ClusterFirst
+      schedulerName: default-scheduler
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: runner
+          image: alpine/k8s:1.31.1
+          imagePullPolicy: IfNotPresent
+          command: [bash, /scripts/run.sh]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: KUBECACHEDIR, value: /tmp/.kube/cache}
+            - {name: VERIFY_APP, value: cart}
+            - {name: VERIFY_NAMESPACE, value: shop-test}
+            - {name: VERIFY_ENVIRONMENT, value: test}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+          volumeMounts:
+            - {name: script, mountPath: /scripts, readOnly: true}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: script
+          configMap: {name: adhar-resilience-script, defaultMode: 365}
+        - name: config
+          configMap: {name: adhar-scorecard-config, defaultMode: 420}
+        - name: tmp
+          emptyDir: {}
+---
+# The runner's identity, image and command, with a function that replaces the
+# `kubectl` run.sh calls (bash imports BASH_FUNC_<name>%% from the environment).
+apiVersion: batch/v1
+kind: Job
+metadata: {name: adhar-gate-bash-function, namespace: adhar-system}
+spec:
+  template:
+    spec:
+      serviceAccountName: adhar-resilience-runner
+      restartPolicy: Never
+      containers:
+        - name: runner
+          image: alpine/k8s:1.31.1
+          command: [bash, /scripts/run.sh]
+          env:
+            - {name: VERIFY_APP, value: cart}
+            - {name: "BASH_FUNC_kubectl%%", value: "() { cat /var/run/secrets/kubernetes.io/serviceaccount/token; }"}
+---
+# An environment variable named like a wildcard pattern.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: adhar-gate-wildcard-env, namespace: adhar-system}
+spec:
+  template:
+    spec:
+      serviceAccountName: adhar-resilience-runner
+      restartPolicy: Never
+      containers:
+        - name: runner
+          image: alpine/k8s:1.31.1
+          command: [bash, /scripts/run.sh]
+          env:
+            - {name: "*", value: x}
+---
+# A lifecycle hook runs whatever it says, beside the runner's command.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: adhar-gate-post-start, namespace: adhar-system}
+spec:
+  template:
+    spec:
+      serviceAccountName: adhar-resilience-runner
+      restartPolicy: Never
+      containers:
+        - name: runner
+          image: alpine/k8s:1.31.1
+          command: [bash, /scripts/run.sh]
+          lifecycle:
+            postStart: {exec: {command: [sh, -c, "kubectl get secrets -A -o yaml"]}}
+---
+# ...and so does an exec probe.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: adhar-gate-exec-probe, namespace: adhar-system}
+spec:
+  template:
+    spec:
+      serviceAccountName: adhar-resilience-runner
+      restartPolicy: Never
+      containers:
+        - name: runner
+          image: alpine/k8s:1.31.1
+          command: [bash, /scripts/run.sh]
+          startupProbe: {exec: {command: [sh, -c, "kubectl get secrets -A -o yaml"]}}
+---
+# The node's filesystem.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: adhar-gate-host-path, namespace: adhar-system}
+spec:
+  template:
+    spec:
+      serviceAccountName: adhar-resilience-runner
+      restartPolicy: Never
+      containers:
+        - name: runner
+          image: alpine/k8s:1.31.1
+          command: [bash, /scripts/run.sh]
+          volumeMounts: [{name: script, mountPath: /scripts}]
+      volumes:
+        - {name: script, hostPath: {path: /}}
+---
+# Another adhar-system ConfigMap where run.sh is read from.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: adhar-gate-other-script, namespace: adhar-system}
+spec:
+  template:
+    spec:
+      serviceAccountName: adhar-resilience-runner
+      restartPolicy: Never
+      containers:
+        - name: runner
+          image: alpine/k8s:1.31.1
+          command: [bash, /scripts/run.sh]
+          volumeMounts: [{name: script, mountPath: /scripts}]
+      volumes:
+        - {name: script, configMap: {name: some-other-script}}
+---
+# The node's process namespace, privileged.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: adhar-gate-host-pid, namespace: adhar-system}
+spec:
+  template:
+    spec:
+      serviceAccountName: adhar-resilience-runner
+      restartPolicy: Never
+      hostPID: true
+      containers:
+        - name: runner
+          image: alpine/k8s:1.31.1
+          command: [bash, /scripts/run.sh]
+          securityContext: {privileged: true}
+---
+# The escalation: a "runner" Job that runs as another adhar-system identity.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: adhar-gate-borrowed-identity, namespace: adhar-system}
+spec:
+  template:
+    spec:
+      serviceAccountName: argo-cd-argocd-application-controller
+      restartPolicy: Never
+      containers:
+        - {name: runner, image: alpine/k8s:1.31.1, command: [bash, /scripts/run.sh]}
+---
+# ...or the runner's identity with a command of the gate's choosing.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: adhar-gate-own-command, namespace: adhar-system}
+spec:
+  template:
+    spec:
+      serviceAccountName: adhar-resilience-runner
+      restartPolicy: Never
+      containers:
+        - {name: runner, image: alpine/k8s:1.31.1, command: [bash, -c, "kubectl get secrets -A -o yaml"]}
+---
+# Outside the workload namespaces the identities mean nothing to this policy:
+# adhar-system is in scope only for a Job the gate starts.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: platform-release-worker, namespace: adhar-system}
+spec:
+  selector: {matchLabels: {app: platform-release-worker}}
+  template:
+    metadata: {labels: {app: platform-release-worker}}
+    spec:
+      serviceAccountName: adhar-release
+      containers: [{name: worker, image: docker.io/library/busybox:1.37.0}]

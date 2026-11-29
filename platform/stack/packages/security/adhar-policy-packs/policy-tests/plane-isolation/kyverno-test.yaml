@@ -1,0 +1,25 @@
+# control-plane-no-apps (CEL ValidatingPolicy since the Kyverno 1.20 migration):
+# every workload controller outside a plane=control namespace is refused (Audit),
+# whatever its API group; control-plane namespaces and Kubernetes' own are out of
+# scope, and so is a kind the policy does not name. Rows carry no `rule`: a CEL
+# policy has no named rules.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: plane-isolation
+policies:
+  - ../../manifests/plane-isolation.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - { policy: control-plane-no-apps, kind: Deployment, resources: [app-deployment], result: fail }
+  - { policy: control-plane-no-apps, kind: StatefulSet, resources: [app-statefulset], result: fail }
+  - { policy: control-plane-no-apps, kind: DaemonSet, resources: [app-daemonset], result: fail }
+  - { policy: control-plane-no-apps, kind: Job, resources: [app-job, app-volcano-job], result: fail }
+  - { policy: control-plane-no-apps, kind: CronJob, resources: [app-cronjob], result: fail }
+  - { policy: control-plane-no-apps, kind: Rollout, resources: [app-rollout], result: fail }
+  - { policy: control-plane-no-apps, kind: Deployment, resources: [platform-service, provisioner], result: skip }
+  - { policy: control-plane-no-apps, kind: DaemonSet, resources: [system-agent], result: skip }
+  - { policy: control-plane-no-apps, kind: Job, resources: [platform-volcano-job], result: skip }
+  - { policy: control-plane-no-apps, kind: Pod, resources: [bare-pod], result: skip }

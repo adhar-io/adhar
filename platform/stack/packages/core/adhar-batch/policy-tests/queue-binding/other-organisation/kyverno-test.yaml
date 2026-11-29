@@ -1,0 +1,31 @@
+# The leaf Queue of the namespace's name is labelled team payments of organisation
+# globex: refused, as another team's is.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: queue-binding-other-organisation}
+policies: [../../../manifests/volcano/kyverno-queue.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+clusterResources: [cluster.yaml]
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: Job
+  resources: [own-queue]
+  result: fail
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: CronJob
+  resources: [cron-own-queue]
+  result: fail
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: PodGroup
+  resources: [podgroup-own-queue]
+  result: fail
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: Pod
+  resources: [volcano-pod-own-queue]
+  result: fail

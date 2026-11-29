@@ -1,0 +1,9 @@
+# A project's resilience gate, starting the runner in adhar-system.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: reserved-serviceaccount-workloads-gate
+userInfo:
+  username: system:serviceaccount:shop:adhar-resilience-gate
+  groups:
+    - system:authenticated

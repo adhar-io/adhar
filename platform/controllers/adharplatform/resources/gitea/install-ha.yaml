@@ -26,6 +26,7 @@ spec:
     - ports:
         - port: 6379
         - port: 16379
+
 ---
 # Source: gitea/charts/valkey-cluster/templates/poddisruptionbudget.yaml
 apiVersion: policy/v1
@@ -47,6 +48,7 @@ spec:
       app.kubernetes.io/name: valkey-cluster
     matchExpressions:
       - {key: job-name, operator: NotIn, values: [gitea-valkey-cluster-cluster-update]}
+
 ---
 # Source: gitea/templates/gitea/poddisruptionbudget.yaml
 apiVersion: policy/v1
@@ -59,8 +61,8 @@ metadata:
     app: gitea
     app.kubernetes.io/name: gitea
     app.kubernetes.io/instance: gitea
-    app.kubernetes.io/version: "1.27.0"
-    version: "1.27.0"
+    app.kubernetes.io/version: "1.27.3"
+    version: "1.27.3"
     app.kubernetes.io/managed-by: Helm
 spec:
   selector:
@@ -94,8 +96,8 @@ metadata:
     app: gitea
     app.kubernetes.io/name: gitea
     app.kubernetes.io/instance: gitea
-    app.kubernetes.io/version: "1.27.0"
-    version: "1.27.0"
+    app.kubernetes.io/version: "1.27.3"
+    version: "1.27.3"
     app.kubernetes.io/managed-by: Helm
 type: Opaque
 stringData:
@@ -138,6 +140,7 @@ stringData:
     PROVIDER=redis
     PROVIDER_CONFIG=redis+cluster://:@gitea-valkey-cluster-headless.adhar-system.svc.cluster.local:6379/0?pool_size=100&idle_timeout=180s&
   webhook: ALLOWED_HOST_LIST=external,private,*.svc.cluster.local
+
 ---
 # Source: gitea/templates/gitea/config.yaml
 apiVersion: v1
@@ -150,8 +153,8 @@ metadata:
     app: gitea
     app.kubernetes.io/name: gitea
     app.kubernetes.io/instance: gitea
-    app.kubernetes.io/version: "1.27.0"
-    version: "1.27.0"
+    app.kubernetes.io/version: "1.27.3"
+    version: "1.27.3"
     app.kubernetes.io/managed-by: Helm
 type: Opaque
 stringData:
@@ -310,6 +313,7 @@ stringData:
   
     gitea config edit-ini --apply-env --config "$GITEA_APP_INI" --out "$GITEA_APP_INI"
   assertions: |
+
 ---
 # Source: gitea/templates/gitea/init.yaml
 apiVersion: v1
@@ -322,8 +326,8 @@ metadata:
     app: gitea
     app.kubernetes.io/name: gitea
     app.kubernetes.io/instance: gitea
-    app.kubernetes.io/version: "1.27.0"
-    version: "1.27.0"
+    app.kubernetes.io/version: "1.27.3"
+    version: "1.27.3"
     app.kubernetes.io/managed-by: Helm
 type: Opaque
 stringData:
@@ -446,6 +450,7 @@ stringData:
     configure_oauth
 
     echo '==== END GITEA CONFIGURATION ===='
+
 ---
 # Source: gitea/charts/valkey-cluster/templates/configmap.yaml
 apiVersion: v1
@@ -2721,6 +2726,7 @@ data:
     # to suppress
     #
     # ignore-warnings ARM64-COW-BUG
+
 ---
 # Source: gitea/charts/valkey-cluster/templates/scripts-configmap.yaml
 apiVersion: v1
@@ -2795,6 +2801,7 @@ data:
       echo "$response"
       exit 1
     fi
+
 ---
 # Source: gitea/templates/gitea/pvc.yaml
 kind: PersistentVolumeClaim
@@ -2841,6 +2848,7 @@ spec:
   selector:
     app.kubernetes.io/instance: gitea
     app.kubernetes.io/name: valkey-cluster
+
 ---
 # Source: gitea/charts/valkey-cluster/templates/valkey-svc.yaml
 apiVersion: v1
@@ -2866,6 +2874,7 @@ spec:
   selector:
     app.kubernetes.io/instance: gitea
     app.kubernetes.io/name: valkey-cluster
+
 ---
 # Source: gitea/templates/gitea/httpService.yaml
 apiVersion: v1
@@ -2878,8 +2887,8 @@ metadata:
     app: gitea
     app.kubernetes.io/name: gitea
     app.kubernetes.io/instance: gitea
-    app.kubernetes.io/version: "1.27.0"
-    version: "1.27.0"
+    app.kubernetes.io/version: "1.27.3"
+    version: "1.27.3"
     app.kubernetes.io/managed-by: Helm
   name: gitea-http
   namespace: adhar-system
@@ -2893,6 +2902,7 @@ spec:
   selector:
     app.kubernetes.io/name: gitea
     app.kubernetes.io/instance: gitea
+
 ---
 # Source: gitea/templates/gitea/sshService.yaml
 apiVersion: v1
@@ -2905,8 +2915,8 @@ metadata:
     app: gitea
     app.kubernetes.io/name: gitea
     app.kubernetes.io/instance: gitea
-    app.kubernetes.io/version: "1.27.0"
-    version: "1.27.0"
+    app.kubernetes.io/version: "1.27.3"
+    version: "1.27.3"
     app.kubernetes.io/managed-by: Helm
   name: gitea-ssh
   namespace: adhar-system
@@ -2921,6 +2931,7 @@ spec:
   selector:
     app.kubernetes.io/name: gitea
     app.kubernetes.io/instance: gitea
+
 ---
 # Source: gitea/templates/gitea/deployment.yaml
 apiVersion: apps/v1
@@ -2934,8 +2945,8 @@ metadata:
     app: gitea
     app.kubernetes.io/name: gitea
     app.kubernetes.io/instance: gitea
-    app.kubernetes.io/version: "1.27.0"
-    version: "1.27.0"
+    app.kubernetes.io/version: "1.27.3"
+    version: "1.27.3"
     app.kubernetes.io/managed-by: Helm
 spec:
   replicas: 1
@@ -2951,15 +2962,15 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 759ba52fc782b54a0b5b4949245c25138908d15f988b0dc82e6b5e7b1da9c388
+        checksum/config: f338974be1d7ba2d8c61d7bfa114eeb1e34dbbdce9d82d1ae6af7f38fb226823
         backup.velero.io/backup-volumes: data
       labels:
         helm.sh/chart: gitea-12.7.0
         app: gitea
         app.kubernetes.io/name: gitea
         app.kubernetes.io/instance: gitea
-        app.kubernetes.io/version: "1.27.0"
-        version: "1.27.0"
+        app.kubernetes.io/version: "1.27.3"
+        version: "1.27.3"
         app.kubernetes.io/managed-by: Helm
     spec:
       
@@ -2967,7 +2978,7 @@ spec:
         fsGroup: 1000
       initContainers:
         - name: init-directories
-          image: "docker.gitea.com/gitea:1.27.0-rootless"
+          image: "docker.gitea.com/gitea:1.27.3-rootless"
           imagePullPolicy: IfNotPresent
           command:
             - "/usr/sbinx/init_directory_structure.sh"
@@ -2994,7 +3005,7 @@ spec:
               cpu: 100m
               memory: 128Mi
         - name: init-app-ini
-          image: "docker.gitea.com/gitea:1.27.0-rootless"
+          image: "docker.gitea.com/gitea:1.27.3-rootless"
           imagePullPolicy: IfNotPresent
           command:
           - "/usr/sbinx/config_environment.sh"
@@ -3027,7 +3038,7 @@ spec:
               cpu: 100m
               memory: 128Mi
         - name: configure-gitea
-          image: "docker.gitea.com/gitea:1.27.0-rootless"
+          image: "docker.gitea.com/gitea:1.27.3-rootless"
           command:
           - "/usr/sbinx/configure_gitea.sh"
           imagePullPolicy: IfNotPresent
@@ -3066,7 +3077,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: gitea
-          image: "docker.gitea.com/gitea:1.27.0-rootless"
+          image: "docker.gitea.com/gitea:1.27.3-rootless"
           imagePullPolicy: IfNotPresent
           env:
             # SSH Port values have to be set here as well for openssh configuration
@@ -3103,7 +3114,7 @@ spec:
             successThreshold: 1
             tcpSocket:
               port: http
-            timeoutSeconds: 1
+            timeoutSeconds: 5
           readinessProbe:
             failureThreshold: 3
             initialDelaySeconds: 5
@@ -3111,7 +3122,7 @@ spec:
             successThreshold: 1
             tcpSocket:
               port: http
-            timeoutSeconds: 1
+            timeoutSeconds: 5
           resources:
             limits:
               cpu: "2"
@@ -3152,6 +3163,7 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: gitea-shared-storage
+
 ---
 # Source: gitea/charts/valkey-cluster/templates/valkey-statefulset.yaml
 apiVersion: apps/v1
@@ -3342,6 +3354,8 @@ spec:
         resources:
           requests:
             storage: "8Gi"
+        
+
 ---
 # Source: gitea/templates/gitea/servicemonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -3354,8 +3368,8 @@ metadata:
     app: gitea
     app.kubernetes.io/name: gitea
     app.kubernetes.io/instance: gitea
-    app.kubernetes.io/version: "1.27.0"
-    version: "1.27.0"
+    app.kubernetes.io/version: "1.27.3"
+    version: "1.27.3"
     app.kubernetes.io/managed-by: Helm
 spec:
   selector:

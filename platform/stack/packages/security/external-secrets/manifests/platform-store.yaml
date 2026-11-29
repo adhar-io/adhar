@@ -83,124 +83,20 @@ spec:
 # workload (Project namespaces, golden-path namespaces) or preview (PR
 # previews). Tenant roles are namespace-scoped and cannot label a Namespace.
 #
-#   platform-object-storage  root-creds                  database / pipeline backups to RustFS
-#   platform-delivery        gitea-ci-creds, harbor-push  Kargo in a Project namespace
 #   platform-messaging       rabbitmq                    a Queue's declare Job, chunked BatchJob runs
-# ---------------------------------------------------------------------------
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: eso-store-object-storage
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "5"}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: eso-store-object-storage
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "5"}
-rules:
-  - apiGroups: [""]
-    resources: [secrets]
-    resourceNames: [root-creds]
-    verbs: [get]
-  - apiGroups: [authorization.k8s.io]
-    resources: [selfsubjectrulesreviews]
-    verbs: [create]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: eso-store-object-storage
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "5"}
-subjects:
-  - {kind: ServiceAccount, name: eso-store-object-storage, namespace: adhar-system}
-roleRef: {kind: Role, name: eso-store-object-storage, apiGroup: rbac.authorization.k8s.io}
----
-apiVersion: external-secrets.io/v1
-kind: ClusterSecretStore
-metadata:
-  name: platform-object-storage
-  annotations:
-    argocd.argoproj.io/sync-wave: "5"
-    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
-spec:
-  conditions:
-    - namespaceSelector:
-        matchExpressions:
-          - {key: adhar.io/plane, operator: In, values: [workload, preview]}
-  provider:
-    kubernetes:
-      remoteNamespace: adhar-system
-      server:
-        caProvider: {type: ConfigMap, name: kube-root-ca.crt, namespace: adhar-system, key: ca.crt}
-      auth:
-        serviceAccount: {name: eso-store-object-storage, namespace: adhar-system}
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: eso-store-delivery
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "5"}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: eso-store-delivery
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "5"}
-rules:
-  - apiGroups: [""]
-    resources: [secrets]
-    resourceNames: [gitea-ci-creds, harbor-push]
-    verbs: [get]
-  - apiGroups: [authorization.k8s.io]
-    resources: [selfsubjectrulesreviews]
-    verbs: [create]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: eso-store-delivery
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "5"}
-subjects:
-  - {kind: ServiceAccount, name: eso-store-delivery, namespace: adhar-system}
-roleRef: {kind: Role, name: eso-store-delivery, apiGroup: rbac.authorization.k8s.io}
----
-apiVersion: external-secrets.io/v1
-kind: ClusterSecretStore
-metadata:
-  name: platform-delivery
-  annotations:
-    argocd.argoproj.io/sync-wave: "5"
-    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
-spec:
-  conditions:
-    - namespaceSelector:
-        matchExpressions:
-          - {key: adhar.io/plane, operator: In, values: [workload, preview]}
-  provider:
-    kubernetes:
-      remoteNamespace: adhar-system
-      server:
-        caProvider: {type: ConfigMap, name: kube-root-ca.crt, namespace: adhar-system, key: ca.crt}
-      auth:
-        serviceAccount: {name: eso-store-delivery, namespace: adhar-system}
-# ---------------------------------------------------------------------------
-# platform-messaging — the shared RabbitMQ broker's credential (design 0025
-# §18 R15). The Queue composition's declare Job and every chunked BatchJob run
-# authenticate to the broker in adhar-system as its `admin` user, whose password
-# is key rabbitmq-password of Secret `rabbitmq` (the chart's). The Queue and
-# BatchJob compositions project that one key beside themselves as
-# `<queue>-broker` / `<job>-batch-broker` through this store. The Role names
-# ONLY `rabbitmq`: the Secret also holds the Erlang cookie, but an ExternalSecret
-# here can read nothing else in adhar-system. R16: it is the broker's admin
-# credential, so a broker is one team's until per-queue users exist.
+#
+# There is NO `platform-delivery` any more (removed 2026-11-29). It served the
+# platform's Gitea and Harbor ADMIN credentials to every workload namespace for
+# Kargo, where any team member could read them. Each Organisation now composes
+# its own store, `tenant-<org>`, serving its own scoped bot and robot
+# credentials to its own namespaces only (compositions/organisation/local.yaml).
+#
+# Nor is there a `platform-object-storage` (removed 2026-11-29): it served
+# RustFS's ROOT credential to every workload namespace, for tenant Buckets and
+# tenant database/graph/document/search backups. Those now use the
+# organisation's own RustFS user `org-<org>` (buckets `<org>.*` and
+# `adhar-backups/<org>/` only) through the same `tenant-<org>` store; platform
+# namespaces read root-creds through `platform` above.
 # ---------------------------------------------------------------------------
 ---
 apiVersion: v1

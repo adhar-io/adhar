@@ -148,7 +148,7 @@ func runSplitPlanes(cmd *cobra.Command, args []string) error {
 	logger.Info("Next (Git, yours to push):")
 	logger.Info("  • step 3 — add placement bindings under environments/<env>/placement.yaml " +
 		"re-homing app packages to the data plane")
-	logger.Info("  • step 5 — set control-plane-no-apps validationFailureAction: Enforce once apps have drained")
+	logger.Info("  • step 5 — set control-plane-no-apps validationActions: [Deny] (Enforce) once apps have drained")
 	return nil
 }
 

@@ -1,0 +1,141 @@
+# What compositions/policy/kyverno.yaml (KCL) composes for a CompliancePolicy
+# `baseline` in enforce mode with every predefined policy on. function-kcl cannot
+# run offline, so TestComposedKyvernoPolicyFixturesAreWhatTheCompositionsEmit holds
+# the two together the other way: every expression and message below must appear
+# verbatim in the composition's KCL source, which must name every policy here.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-require-limits
+  annotations:
+    policies.kyverno.io/title: Require Resource Limits
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: All containers must have resource limits defined
+spec:
+  failurePolicy: Ignore
+  validationActions:
+  - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+      - pods/ephemeralcontainers
+  validations:
+  - expression: object.spec.containers.all(c, string(c.?resources.?limits.?cpu.orValue('')) != '') || (request.operation == 'UPDATE' && !(oldObject.spec.containers.all(c, string(c.?resources.?limits.?cpu.orValue('')) != '')))
+    message: CPU limits are required for all containers
+  - expression: object.spec.containers.all(c, string(c.?resources.?limits.?memory.orValue('')) != '') || (request.operation == 'UPDATE' && !(oldObject.spec.containers.all(c, string(c.?resources.?limits.?memory.orValue('')) != '')))
+    message: Memory limits are required for all containers
+
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-disallow-privileged
+  annotations:
+    policies.kyverno.io/title: Disallow Privileged Containers
+    policies.kyverno.io/category: Pod Security Standards (Baseline)
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: Privileged mode disables most security mechanisms
+spec:
+  failurePolicy: Ignore
+  validationActions:
+  - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+      - pods/ephemeralcontainers
+  validations:
+  - expression: object.spec.containers.all(c, c.?securityContext.?privileged.orValue(true) == false) || (request.operation == 'UPDATE' && !(oldObject.spec.containers.all(c, c.?securityContext.?privileged.orValue(true) == false)))
+    message: Privileged mode is not allowed. Set privileged to false
+
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-require-non-root
+  annotations:
+    policies.kyverno.io/title: Require Non-Root User
+    policies.kyverno.io/category: Pod Security Standards (Restricted)
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: Containers must run as non-root user
+spec:
+  failurePolicy: Ignore
+  validationActions:
+  - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+      - pods/ephemeralcontainers
+  validations:
+  - expression: object.spec.?securityContext.?runAsNonRoot.orValue(false) == true || (request.operation == 'UPDATE' && !(oldObject.spec.?securityContext.?runAsNonRoot.orValue(false) == true))
+    message: Containers must run as non-root user
+
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-disallow-host-path
+  annotations:
+    policies.kyverno.io/title: Disallow hostPath
+    policies.kyverno.io/category: Pod Security Standards (Baseline)
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Pod,Volume
+    policies.kyverno.io/description: HostPath volumes present security risks
+spec:
+  failurePolicy: Ignore
+  validationActions:
+  - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+      - pods/ephemeralcontainers
+  validations:
+  - expression: object.spec.?volumes.orValue([]).all(v, !has(v.hostPath)) || (request.operation == 'UPDATE' && !(oldObject.spec.?volumes.orValue([]).all(v, !has(v.hostPath))))
+    message: HostPath volumes are not allowed

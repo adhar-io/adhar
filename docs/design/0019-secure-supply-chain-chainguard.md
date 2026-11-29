@@ -14,7 +14,7 @@ An IDP is a supply-chain amplifier: the base images, signing posture, and admiss
 |---|---|---|---|---|
 | `security/supply-chain-policies` → `manifests/audit` | in-repo, 3 ClusterPolicies | `enabled: "true"` | `enabled: "true"` | **Stage 1** — admission-time verify in Audit. Always on |
 | `security/supply-chain-policies` → `manifests/enforce` | in-repo, the same 3 policies | `enabled: "false"` | `enabled: "false"` | **Stage 2** — the same rules, `failureAction: Enforce`. **The knob** |
-| `security/kyverno-policies` | `kyverno/kyverno-policies` 3.9.0 (+ `namespace-governance.yaml`) | `enabled: "true"` | `enabled: "true"` | Baseline PSS `restricted`, plane-governance (Audit) |
+| `security/kyverno-policies` | `kyverno/kyverno-policies` 3.10.0, CEL ValidatingPolicies (+ `namespace-governance.yaml`) | `enabled: "true"` | `enabled: "true"` | Baseline PSS `restricted`, plane-governance (Audit) |
 | `application/supply-chain` | in-repo Tekton | `enabled: "true"` | `enabled: "true"` | Build identity + `cosign-key` + the `cosign-sign` Task; also a narrow always-Enforce policy (§2.3) |
 | `security/trivy` | `aqua/trivy-operator` 0.33.1 | `enabled: "false"` | `enabled: "false"` | Continuous adhar-controlplane scan → CRD reports |
 | `application/harbor` | Harbor chart | `enabled: "true"` | `enabled: "true"` | Registry choke point; Trivy scan-on-push |
@@ -75,7 +75,7 @@ ADR-0019 also specifies SBOM (SPDX) and SLSA-L2+ provenance attestations. Those 
 
 ### 2.1 Verification path that ships — Kyverno `verifyImages`
 
-The admission-time verifier that is *enabled* is not the Sigstore policy-controller — it is the `verify-image-signatures` ClusterPolicy in `security/supply-chain-policies/manifests/audit/verify-image-signatures.yaml.tmpl` (and its `-enforce` twin under `manifests/enforce/`):
+The admission-time verifier that is *enabled* is not the Sigstore policy-controller — it is the `verify-image-signatures` ImageValidatingPolicy (a ClusterPolicy until the Kyverno 1.20 CEL migration) in `security/supply-chain-policies/manifests/audit/verify-image-signatures.yaml.tmpl` (and its `-enforce` twin under `manifests/enforce/`):
 
 ```yaml
 spec:
@@ -164,15 +164,15 @@ security/supply-chain-policies/
   manifests/enforce/restrict-image-registries.yaml
 ```
 
-One policy per file, deliberately: each can be staged to Enforce independently (signatures first, registry allowlist last). `verify-image-signatures` is a `.yaml.tmpl` because it needs the platform host; the other two are plain YAML because they contain Kyverno `{{ }}` JMESPath expressions, which the seed-time Go template engine would try to evaluate.
+One policy per file, deliberately: each can be staged to Enforce independently (signatures first, registry allowlist last). `verify-image-signatures` is a `.yaml.tmpl` because it needs the platform host; the other two are plain YAML (they once held Kyverno `{{ }}` JMESPath expressions, which the seed-time Go template engine would try to evaluate; since the CEL migration they hold CEL, and stay plain YAML).
 
-`security/kyverno-policies` keeps what it always was: the generated `kyverno/kyverno-policies` 3.9.0 baseline PSS `restricted` chart render plus `namespace-governance.yaml` and the per-component `PolicyException`s under `manifests/exceptions/`.
+`security/kyverno-policies` keeps what it always was: the generated `kyverno/kyverno-policies` 3.10.0 (CEL `ValidatingPolicy`, since the Kyverno 1.20 migration) baseline PSS `restricted` chart render plus `namespace-governance.yaml` and the per-component `PolicyException`s under `manifests/exceptions/`.
 
 ### 4.1 The three policies
 
 | Policy (audit / enforce) | Rule | Behaviour |
 |---|---|---|
-| `verify-image-signatures` / `…-enforce` | §2.1 `verifyImages`, `count: 1` over [platform key, GH Actions keyless] | Platform-built and Adhar-released images must carry a valid cosign signature |
+| `verify-image-signatures` / `…-enforce` | §2.1 `ImageValidatingPolicy`, either attestor of [platform key, GH Actions keyless] | Platform-built and Adhar-released images must carry a valid cosign signature |
 | `disallow-latest-tag` / `…-enforce` | `require-image-tag` foreach over `containers` **and** `initContainers` | Denies `*:latest` or untagged images (unreproducible) |
 | `restrict-image-registries` / `…-enforce` | `allowed-registries`, `AnyNotIn` over `images.*.registry` | Image registry must be in the platform allowlist |
 

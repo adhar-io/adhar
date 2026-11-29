@@ -1,22 +1,55 @@
 ---
 # Local Compliance Policy composition — turns a CompliancePolicy into
-# Kyverno ClusterPolicies, all GitOps/control-plane managed.
+# Kyverno ValidatingPolicies (policies.kyverno.io/v1, the CEL engine), all
+# GitOps/control-plane managed.
 #
-# Kyverno ClusterPolicy is cluster-scoped, and a Crossplane v2 *namespaced* XR
+# A Kyverno ValidatingPolicy is cluster-scoped, and a Crossplane v2 *namespaced* XR
 # cannot compose cluster-scoped resources directly — so each policy is emitted
 # through a provider-kubernetes Object (kubernetes.m.crossplane.io/v1alpha1),
 # exactly like the project/env compositions do for namespaces and AppProjects.
 #
 # The set of policies rendered is driven by spec.parameters.predefinedPolicies
-# (all default on); spec.parameters.enforcementMode maps audit→Audit (report
-# only) or enforce→Enforce (block on admission). This is the same XR the Adhar
+# (all default on); spec.parameters.enforcementMode maps audit→validationActions
+# [Audit] (report only) or enforce→[Deny] (block on admission). This is the same XR the Adhar
 # Console produces, so `adhar policy apply` and the Console converge here.
 #
-# Every ClusterPolicy states failurePolicy Ignore (user decision DEC-4,
+# Every policy states failurePolicy Ignore (user decision DEC-4,
 # 2026-11-14): security/kyverno no longer forces Ignore on every webhook, and a
 # policy naming none is registered Fail, so a Kyverno outage would refuse every
 # Pod in the cluster. Only core/adhar-batch's run integrity and queue binding
 # fail closed (TestComposedKyvernoPoliciesStateTheirFailurePolicy).
+#
+# CEL since the Kyverno 1.20 migration: 1.20 deleted the legacy kyverno.io
+# engine, so a ClusterPolicy composed here would enforce NOTHING. Names,
+# messages, annotations, background scanning and Audit/Enforce carry over; each
+# legacy pattern is written out as CEL beside its policy (in a pattern, `=(key)`
+# meant "if present", a bare key "must be present", `X(key)` "must be absent",
+# a list pattern "every element", and "?*" a non-empty value). What changed:
+#   * a policy is ONE result per resource, not one per named rule;
+#   * the policies still reach Pod controllers: Kyverno generates the
+#     Deployment/StatefulSet/DaemonSet/ReplicaSet/Job/CronJob variants of a
+#     Pod-only policy itself (no objectSelector, so autogen stays on), but a
+#     ReplicationController is no longer among them.
+# Two legacy behaviours a CEL policy does not have by default are written in:
+#   * allowExistingViolations, which every legacy Enforce rule had (Kyverno's
+#     default is true): an UPDATE is refused only when it BREAKS the rule; an
+#     object that already broke it (admitted earlier, or before enforce) can
+#     still be labelled, have a finalizer removed, or be debugged. Hence the
+#     `|| (request.operation == 'UPDATE' && !(<same check on oldObject>))` that
+#     enforce (and only enforce: legacy Audit had no such skip) appends to each
+#     validation. A background scan evaluates as CREATE, so it is inert there;
+#     the Pod-controller variants rewrite oldObject.spec like object.spec;
+#   * pods/ephemeralcontainers (see resourceRules).
+# The composition-resource-names gained a `-vpol` suffix with the change of kind
+# so that an EXISTING CompliancePolicy migrates cleanly: Crossplane deletes the
+# Objects it no longer desires (and provider-kubernetes their ClusterPolicies,
+# which is why provider-runtime-rbac still grants kyverno.io delete) and creates
+# new Objects for the ValidatingPolicies. Keeping the names would have left each
+# Object pointing at its new manifest and the old ClusterPolicy orphaned.
+# Proven against the legacy verdicts by
+# platform/controlplane/policy-tests/compliancepolicy-local (make policy-test),
+# whose policies TestComposedKyvernoPolicyFixturesAreWhatTheCompositionsEmit
+# holds equal to what this template renders.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -45,7 +78,7 @@ spec:
             {{- $name := dig "displayName" $xr.metadata.name $p -}}
             {{- $mode := dig "enforcementMode" "audit" $p -}}
             {{- $action := "Audit" -}}
-            {{- if eq $mode "enforce" }}{{ $action = "Enforce" }}{{ end -}}
+            {{- if eq $mode "enforce" }}{{ $action = "Deny" }}{{ end -}}
             {{- $pre := dig "predefinedPolicies" dict $p -}}
             {{- $limits := dig "requireResourceLimits" true $pre -}}
             {{- $privileged := dig "disallowPrivilegedContainers" true $pre -}}
@@ -57,13 +90,13 @@ spec:
             kind: Object
             metadata:
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: require-limits
+                gotemplating.fn.crossplane.io/composition-resource-name: require-limits-vpol
             spec:
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:
-                  apiVersion: kyverno.io/v1
-                  kind: ClusterPolicy
+                  apiVersion: policies.kyverno.io/v1
+                  kind: ValidatingPolicy
                   metadata:
                     name: {{ $name }}-require-limits
                     labels:
@@ -74,25 +107,34 @@ spec:
                       policies.kyverno.io/category: Best Practices
                       policies.kyverno.io/severity: medium
                   spec:
-                    validationFailureAction: {{ $action }}
-                    background: true
-                    webhookConfiguration:
-                      failurePolicy: Ignore
-                    rules:
-                      - name: require-cpu-memory-limits
-                        match:
-                          any:
-                            - resources:
-                                kinds: ["Pod"]
-                        validate:
-                          message: "CPU and memory limits are required for all containers"
-                          pattern:
-                            spec:
-                              containers:
-                                - resources:
-                                    limits:
-                                      cpu: "?*"
-                                      memory: "?*"
+                    failurePolicy: Ignore
+                    validationActions:
+                      - {{ $action }}
+                    evaluation:
+                      background:
+                        enabled: true
+                    matchConstraints:
+                      resourceRules:
+                        - apiGroups: [""]
+                          apiVersions: ["v1"]
+                          operations: ["CREATE", "UPDATE"]
+                          # pods/ephemeralcontainers: the legacy Pod rules also saw the
+                          # subresource `kubectl debug` writes (its matcher admitted it
+                          # for kind Pod); a CEL policy sees only what it names.
+                          resources: ["pods", "pods/ephemeralcontainers"]
+                    validations:
+                      # Legacy rule require-cpu-memory-limits: containers: [ resources: { limits:
+                      # { cpu: "?*", memory: "?*" } } ] (every container, init/ephemeral not checked).
+                      - expression: >-
+                            object.spec.containers.all(c,
+                              string(c.?resources.?limits.?cpu.orValue('')) != '' &&
+                              string(c.?resources.?limits.?memory.orValue('')) != '')
+                            {{- if eq $action "Deny" }} ||
+                            (request.operation == 'UPDATE' && !(oldObject.spec.containers.all(c,
+                              string(c.?resources.?limits.?cpu.orValue('')) != '' &&
+                              string(c.?resources.?limits.?memory.orValue('')) != '')))
+                            {{- end }}
+                        message: "CPU and memory limits are required for all containers"
             {{- end }}
             {{- if $privileged }}
             ---
@@ -100,13 +142,13 @@ spec:
             kind: Object
             metadata:
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: disallow-privileged
+                gotemplating.fn.crossplane.io/composition-resource-name: disallow-privileged-vpol
             spec:
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:
-                  apiVersion: kyverno.io/v1
-                  kind: ClusterPolicy
+                  apiVersion: policies.kyverno.io/v1
+                  kind: ValidatingPolicy
                   metadata:
                     name: {{ $name }}-disallow-privileged
                     labels:
@@ -117,29 +159,36 @@ spec:
                       policies.kyverno.io/category: Pod Security Standards (Baseline)
                       policies.kyverno.io/severity: high
                   spec:
-                    validationFailureAction: {{ $action }}
-                    background: true
-                    webhookConfiguration:
-                      failurePolicy: Ignore
-                    rules:
-                      - name: disallow-privileged-containers
-                        match:
-                          any:
-                            - resources:
-                                kinds: ["Pod"]
-                        validate:
-                          message: "Privileged mode is disallowed. Set privileged to false"
-                          pattern:
-                            spec:
-                              =(ephemeralContainers):
-                                - =(securityContext):
-                                    =(privileged): "false"
-                              =(initContainers):
-                                - =(securityContext):
-                                    =(privileged): "false"
-                              containers:
-                                - =(securityContext):
-                                    =(privileged): "false"
+                    failurePolicy: Ignore
+                    validationActions:
+                      - {{ $action }}
+                    evaluation:
+                      background:
+                        enabled: true
+                    matchConstraints:
+                      resourceRules:
+                        - apiGroups: [""]
+                          apiVersions: ["v1"]
+                          operations: ["CREATE", "UPDATE"]
+                          # pods/ephemeralcontainers: the legacy Pod rules also saw the
+                          # subresource `kubectl debug` writes (its matcher admitted it
+                          # for kind Pod); a CEL policy sees only what it names.
+                          resources: ["pods", "pods/ephemeralcontainers"]
+                    validations:
+                      # Legacy rule disallow-privileged-containers: =(securityContext): { =(privileged):
+                      # "false" } on every container, initContainer and ephemeralContainer.
+                      - expression: >-
+                            (object.spec.containers +
+                             object.spec.?initContainers.orValue([]) +
+                             object.spec.?ephemeralContainers.orValue([])).all(c,
+                              c.?securityContext.?privileged.orValue(false) == false)
+                            {{- if eq $action "Deny" }} ||
+                            (request.operation == 'UPDATE' && !((oldObject.spec.containers +
+                             oldObject.spec.?initContainers.orValue([]) +
+                             oldObject.spec.?ephemeralContainers.orValue([])).all(c,
+                              c.?securityContext.?privileged.orValue(false) == false)))
+                            {{- end }}
+                        message: "Privileged mode is disallowed. Set privileged to false"
             {{- end }}
             {{- if $nonRoot }}
             ---
@@ -147,13 +196,13 @@ spec:
             kind: Object
             metadata:
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: require-non-root
+                gotemplating.fn.crossplane.io/composition-resource-name: require-non-root-vpol
             spec:
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:
-                  apiVersion: kyverno.io/v1
-                  kind: ClusterPolicy
+                  apiVersion: policies.kyverno.io/v1
+                  kind: ValidatingPolicy
                   metadata:
                     name: {{ $name }}-require-non-root
                     labels:
@@ -164,25 +213,35 @@ spec:
                       policies.kyverno.io/category: Pod Security Standards (Restricted)
                       policies.kyverno.io/severity: medium
                   spec:
-                    validationFailureAction: {{ $action }}
-                    background: true
-                    webhookConfiguration:
-                      failurePolicy: Ignore
-                    rules:
-                      - name: require-run-as-non-root
-                        match:
-                          any:
-                            - resources:
-                                kinds: ["Pod"]
-                        validate:
-                          message: "Containers must run as non-root user"
-                          pattern:
-                            spec:
-                              =(securityContext):
-                                =(runAsNonRoot): "true"
-                              containers:
-                                - =(securityContext):
-                                    =(runAsNonRoot): "true"
+                    failurePolicy: Ignore
+                    validationActions:
+                      - {{ $action }}
+                    evaluation:
+                      background:
+                        enabled: true
+                    matchConstraints:
+                      resourceRules:
+                        - apiGroups: [""]
+                          apiVersions: ["v1"]
+                          operations: ["CREATE", "UPDATE"]
+                          # pods/ephemeralcontainers: the legacy Pod rules also saw the
+                          # subresource `kubectl debug` writes (its matcher admitted it
+                          # for kind Pod); a CEL policy sees only what it names.
+                          resources: ["pods", "pods/ephemeralcontainers"]
+                    validations:
+                      # Legacy rule require-run-as-non-root: =(securityContext): { =(runAsNonRoot): "true" }
+                      # on the pod and on every container (init containers not checked): where
+                      # runAsNonRoot is stated it must be true.
+                      - expression: >-
+                            object.spec.?securityContext.?runAsNonRoot.orValue(true) == true &&
+                            object.spec.containers.all(c,
+                              c.?securityContext.?runAsNonRoot.orValue(true) == true)
+                            {{- if eq $action "Deny" }} ||
+                            (request.operation == 'UPDATE' && !(oldObject.spec.?securityContext.?runAsNonRoot.orValue(true) == true &&
+                            oldObject.spec.containers.all(c,
+                              c.?securityContext.?runAsNonRoot.orValue(true) == true)))
+                            {{- end }}
+                        message: "Containers must run as non-root user"
             {{- end }}
             {{- if $hostPath }}
             ---
@@ -190,13 +249,13 @@ spec:
             kind: Object
             metadata:
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: disallow-host-path
+                gotemplating.fn.crossplane.io/composition-resource-name: disallow-host-path-vpol
             spec:
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:
-                  apiVersion: kyverno.io/v1
-                  kind: ClusterPolicy
+                  apiVersion: policies.kyverno.io/v1
+                  kind: ValidatingPolicy
                   metadata:
                     name: {{ $name }}-disallow-host-path
                     labels:
@@ -207,22 +266,29 @@ spec:
                       policies.kyverno.io/category: Pod Security Standards (Baseline)
                       policies.kyverno.io/severity: medium
                   spec:
-                    validationFailureAction: {{ $action }}
-                    background: true
-                    webhookConfiguration:
-                      failurePolicy: Ignore
-                    rules:
-                      - name: disallow-host-path
-                        match:
-                          any:
-                            - resources:
-                                kinds: ["Pod"]
-                        validate:
-                          message: "HostPath volumes are disallowed"
-                          pattern:
-                            spec:
-                              =(volumes):
-                                - X(hostPath): "null"
+                    failurePolicy: Ignore
+                    validationActions:
+                      - {{ $action }}
+                    evaluation:
+                      background:
+                        enabled: true
+                    matchConstraints:
+                      resourceRules:
+                        - apiGroups: [""]
+                          apiVersions: ["v1"]
+                          operations: ["CREATE", "UPDATE"]
+                          # pods/ephemeralcontainers: the legacy Pod rules also saw the
+                          # subresource `kubectl debug` writes (its matcher admitted it
+                          # for kind Pod); a CEL policy sees only what it names.
+                          resources: ["pods", "pods/ephemeralcontainers"]
+                    validations:
+                      # Legacy rule disallow-host-path: =(volumes): [ X(hostPath): "null" ].
+                      - expression: >-
+                            object.spec.?volumes.orValue([]).all(v, !has(v.hostPath))
+                            {{- if eq $action "Deny" }} ||
+                            (request.operation == 'UPDATE' && !(oldObject.spec.?volumes.orValue([]).all(v, !has(v.hostPath))))
+                            {{- end }}
+                        message: "HostPath volumes are disallowed"
             {{- end }}
             ---
             # Publish resolved status back on the XR.

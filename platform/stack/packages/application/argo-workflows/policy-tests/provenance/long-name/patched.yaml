@@ -1,0 +1,11 @@
+# The annotation keeps the whole identity; the label is cut to 63 characters and
+# loses the separator the cut left at its end.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: unnamed
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "oidc:a.very.long.first.name.and.a.longer.family.names@platform.example-company.com"}
+  labels: {adhar.io/submitter: oidc-a.very.long.first.name.and.a.longer.family.names-platform}
+spec:
+  workflowTemplateRef: {name: nightly-report}

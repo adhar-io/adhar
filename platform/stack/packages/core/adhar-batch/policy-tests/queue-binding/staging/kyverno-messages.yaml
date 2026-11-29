@@ -1,0 +1,4 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the message of the legacy
+# ClusterPolicy's first failing rule under the 1.19 CLI.
+adhar-batch-queue-binding:
+  staging-dev-queue: Namespace shop-staging runs batch on queue acme-payments-test (its team's leaf for its tier); spec.queue acme-payments-dev is not that queue.

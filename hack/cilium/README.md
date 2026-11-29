@@ -72,11 +72,61 @@ Adhar overrides in `values.yaml` (see the comments there and
 - `envoy.httpRetryCount: 0`, `envoy.streamIdleTimeoutDurationSeconds: 3600`:
   keep the policy L7 proxy transparent for the app L7 visibility policy.
 
-After changing `values.yaml`, run `generate-manifests.sh`, or hand-apply the
-same rendered diff to `install.yaml`, which carries a few hand edits. Then run
-`adhar upgrade --yes` and restart the agents once
-(`kubectl -n adhar-system rollout restart ds/cilium`). Hubble options are read
-only at start-up.
+After changing `values.yaml`, run `generate-manifests.sh` and then
+`generate-clustermesh.sh` (with the Makefile-pinned Helm: `make helm`,
+`export PATH=$PWD/bin:$PATH`). `install.yaml` and `clustermesh.yaml` are
+GENERATED and carry **no hand edits** — until 2026-11-27 `install.yaml` carried
+three (the `adhar-system` Namespace deleted, the `cilium-ca` restored, a comment
+added), each of which a plain regeneration silently reverted. They now live in
+the generator: `secretsNamespace.create: false` in `values.yaml`, and the
+existing `cilium-ca` fed back into the render. Then run `adhar upgrade --yes`
+and restart the agents once (`kubectl -n adhar-system rollout restart
+ds/cilium`). Hubble options are read only at start-up.
+
+#### Bumping the Cilium version
+
+`values.yaml` is a full copy of the chart's `values.yaml` with the Adhar
+overrides edited in place, and it carries the image tags. Bumping
+`CILIUM_VERSION` alone therefore renders the NEW chart with the OLD images.
+A bump is four steps:
+
+1. Regenerate at the CURRENT version first and `git diff`: anything beyond the
+   leaf certificates is a hand edit to port into the generator before going on.
+2. Rebase `values.yaml` onto the new chart's values — a three-way merge with
+   the old chart's `values.yaml` as the base
+   (`git merge-file values.yaml <old chart>/values.yaml <new chart>/values.yaml`;
+   the conflicts are the `digest:` lines next to our `useDigest: false`). Check
+   that `diff <new chart>/values.yaml values.yaml` shows the same overrides as
+   before, and nothing else.
+3. Set `CILIUM_VERSION` in BOTH scripts and run both.
+4. Update `provider.CriticalPathImages`, `ADHAR_PRELOAD_IMAGES` in the
+   Makefile and `docs/ARCHITECTURE.md`. `TestCiliumVersionIsPinnedConsistently`
+   names whichever of these was missed.
+
+Four properties of the render are pinned by
+`cilium_generated_manifests_test.go` because each one fails silently:
+
+- **Helm 4, enforced.** Both scripts refuse to run under any other major
+  version. Helm 3 and Helm 4 coalesce a null the opposite way round (see the
+  `~` bullet below), so the system `helm` — still 3.x on most machines — renders
+  `debug-verbose: ""`, `nodeport-addresses: ""` and an empty
+  `--k8s-api-server-urls=` agent flag from the same `values.yaml`.
+- **`--kube-version`** is passed explicitly. The chart branches on it (AppArmor
+  as a `securityContext` field from 1.30, `hostUsers` from 1.33); without the
+  flag the answer depends on the local helm binary.
+- **No explicit `~` for keys the chart tests with `hasKey`** (`debug.verbose`,
+  `k8s.apiServerURLs`, `nodePort.addresses`). Helm 4 keeps a null from a `-f`
+  file as a present key, which renders `debug-verbose: ""`,
+  `nodeport-addresses: ""` and an empty `--k8s-api-server-urls=` flag.
+- **The Envoy xDS mode is the chart's default.** Chart 1.20.0 defaulted new
+  installs to `ads`; 1.20.5 leaves `envoy-xds-mode` unset, which the agent reads
+  as the per-resource-type `split` mode, and renders the Envoy bootstrap to
+  match. The agent's mode and the bootstrap must agree, or Envoy receives no
+  listeners and the Gateway serves nothing. Do not pin `envoy.xdsMode: ads` to
+  get the 1.20.0 behaviour back: upstream removed that default on purpose
+  (cilium/cilium#48548 — in ADS mode the agent regenerates and marshals the
+  whole xDS snapshot on every identity or policy update, and under pod churn
+  that saturated the agents' CPU).
 
 ### 🎯 **Operator Configuration**
 ```yaml
@@ -90,8 +140,8 @@ operator:
 
 ### Prerequisites
 
-- Kubernetes cluster (v1.21+)
-- Helm 3.x installed
+- Kubernetes cluster v1.30+ (the embedded manifest is rendered with `--kube-version 1.37.0` and sets `securityContext.appArmorProfile`, a field older API servers reject)
+- Helm 4 for the generators (`make helm`, then `export PATH=$PWD/bin:$PATH`); they refuse Helm 3, which renders empty settings from the same `values.yaml`
 - `kubectl` configured to access your cluster
 - **Note**: Cilium should be installed before other CNI plugins
 

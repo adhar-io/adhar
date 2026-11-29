@@ -51,8 +51,11 @@ clusterDomain: cluster.local
 image:
   registry: "docker.gitea.com"
   repository: gitea
-  # Overrides the image tag whose default is the chart appVersion.
-  tag: ""
+  # Overrides the image tag whose default is the chart appVersion (1.27.0 on
+  # chart 12.7.0). Pinned ahead of the chart on 2026-11-28 for the 18 security
+  # fixes of 1.27.3; no chart packages 1.27.1-1.27.3. Set back to "" once a
+  # chart whose appVersion is at least this is taken.
+  tag: "1.27.3"
   digest: ""
   pullPolicy: IfNotPresent
   rootless: true
@@ -459,9 +462,18 @@ gitea:
       # Served behind the Cilium Gateway under /gitea — ROOT_URL must carry the
       # sub-path so Gitea emits assets/redirects/clone URLs under /gitea/. See
       # hack/gitea/values.yaml for the full rationale.
-      DOMAIN: adhar.localtest.me
-      SSH_DOMAIN: adhar.localtest.me
-      ROOT_URL: https://gitea.adhar.localtest.me:8443/
+      # The host and port are NOT literals: the controller renders this manifest
+      # with the platform's BuildCustomization (gitea.go → renderEmbedded), so
+      # the generated output must carry the Go-template tokens. The chart does
+      # not `tpl` these values, so they pass through `helm template` verbatim.
+      # They used to be hand-edits on the rendered manifest, which any
+      # regeneration silently reverted to adhar.localtest.me:8443 — on a cloud
+      # cluster that is a Gitea whose clone URLs, OAuth callbacks and webhook
+      # payloads all name a host that does not exist. generate-manifests.sh
+      # refuses to write output without them.
+      DOMAIN: "{{ .Host }}"
+      SSH_DOMAIN: "{{ .Host }}"
+      ROOT_URL: "https://gitea.{{ .Host }}{{ .PortSuffix }}/"
       PROTOCOL: http # TLS terminates at the Gateway; Gitea listens plain HTTP
       # Single sign-on without a click: an anonymous visitor to / is sent to
       # /user/login, which the gitea HTTPRoute redirects into the Keycloak OAuth2
@@ -530,7 +542,9 @@ gitea:
     tcpSocket:
       port: http
     initialDelaySeconds: 200
-    timeoutSeconds: 1
+    # Raised from the chart's 1 s: a loaded node answers a TCP connect slower than
+    # that, and a liveness kill during a version migration wedges the GitOps phase.
+    timeoutSeconds: 5
     periodSeconds: 10
     successThreshold: 1
     failureThreshold: 10
@@ -550,7 +564,9 @@ gitea:
     tcpSocket:
       port: http
     initialDelaySeconds: 5
-    timeoutSeconds: 1
+    # Raised from the chart's 1 s: a loaded node answers a TCP connect slower than
+    # that, and a liveness kill during a version migration wedges the GitOps phase.
+    timeoutSeconds: 5
     periodSeconds: 10
     successThreshold: 1
     failureThreshold: 3

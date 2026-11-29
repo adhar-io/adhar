@@ -13,14 +13,15 @@ metadata:
   namespace: adhar-system
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 automountServiceAccountToken: true
+
 ---
 # Source: crossplane/templates/serviceaccount.yaml
 apiVersion: v1
@@ -30,14 +31,15 @@ metadata:
   namespace: adhar-system
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 automountServiceAccountToken: true
+
 ---
 # Source: crossplane/templates/secret.yaml
 # The reason this is created empty and filled by the init container is we want
@@ -49,6 +51,7 @@ metadata:
   name: crossplane-root-ca
   namespace: adhar-system
 type: Opaque
+
 ---
 # Source: crossplane/templates/secret.yaml
 # The reason this is created empty and filled by the init container is we want
@@ -60,6 +63,7 @@ metadata:
   name: crossplane-tls-server
   namespace: adhar-system
 type: Opaque
+
 ---
 # Source: crossplane/templates/secret.yaml
 # The reason this is created empty and filled by the init container is we want
@@ -71,6 +75,7 @@ metadata:
   name: crossplane-tls-client
   namespace: adhar-system
 type: Opaque
+
 ---
 # Source: crossplane/templates/clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -79,17 +84,18 @@ metadata:
   name: crossplane
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 aggregationRule:
   clusterRoleSelectors:
   - matchLabels:
       rbac.crossplane.io/aggregate-to-crossplane: "true"
+
 ---
 # Source: crossplane/templates/clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -98,18 +104,19 @@ metadata:
   name: crossplane:system:aggregate-to-crossplane
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
     crossplane.io/scope: "system"
     rbac.crossplane.io/aggregate-to-crossplane: "true"
 rules:
 - apiGroups:
   - ""
+  - events.k8s.io
   resources:
   - events
   verbs:
@@ -192,6 +199,7 @@ rules:
   - patch
   - watch
   - delete
+
 ---
 # Source: crossplane/templates/rbac-manager-allowed-provider-permissions.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -200,13 +208,13 @@ metadata:
   name: crossplane:allowed-provider-permissions
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 aggregationRule:
   clusterRoleSelectors:
   - matchLabels:
@@ -219,13 +227,13 @@ metadata:
   name: crossplane-rbac-manager
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 rules:
 - apiGroups:
   - ""
@@ -352,6 +360,7 @@ rules:
   - patch
   - watch
   - delete
+
 ---
 # Source: crossplane/templates/rbac-manager-managed-clusterroles.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -360,17 +369,18 @@ metadata:
   name: crossplane-admin
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 aggregationRule:
   clusterRoleSelectors:
   - matchLabels:
       rbac.crossplane.io/aggregate-to-admin: "true"
+
 ---
 # Source: crossplane/templates/rbac-manager-managed-clusterroles.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -379,17 +389,18 @@ metadata:
   name: crossplane-edit
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 aggregationRule:
   clusterRoleSelectors:
   - matchLabels:
       rbac.crossplane.io/aggregate-to-edit: "true"
+
 ---
 # Source: crossplane/templates/rbac-manager-managed-clusterroles.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -398,17 +409,18 @@ metadata:
   name: crossplane-view
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 aggregationRule:
   clusterRoleSelectors:
   - matchLabels:
       rbac.crossplane.io/aggregate-to-view: "true"
+
 ---
 # Source: crossplane/templates/rbac-manager-managed-clusterroles.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -417,17 +429,18 @@ metadata:
   name: crossplane-browse
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 aggregationRule:
   clusterRoleSelectors:
   - matchLabels:
       rbac.crossplane.io/aggregate-to-browse: "true"
+
 ---
 # Source: crossplane/templates/rbac-manager-managed-clusterroles.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -437,16 +450,16 @@ metadata:
   labels:
     rbac.crossplane.io/aggregate-to-admin: "true"
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 rules:
 # Crossplane administrators have access to view events.
-- apiGroups: [""]
+- apiGroups: ["", "events.k8s.io"]
   resources: [events]
   verbs: [get, list, watch]
 # Crossplane administrators must create provider credential secrets, and may
@@ -490,6 +503,7 @@ rules:
     - ops.crossplane.io
   resources: ["*"]
   verbs: ["*"]
+
 ---
 # Source: crossplane/templates/rbac-manager-managed-clusterroles.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -499,16 +513,16 @@ metadata:
   labels:
     rbac.crossplane.io/aggregate-to-edit: "true"
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 rules:
 # Crossplane editors have access to view events.
-- apiGroups: [""]
+- apiGroups: ["", "events.k8s.io"]
   resources: [events]
   verbs: [get, list, watch]
 # Crossplane editors must create provider credential secrets, and may need to
@@ -541,6 +555,7 @@ rules:
     - ops.crossplane.io
   resources: ["*"]
   verbs: ["*"]
+
 ---
 # Source: crossplane/templates/rbac-manager-managed-clusterroles.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -550,16 +565,16 @@ metadata:
   labels:
     rbac.crossplane.io/aggregate-to-view: "true"
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 rules:
 # Crossplane viewers have access to view events.
-- apiGroups: [""]
+- apiGroups: ["", "events.k8s.io"]
   resources: [events]
   verbs: [get, list, watch]
 # Crossplane viewers may see which namespaces exist.
@@ -587,6 +602,7 @@ rules:
     - ops.crossplane.io
   resources: ["*"]
   verbs: [get, list, watch]
+
 ---
 # Source: crossplane/templates/rbac-manager-managed-clusterroles.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -596,16 +612,16 @@ metadata:
   labels:
     rbac.crossplane.io/aggregate-to-browse: "true"
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 rules:
 # Crossplane browsers have access to view events.
-- apiGroups: [""]
+- apiGroups: ["", "events.k8s.io"]
   resources: [events]
   verbs: [get, list, watch]
 # Crossplane browsers have read-only access to compositions and XRDs. This
@@ -615,6 +631,7 @@ rules:
   - apiextensions.crossplane.io
   resources: ["*"]
   verbs: [get, list, watch]
+
 ---
 # Source: crossplane/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -623,13 +640,13 @@ metadata:
   name: crossplane
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -638,6 +655,7 @@ subjects:
 - kind: ServiceAccount
   name: crossplane
   namespace: adhar-system
+
 ---
 # Source: crossplane/templates/rbac-manager-clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -646,13 +664,13 @@ metadata:
   name: crossplane-rbac-manager
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -669,13 +687,13 @@ metadata:
   name: crossplane-admin
   labels:
     app: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -684,6 +702,7 @@ subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: Group
   name: crossplane:masters
+
 ---
 # Source: crossplane/templates/service.yaml
 apiVersion: v1
@@ -694,13 +713,13 @@ metadata:
   labels:
     app: crossplane
     release: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
   annotations:
 spec:
   selector:
@@ -710,6 +729,7 @@ spec:
   - protocol: TCP
     port: 9443
     targetPort: 9443
+
 ---
 # Source: crossplane/templates/deployment.yaml
 apiVersion: apps/v1
@@ -720,13 +740,13 @@ metadata:
   labels:
     app: crossplane
     release: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 spec:
   replicas: 2
   selector:
@@ -744,13 +764,13 @@ spec:
       labels:
         app: crossplane
         release: crossplane        
-        helm.sh/chart: crossplane-2.4.2
+        helm.sh/chart: crossplane-2.5.0
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/component: cloud-infrastructure-controller
         app.kubernetes.io/part-of: crossplane
         app.kubernetes.io/name: crossplane
         app.kubernetes.io/instance: crossplane
-        app.kubernetes.io/version: "2.4.2"
+        app.kubernetes.io/version: "2.5.0"
     spec:
       # Platform components share the adhar-system namespace, so kube injects a
       # <SVC>_PORT env var for every Service in it. cosign's policy-controller
@@ -761,7 +781,7 @@ spec:
       hostNetwork: false
       initContainers:
         - name: crossplane-init
-          image: "xpkg.crossplane.io/crossplane/crossplane:v2.4.2"
+          image: "xpkg.crossplane.io/crossplane/crossplane:v2.5.0"
           imagePullPolicy: IfNotPresent
           args:
           - core
@@ -875,6 +895,8 @@ spec:
                 fieldPath: metadata.namespace
           - name: "WEBHOOK_SERVICE_PORT"
             value: "9443"
+          - name: "USAGE_WEBHOOK_FAILURE_POLICY"
+            value: "Fail"
           - name: "TLS_CA_SECRET_NAME"
             value: crossplane-root-ca
           - name: "TLS_SERVER_SECRET_NAME"
@@ -883,7 +905,7 @@ spec:
             value: crossplane-tls-client
       containers:
       - name: crossplane
-        image: "xpkg.crossplane.io/crossplane/crossplane:v2.4.2"
+        image: "xpkg.crossplane.io/crossplane/crossplane:v2.5.0"
         args:
         - core
         - start
@@ -977,6 +999,7 @@ spec:
                   app.kubernetes.io/name: crossplane
               topologyKey: kubernetes.io/hostname
             weight: 100
+
 ---
 # Source: crossplane/templates/rbac-manager-deployment.yaml
 apiVersion: apps/v1
@@ -987,13 +1010,13 @@ metadata:
   labels:
     app: crossplane-rbac-manager
     release: crossplane    
-    helm.sh/chart: crossplane-2.4.2
+    helm.sh/chart: crossplane-2.5.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: cloud-infrastructure-controller
     app.kubernetes.io/part-of: crossplane
     app.kubernetes.io/name: crossplane
     app.kubernetes.io/instance: crossplane
-    app.kubernetes.io/version: "2.4.2"
+    app.kubernetes.io/version: "2.5.0"
 spec:
   replicas: 2
   selector:
@@ -1011,13 +1034,13 @@ spec:
       labels:
         app: crossplane-rbac-manager
         release: crossplane        
-        helm.sh/chart: crossplane-2.4.2
+        helm.sh/chart: crossplane-2.5.0
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/component: cloud-infrastructure-controller
         app.kubernetes.io/part-of: crossplane
         app.kubernetes.io/name: crossplane
         app.kubernetes.io/instance: crossplane
-        app.kubernetes.io/version: "2.4.2"
+        app.kubernetes.io/version: "2.5.0"
     spec:
       # See the note on the crossplane Deployment above: shared-namespace service
       # link env vars collide with crossplane's own flag env vars.
@@ -1025,7 +1048,7 @@ spec:
       serviceAccountName: rbac-manager
       initContainers:
       - name: crossplane-init
-        image: "xpkg.crossplane.io/crossplane/crossplane:v2.4.2"
+        image: "xpkg.crossplane.io/crossplane/crossplane:v2.5.0"
         args:
         - rbac
         - init
@@ -1057,7 +1080,7 @@ spec:
                 divisor: "1"
       containers:
       - name: crossplane
-        image: "xpkg.crossplane.io/crossplane/crossplane:v2.4.2"
+        image: "xpkg.crossplane.io/crossplane/crossplane:v2.5.0"
         args:
         - rbac
         - start
@@ -1091,6 +1114,10 @@ spec:
                 containerName: crossplane
                 resource: limits.memory
                 divisor: "1"
+          - name: POD_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
           - name: LEADER_ELECTION
             value: "true"
       affinity: 

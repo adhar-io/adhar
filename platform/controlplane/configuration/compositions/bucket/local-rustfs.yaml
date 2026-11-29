@@ -7,9 +7,13 @@
 # left every Bucket's Job in ImagePullBackOff on a node without it cached. Quota
 # goes through the RustFS admin API, which `rc` speaks and only `rc` is built for.
 #
-# Everything the Job does is idempotent, because the Job is recreated after its TTL
-# and runs again. `rc ilm rule add` is the one call that is not: every run appends
-# another rule, so it only runs when the declared rule is missing.
+# Everything the Job does is idempotent: it runs again whenever the declaration
+# changes (it is named by a hash of it). `rc ilm rule add` is the one call that is
+# not: every run appends another rule, so it only runs when the declared rule is
+# missing. The Job runs in adhar-system, where RustFS's root credential lives;
+# until 2026-11-29 it ran in the Bucket's own namespace, so a Bucket anywhere but
+# adhar-system could never start (root-creds exists nowhere else) and its raw Job,
+# TTL-deleted after ten minutes, was recreated and re-run forever.
 #
 # The lifecycle rule is the one setting worth arguing about: a bucket of build
 # artefacts with no expiry grows until the store's volume is full, which takes
@@ -17,18 +21,20 @@
 # cluster (61 GiB of a backup copying itself), which is why the field exists and
 # why the quota does too.
 #
-# The connection Secret hands every bucket the store's ROOT credential
-# (design 0025 R5, risk accepted 2026-11-13). The PLAT-1.9 spike found the client CAN mint a
-# scoped identity — rc v0.1.37 has `rc admin user add`, `rc admin policy create`,
-# `rc admin policy attach` and `rc admin service-account` — so the obstacle is not
-# the tool. It is that the change swaps the credential under every existing Bucket
-# consumer at once (the Secret's keys change from root-creds to a per-bucket user)
-# and RustFS's honouring of a bucket-scoped IAM policy is unverified on a live
-# store, and the two together are not something to ship without a live bucket
-# test. Until then a Bucket is for ONE team, which docs/BATCH.md says. The
-# shape when it lands: an ESO Password generator (`refreshPolicy: CreatedOnce`)
-# mints the secret key, this Job adds the user and attaches a policy that names
-# only this bucket, and `credentialsSecret` below points at that Secret.
+# Credentials (2026-11-29). A Bucket in a TENANT namespace is named
+# `<organisation>.<name>` and its connection Secret points at the ORGANISATION's
+# own object-store identity: RustFS user `org-<org>`, whose policy names only
+# buckets `<org>.*` and the prefix `adhar-backups/<org>/` (the Organisation
+# composition creates it with `rc admin user add` / `rc admin policy create` /
+# `rc admin policy attach`), projected into the namespace by the organisation's
+# store `tenant-<org>`. The dot is deliberate: organisation names are namespace
+# names and can never contain one, so `<org>.*` cannot match another
+# organisation (`<org>-*` would match `<org>-corp`). Verified on RustFS 1.0.1:
+# that user writes `<org>.*` and gets 403 on `<org>-corp.*` and the admin API.
+#
+# A Bucket in adhar-system — the platform's own (Argo Workflows artefacts) —
+# still hands out the store's ROOT credential: design 0025 R5, risk accepted
+# 2026-11-13, now narrowed to platform namespaces, which no tenant can read.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -56,73 +62,91 @@ spec:
             {{- $name := $xr.metadata.name -}}
             {{- $ns := $xr.metadata.namespace -}}
             {{- $p := dig "spec" "parameters" dict $xr -}}
-            {{- $bucket := dig "bucketName" $name $p -}}
+            {{- $org := toString (dig "organisation" "adhar" $p) -}}
+            {{- $platform := eq $ns "adhar-system" -}}
+            {{- $bucket := toString (dig "bucketName" (ternary $name (printf "%s.%s" $org $name) $platform) $p) -}}
+            {{- if and (not $platform) (not (hasPrefix (printf "%s." $org) $bucket)) -}}
+            {{- fail (printf "bucket %q in tenant namespace %s must be named %s.<name>: the organisation's object-store identity reaches only buckets with that prefix" $bucket $ns $org) -}}
+            {{- end -}}
             {{- $versioning := dig "versioning" false $p -}}
             {{- $public := dig "public" false $p -}}
             {{- $quota := dig "quotaGB" 0 $p -}}
             {{- $expire := dig "expireAfterDays" 0 $p -}}
             {{- $endpoint := "http://rustfs.adhar-system.svc.cluster.local:9000" -}}
+            {{- $decl := dict "ns" $ns "bucket" $bucket "versioning" $versioning "public" $public "quota" $quota "expire" $expire -}}
+            {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
+            {{- $res := printf "bucket-job-%s" $hash -}}
+            {{- $obsJob := dig "resources" $res "resource" "status" "atProvider" "manifest" "status" (dict) .observed -}}
+            {{- $done := gt (int (default 0 (get $obsJob "succeeded"))) 0 }}
             ---
-            apiVersion: batch/v1
-            kind: Job
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
             metadata:
-              name: {{ $name }}-bucket
-              namespace: {{ $ns }}
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: bucket-job
-              labels:
-                platform.adhar.io/bucket: {{ $name }}
-                adhar.io/organisation: {{ dig "organisation" "adhar" $p | quote }}
-                adhar.io/team: {{ dig "team" "platform" $p | quote }}
-                {{- if dig "project" "" $p }}
-                adhar.io/project: {{ dig "project" "" $p | quote }}
-                {{- end }}
-                adhar.io/environment: {{ dig "environment" "dev" $p | quote }}
-                adhar.io/plane: workload
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $res }}
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $done | quote }}
             spec:
-              backoffLimit: 6
-              ttlSecondsAfterFinished: 600
-              template:
-                spec:
-                  restartPolicy: OnFailure
-                  containers:
-                    - name: rc
-                      image: docker.io/rustfs/rc:v0.1.37
-                      env:
-                        - name: S3_USER
-                          valueFrom: { secretKeyRef: { name: root-creds, key: rootUser } }
-                        - name: S3_PASS
-                          valueFrom: { secretKeyRef: { name: root-creds, key: rootPassword } }
-                      command: [sh, -c]
-                      args:
-                        - |
-                          set -e
-                          rc alias set local {{ $endpoint }} "$S3_USER" "$S3_PASS" --bucket-lookup path
-                          rc bucket create --ignore-existing "local/{{ $bucket }}"
-                          {{- if $versioning }}
-                          rc bucket version enable "local/{{ $bucket }}"
-                          {{- else }}
-                          rc bucket version suspend "local/{{ $bucket }}"
-                          {{- end }}
-                          {{- if gt (int $quota) 0 }}
-                          rc bucket quota set "local/{{ $bucket }}" {{ $quota }}G
-                          {{- end }}
-                          {{- if gt (int $expire) 0 }}
-                          if ! rc ilm rule list "local/{{ $bucket }}" --json \
-                            | jq -e '[.rules[]? | select(.expiration.days == {{ $expire }})] | length == 1' >/dev/null; then
-                            rc ilm rule remove "local/{{ $bucket }}" --all
-                            rc ilm rule add "local/{{ $bucket }}" --expiry-days {{ $expire }}
-                          fi
-                          {{- end }}
-                          {{- if $public }}
-                          rc bucket anonymous set download "local/{{ $bucket }}"
-                          {{- else }}
-                          rc bucket anonymous set private "local/{{ $bucket }}"
-                          {{- end }}
-                          echo "bucket {{ $bucket }} ready"
-                      resources:
-                        requests: { cpu: 10m, memory: 32Mi }
-                        limits: { memory: 128Mi }
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: batch/v1
+                  kind: Job
+                  metadata:
+                    name: {{ printf "%s-%s" (printf "bucket-%s-%s" $ns $name | trunc 53 | trimSuffix "-") $hash | quote }}
+                    namespace: adhar-system
+                    labels:
+                      platform.adhar.io/bucket: {{ $name }}
+                      adhar.io/organisation: {{ dig "organisation" "adhar" $p | quote }}
+                      adhar.io/team: {{ dig "team" "platform" $p | quote }}
+                      {{- if dig "project" "" $p }}
+                      adhar.io/project: {{ dig "project" "" $p | quote }}
+                      {{- end }}
+                      adhar.io/environment: {{ dig "environment" "dev" $p | quote }}
+                      adhar.io/plane: workload
+                  spec:
+                    backoffLimit: 6
+                    template:
+                      spec:
+                        restartPolicy: OnFailure
+                        enableServiceLinks: false
+                        containers:
+                          - name: rc
+                            image: docker.io/rustfs/rc:v0.1.37
+                            env:
+                              - name: S3_USER
+                                valueFrom: { secretKeyRef: { name: root-creds, key: rootUser } }
+                              - name: S3_PASS
+                                valueFrom: { secretKeyRef: { name: root-creds, key: rootPassword } }
+                            command: [sh, -c]
+                            args:
+                              - |
+                                set -e
+                                rc alias set local {{ $endpoint }} "$S3_USER" "$S3_PASS" --bucket-lookup path
+                                rc bucket create --ignore-existing "local/{{ $bucket }}"
+                                {{- if $versioning }}
+                                rc bucket version enable "local/{{ $bucket }}"
+                                {{- else }}
+                                rc bucket version suspend "local/{{ $bucket }}"
+                                {{- end }}
+                                {{- if gt (int $quota) 0 }}
+                                rc bucket quota set "local/{{ $bucket }}" {{ $quota }}G
+                                {{- end }}
+                                {{- if gt (int $expire) 0 }}
+                                if ! rc ilm rule list "local/{{ $bucket }}" --json \
+                                  | jq -e '[.rules[]? | select(.expiration.days == {{ $expire }})] | length == 1' >/dev/null; then
+                                  rc ilm rule remove "local/{{ $bucket }}" --all
+                                  rc ilm rule add "local/{{ $bucket }}" --expiry-days {{ $expire }}
+                                fi
+                                {{- end }}
+                                {{- if $public }}
+                                rc bucket anonymous set download "local/{{ $bucket }}"
+                                {{- else }}
+                                rc bucket anonymous set private "local/{{ $bucket }}"
+                                {{- end }}
+                                echo "bucket {{ $bucket }} ready"
+                            resources:
+                              requests: { cpu: 10m, memory: 32Mi }
+                              limits: { memory: 128Mi }
             ---
             apiVersion: v1
             kind: Secret
@@ -139,11 +163,44 @@ spec:
               # Every S3 client insists on a region whether or not the store
               # cares; this is the value RustFS answers to.
               region: "us-east-1"
-              # The credential is the object store's root, in Secret `root-creds`
-              # — referenced, not copied.
+              {{- if $platform }}
+              # A platform bucket: the object store's root, in Secret `root-creds`
+              # — referenced, not copied (R5, platform namespaces only).
               credentialsSecret: "root-creds"
               accessKeyKey: "rootUser"
               secretKeyKey: "rootPassword"
+              {{- else }}
+              # A tenant bucket: the organisation's own object-store identity,
+              # projected beside the Bucket by its own store (below).
+              credentialsSecret: {{ printf "%s-bucket-s3" $name | quote }}
+              accessKeyKey: "accessKey"
+              secretKeyKey: "secretKey"
+              {{- end }}
+            {{- if not $platform }}
+            ---
+            # The organisation's object-store keys, through ITS store: it reads only
+            # the organisation's Secret and serves only namespaces labelled with the
+            # organisation, so a Bucket naming another organisation gets nothing.
+            apiVersion: external-secrets.io/v1
+            kind: ExternalSecret
+            metadata:
+              name: {{ $name }}-bucket-s3
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: bucket-credentials
+              labels:
+                platform.adhar.io/bucket: {{ $name }}
+            spec:
+              refreshInterval: 1h
+              secretStoreRef: { kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }} }
+              target:
+                name: {{ $name }}-bucket-s3
+              data:
+                - secretKey: accessKey
+                  remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: s3AccessKey }
+                - secretKey: secretKey
+                  remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: s3SecretKey }
+            {{- end }}
             ---
             apiVersion: platform.adhar.io/v1alpha1
             kind: Bucket

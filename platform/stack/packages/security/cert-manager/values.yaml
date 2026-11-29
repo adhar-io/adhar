@@ -7,3 +7,14 @@
 # Kept in values (not hand-edited into install.yaml) so chart bumps preserve it.
 extraArgs:
   - --enable-gateway-api
+
+# The chart ships the webhook's liveness and readiness probes with
+# timeoutSeconds: 1, which kills a healthy webhook on a loaded node (see
+# TestNoProbeShipsAOneSecondTimeout). 5s had been hand-edited into install.yaml,
+# where the next regeneration would have silently reverted it (found by the
+# same-version regeneration diff before the v1.21.3 bump, 2026-11-27).
+webhook:
+  livenessProbe:
+    timeoutSeconds: 5
+  readinessProbe:
+    timeoutSeconds: 5

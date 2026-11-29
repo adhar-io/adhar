@@ -1,0 +1,236 @@
+# One pod per behaviour of ai-workload-isolation; the comment above each
+# says which legacy rule it exercises (kyverno-test.yaml asserts the result).
+---
+# vision-prod/gpu-microvm: microvm-runtime-gpu + passthrough rename (limits AND requests); renamed, so no nvidia.com/gpu toleration
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-microvm
+  namespace: vision-prod
+spec:
+  containers:
+  - name: model
+    image: ghcr.io/example/model:1.0
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+        memory: 8Gi
+      requests:
+        nvidia.com/gpu: '1'
+        cpu: '1'
+---
+# vision-prod/gpu-microvm-two: every GPU container is renamed, the CPU one is left alone
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-microvm-two
+  namespace: vision-prod
+spec:
+  containers:
+  - name: a
+    image: ghcr.io/example/a:1.0
+    resources:
+      limits:
+        nvidia.com/gpu: '2'
+      requests:
+        nvidia.com/gpu: '2'
+  - name: b
+    image: ghcr.io/example/b:1.0
+    resources:
+      limits:
+        cpu: '1'
+  - name: d
+    image: ghcr.io/example/d:1.0
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+---
+# vision-prod/gpu-microvm-merge: annotations and nodeSelector are MERGED into, not replaced
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-microvm-merge
+  namespace: vision-prod
+  annotations:
+    team: vision
+spec:
+  nodeSelector:
+    zone: a
+  containers:
+  - name: model
+    image: ghcr.io/example/model:1.0
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+---
+# vision-prod/gpu-microvm-request-only: a GPU request with no limit: no RuntimeClass for GPUs (kata-qemu), request renamed
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-microvm-request-only
+  namespace: vision-prod
+spec:
+  containers:
+  - name: model
+    image: ghcr.io/example/model:1.0
+    resources:
+      limits:
+        memory: 1Gi
+      requests:
+        nvidia.com/gpu: '1'
+---
+# vision-prod/cpu-microvm: microvm-runtime
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cpu-microvm
+  namespace: vision-prod
+spec:
+  containers:
+  - name: api
+    image: ghcr.io/example/api:1.0
+---
+# vision-prod/explicit-runc: a pod that names its RuntimeClass already decided
+apiVersion: v1
+kind: Pod
+metadata:
+  name: explicit-runc
+  namespace: vision-prod
+spec:
+  runtimeClassName: runc
+  containers:
+  - name: api
+    image: ghcr.io/example/api:1.0
+---
+# vision-prod/explicit-runc-gpu: its RuntimeClass is kept, the passthrough rename still applies
+apiVersion: v1
+kind: Pod
+metadata:
+  name: explicit-runc-gpu
+  namespace: vision-prod
+spec:
+  runtimeClassName: runc
+  containers:
+  - name: model
+    image: ghcr.io/example/model:1.0
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+      requests:
+        nvidia.com/gpu: '1'
+---
+# embed-prod/gpu-mig: gpu-node-placement + gpu-sharing-mig; its own toleration kept, nvidia.com/gpu appended
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-mig
+  namespace: embed-prod
+spec:
+  tolerations:
+  - key: dedicated
+    operator: Exists
+  containers:
+  - name: model
+    image: ghcr.io/example/model:1.0
+    resources:
+      limits:
+        nvidia.com/gpu: '2'
+---
+# embed-prod/gpu-mig-tolerated: already tolerates nvidia.com/gpu: not added twice
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-mig-tolerated
+  namespace: embed-prod
+spec:
+  tolerations:
+  - key: nvidia.com/gpu
+    operator: Exists
+    effect: NoSchedule
+  containers:
+  - name: model
+    image: ghcr.io/example/model:1.0
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+---
+# embed-prod/cpu-container: no GPU: nothing applies
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cpu-container
+  namespace: embed-prod
+spec:
+  containers:
+  - name: api
+    image: ghcr.io/example/api:1.0
+    resources:
+      limits:
+        cpu: '1'
+---
+# slice-prod/gpu-slice: gpu-node-placement + gpu-sharing-timeslice; a missing tolerations list is created
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-slice
+  namespace: slice-prod
+spec:
+  containers:
+  - name: model
+    image: ghcr.io/example/model:1.0
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+---
+# noiso-prod/gpu-noiso: no isolation label: NotIn [microvm] matches it, so it is placed as a container
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-noiso
+  namespace: noiso-prod
+spec:
+  containers:
+  - name: model
+    image: ghcr.io/example/model:1.0
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+---
+# team-web/plain: not an ai namespace: the policy does not match
+apiVersion: v1
+kind: Pod
+metadata:
+  name: plain
+  namespace: team-web
+spec:
+  containers:
+  - name: web
+    image: ghcr.io/example/web:1.0
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+---
+# vision-prod/model: a Deployment is NOT rewritten (the legacy policy could not
+# autogen; the CEL one has autogen.podControllers.controllers: []). Its pods are.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model
+  namespace: vision-prod
+spec:
+  selector:
+    matchLabels:
+      app: model
+  template:
+    metadata:
+      labels:
+        app: model
+    spec:
+      containers:
+      - name: model
+        image: ghcr.io/example/model:1.0
+        resources:
+          limits:
+            nvidia.com/gpu: '1'
+          requests:
+            nvidia.com/gpu: '1'

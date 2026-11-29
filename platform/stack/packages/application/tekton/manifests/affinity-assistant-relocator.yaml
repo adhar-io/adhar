@@ -10,7 +10,7 @@
 # assistant, so N runs started together spread their assistants over N nodes
 # whether or not those nodes have room for the runs. Tekton never looks at the
 # assistant again once the run's first TaskRun exists (tektoncd/pipeline
-# v0.65.0 pipelinerun.go: createOrUpdateAffinityAssistantsAndPVCs runs only
+# v1.18.0 pipelinerun.go: createOrUpdateAffinityAssistantsAndPVCs runs only
 # while IsBeforeFirstTaskRun), and a new node cannot help a pinned pod: it
 # hosts no assistant. Measured:
 #   * DigitalOcean, 2026-11-01: eight runs scaffolded at once; the clone pod of

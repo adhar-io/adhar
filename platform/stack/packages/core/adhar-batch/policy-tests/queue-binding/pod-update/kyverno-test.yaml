@@ -1,21 +1,64 @@
 # A pod re-annotated after admission: onto team B's queue, a wildcard, or no queue
 # at all (Volcano's `default`) is denied; an update that leaves the queue alone is
-# not checked again.
+# not checked again (admitted: the legacy rule was skipped, a CEL policy has one
+# verdict for all its validations). Each object's prior object is in old-objects.yaml.
+#
+# existing.yaml: allowExistingViolations, which every legacy rule inherited (Kyverno's
+# default is true) and CEL has no switch for. An UPDATE is refused only when it makes
+# an object that kept a rule break it; one that already broke the rule may change and
+# still break it (wrong-to-wrong). Expected results follow the legacy engine's own
+# logic (kyverno 1.19 pkg/engine/handlers/validation validateOldObject: the prior
+# object is matched and validated as a CREATE, and a rule failing on both is
+# skipped); the 1.19 CLI cannot show it, since it hands a legacy policy no old
+# resource either.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata: {name: queue-binding-pod-update}
 policies: [../policy-under-test.yaml]
-resources: [../resources.yaml]
-variables: values.yaml
+resources: [../resources.yaml, existing.yaml]
+variables: ../values.yaml
+clusterResources: [../cluster.yaml]
 userinfo: user.yaml
 results:
-- policy: adhar-batch-queue-binding
-  rule: a-volcano-pod-names-its-team-queue
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
   kind: Pod
-  resources: [volcano-pod-team-b-queue, volcano-pod-wildcard-queue, volcano-pod-unset]
+  resources: [volcano-pod-team-b-queue, volcano-pod-wildcard-queue, volcano-pod-unset, pod-unset-to-wrong-queue, group-name-added-to-a-pod]
+  operation: UPDATE
   result: fail
-- policy: adhar-batch-queue-binding
-  rule: a-volcano-pod-names-its-team-queue
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
   kind: Pod
-  resources: [volcano-pod-own-queue]
-  result: skip
+  resources: [volcano-pod-own-queue, pod-wrong-queue-removed, group-name-pod-relabelled]
+  operation: UPDATE
+  result: pass
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: Job
+  resources: [vcjob-wrong-to-wrong-queue, vcjob-not-preemptable-relabelled, vcjob-ssh-relabelled]
+  operation: UPDATE
+  result: pass
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: Job
+  resources: [vcjob-right-to-wrong-queue, vcjob-made-not-preemptable, vcjob-svc-added]
+  operation: UPDATE
+  result: fail
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: CronJob
+  resources: [vccron-wrong-to-wrong-queue, vccron-ssh-relabelled, cron-wrong-template-queue-suspended, cron-group-name-template-suspended]
+  operation: UPDATE
+  result: pass
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: CronJob
+  resources: [vccron-right-to-wrong-queue, cron-right-to-wrong-template-queue, cron-group-name-template-added]
+  operation: UPDATE
+  result: fail
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: PodGroup
+  resources: [podgroup-wrong-to-wrong-queue]
+  operation: UPDATE
+  result: pass

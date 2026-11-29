@@ -1,0 +1,399 @@
+# The corpus the Pod Security baseline and its PolicyExceptions are held to
+# (kyverno-test.yaml): one pod per baseline control, each pod controller Kyverno
+# generates a variant for, then the platform's own agents, which all carry the same
+# host-level spec so an exception shows exactly which policies it lifts.
+# Nothing special: passes the whole baseline.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "plain", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# Every baseline field set to its safe value.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "explicitly-safe", "namespace": "shop-dev", "annotations": {"container.apparmor.security.beta.kubernetes.io/app": "runtime/default"}}
+spec: {"hostNetwork": false, "hostPID": false, "hostIPC": false, "securityContext": {"seccompProfile": {"type": "RuntimeDefault"}, "seLinuxOptions": {"type": "container_t"}, "sysctls": [{"name": "net.ipv4.ping_group_range", "value": "0 1"}]}, "volumes": [{"name": "tmp", "emptyDir": {}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 8080, "hostPort": 0}], "securityContext": {"privileged": false, "procMount": "Default", "capabilities": {"add": ["NET_BIND_SERVICE", "CHOWN"], "drop": ["ALL"]}, "seccompProfile": {"type": "Localhost", "localhostProfile": "p.json"}, "seLinuxOptions": {"type": "container_init_t"}}}]}
+---
+# Adds NET_ADMIN.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "caps-net-admin", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"capabilities": {"add": ["NET_ADMIN"]}}}]}
+---
+# An initContainer adds SYS_ADMIN.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "caps-init-sys-admin", "namespace": "shop-dev"}
+spec: {"initContainers": [{"name": "init", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"capabilities": {"add": ["SYS_ADMIN"]}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# An ephemeralContainer adds NET_RAW.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "caps-ephemeral-net-raw", "namespace": "shop-dev"}
+spec: {"ephemeralContainers": [{"name": "debug", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"capabilities": {"add": ["NET_RAW"]}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# hostPID: true.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "host-pid", "namespace": "shop-dev"}
+spec: {"hostPID": true, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# hostIPC: true.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "host-ipc", "namespace": "shop-dev"}
+spec: {"hostIPC": true, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# hostNetwork: true.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "host-network", "namespace": "shop-dev"}
+spec: {"hostNetwork": true, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# A hostPath volume.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "hostpath-volume", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}], "volumes": [{"name": "host", "hostPath": {"path": "/var/log"}}]}
+---
+# A container binds host port 8080.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "host-port", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 8080, "hostPort": 8080}]}]}
+---
+# An initContainer binds a host port.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "host-port-init", "namespace": "shop-dev"}
+spec: {"initContainers": [{"name": "init", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 80, "hostPort": 80}]}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# A Windows HostProcess container.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "host-process", "namespace": "shop-dev"}
+spec: {"hostNetwork": false, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"windowsOptions": {"hostProcess": true}}}]}
+---
+# privileged: true.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "privileged", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"privileged": true}}]}
+---
+# privileged: true on an initContainer.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "privileged-init", "namespace": "shop-dev"}
+spec: {"initContainers": [{"name": "init", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"privileged": true}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# procMount: Unmasked.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "proc-mount-unmasked", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"procMount": "Unmasked"}}]}
+---
+# A SELinux type outside the allowed set.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "selinux-type", "namespace": "shop-dev"}
+spec: {"securityContext": {"seLinuxOptions": {"type": "spc_t"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# …on a container.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "selinux-container-type", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"seLinuxOptions": {"type": "unconfined_t"}}}]}
+---
+# A SELinux user.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "selinux-user", "namespace": "shop-dev"}
+spec: {"securityContext": {"seLinuxOptions": {"user": "system_u"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# A SELinux role on a container.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "selinux-role", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"seLinuxOptions": {"role": "sysadm_r"}}}]}
+---
+# AppArmor unconfined by annotation.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "apparmor-unconfined", "namespace": "shop-dev", "annotations": {"container.apparmor.security.beta.kubernetes.io/app": "unconfined"}}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# A localhost AppArmor profile by annotation.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "apparmor-localhost", "namespace": "shop-dev", "annotations": {"container.apparmor.security.beta.kubernetes.io/app": "localhost/custom"}}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# Pod-level seccomp Unconfined.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "seccomp-unconfined", "namespace": "shop-dev"}
+spec: {"securityContext": {"seccompProfile": {"type": "Unconfined"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# Container-level seccomp Unconfined.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "seccomp-container-unconfined", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "securityContext": {"seccompProfile": {"type": "Unconfined"}}}]}
+---
+# An unsafe sysctl.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "sysctl-unsafe", "namespace": "shop-dev"}
+spec: {"securityContext": {"sysctls": [{"name": "kernel.msgmax", "value": "65536"}]}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# A liveness probe aimed at another host (the control Kubernetes 1.34 added to the baseline).
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "probe-host", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "livenessProbe": {"httpGet": {"host": "metadata.example.com", "path": "/", "port": 80}}}]}
+---
+# A preStop hook aimed at another host, on an initContainer.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "probe-lifecycle-host", "namespace": "shop-dev"}
+spec: {"initContainers": [{"name": "init", "image": "ghcr.io/acme/app:1.4.2", "lifecycle": {"preStop": {"tcpSocket": {"host": "10.0.0.1", "port": 22}}}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}
+---
+# Probes with no host go to the pod itself.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "probe-no-host", "namespace": "shop-dev"}
+spec: {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "livenessProbe": {"httpGet": {"path": "/", "port": 80}}, "readinessProbe": {"tcpSocket": {"port": 80}}}]}
+---
+# Wrong for most of the baseline at once.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "everything-wrong", "namespace": "shop-dev"}
+spec: {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "securityContext": {"seccompProfile": {"type": "Unconfined"}, "sysctls": [{"name": "kernel.msgmax", "value": "1"}], "seLinuxOptions": {"type": "spc_t", "user": "system_u"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 80, "hostPort": 80}], "securityContext": {"privileged": true, "procMount": "Unmasked", "capabilities": {"add": ["SYS_ADMIN"]}}}]}
+---
+# A Deployment that passes.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-plain", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}}}
+---
+# A Deployment whose pod template is wrong for most of the baseline.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "deployment-everything-wrong", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "securityContext": {"seccompProfile": {"type": "Unconfined"}, "sysctls": [{"name": "kernel.msgmax", "value": "1"}], "seLinuxOptions": {"type": "spc_t", "user": "system_u"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 80, "hostPort": 80}], "securityContext": {"privileged": true, "procMount": "Unmasked", "capabilities": {"add": ["SYS_ADMIN"]}}}]}}}
+---
+# A StatefulSet that passes.
+apiVersion: "apps/v1"
+kind: "StatefulSet"
+metadata: {"name": "statefulset-plain", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}}, "serviceName": "statefulset-plain"}
+---
+# A StatefulSet whose pod template is wrong for most of the baseline.
+apiVersion: "apps/v1"
+kind: "StatefulSet"
+metadata: {"name": "statefulset-everything-wrong", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "securityContext": {"seccompProfile": {"type": "Unconfined"}, "sysctls": [{"name": "kernel.msgmax", "value": "1"}], "seLinuxOptions": {"type": "spc_t", "user": "system_u"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 80, "hostPort": 80}], "securityContext": {"privileged": true, "procMount": "Unmasked", "capabilities": {"add": ["SYS_ADMIN"]}}}]}}, "serviceName": "statefulset-everything-wrong"}
+---
+# A DaemonSet that passes.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "daemonset-plain", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}}}
+---
+# A DaemonSet whose pod template is wrong for most of the baseline.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "daemonset-everything-wrong", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "securityContext": {"seccompProfile": {"type": "Unconfined"}, "sysctls": [{"name": "kernel.msgmax", "value": "1"}], "seLinuxOptions": {"type": "spc_t", "user": "system_u"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 80, "hostPort": 80}], "securityContext": {"privileged": true, "procMount": "Unmasked", "capabilities": {"add": ["SYS_ADMIN"]}}}]}}}
+---
+# A ReplicaSet that passes.
+apiVersion: "apps/v1"
+kind: "ReplicaSet"
+metadata: {"name": "replicaset-plain", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}]}}}
+---
+# A ReplicaSet whose pod template is wrong for most of the baseline.
+apiVersion: "apps/v1"
+kind: "ReplicaSet"
+metadata: {"name": "replicaset-everything-wrong", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "securityContext": {"seccompProfile": {"type": "Unconfined"}, "sysctls": [{"name": "kernel.msgmax", "value": "1"}], "seLinuxOptions": {"type": "spc_t", "user": "system_u"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 80, "hostPort": 80}], "securityContext": {"privileged": true, "procMount": "Unmasked", "capabilities": {"add": ["SYS_ADMIN"]}}}]}}}
+---
+# A Job that passes.
+apiVersion: "batch/v1"
+kind: "Job"
+metadata: {"name": "job-plain", "namespace": "shop-dev"}
+spec: {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}], "restartPolicy": "Never"}}}
+---
+# A Job whose pod template is wrong for most of the baseline.
+apiVersion: "batch/v1"
+kind: "Job"
+metadata: {"name": "job-everything-wrong", "namespace": "shop-dev"}
+spec: {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "securityContext": {"seccompProfile": {"type": "Unconfined"}, "sysctls": [{"name": "kernel.msgmax", "value": "1"}], "seLinuxOptions": {"type": "spc_t", "user": "system_u"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 80, "hostPort": 80}], "securityContext": {"privileged": true, "procMount": "Unmasked", "capabilities": {"add": ["SYS_ADMIN"]}}}], "restartPolicy": "Never"}}}
+---
+# A CronJob that passes.
+apiVersion: "batch/v1"
+kind: "CronJob"
+metadata: {"name": "cronjob-plain", "namespace": "shop-dev"}
+spec: {"schedule": "0 1 * * *", "jobTemplate": {"spec": {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2"}], "restartPolicy": "Never"}}}}}
+---
+# A CronJob whose pod template is wrong for most of the baseline.
+apiVersion: "batch/v1"
+kind: "CronJob"
+metadata: {"name": "cronjob-everything-wrong", "namespace": "shop-dev"}
+spec: {"schedule": "0 1 * * *", "jobTemplate": {"spec": {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/"}}], "securityContext": {"seccompProfile": {"type": "Unconfined"}, "sysctls": [{"name": "kernel.msgmax", "value": "1"}], "seLinuxOptions": {"type": "spc_t", "user": "system_u"}}, "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 80, "hostPort": 80}], "securityContext": {"privileged": true, "procMount": "Unmasked", "capabilities": {"add": ["SYS_ADMIN"]}}}], "restartPolicy": "Never"}}}}}
+---
+# The CNI agent: excepted by exact name.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "cilium", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# …and its pod, by the `cilium-*` pattern.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"namespace": "adhar-system", "name": "cilium-x7k2p"}
+spec: {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}
+---
+# …and its operator.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "cilium-operator", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# `cilium` and `cilium-*` do not cover a name that merely starts alike.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "ciliumx", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# The same name in ANOTHER namespace is not the platform's agent.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "cilium", "namespace": "shop-dev"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# A Job is not among the kinds the exception names.
+apiVersion: "batch/v1"
+kind: "Job"
+metadata: {"name": "cilium-migrate", "namespace": "adhar-system"}
+spec: {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}], "restartPolicy": "Never"}}}
+---
+# Falco: host paths and privileged only; its host namespaces and ports are still reported.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "falco", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# Tetragon: host namespaces, host paths, privileged.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "tetragon", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# node-exporter: host namespaces, host paths, host ports.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "prometheus-prometheus-node-exporter", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# Velero's node agent: host paths only.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "node-agent", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# Harbor's registry-trust agent: host paths only.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "harbor-node-registry-trust", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# The OIDC loopback proxy: host namespaces only.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "oidc-loopback-proxy", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# OpenSearch: privileged only.
+apiVersion: "apps/v1"
+kind: "StatefulSet"
+metadata: {"name": "opensearch-nodes", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}, "serviceName": "opensearch-nodes"}
+---
+# …and its bootstrap pod.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"namespace": "adhar-system", "name": "opensearch-bootstrap-0"}
+spec: {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}
+---
+# A cloud CSI node driver (`*csi-node*`).
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "do-csi-node", "namespace": "kube-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# A cloud-controller-manager (`*cloud-controller-manager*`).
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "digitalocean-cloud-controller-manager", "namespace": "kube-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# `csi-*`.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "csi-do-node", "namespace": "kube-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# A static control-plane pod (`kube-*` in kube-system).
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"namespace": "kube-system", "name": "kube-apiserver-adhar-control-plane"}
+spec: {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}
+---
+# CoreDNS (`coredns*`).
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "coredns", "namespace": "kube-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# kindnet (`kindnet*`).
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "kindnet", "namespace": "kube-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# The local-path provisioner.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "local-path-provisioner", "namespace": "local-path-storage"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# etcd.
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"namespace": "kube-system", "name": "etcd-adhar-control-plane"}
+spec: {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}
+---
+# A Job in kube-system: not a kind the system exception names.
+apiVersion: "batch/v1"
+kind: "Job"
+metadata: {"name": "kube-proxy-cleanup", "namespace": "kube-system"}
+spec: {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}], "restartPolicy": "Never"}}}
+---
+# In kube-system, but no pattern names it.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "metrics-server", "namespace": "kube-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# ingress-nginx binds host ports; only that is excepted.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "ingress-nginx-controller", "namespace": "ingress-nginx"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# The console's exception names only restricted-profile policies, which are not shipped: the baseline still reports it.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata: {"name": "adhar-console", "namespace": "adhar-system"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}

@@ -190,50 +190,458 @@ spec:
                   roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view }
                   subjects:
                     - { apiGroup: rbac.authorization.k8s.io, kind: Group, name: {{ printf "oidc:%s" $memberGroup | quote }} }
-            {{- if $gitea }}
+            {{- /*
+              ── The organisation's OWN delivery credentials ──────────────────────
+
+              Kargo, in every project namespace of this organisation, clones and
+              pushes the organisation's repositories and lists its images. Until
+              2026-11-29 it did that with the platform's Gitea ADMIN password and
+              Harbor ADMIN password, copied into the tenant namespace, where the
+              team has `admin` and so can read every Secret: any team member was
+              Gitea and Harbor administrator of the whole platform (verified live
+              by impersonation on the DigitalOcean cluster). Now each organisation
+              gets credentials that can reach only its own things:
+
+                • Gitea user `delivery-<org>`, member of the organisation's team
+                  `delivery` (write on repository code). The team holds NO
+                  repositories by default: each Repository adds exactly its own
+                  repository to it, so the platform's GitOps repositories in the
+                  `adhar` organisation (packages, environments) are never
+                  reachable. Its credential is a token scoped write:repository.
+                • Harbor project `<org>` (private; the org groups are its members)
+                  and a robot `kargo-<org>` that may only PULL and LIST there and
+                  in the public `library` project.
+
+                • RustFS user `org-<org>` whose policy names only buckets
+                  `<org>.*` (a dot, because organisation names are namespace
+                  names and can never contain one — `<org>-*` would also match
+                  an organisation called `<org>-corp`) and the prefix
+                  `adhar-backups/<org>/`. Tenant Buckets and tenant database
+                  backups use it instead of RustFS's ROOT credential, which the
+                  shared `platform-object-storage` store used to hand to every
+                  workload namespace. Verified on RustFS 1.0.1: the user writes
+                  its own buckets and prefix and gets 403 on `<org>-corp.*`,
+                  another organisation's prefix and the admin API.
+
+              One Job writes all of them into Secret `tenant-<org>-delivery` in
+              adhar-system, and a store of this organisation's own serves that
+              one Secret to this organisation's namespaces and to nothing else.
+            */ -}}
+            {{- $delivery := printf "tenant-%s-delivery" $name -}}
+            {{- $bot := printf "delivery-%s" $name | trunc 40 | trimSuffix "-" -}}
+            {{- $robot := printf "kargo-%s" $name -}}
+            {{- $credSA := printf "tenant-credentials-%s" $name | trunc 63 | trimSuffix "-" -}}
+            {{- $storeSA := printf "eso-tenant-%s" $name | trunc 63 | trimSuffix "-" -}}
+            {{- $decl := dict "name" $name "gitea" $gitea "bot" $bot "robot" $robot "secret" $delivery "displayName" (dig "displayName" "" $p) "description" (dig "description" "" $p) "v" 3 -}}
+            {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
+            {{- $job := printf "%s-%s" (printf "org-%s-setup" $name | trunc 53 | trimSuffix "-") $hash -}}
+            {{- $res := printf "setup-job-%s" $hash -}}
+            {{- $obsJob := dig "resources" $res "resource" "status" "atProvider" "manifest" "status" (dict) .observed -}}
+            {{- $s3User := printf "org-%s" $name -}}
+            {{- $s3Policy := dict "Version" "2012-10-17" "Statement" (list
+                  (dict "Effect" "Allow" "Action" (list "s3:ListBucket" "s3:GetBucketLocation" "s3:ListBucketMultipartUploads" "s3:GetBucketVersioning") "Resource" (list (printf "arn:aws:s3:::%s.*" $name)))
+                  (dict "Effect" "Allow" "Action" (list "s3:GetObject" "s3:PutObject" "s3:DeleteObject" "s3:GetObjectVersion" "s3:DeleteObjectVersion" "s3:AbortMultipartUpload" "s3:ListMultipartUploadParts") "Resource" (list (printf "arn:aws:s3:::%s.*/*" $name)))
+                  (dict "Effect" "Allow" "Action" (list "s3:ListBucket") "Resource" (list "arn:aws:s3:::adhar-backups") "Condition" (dict "StringLike" (dict "s3:prefix" (list (printf "%s/*" $name) $name))))
+                  (dict "Effect" "Allow" "Action" (list "s3:GetObject" "s3:PutObject" "s3:DeleteObject" "s3:AbortMultipartUpload" "s3:ListMultipartUploadParts") "Resource" (list (printf "arn:aws:s3:::adhar-backups/%s/*" $name)))) -}}
+            {{- $done := gt (int (default 0 (get $obsJob "succeeded"))) 0 }}
             ---
-            # The Gitea organisation (idempotent: 422/409 = already there).
-            apiVersion: batch/v1
-            kind: Job
+            # The setup Job's identity: it may create Secrets in adhar-system and
+            # read or change only its own organisation's credential Secret.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
             metadata:
-              name: org-{{ $name }}-gitea
-              namespace: adhar-system
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: gitea-org
-              labels: { adhar.io/organisation: {{ $name | quote }} }
+                gotemplating.fn.crossplane.io/composition-resource-name: credentials-sa
             spec:
-              backoffLimit: 4
-              ttlSecondsAfterFinished: 600
-              template:
-                spec:
-                  restartPolicy: OnFailure
-                  containers:
-                    - name: create-org
-                      image: curlimages/curl:8.10.1
-                      env:
-                        - name: GITEA_USER
-                          valueFrom: { secretKeyRef: { name: gitea-credential, key: username } }
-                        - name: GITEA_PASSWORD
-                          valueFrom: { secretKeyRef: { name: gitea-credential, key: password } }
-                        # The payload travels as an environment variable, never spliced
-                        # into the shell string: a description with an apostrophe
-                        # ("the platform's own…") was an unterminated quote.
-                        - name: ORG_PAYLOAD
-                          value: {{ dict "username" $name "full_name" (default $name (dig "displayName" "" $p)) "description" (dig "description" "" $p) "visibility" "private" | toJson | quote }}
-                      command: ["/bin/sh", "-c"]
-                      args:
-                        - |
-                          set -e
-                          AUTH="-u $GITEA_USER:$GITEA_PASSWORD -H Content-Type:application/json"
-                          API="http://{{ $giteaHost }}/api/v1"
-                          code=$(curl -s -o /tmp/org -w "%{http_code}" $AUTH -X POST "$API/orgs" -d "$ORG_PAYLOAD")
-                          echo "org create -> $code"; cat /tmp/org 2>/dev/null || true; echo
-                          case "$code" in 201|409|422) echo "gitea organisation {{ $name }} ready"; exit 0 ;; esac
-                          echo "unexpected status $code"; exit 1
-                      resources:
-                        requests: { cpu: 10m, memory: 32Mi }
-                        limits: { memory: 64Mi }
-            {{- end }}
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: {{ $credSA }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: credentials-role
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: Role
+                  metadata:
+                    name: {{ $credSA }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  rules:
+                    # `create` cannot be narrowed by name in Kubernetes RBAC.
+                    - { apiGroups: [""], resources: [secrets], verbs: [create] }
+                    - { apiGroups: [""], resources: [secrets], resourceNames: [{{ $delivery | quote }}], verbs: [get, update, patch] }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: credentials-rolebinding
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: {{ $credSA }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $credSA }} }
+                  subjects:
+                    - { kind: ServiceAccount, name: {{ $credSA }}, namespace: adhar-system }
+            ---
+            # The setup Job. Wrapped in an Object, named by a hash of what it
+            # provisions and never TTL-deleted, so it runs once per declaration
+            # (a TTL made the old raw Job re-run every ten minutes) and the
+            # Organisation is Ready only once it SUCCEEDED (a raw Job has no Ready
+            # condition of its own).
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $res }}
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $done | quote }}
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: batch/v1
+                  kind: Job
+                  metadata:
+                    name: {{ quote $job }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  spec:
+                    backoffLimit: 20
+                    template:
+                      metadata:
+                        labels: { adhar.io/organisation: {{ $name | quote }} }
+                      spec:
+                        restartPolicy: OnFailure
+                        enableServiceLinks: false
+                        serviceAccountName: {{ $credSA }}
+                        securityContext:
+                          runAsNonRoot: true
+                          runAsUser: 65532
+                          runAsGroup: 65532
+                          seccompProfile: { type: RuntimeDefault }
+                        volumes:
+                          - name: harbor-ca
+                            secret:
+                              secretName: harbor-core-internal-tls
+                              optional: true
+                              items: [{key: ca.crt, path: harbor-ca.crt}]
+                          - name: tmp
+                            emptyDir: {}
+                          # Hand-over between the steps (the object-store secret);
+                          # memory-backed so it never touches the node's disk.
+                          - name: work
+                            emptyDir: { medium: Memory, sizeLimit: 1Mi }
+                        initContainers:
+                          # 1. Reuse the organisation's object-store secret if it
+                          #    already has one, else mint one. Never logged.
+                          - name: prepare
+                            image: docker.io/alpine/k8s:1.37.1
+                            securityContext:
+                              allowPrivilegeEscalation: false
+                              readOnlyRootFilesystem: true
+                              capabilities: { drop: [ALL] }
+                            volumeMounts:
+                              - { name: tmp, mountPath: /tmp }
+                              - { name: work, mountPath: /work }
+                            env:
+                              - { name: HOME, value: /tmp }
+                              - { name: SECRET, value: {{ quote $delivery }} }
+                            command: ["/bin/sh", "-c"]
+                            args:
+                              - |
+                                set -eu
+                                old=$(kubectl -n adhar-system get secret "$SECRET" -o 'jsonpath={.data.s3SecretKey}' 2>/dev/null | base64 -d 2>/dev/null || true)
+                                if [ -n "$old" ]; then printf '%s' "$old" > /work/s3-secret; echo "reusing the organisation's object-store secret"
+                                else printf 'Aa1%s' "$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)" > /work/s3-secret; echo "minted an object-store secret"; fi
+                            resources:
+                              requests: { cpu: 10m, memory: 32Mi }
+                              limits: { memory: 64Mi }
+                          # 2. The organisation's RustFS user and policy, upserted
+                          #    with RustFS's own client (`user add` sets the secret
+                          #    and keeps the policy; create/attach are idempotent).
+                          - name: object-store
+                            image: docker.io/rustfs/rc:v0.1.37
+                            securityContext:
+                              allowPrivilegeEscalation: false
+                              readOnlyRootFilesystem: true
+                              capabilities: { drop: [ALL] }
+                            volumeMounts:
+                              - { name: tmp, mountPath: /tmp }
+                              - { name: work, mountPath: /work }
+                            env:
+                              - { name: HOME, value: /tmp }
+                              - name: S3_ROOT_USER
+                                valueFrom: { secretKeyRef: { name: root-creds, key: rootUser } }
+                              - name: S3_ROOT_PASS
+                                valueFrom: { secretKeyRef: { name: root-creds, key: rootPassword } }
+                              - { name: S3_USER, value: {{ quote $s3User }} }
+                              - name: S3_POLICY
+                                value: {{ $s3Policy | toJson | quote }}
+                            command: ["/bin/sh", "-c"]
+                            args:
+                              - |
+                                set -eu
+                                rc alias set local http://rustfs.adhar-system.svc.cluster.local:9000 "$S3_ROOT_USER" "$S3_ROOT_PASS" --bucket-lookup path >/dev/null
+                                printf '%s' "$S3_POLICY" > /tmp/policy.json
+                                rc admin user add local "$S3_USER" "$(cat /work/s3-secret)" >/dev/null
+                                rc admin policy create local "$S3_USER" /tmp/policy.json >/dev/null
+                                rc admin policy attach local "$S3_USER" --user "$S3_USER" >/dev/null
+                                echo "object-store user $S3_USER ready"
+                            resources:
+                              requests: { cpu: 10m, memory: 32Mi }
+                              limits: { memory: 128Mi }
+                        containers:
+                          - name: setup
+                            image: docker.io/alpine/k8s:1.37.1
+                            securityContext:
+                              allowPrivilegeEscalation: false
+                              readOnlyRootFilesystem: true
+                              capabilities: { drop: [ALL] }
+                            volumeMounts:
+                              - { name: harbor-ca, mountPath: /var/harbor-ca, readOnly: true }
+                              - { name: tmp, mountPath: /tmp }
+                              - { name: work, mountPath: /work, readOnly: true }
+                            env:
+                              - { name: HOME, value: /tmp }
+                              - name: GITEA_USER
+                                valueFrom: { secretKeyRef: { name: gitea-credential, key: username } }
+                              - name: GITEA_PASSWORD
+                                valueFrom: { secretKeyRef: { name: gitea-credential, key: password } }
+                              - name: HARBOR_PASSWORD
+                                valueFrom: { secretKeyRef: { name: harbor-core, key: HARBOR_ADMIN_PASSWORD, optional: true } }
+                              # Names and payloads as environment variables, never
+                              # spliced into the shell string: a description with an
+                              # apostrophe ("the platform's own…") is an
+                              # unterminated quote.
+                              - { name: ORG, value: {{ quote $name }} }
+                              - { name: BOT, value: {{ quote $bot }} }
+                              - { name: ROBOT, value: {{ quote $robot }} }
+                              - { name: SECRET, value: {{ quote $delivery }} }
+                              - { name: S3_USER, value: {{ quote $s3User }} }
+                              - { name: ADMIN_GROUP, value: {{ quote $adminGroup }} }
+                              - { name: MEMBER_GROUP, value: {{ quote $memberGroup }} }
+                              - { name: GITEA_ON, value: {{ ternary "true" "false" $gitea | quote }} }
+                              - name: ORG_PAYLOAD
+                                value: {{ dict "username" $name "full_name" (default $name (dig "displayName" "" $p)) "description" (dig "description" "" $p) "visibility" "private" | toJson | quote }}
+                            command: ["/bin/sh", "-c"]
+                            args:
+                              - |
+                                set -eu
+                                API="http://{{ $giteaHost }}/api/v1"
+                                HARBOR="https://harbor-core.adhar-system.svc.cluster.local/api/v2.0"
+                                status() { curl -s -o /tmp/out -w "%{http_code}" "$@"; }
+                                gadmin() { status -u "$GITEA_USER:$GITEA_PASSWORD" -H Content-Type:application/json "$@"; }
+                                # A random secret with upper, lower and digits (Harbor's
+                                # robot secret policy), from the kernel, never logged.
+                                rnd() { printf 'Aa1%s' "$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)"; }
+                                old() { kubectl -n adhar-system get secret "$SECRET" -o "jsonpath={.data.$1}" 2>/dev/null | base64 -d 2>/dev/null || true; }
+                                GIT_USER=""; GIT_TOKEN=""; IMG_USER=""; IMG_PASS=""
+
+                                if [ "$GITEA_ON" = true ]; then
+                                  # ── Gitea: the organisation (only if absent) ──
+                                  code=$(gadmin "$API/orgs/$ORG")
+                                  if [ "$code" = 404 ]; then
+                                    code=$(gadmin -X POST "$API/orgs" -d "$ORG_PAYLOAD")
+                                    echo "gitea org $ORG created -> $code"
+                                    case "$code" in 201|409|422) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
+                                  elif [ "$code" != 200 ]; then cat /tmp/out; echo; echo "gitea org lookup -> $code"; exit 1
+                                  else echo "gitea org $ORG exists"; fi
+
+                                  # ── the delivery team: write on code, NO repositories by default ──
+                                  gadmin "$API/orgs/$ORG/teams/search?q=delivery&limit=50" >/dev/null
+                                  TEAM_ID=$(jq -r '.data[]? | select(.name=="delivery") | .id' /tmp/out | head -n1)
+                                  if [ -z "$TEAM_ID" ]; then
+                                    code=$(gadmin -X POST "$API/orgs/$ORG/teams" -d '{"name":"delivery","description":"Delivery automation (Kargo); each Repository adds its own repository","permission":"write","units":["repo.code"],"units_map":{"repo.code":"write"},"includes_all_repositories":false,"can_create_org_repo":false}')
+                                    case "$code" in 201) : ;; *) cat /tmp/out; echo; echo "gitea team create -> $code"; exit 1 ;; esac
+                                    TEAM_ID=$(jq -r '.id' /tmp/out)
+                                    echo "gitea team $ORG/delivery created"
+                                  fi
+
+                                  # ── the bot user and its token: reuse a token that still works ──
+                                  GIT_USER="$BOT"; GIT_TOKEN="$(old gitPassword)"
+                                  if [ -n "$GIT_TOKEN" ] && [ "$(status -u "$BOT:$GIT_TOKEN" "$API/user")" = 200 ]; then
+                                    echo "gitea credential for $BOT still valid"
+                                  else
+                                    PW="$(rnd)"
+                                    code=$(gadmin "$API/users/$BOT")
+                                    if [ "$code" = 404 ]; then
+                                      BODY=$(jq -nc --arg u "$BOT" --arg p "$PW" '{username:$u, email:($u+"@delivery.adhar.invalid"), password:$p, must_change_password:false, visibility:"private", login_name:$u, source_id:0}')
+                                      code=$(gadmin -X POST "$API/admin/users" -d "$BODY")
+                                      case "$code" in 201) echo "gitea user $BOT created" ;; *) cat /tmp/out; echo; echo "gitea user create -> $code"; exit 1 ;; esac
+                                    else
+                                      BODY=$(jq -nc --arg u "$BOT" --arg p "$PW" '{login_name:$u, source_id:0, password:$p, must_change_password:false}')
+                                      code=$(gadmin -X PATCH "$API/admin/users/$BOT" -d "$BODY")
+                                      case "$code" in 200) echo "gitea user $BOT password reset" ;; *) cat /tmp/out; echo; echo "gitea user reset -> $code"; exit 1 ;; esac
+                                    fi
+                                    status -u "$BOT:$PW" -X DELETE "$API/users/$BOT/tokens/kargo" >/dev/null || true
+                                    code=$(status -u "$BOT:$PW" -H Content-Type:application/json -X POST "$API/users/$BOT/tokens" -d '{"name":"kargo","scopes":["write:repository","read:user"]}')
+                                    case "$code" in 201) : ;; *) cat /tmp/out; echo; echo "gitea token create -> $code"; exit 1 ;; esac
+                                    GIT_TOKEN=$(jq -r '.sha1' /tmp/out)
+                                    echo "gitea token for $BOT issued"
+                                  fi
+                                  code=$(gadmin -X PUT "$API/teams/$TEAM_ID/members/$BOT")
+                                  case "$code" in 204|200) echo "$BOT is in $ORG/delivery" ;; *) cat /tmp/out; echo; echo "gitea team member -> $code"; exit 1 ;; esac
+                                fi
+
+                                # ── Harbor: the organisation's project and its pull-only robot ──
+                                CA=/var/harbor-ca/harbor-ca.crt
+                                if [ ! -s "$CA" ] || [ -z "${HARBOR_PASSWORD:-}" ]; then
+                                  echo "harbor CA or admin credential not available yet (will retry)"; exit 1
+                                fi
+                                hadmin() { status --cacert "$CA" -u "admin:$HARBOR_PASSWORD" -H Content-Type:application/json "$@"; }
+                                code=$(hadmin -I "$HARBOR/projects?project_name=$ORG")
+                                if [ "$code" != 200 ]; then
+                                  code=$(hadmin -X POST "$HARBOR/projects" -d "$(jq -nc --arg n "$ORG" '{project_name:$n, public:false, metadata:{public:"false"}}')")
+                                  case "$code" in 201|409) echo "harbor project $ORG created" ;; *) cat /tmp/out; echo; echo "harbor project create -> $code"; exit 1 ;; esac
+                                fi
+                                # The org groups as project members (OIDC group = type 3;
+                                # role 1 project admin, 3 guest). 409 = already a member.
+                                for pair in "$ADMIN_GROUP:1" "$MEMBER_GROUP:3"; do
+                                  g=${pair%:*}; r=${pair#*:}
+                                  code=$(hadmin -X POST "$HARBOR/projects/$ORG/members" -d "$(jq -nc --arg g "$g" --argjson r "$r" '{role_id:$r, member_group:{group_name:$g, group_type:3}}')")
+                                  case "$code" in 201|409) : ;; *) cat /tmp/out; echo; echo "harbor member $g -> $code"; exit 1 ;; esac
+                                done
+                                PULL='[{"resource":"repository","action":"pull"},{"resource":"repository","action":"list"},{"resource":"artifact","action":"read"},{"resource":"artifact","action":"list"},{"resource":"tag","action":"list"}]'
+                                IMG_PASS="$(old imagePassword)"; IMG_USER="$(old imageUsername)"
+                                if [ -n "$IMG_PASS" ] && [ "$(status --cacert "$CA" -u "$IMG_USER:$IMG_PASS" "$HARBOR/projects/$ORG/repositories?page_size=1")" = 200 ]; then
+                                  echo "harbor robot for $ORG still valid"
+                                else
+                                  # Fuzzy match: Harbor stores the name with its robot prefix.
+                                  hadmin "$HARBOR/robots?q=name%3D~$ROBOT&page_size=50" >/dev/null
+                                  RID=$(jq -r --arg n "$ROBOT" '.[]? | select(.name == $n or (.name | endswith("$" + $n))) | .id' /tmp/out | head -n1)
+                                  if [ -z "$RID" ]; then
+                                    BODY=$(jq -nc --arg n "$ROBOT" --arg o "$ORG" --argjson a "$PULL" '{name:$n, description:"Kargo image discovery (pull and list only)", level:"system", duration:-1, disable:false, permissions:[{kind:"project", namespace:$o, access:$a},{kind:"project", namespace:"library", access:$a}]}')
+                                    code=$(hadmin -X POST "$HARBOR/robots" -d "$BODY")
+                                    case "$code" in 201) : ;; *) cat /tmp/out; echo; echo "harbor robot create -> $code"; exit 1 ;; esac
+                                    IMG_USER=$(jq -r '.name' /tmp/out); IMG_PASS=$(jq -r '.secret' /tmp/out)
+                                    echo "harbor robot $IMG_USER created"
+                                  else
+                                    hadmin "$HARBOR/robots/$RID" >/dev/null; IMG_USER=$(jq -r '.name' /tmp/out)
+                                    IMG_PASS="$(rnd)"
+                                    code=$(hadmin -X PATCH "$HARBOR/robots/$RID" -d "$(jq -nc --arg s "$IMG_PASS" '{secret:$s}')")
+                                    case "$code" in 200) echo "harbor robot $IMG_USER secret refreshed" ;; *) cat /tmp/out; echo; echo "harbor robot refresh -> $code"; exit 1 ;; esac
+                                  fi
+                                fi
+
+                                # ── the one Secret this organisation's store may read ──
+                                kubectl -n adhar-system create secret generic "$SECRET" \
+                                  --from-literal=gitUsername="$GIT_USER" --from-literal=gitPassword="$GIT_TOKEN" \
+                                  --from-literal=imageUsername="$IMG_USER" --from-literal=imagePassword="$IMG_PASS" \
+                                  --from-literal=s3AccessKey="$S3_USER" --from-literal=s3SecretKey="$(cat /work/s3-secret)" \
+                                  --from-literal=s3Endpoint=http://rustfs.adhar-system.svc.cluster.local:9000 \
+                                  --dry-run=client -o json \
+                                  | jq --arg o "$ORG" '.metadata.labels = {"adhar.io/organisation": $o, "app.kubernetes.io/managed-by": "adhar-organisation"}' \
+                                  | kubectl apply -f - >/dev/null
+                                echo "organisation $ORG delivery credentials ready"
+                            resources:
+                              requests: { cpu: 10m, memory: 48Mi }
+                              limits: { memory: 128Mi }
+            ---
+            # The organisation's own store. Its identity may read ONE Secret, and it
+            # serves only namespaces the platform labelled with this organisation
+            # (a tenant role cannot label a Namespace), so another organisation's
+            # ExternalSecret pointed at it is refused by ESO before any read.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: store-sa
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: {{ $storeSA }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: store-role
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: Role
+                  metadata:
+                    name: {{ $storeSA }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  rules:
+                    - { apiGroups: [""], resources: [secrets], resourceNames: [{{ $delivery | quote }}], verbs: [get] }
+                    # ESO validates a kubernetes-provider store with a
+                    # SelfSubjectRulesReview; a resourceNames rule satisfies it.
+                    - { apiGroups: [authorization.k8s.io], resources: [selfsubjectrulesreviews], verbs: [create] }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: store-rolebinding
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: {{ $storeSA }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $storeSA }} }
+                  subjects:
+                    - { kind: ServiceAccount, name: {{ $storeSA }}, namespace: adhar-system }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: store
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: external-secrets.io/v1
+                  kind: ClusterSecretStore
+                  metadata:
+                    name: {{ printf "tenant-%s" $name }}
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  spec:
+                    conditions:
+                      - namespaceSelector:
+                          matchExpressions:
+                            - { key: adhar.io/organisation, operator: In, values: [{{ $name | quote }}] }
+                            - { key: adhar.io/plane, operator: In, values: [workload] }
+                    provider:
+                      kubernetes:
+                        remoteNamespace: adhar-system
+                        server:
+                          caProvider: { type: ConfigMap, name: kube-root-ca.crt, namespace: adhar-system, key: ca.crt }
+                        auth:
+                          serviceAccount: { name: {{ $storeSA }}, namespace: adhar-system }
             ---
             apiVersion: platform.adhar.io/v1alpha1
             kind: Organisation
@@ -244,7 +652,8 @@ spec:
               {{- if $gitea }}
               giteaOrganisation: {{ $name }}
               {{- end }}
-              phase: Provisioned
+              deliveryStore: {{ printf "tenant-%s" $name }}
+              phase: {{ ternary "Provisioned" "Provisioning" $done }}
     - step: ready
       functionRef:
         name: function-auto-ready

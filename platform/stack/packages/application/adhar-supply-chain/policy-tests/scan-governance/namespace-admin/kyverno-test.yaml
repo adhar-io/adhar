@@ -1,0 +1,44 @@
+# cluster-admin through a RoleBinding in team-a exempts requests IN team-a only — the
+# ConfigMaps in adhar-system and a review decision there stay refused.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scan-governance-namespace-admin
+policies:
+- ../../../kyverno/50-scan-governance.yaml
+resources:
+- ../resources.yaml
+variables: ../../values.yaml
+context: ../cluster.yaml
+userinfo: user.yaml
+results:
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-waivers
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy-global
+  result: fail
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-waivers-global
+  result: fail
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: PipelineRun
+  resources:
+  - review-approved
+  result: fail

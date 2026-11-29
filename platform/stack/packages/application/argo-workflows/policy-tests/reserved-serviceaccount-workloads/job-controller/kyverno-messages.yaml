@@ -1,0 +1,6 @@
+# Which validation refused each `fail` row (hack/policy-test.sh): a CEL policy
+# reports one result per resource, so the opening words of its message are what
+# say which former rule fired.
+adhar-reserved-serviceaccount-workloads:
+  shop/borrowed-gate: Pod borrowed-gate runs as adhar-resilience-gate, which the platform
+  shop/gameday-checkout-fault-1234567890: Pod gameday-checkout-fault-1234567890 runs as adhar-gameday, which only the

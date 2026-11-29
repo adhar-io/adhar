@@ -420,6 +420,8 @@ requirements:
     matchName: queues.scheduling.volcano.sh
 status:
   activeRuns: []
-  message: on demand
+  message: on demand; remote chunking needs a kit with KIT-4.1; this kit refuses the
+    run with exit 2 unsupported-distribution; lineage emission is not in the kit;
+    no events are sent
   runTemplate: ledger-run
   scheduler: kubernetes

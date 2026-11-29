@@ -102,7 +102,15 @@ rules:
   - apiGroups: ["argoproj.io"]
     resources: ["applications", "appprojects", "applicationsets", "rollouts", "analysistemplates", "workflows", "workflowtemplates"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # Policy governance (compliance compositions emit Kyverno ClusterPolicies)
+  # Policy governance: the compliance compositions emit Kyverno CEL
+  # ValidatingPolicies (policies.kyverno.io, Kyverno 1.20 migration). The
+  # kyverno.io grant stays so provider-kubernetes can DELETE the ClusterPolicies
+  # composed before the migration when Crossplane garbage-collects their Objects
+  # (compositions/compliancepolicy/local.yaml); without it each deletion fails
+  # and the old Object hangs on its finalizer.
+  - apiGroups: ["policies.kyverno.io"]
+    resources: ["validatingpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["kyverno.io"]
     resources: ["clusterpolicies", "policies"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -253,6 +261,15 @@ rules:
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["roles"]
     resourceNames: ["adhar-resilience-gate"]
+    verbs: ["bind"]
+  # Where Argo Workflows runs, every Environment and Project binds its
+  # adhar-workflow ServiceAccount to the executor and launcher roles
+  # (application/argo-workflows manifests/platform/rbac.yaml; docs/design/0026
+  # §5.6). The provider holds neither (workflowtaskresults, workflowtasksets,
+  # gamedays, batchjobs), so the same refusal applies. Pinned by name again.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["adhar-workflow-executor", "adhar-workflow-launcher"]
     verbs: ["bind"]
   # Where Volcano runs, a Team composes its three leaf queues and a ClusterRole +
   # ClusterRoleBinding giving its group `get` on exactly those (compositions/team,

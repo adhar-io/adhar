@@ -1,0 +1,7 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the message of the legacy
+# ClusterPolicy's first failing rule under the 1.19 CLI.
+adhar-batch-queue-binding:
+  cron-own-queue: 'Queue acme-payments-dev is not team payments of organisation acme''s (it is labelled organisation ''acme-pay'' team ''ments'', or does not exist): the Team''s BatchQueuesReady condition says why.'
+  own-queue: 'Queue acme-payments-dev is not team payments of organisation acme''s (it is labelled organisation ''acme-pay'' team ''ments'', or does not exist): the Team''s BatchQueuesReady condition says why.'
+  podgroup-own-queue: 'Queue acme-payments-dev is not team payments of organisation acme''s (it is labelled organisation ''acme-pay'' team ''ments'', or does not exist): the Team''s BatchQueuesReady condition says why.'
+  volcano-pod-own-queue: 'Queue acme-payments-dev is not team payments of organisation acme''s (it is labelled organisation ''acme-pay'' team ''ments'', or does not exist): the Team''s BatchQueuesReady condition says why.'

@@ -1,0 +1,9 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: drafts-dev-only-team-member
+userInfo:
+  username: oidc:alice@example.com
+  groups:
+    - oidc:ws-team-acme.shop
+    - system:authenticated

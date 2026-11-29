@@ -1,0 +1,17 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: values
+namespaceSelector:
+  - name: kube-system
+    labels: { kubernetes.io/metadata.name: kube-system }
+  - name: adhar-system
+    labels: { kubernetes.io/metadata.name: adhar-system, adhar.io/plane: control }
+  - name: crossplane-system
+    labels: { kubernetes.io/metadata.name: crossplane-system }
+  - name: local-path-storage
+    labels: { kubernetes.io/metadata.name: local-path-storage }
+  - name: shop-dev
+    labels: { kubernetes.io/metadata.name: shop-dev, adhar.io/plane: workload }
+  - name: default
+    labels: { kubernetes.io/metadata.name: default }

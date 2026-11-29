@@ -91,6 +91,14 @@ spec:
                 memberGroup:
                   type: string
                   description: The Keycloak group every member of the organisation belongs to (`org-<name>`).
+                deliveryStore:
+                  type: string
+                  description: >-
+                    The ClusterSecretStore (`tenant-<name>`) that serves this organisation's
+                    own delivery credentials (a Gitea bot token scoped to the repositories
+                    its Repositories register, and a pull-only Harbor robot) to its own
+                    namespaces only. Kargo in every project of the organisation reads its
+                    git and image credentials through it.
                 ready: {type: boolean}
                 phase: {type: string}
                 message: {type: string}

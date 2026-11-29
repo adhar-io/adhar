@@ -1,0 +1,78 @@
+# Pods (and pod templates) in an AgentWorkload namespace: the five checks of
+# agent-workload-guardrails (Audit: a `fail` is a report) and the identity
+# agent-workload-identity injects. A team namespace is out of scope for both.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: agent-workloads}
+policies: [../../manifests/agent-workload-guardrails.yaml]
+resources: [resources.yaml]
+variables: values.yaml
+results:
+# agent-workload-guardrails
+- policy: agent-workload-guardrails
+  kind: Pod
+  resources: [checkout-prod/agent, checkout-prod/containers-non-root]
+  result: pass
+- policy: agent-workload-guardrails
+  kind: Pod
+  resources: [checkout-prod/anonymous, checkout-prod/half-root, checkout-prod/host-network, checkout-prod/api-token, checkout-prod/untraced, checkout-prod/no-env]
+  result: fail
+- policy: agent-workload-guardrails
+  kind: Pod
+  resources: [checkout-prod/half-root, checkout-prod/untraced]
+  operation: UPDATE
+  result: fail
+# On UPDATE nothing is injected, and a container with no `env` is not checked
+# (the legacy existence anchor's gap, kept).
+- policy: agent-workload-guardrails
+  kind: Pod
+  resources: [checkout-prod/no-env]
+  operation: UPDATE
+  result: pass
+- policy: agent-workload-guardrails
+  kind: Deployment
+  resources: [checkout-prod/agent-deployment]
+  result: pass
+- policy: agent-workload-guardrails
+  kind: CronJob
+  resources: [checkout-prod/agent-cron]
+  result: fail
+- policy: agent-workload-guardrails
+  kind: Pod
+  resources: [shop-dev/team-pod]
+  result: skip
+# agent-workload-identity
+- policy: agent-workload-identity
+  kind: Pod
+  resources: [checkout-prod/agent, checkout-prod/anonymous, checkout-prod/half-root, checkout-prod/containers-non-root, checkout-prod/host-network, checkout-prod/api-token, checkout-prod/untraced, checkout-prod/no-env]
+  patchedResources: patched.yaml
+  result: pass
+- policy: agent-workload-identity
+  kind: Deployment
+  resources: [checkout-prod/agent-deployment]
+  patchedResources: patched.yaml
+  result: pass
+- policy: agent-workload-identity
+  kind: CronJob
+  resources: [checkout-prod/agent-cron]
+  patchedResources: patched.yaml
+  result: pass
+- policy: agent-workload-identity
+  kind: Pod
+  resources: [shop-dev/team-pod]
+  result: skip
+# Every failing check is reported, not only the first (kyverno-messages.yaml
+# holds the whole message).
+- policy: agent-workload-guardrails
+  kind: Pod
+  resources: [checkout-prod/everything-wrong]
+  result: fail
+- policy: agent-workload-guardrails
+  kind: Pod
+  resources: [checkout-prod/duplicate-identity]
+  result: pass
+- policy: agent-workload-identity
+  kind: Pod
+  resources: [checkout-prod/everything-wrong, checkout-prod/duplicate-identity]
+  patchedResources: patched.yaml
+  result: pass

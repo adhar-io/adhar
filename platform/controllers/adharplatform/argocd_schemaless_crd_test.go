@@ -10,8 +10,9 @@ import (
 
 // schemalessCRDKinds returns "group/Kind" for every CRD the stack installs
 // whose storage version publishes a root with no properties — the shape
-// Tekton's CRDs ship (`type: object`, `x-kubernetes-preserve-unknown-fields:
-// true`). Argo CD v3 builds its RespectIgnoreDifferences patch from the
+// Tekton Triggers' CRDs ship (`type: object`,
+// `x-kubernetes-preserve-unknown-fields: true`), and Tekton Pipelines' did
+// until v0.70.0. Argo CD v3 builds its RespectIgnoreDifferences patch from the
 // cluster's OpenAPI schema, and that schema has no fields to descend into.
 func schemalessCRDKinds(t *testing.T) map[string]bool {
 	t.Helper()
@@ -67,9 +68,21 @@ func schemalessCRDKinds(t *testing.T) map[string]bool {
 // new app could get environments and no push could build.
 func TestNoIgnoreDifferencesReachIntoASchemalessCRD(t *testing.T) {
 	schemaless := schemalessCRDKinds(t)
-	for _, want := range []string{"tekton.dev/Task", "tekton.dev/Pipeline", "triggers.tekton.dev/EventListener"} {
+	// Tekton TRIGGERS still ships schemaless roots (v0.37.3). Tekton PIPELINES
+	// did until v0.65.0 and has carried structural schemas since v0.70.0, so
+	// its kinds left this set with the move to v1.18.0 (2026-11-27) and are
+	// held to their schema by TestEveryShippedTektonObjectFitsItsCRDSchema.
+	for _, want := range []string{"triggers.tekton.dev/EventListener", "triggers.tekton.dev/TriggerTemplate", "triggers.tekton.dev/TriggerBinding"} {
 		if !schemaless[want] {
 			t.Fatalf("expected %s to be detected as schemaless; the CRD scan is broken (found %d)", want, len(schemaless))
+		}
+	}
+	// The scan must tell the two shapes apart: a scan that calls everything
+	// schemaless would also pass the check above.
+	for _, structural := range []string{"tekton.dev/Task", "tekton.dev/PipelineRun"} {
+		if schemaless[structural] {
+			t.Fatalf("%s is detected as schemaless, but the pinned Tekton Pipelines ships a structural schema for it; "+
+				"either the CRD scan is broken or Tekton went back to schemaless roots", structural)
 		}
 	}
 	appsets, err := filepath.Glob(filepath.Join(stackRoot(t), "*.yaml"))

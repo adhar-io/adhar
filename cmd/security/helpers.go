@@ -12,8 +12,8 @@ import (
 )
 
 // GVRs for the security data sources the CLI reads. trivy-operator publishes the
-// aquasecurity.github.io reports; Kyverno publishes clusterpolicies and the
-// wgpolicyk8s.io PolicyReports. All read-only; enforcement flows through the
+// aquasecurity.github.io reports; Kyverno publishes the wgpolicyk8s.io
+// PolicyReports, and its policy kinds are helpers.KyvernoPolicyKinds. All read-only; enforcement flows through the
 // control plane (see `adhar policy apply`).
 var (
 	vulnerabilityReportGVR = schema.GroupVersionResource{
@@ -24,9 +24,6 @@ var (
 	}
 	configAuditReportGVR = schema.GroupVersionResource{
 		Group: "aquasecurity.github.io", Version: "v1alpha1", Resource: "configauditreports",
-	}
-	clusterPolicyGVR = schema.GroupVersionResource{
-		Group: "kyverno.io", Version: "v1", Resource: "clusterpolicies",
 	}
 	policyReportGVR = schema.GroupVersionResource{
 		Group: "wgpolicyk8s.io", Version: "v1alpha2", Resource: "policyreports",

@@ -72,20 +72,53 @@ func TestApplicationStagesVerifyAgainstPrometheusBeforeFreightMovesOn(t *testing
 }
 
 // Workloads promoted into dev/test/prod must be able to pull from Harbor.
+//
+// A CEL GeneratingPolicy since the Kyverno 1.20 migration (1.20 enforces no
+// kyverno.io ClusterPolicy), and it must keep the legacy policy's NAME: the
+// copies already in every environment namespace are labelled with it, and the
+// generator only updates a Secret labelled with its own policy name.
 func TestEveryEnvironmentNamespaceGetsTheHarborPullSecret(t *testing.T) {
-	body := readStackFile(t, "application/adhar-supply-chain/manifests/55-pull-secret-sync.yaml")
-	for _, want := range []string{
-		"kind: ClusterPolicy",
-		"{key: adhar.io/environment, operator: Exists}",
-		"synchronize: true",
-		"generateExisting: true",
-		"clone:\n          namespace: adhar-system\n          name: harbor-dockercfg",
-		"clone:\n          namespace: adhar-system\n          name: root-creds",
-		`rbac.kyverno.io/aggregate-to-background-controller: "true"`,
-		"resources: [secrets]",
-	} {
+	const why = "a Rollout in dev sits in ImagePullBackOff with a good image in Harbor"
+	rel := "application/adhar-supply-chain/manifests/55-pull-secret-sync.yaml"
+	pol := findDoc(t, docsOf(t, rel), "GeneratingPolicy", "sync-harbor-pull-secret")
+	if pol["apiVersion"] != "policies.kyverno.io/v1" {
+		t.Errorf("sync-harbor-pull-secret is %v; Kyverno 1.20 generates nothing through kyverno.io (%s)", pol["apiVersion"], why)
+	}
+	sel := sgDig(pol, "spec", "matchConstraints", "objectSelector", "matchExpressions", 0)
+	if sgDig(sel, "key") != "adhar.io/environment" || sgDig(sel, "operator") != "Exists" {
+		t.Errorf("pull-secret sync must trigger on every namespace labelled adhar.io/environment, selects %v (%s)", sel, why)
+	}
+	for _, opt := range []string{"synchronize", "generateExisting"} {
+		if sgDig(pol, "spec", "evaluation", opt, "enabled") != true {
+			t.Errorf("pull-secret sync lacks evaluation.%s.enabled; %s", opt, why)
+		}
+	}
+	vars := map[string]string{}
+	for _, v := range sgList(sgDig(pol, "spec", "variables")) {
+		vars[sgDig(v, "name").(string)], _ = sgDig(v, "expression").(string)
+	}
+	var generated []string
+	for _, g := range sgList(sgDig(pol, "spec", "generate")) {
+		e, _ := sgDig(g, "expression").(string)
+		generated = append(generated, strings.TrimSpace(e))
+	}
+	for i, src := range []struct{ variable, name string }{{"pullSecret", "harbor-dockercfg"}, {"objectStoreCredentials", "root-creds"}} {
+		if want := `resource.Get("v1", "secrets", "adhar-system", "` + src.name + `")`; vars[src.variable] != want {
+			t.Errorf("pull-secret sync clones %s from %q, want %q (%s)", src.variable, vars[src.variable], want, why)
+		}
+		// The pull secret first: an entry whose source is missing errors and stops
+		// the ones after it, and the pull secret is the one nothing starts without.
+		if want := "generator.Apply(variables.target, [variables." + src.variable + "])"; i >= len(generated) || generated[i] != want {
+			t.Errorf("generate entry %d is %v, want %q (%s)", i, generated, want, why)
+		}
+	}
+	if vars["target"] != "object.metadata.name" {
+		t.Errorf("pull-secret sync generates into %q, want the trigger namespace itself", vars["target"])
+	}
+	body := readStackFile(t, rel)
+	for _, want := range []string{`rbac.kyverno.io/aggregate-to-background-controller: "true"`, "resources: [secrets]"} {
 		if !strings.Contains(body, want) {
-			t.Errorf("pull-secret sync lacks %q; a Rollout in dev sits in ImagePullBackOff with a good image in Harbor", want)
+			t.Errorf("pull-secret sync lacks %q; %s", want, why)
 		}
 	}
 }

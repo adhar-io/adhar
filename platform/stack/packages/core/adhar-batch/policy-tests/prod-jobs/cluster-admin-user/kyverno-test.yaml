@@ -1,0 +1,17 @@
+# A user a ClusterRoleBinding binds to cluster-admin by name (the legacy
+# exclude.clusterRoles read the binding; no group says so).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: prod-jobs-cluster-admin-user
+policies:
+  - ../../../manifests/kyverno-run-integrity.yaml
+resources:
+  - ../resources.yaml
+variables: ../values.yaml
+context: ../cluster.yaml
+userinfo: user.yaml
+results:
+  - { isValidatingPolicy: true, policy: adhar-batch-prod-jobs-name-a-batchjob, kind: Job, resources: [one-off-in-prod, labelled-elsewhere-in-prod], result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-prod-jobs-name-a-batchjob, kind: Job, resources: [run-in-prod], result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-prod-jobs-name-a-batchjob, kind: Job, resources: [one-off-in-dev], result: skip }

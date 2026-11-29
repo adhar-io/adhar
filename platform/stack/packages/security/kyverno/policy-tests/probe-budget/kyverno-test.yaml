@@ -1,0 +1,56 @@
+# adhar-local-probe-budget (a CEL MutatingPolicy since the Kyverno 1.20
+# migration): every resource comes out with the content the legacy ClusterPolicy
+# gave it (checked against the 1.19 CLI's output); resources.yaml says what each
+# one exercises. The Deployment, StatefulSet and CronJob are reached through
+# the Pod-controller variant Kyverno generates from the policy; a controller
+# or pod in kube-system / local-path-storage is a skip.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: probe-budget
+policies:
+  - ../../local-budget/probe-budget.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: adhar-local-probe-budget
+    kind: Pod
+    resources: [slow, relaxed, with-init]
+    patchedResources: patched.yaml
+    result: pass
+  - policy: adhar-local-probe-budget
+    kind: Deployment
+    resources: [web]
+    patchedResources: patched.yaml
+    result: pass
+  - policy: adhar-local-probe-budget
+    kind: StatefulSet
+    resources: [db]
+    patchedResources: patched.yaml
+    result: pass
+  - policy: adhar-local-probe-budget
+    kind: CronJob
+    resources: [nightly]
+    patchedResources: patched.yaml
+    result: pass
+  - policy: adhar-local-probe-budget
+    kind: Pod
+    resources: [coredns, provisioner]
+    result: skip
+  - policy: adhar-local-probe-budget
+    kind: DaemonSet
+    resources: [node-agent]
+    result: skip
+  # CREATE only, like the legacy rule and its Pod-controller variant: a running
+  # pod's probes are immutable (an UPDATE patch would be refused), and a
+  # controller's template is raised when the controller is created.
+  - policy: adhar-local-probe-budget
+    kind: Pod
+    resources: [slow]
+    operation: UPDATE
+    result: skip
+  - policy: adhar-local-probe-budget
+    kind: Deployment
+    resources: [web]
+    operation: UPDATE
+    result: skip

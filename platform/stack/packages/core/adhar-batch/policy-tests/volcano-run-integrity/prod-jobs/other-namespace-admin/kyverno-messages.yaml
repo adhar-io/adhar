@@ -1,0 +1,4 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the legacy rule's message.
+adhar-batch-volcano-prod-jobs-name-a-batchjob:
+  one-off-in-prod: 'In a prod environment a Volcano Job must be a run of a deployed BatchJob: start it with `adhar batch run` or from the Console, which build it from the BatchJob''s run template.'
+  labelled-elsewhere-in-prod: 'In a prod environment a Volcano Job must be a run of a deployed BatchJob: start it with `adhar batch run` or from the Console, which build it from the BatchJob''s run template.'

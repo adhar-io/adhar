@@ -1,4 +1,4 @@
-# Updates of the BatchJob in values.yaml's request.oldObject.
+# Updates of the BatchJobs in old-objects.yaml, by name.
 apiVersion: platform.adhar.io/v1alpha1
 kind: BatchJob
 metadata:
@@ -51,4 +51,30 @@ metadata:
   namespace: prod
   labels: { team: payments }
   annotations: { example.io/note: "kept" }
+spec: { parameters: { job: importJob, image: "harbor/importer@sha256:aaaa", database: { secretRef: importer-db-app } } }
+---
+apiVersion: platform.adhar.io/v1alpha1
+kind: BatchJob
+metadata:
+  name: hold-the-unannotated
+  namespace: prod
+  labels: { team: payments }
+  annotations: { adhar.io/batch-hold: incident }
+spec: { parameters: { job: importJob, image: "harbor/importer@sha256:aaaa", database: { secretRef: importer-db-app } } }
+---
+apiVersion: platform.adhar.io/v1alpha1
+kind: BatchJob
+metadata:
+  name: drop-the-labels
+  namespace: prod
+  annotations: { example.io/note: "kept" }
+spec: { parameters: { job: importJob, image: "harbor/importer@sha256:aaaa", database: { secretRef: importer-db-app } } }
+---
+apiVersion: platform.adhar.io/v1alpha1
+kind: BatchJob
+metadata:
+  name: drop-another-annotation
+  namespace: prod
+  labels: { team: payments }
+  annotations: { adhar.io/batch-hold: cover }
 spec: { parameters: { job: importJob, image: "harbor/importer@sha256:aaaa", database: { secretRef: importer-db-app } } }

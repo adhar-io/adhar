@@ -1,0 +1,43 @@
+# verify-image-signatures, both stages (ImageValidatingPolicy since the Kyverno
+# 1.20 migration). The policies are the rendered copies beside this file — the
+# CLI cannot load a .tmpl; a Go guard keeps them identical to the templates.
+#
+# Offline by design, so a signature is never actually checked here: images out
+# of scope pass, the platform namespaces are skipped (an ImageValidatingPolicy
+# that does not apply leaves no row; hack/policy-test.sh accepts that only for a
+# policy evaluated elsewhere in the run), the Pod rule reaches Deployments and
+# CronJobs through autogen, and an in-scope image on an unreachable registry is
+# an ERROR — reported at Audit, refused at Enforce. Enforce also refuses an
+# in-scope image still carrying a tag. An UPDATE that changes no image is not
+# verified again (the legacy rule skipped unchanged, verified images). Signed / unsigned / wrong-key verdicts
+# were proven against a real registry and the legacy ClusterPolicy (see the
+# package README, "CEL migration").
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: verify-image-signatures
+policies:
+  - verify-image-signatures.rendered.yaml
+  - verify-image-signatures-enforce.rendered.yaml
+resources:
+  - resources.yaml
+variables: ../values.yaml
+context: context.yaml
+results:
+  - { policy: verify-image-signatures, isImageValidatingPolicy: true, kind: Pod, resources: [out-of-scope-images], result: pass }
+  - { policy: verify-image-signatures, isImageValidatingPolicy: true, kind: Deployment, resources: [deployment-out-of-scope], result: pass }
+  - { policy: verify-image-signatures, isImageValidatingPolicy: true, kind: Pod, resources: [unreachable-by-tag, unreachable-by-digest], result: error }
+  - { policy: verify-image-signatures, isImageValidatingPolicy: true, kind: CronJob, resources: [cronjob-init-unreachable], result: error }
+  - { policy: verify-image-signatures, isImageValidatingPolicy: true, kind: Pod, resources: [unsigned-in-adhar-system, unsigned-in-labelled], result: skip }
+  - { policy: verify-image-signatures, isImageValidatingPolicy: true, kind: Deployment, resources: [platform-deployment], result: skip }
+  - { policy: verify-image-signatures, isImageValidatingPolicy: true, kind: Pod, resources: [unreachable-by-tag], operation: UPDATE, result: skip }
+  - { policy: verify-image-signatures, isImageValidatingPolicy: true, kind: CronJob, resources: [cronjob-init-unreachable], operation: UPDATE, result: skip }
+  - { policy: verify-image-signatures-enforce, isImageValidatingPolicy: true, kind: Pod, resources: [out-of-scope-images], result: pass }
+  - { policy: verify-image-signatures-enforce, isImageValidatingPolicy: true, kind: Deployment, resources: [deployment-out-of-scope], result: pass }
+  - { policy: verify-image-signatures-enforce, isImageValidatingPolicy: true, kind: Pod, resources: [unreachable-by-tag], result: fail }
+  - { policy: verify-image-signatures-enforce, isImageValidatingPolicy: true, kind: CronJob, resources: [cronjob-init-unreachable], result: fail }
+  - { policy: verify-image-signatures-enforce, isImageValidatingPolicy: true, kind: Pod, resources: [unreachable-by-digest], result: error }
+  - { policy: verify-image-signatures-enforce, isImageValidatingPolicy: true, kind: Pod, resources: [unsigned-in-adhar-system, unsigned-in-labelled], result: skip }
+  - { policy: verify-image-signatures-enforce, isImageValidatingPolicy: true, kind: Deployment, resources: [platform-deployment], result: skip }
+  - { policy: verify-image-signatures-enforce, isImageValidatingPolicy: true, kind: Pod, resources: [unreachable-by-tag], operation: UPDATE, result: skip }
+  - { policy: verify-image-signatures-enforce, isImageValidatingPolicy: true, kind: CronJob, resources: [cronjob-init-unreachable], operation: UPDATE, result: skip }

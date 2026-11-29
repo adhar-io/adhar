@@ -35,6 +35,13 @@
 #   applications            create | delete         scaffold | delete (incl. repo)
 #   application-scaling     update                  instances + autoscaling, committed to the
 #                                                   app's GitOps overlay (namespaced)
+#   workflows-admin         update                  administer the workflow engine: the Engine
+#                                                   page, deleting archived runs, suspending
+#                                                   every schedule (design 0026 §6.4). Platform
+#                                                   staff only, through cluster-admin; nothing
+#                                                   below binds it. A team's own runs need no
+#                                                   console permission: they are RBAC on
+#                                                   argoproj.io workflows in the run's namespace.
 #
 # * = ORGANISATION-SCOPED. The console answers these itself and never asks the
 # apiserver: it reads the Keycloak groups on the signed-in user's verified

@@ -6,15 +6,19 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// A1.7 runs on the local profile "with no Kafka, Kargo, Alloy or Volcano": the
-// suite only proves anything about that profile while the packages it needs
-// are on and those four are off in the ApplicationSet `adhar up` applies.
+// A1.7 runs on the local profile "with no Kafka, Alloy or Volcano": the suite
+// only proves anything about that profile while the packages it needs are on
+// and those three are off in the ApplicationSet `adhar up` applies. Kargo left
+// this list on 2026-11-17, when the local profile took on the delivery chain
+// (nexus, adhar-libraries, kargo, cert-manager, argo-rollout) because the
+// Project and Application compositions compose Kargo objects; Phase 1 still
+// runs a BatchJob without promoting it, which is what A1.7 is about.
 var (
 	// LocalBatchNeeds is the chain from scaffold to run: the batch package, the
 	// build (Tekton, kpack, Harbor, the supply chain) and the JobRepository's Postgres.
 	LocalBatchNeeds = []string{"adhar-batch", "buildpack", "tekton", "harbor", "adhar-supply-chain", "cnpg"}
 	// LocalBatchWithout is what Phase 1 must not depend on locally.
-	LocalBatchWithout = []string{"kafka-operator", "kargo", "alloy", "volcano"}
+	LocalBatchWithout = []string{"kafka-operator", "alloy", "volcano"}
 )
 
 // LocalProfileProblems reads an ApplicationSet and says how it departs from that.

@@ -1,0 +1,16 @@
+# allowExistingViolations, which the legacy rules stated and CEL has no switch for: an
+# UPDATE is refused only when it makes a run that complied with a standard stop
+# complying with it (as ../../pod-standards/update proves for the native standards).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: volcano-pod-standards-update
+policies:
+  - policy-under-test.yaml
+resources:
+  - resources.yaml
+results:
+  - { isValidatingPolicy: true, policy: adhar-batch-volcano-pod-standards, kind: Job, resources: [suspend-an-old-run], operation: UPDATE, result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-volcano-pod-standards, kind: CronJob, resources: [edit-an-old-schedule], operation: UPDATE, result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-volcano-pod-standards, kind: Job, resources: [break-a-good-run], operation: UPDATE, result: fail }
+  - { isValidatingPolicy: true, policy: adhar-batch-volcano-pod-standards, kind: CronJob, resources: [break-a-good-schedule], operation: UPDATE, result: fail }

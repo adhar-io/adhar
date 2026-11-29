@@ -310,17 +310,17 @@ composed:
     spec:
       data:
       - remoteRef:
-          key: root-creds
-          property: rootUser
+          key: tenant-acme-delivery
+          property: s3AccessKey
         secretKey: ADHAR_S3_ACCESS_KEY
       - remoteRef:
-          key: root-creds
-          property: rootPassword
+          key: tenant-acme-delivery
+          property: s3SecretKey
         secretKey: ADHAR_S3_SECRET_KEY
       refreshInterval: 1h
       secretStoreRef:
         kind: ClusterSecretStore
-        name: platform-object-storage
+        name: tenant-acme
       target:
         name: importer-s3
   schedule-native:

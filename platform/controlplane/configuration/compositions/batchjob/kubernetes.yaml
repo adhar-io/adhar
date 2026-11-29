@@ -1034,6 +1034,15 @@ spec:
             {{- if and $lineageOn (not $lineageURL) (not (getExtraResources . "lineageReceiver")) -}}
             {{-   $warnings = append $warnings (printf "lineage is enabled but OpenMetadata is not installed (no Service %s/openmetadata): its runs send their lineage nowhere until the open-metadata package is enabled, or lineage.url names another receiver" $platformNS) -}}
             {{- end -}}
+            {{- /* Closed at logical feature-completeness (2026-11-22, design 0025 §15.2): the
+                   platform half of these two is built and the kit half is deferred, so the
+                   definition is accepted and the job says what its runs will do. */ -}}
+            {{- if $chunked -}}
+            {{-   $warnings = append $warnings "remote chunking needs a kit with KIT-4.1; this kit refuses the run with exit 2 unsupported-distribution" -}}
+            {{- end -}}
+            {{- if $lineageOn -}}
+            {{-   $warnings = append $warnings "lineage emission is not in the kit; no events are sent" -}}
+            {{- end -}}
 
             {{- /* Conditions and the summary line. */ -}}
             {{- $scheduleCond := dict "status" "True" "reason" "OnDemand" "message" "no schedule: this job runs when somebody starts it" -}}
@@ -1176,12 +1185,14 @@ spec:
             {{- end }}
             {{- if $bucketRef }}
             ---
-            # D26: the object store's credential for ADHAR_S3_ACCESS_KEY / _SECRET_KEY. The
-            # Bucket's connection Secret only names it (root-creds in adhar-system), so it
-            # is projected here through the platform-object-storage store, which serves
-            # only namespaces labelled adhar.io/plane workload or preview (an environment
-            # namespace is) and can read root-creds and nothing else. It IS RustFS's root
-            # credential (design 0025 R5, accepted 2026-11-13): a Bucket is one team's.
+            # D26: the object store's credential for ADHAR_S3_ACCESS_KEY / _SECRET_KEY.
+            # In a tenant namespace it is the ORGANISATION's own object-store identity
+            # (RustFS user org-<org>: buckets <org>.* and adhar-backups/<org>/ only),
+            # through the organisation's store tenant-<org>, which serves only that
+            # organisation's namespaces; the organisation comes from the namespace's
+            # labels, which a tenant cannot set. In adhar-system (platform jobs) it is
+            # RustFS's root credential through the platform-only `platform` store
+            # (design 0025 R5, narrowed to platform namespaces 2026-11-29).
             apiVersion: external-secrets.io/v1
             kind: ExternalSecret
             metadata:
@@ -1193,7 +1204,8 @@ spec:
                 gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" (get $seen "s3-credentials") | quote }}
             spec:
               refreshInterval: 1h
-              secretStoreRef: {kind: ClusterSecretStore, name: platform-object-storage}
+              {{- if eq $ns "adhar-system" }}
+              secretStoreRef: {kind: ClusterSecretStore, name: platform}
               target:
                 name: {{ $name }}-s3
               data:
@@ -1201,6 +1213,16 @@ spec:
                   remoteRef: {key: root-creds, property: rootUser}
                 - secretKey: ADHAR_S3_SECRET_KEY
                   remoteRef: {key: root-creds, property: rootPassword}
+              {{- else }}
+              secretStoreRef: {kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }}}
+              target:
+                name: {{ $name }}-s3
+              data:
+                - secretKey: ADHAR_S3_ACCESS_KEY
+                  remoteRef: {key: {{ printf "tenant-%s-delivery" $org | quote }}, property: s3AccessKey}
+                - secretKey: ADHAR_S3_SECRET_KEY
+                  remoteRef: {key: {{ printf "tenant-%s-delivery" $org | quote }}, property: s3SecretKey}
+              {{- end }}
             {{- end }}
             {{- if $chunked }}
             ---

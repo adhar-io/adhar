@@ -7,13 +7,13 @@ metadata:
   name: argocd-application-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 
 ---
 # Source: argo-cd/templates/argocd-applicationset/serviceaccount.yaml
@@ -24,13 +24,13 @@ metadata:
   name: argocd-applicationset-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: applicationset-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 
 ---
 # Source: argo-cd/templates/argocd-notifications/serviceaccount.yaml
@@ -41,13 +41,13 @@ metadata:
   name: argocd-notifications-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 
 ---
 # Source: argo-cd/templates/argocd-repo-server/serviceaccount.yaml
@@ -58,13 +58,13 @@ metadata:
   name: argo-cd-argocd-repo-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: repo-server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 
 ---
 # Source: argo-cd/templates/argocd-server/serviceaccount.yaml
@@ -75,13 +75,13 @@ metadata:
   name: argocd-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 
 ---
 # Source: argo-cd/templates/dex/serviceaccount.yaml
@@ -92,13 +92,13 @@ metadata:
   name: argocd-dex-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: dex-server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-notifications-secret.yaml
@@ -108,13 +108,13 @@ metadata:
   name: argocd-notifications-secret
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 type: Opaque
 stringData:
 
@@ -126,13 +126,13 @@ metadata:
   name: argocd-secret
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-secret
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 type: Opaque
 
 ---
@@ -143,13 +143,13 @@ metadata:
   name: argocd-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 data:
   admin.enabled: "true"
   application.instanceLabelKey: argocd.argoproj.io/instance
@@ -827,13 +827,13 @@ metadata:
   name: argocd-cmd-params-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-cmd-params-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 data:
   application.namespaces: ""
   applicationsetcontroller.enable.leader.election: "false"
@@ -888,12 +888,12 @@ metadata:
   name: argocd-gpg-keys-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-gpg-keys-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-notifications-cm.yaml
@@ -903,13 +903,13 @@ metadata:
   name: argocd-notifications-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 data:
   context: |
     argocdUrl: https://argocd.example.com
@@ -922,13 +922,13 @@ metadata:
   name: argocd-rbac-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-rbac-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 data:
   policy.csv: |
     p, role:platform-developer, applications, get, */*, allow
@@ -953,12 +953,12 @@ metadata:
   name: argocd-ssh-known-hosts-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-ssh-known-hosts-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 data:
   ssh_known_hosts: |
     [ssh.github.com]:443 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
@@ -988,12 +988,12 @@ metadata:
   name: argocd-tls-certs-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-tls-certs-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 
 ---
 # Source: argo-cd/templates/redis/health-configmap.yaml
@@ -1003,13 +1003,13 @@ metadata:
   name: argo-cd-argocd-redis-health-configmap
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-redis
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 data:
   redis_liveness.sh: |
     response=$(
@@ -34978,13 +34978,13 @@ kind: ClusterRole
 metadata:
   name: argo-cd-argocd-application-controller
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 rules:
   - apiGroups:
     - '*'
@@ -34998,70 +34998,19 @@ rules:
     - '*'
 
 ---
-# Source: argo-cd/templates/argocd-notifications/clusterrole.yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: argo-cd-argocd-notifications-controller
-  labels:
-    helm.sh/chart: argo-cd-10.12.1
-    app.kubernetes.io/name: argocd-notifications-controller
-    app.kubernetes.io/instance: argo-cd
-    app.kubernetes.io/component: notifications-controller
-    app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
-rules:
-  - apiGroups:
-    - argoproj.io
-    resources:
-    - applications
-    - appprojects
-    verbs:
-    - get
-    - list
-    - watch
-    - update
-    - patch
-  - apiGroups:
-    - ""
-    resources:
-    - configmaps
-    - secrets
-    verbs:
-    - list
-    - watch
-  - apiGroups:
-    - ""
-    resourceNames:
-    - argocd-notifications-cm
-    resources:
-    - configmaps
-    verbs:
-    - get
-  - apiGroups:
-    - ""
-    resourceNames:
-    - argocd-notifications-secret
-    resources:
-    - secrets
-    verbs:
-    - get
-
----
 # Source: argo-cd/templates/argocd-server/clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: argo-cd-argocd-server
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 rules:
   - apiGroups:
       - '*'
@@ -35071,6 +35020,12 @@ rules:
       - delete  # supports deletion a live object in UI
       - get     # supports viewing live object manifest in UI
       - patch   # supports `argocd app patch`
+  - apiGroups:
+      - '*'
+    resources:
+      - '*/finalizers'
+    verbs:
+      - update  # allows to set metadata.ownerReferences[x].blockOwnerDeletion with OwnerReferencesPermissionEnforcement admission
   - apiGroups:
       - ""
     resources:
@@ -35117,13 +35072,13 @@ kind: ClusterRoleBinding
 metadata:
   name: argo-cd-argocd-application-controller
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -35134,42 +35089,19 @@ subjects:
   namespace: adhar-system
 
 ---
-# Source: argo-cd/templates/argocd-notifications/clusterrolebinding.yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: argo-cd-argocd-notifications-controller
-  labels:
-    helm.sh/chart: argo-cd-10.12.1
-    app.kubernetes.io/name: argocd-notifications-controller
-    app.kubernetes.io/instance: argo-cd
-    app.kubernetes.io/component: notifications-controller
-    app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: argo-cd-argocd-notifications-controller
-subjects:
-- kind: ServiceAccount
-  name: argocd-notifications-controller
-  namespace: adhar-system
-
----
 # Source: argo-cd/templates/argocd-server/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: argo-cd-argocd-server
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -35187,13 +35119,13 @@ metadata:
   name: argo-cd-argocd-application-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 rules:
 - apiGroups:
   - ""
@@ -35242,13 +35174,13 @@ metadata:
   name: argo-cd-argocd-applicationset-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: applicationset-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 rules:
   - apiGroups:
     - argoproj.io
@@ -35347,13 +35279,13 @@ metadata:
   name: argo-cd-argocd-notifications-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 rules:
 - apiGroups:
   - argoproj.io
@@ -35399,13 +35331,13 @@ metadata:
   name: argo-cd-argocd-repo-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: repo-server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 rules:
 
 ---
@@ -35416,13 +35348,13 @@ metadata:
   name: argo-cd-argocd-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 rules:
 - apiGroups:
   - ""
@@ -35467,13 +35399,13 @@ metadata:
   name: argo-cd-argocd-dex-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: dex-server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 rules:
 - apiGroups:
   - ""
@@ -35493,13 +35425,13 @@ metadata:
   name: argo-cd-argocd-application-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -35517,13 +35449,13 @@ metadata:
   name: argo-cd-argocd-applicationset-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: applicationset-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -35541,13 +35473,13 @@ metadata:
   name: argo-cd-argocd-notifications-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -35565,13 +35497,13 @@ metadata:
   name: argo-cd-argocd-repo-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: repo-server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -35589,13 +35521,13 @@ metadata:
   name: argo-cd-argocd-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -35613,13 +35545,13 @@ metadata:
   name: argo-cd-argocd-dex-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: dex-server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -35630,6 +35562,27 @@ subjects:
   namespace: adhar-system
 
 ---
+# Source: argo-cd/templates/argocd-application-controller/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: argo-cd-argocd-application-controller
+  namespace: adhar-system
+  labels:
+    helm.sh/chart: argo-cd-10.20.0
+    app.kubernetes.io/name: argocd-application-controller
+    app.kubernetes.io/instance: argo-cd
+    app.kubernetes.io/component: application-controller
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: argocd
+    app.kubernetes.io/version: "v3.6.3"
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: argocd-application-controller
+    app.kubernetes.io/instance: argo-cd
+
+---
 # Source: argo-cd/templates/argocd-applicationset/service.yaml
 apiVersion: v1
 kind: Service
@@ -35637,13 +35590,13 @@ metadata:
   name: argo-cd-argocd-applicationset-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: applicationset-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:
   type: ClusterIP  
   ports:
@@ -35660,13 +35613,13 @@ apiVersion: v1
 kind: Service
 metadata:
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: repo-server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
   name: argo-cd-argocd-repo-server
   namespace: adhar-system
 spec:  
@@ -35687,13 +35640,13 @@ metadata:
   name: argo-cd-argocd-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:
   type: ClusterIP  
   sessionAffinity: None
@@ -35719,13 +35672,13 @@ metadata:
   name: argo-cd-argocd-dex-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: dex-server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:  
   ports:
   - name: http
@@ -35748,13 +35701,13 @@ metadata:
   name: argo-cd-argocd-redis
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-redis
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:  
   ports:
   - name: redis
@@ -35772,13 +35725,13 @@ metadata:
   name: argo-cd-argocd-applicationset-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: applicationset-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:
   replicas: 1
   revisionHistoryLimit: 3
@@ -35791,20 +35744,22 @@ spec:
       annotations:
         checksum/cmd-params: aa7d64947d391a2d4c1edd90e81edcb0b47045cc6d66a35029f20205e39d99dc
       labels:
-        helm.sh/chart: argo-cd-10.12.1
-        app.kubernetes.io/name: argocd-applicationset-controller
-        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/component: applicationset-controller
+        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: argocd-applicationset-controller
         app.kubernetes.io/part-of: argocd
-        app.kubernetes.io/version: "v3.6.1"
+        app.kubernetes.io/version: v3.6.3
     spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 30
       serviceAccountName: argocd-applicationset-controller
       automountServiceAccountToken: true
       containers:
         - name: applicationset-controller
-          image: quay.io/argoproj/argocd:v3.6.1
+          image: quay.io/argoproj/argocd:v3.6.3
           imagePullPolicy: IfNotPresent
           args:
             - /usr/local/bin/argocd-applicationset-controller
@@ -35984,6 +35939,42 @@ spec:
                   name: argocd-cmd-params-cm
                   key: applicationsetcontroller.status.max.resources.count
                   optional: true
+            - name: ARGOCD_APPLICATIONSET_CONTROLLER_WORKQUEUE_BUCKET_SIZE
+              valueFrom:
+                configMapKeyRef:
+                  name: argocd-cmd-params-cm
+                  key: applicationsetcontroller.wq.bucket.size
+                  optional: true
+            - name: ARGOCD_APPLICATIONSET_CONTROLLER_WORKQUEUE_BUCKET_QPS
+              valueFrom:
+                configMapKeyRef:
+                  name: argocd-cmd-params-cm
+                  key: applicationsetcontroller.wq.bucket.qps
+                  optional: true
+            - name: ARGOCD_APPLICATIONSET_CONTROLLER_WORKQUEUE_BASE_DELAY_NS
+              valueFrom:
+                configMapKeyRef:
+                  name: argocd-cmd-params-cm
+                  key: applicationsetcontroller.wq.basedelay.ns
+                  optional: true
+            - name: ARGOCD_APPLICATIONSET_CONTROLLER_WORKQUEUE_MAX_DELAY_NS
+              valueFrom:
+                configMapKeyRef:
+                  name: argocd-cmd-params-cm
+                  key: applicationsetcontroller.wq.maxdelay.ns
+                  optional: true
+            - name: ARGOCD_APPLICATIONSET_CONTROLLER_WORKQUEUE_BACKOFF_FACTOR
+              valueFrom:
+                configMapKeyRef:
+                  name: argocd-cmd-params-cm
+                  key: applicationsetcontroller.wq.backoff.factor
+                  optional: true
+            - name: ARGOCD_APPLICATIONSET_CONTROLLER_WORKQUEUE_FAILURE_COOLDOWN_NS
+              valueFrom:
+                configMapKeyRef:
+                  name: argocd-cmd-params-cm
+                  key: applicationsetcontroller.wq.cooldown.ns
+                  optional: true
           ports:
             - name: metrics
               containerPort: 8080
@@ -36074,13 +36065,13 @@ metadata:
   name: argo-cd-argocd-notifications-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:
   replicas: 1
   revisionHistoryLimit: 3
@@ -36095,20 +36086,22 @@ spec:
       annotations:
         checksum/cmd-params: aa7d64947d391a2d4c1edd90e81edcb0b47045cc6d66a35029f20205e39d99dc
       labels:
-        helm.sh/chart: argo-cd-10.12.1
-        app.kubernetes.io/name: argocd-notifications-controller
-        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/component: notifications-controller
+        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: argocd-notifications-controller
         app.kubernetes.io/part-of: argocd
-        app.kubernetes.io/version: "v3.6.1"
+        app.kubernetes.io/version: v3.6.3
     spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 30
       serviceAccountName: argocd-notifications-controller
       automountServiceAccountToken: true
       containers:
         - name: notifications-controller
-          image: quay.io/argoproj/argocd:v3.6.1
+          image: quay.io/argoproj/argocd:v3.6.3
           imagePullPolicy: IfNotPresent
           args:
             - /usr/local/bin/argocd-notifications
@@ -36211,13 +36204,13 @@ metadata:
   name: argo-cd-argocd-repo-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: repo-server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:
   replicas: 1
   revisionHistoryLimit: 3
@@ -36229,22 +36222,24 @@ spec:
     metadata:
       annotations:
         checksum/cmd-params: aa7d64947d391a2d4c1edd90e81edcb0b47045cc6d66a35029f20205e39d99dc
-        checksum/cm: 1028cbf7c805f066bf610a7cab73f1ebc9e7253843e17f98a907e7b890a539c1
+        checksum/cm: 242da43505f526ee990e06b989d4f0b2c93dddcc91e202202441ddbbb8f0a26d
       labels:
-        helm.sh/chart: argo-cd-10.12.1
-        app.kubernetes.io/name: argocd-repo-server
-        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/component: repo-server
+        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: argocd-repo-server
         app.kubernetes.io/part-of: argocd
-        app.kubernetes.io/version: "v3.6.1"
+        app.kubernetes.io/version: v3.6.3
     spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 30
       serviceAccountName: argo-cd-argocd-repo-server
       automountServiceAccountToken: true
       containers:
       - name: repo-server
-        image: quay.io/argoproj/argocd:v3.6.1
+        image: quay.io/argoproj/argocd:v3.6.3
         imagePullPolicy: IfNotPresent
         args:
         - /usr/local/bin/argocd-repo-server
@@ -36325,6 +36320,12 @@ spec:
                 name: argocd-cmd-params-cm
                 key: reposerver.tls.ciphers
                 optional: true
+          - name: ARGOCD_TLS_CURVE_PREFERENCES
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: reposerver.tls.curvepreferences
+                optional: true
           - name: ARGOCD_REPO_CACHE_EXPIRATION
             valueFrom:
               configMapKeyRef:
@@ -36337,6 +36338,18 @@ spec:
                 name: argocd-cmd-params-cm
                 key: redis.server
                 optional: true
+          - name: REDIS_SENTINEL_HOSTS
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: redis.sentinel.hosts
+                optional: true
+          - name: REDIS_SENTINEL_MASTER
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: redis.sentinel.master
+                optional: true
           - name: REDIS_COMPRESSION
             valueFrom:
               configMapKeyRef:
@@ -36348,6 +36361,12 @@ spec:
               configMapKeyRef:
                 name: argocd-cmd-params-cm
                 key: redis.db
+                optional: true
+          - name: ARGOCD_REDIS_KEY_PREFIX
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: redis.key.prefix
                 optional: true
           - name: REDIS_USERNAME
             valueFrom:
@@ -36403,6 +36422,12 @@ spec:
                   name: argocd-cmd-params-cm
                   key: otlp.attrs
                   optional: true
+          - name: ARGOCD_REPO_SERVER_OTLP_SAMPLE_RATIO
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: otlp.sample.ratio
+                optional: true
           - name: ARGOCD_REPO_SERVER_MAX_COMBINED_DIRECTORY_MANIFESTS_SIZE
             valueFrom:
               configMapKeyRef:
@@ -36547,7 +36572,7 @@ spec:
             port: metrics
           initialDelaySeconds: 10
           periodSeconds: 10
-          timeoutSeconds: 1
+          timeoutSeconds: 5
           successThreshold: 1
           failureThreshold: 3
         readinessProbe:
@@ -36556,7 +36581,7 @@ spec:
             port: metrics
           initialDelaySeconds: 10
           periodSeconds: 10
-          timeoutSeconds: 1
+          timeoutSeconds: 5
           successThreshold: 1
           failureThreshold: 3
         resources:
@@ -36578,7 +36603,7 @@ spec:
         - '-c'
         args:
         - /bin/cp --update=none /usr/local/bin/argocd /var/run/argocd/argocd && /bin/ln -sf /var/run/argocd/argocd /var/run/argocd/argocd-cmp-server
-        image: quay.io/argoproj/argocd:v3.6.1
+        image: quay.io/argoproj/argocd:v3.6.3
         imagePullPolicy: IfNotPresent
         name: copyutil
         resources:
@@ -36650,13 +36675,13 @@ metadata:
   name: argo-cd-argocd-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:
   replicas: 1
   revisionHistoryLimit: 3
@@ -36668,22 +36693,24 @@ spec:
     metadata:
       annotations:
         checksum/cmd-params: aa7d64947d391a2d4c1edd90e81edcb0b47045cc6d66a35029f20205e39d99dc
-        checksum/cm: 1028cbf7c805f066bf610a7cab73f1ebc9e7253843e17f98a907e7b890a539c1
+        checksum/cm: 242da43505f526ee990e06b989d4f0b2c93dddcc91e202202441ddbbb8f0a26d
       labels:
-        helm.sh/chart: argo-cd-10.12.1
-        app.kubernetes.io/name: argocd-server
-        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/component: server
+        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: argocd-server
         app.kubernetes.io/part-of: argocd
-        app.kubernetes.io/version: "v3.6.1"
+        app.kubernetes.io/version: v3.6.3
     spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 30
       serviceAccountName: argocd-server
       automountServiceAccountToken: true
       containers:
       - name: server
-        image: quay.io/argoproj/argocd:v3.6.1
+        image: quay.io/argoproj/argocd:v3.6.3
         imagePullPolicy: IfNotPresent
         args:
         - /usr/local/bin/argocd-server
@@ -36745,6 +36772,12 @@ spec:
               configMapKeyRef:
                 name: argocd-cmd-params-cm
                 key: server.disable.auth
+                optional: true
+          - name: ARGOCD_SERVER_DISABLE_SWAGGER_UI
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: server.disable.swagger.ui
                 optional: true
           - name: ARGOCD_SERVER_ENABLE_GZIP
             valueFrom:
@@ -36812,6 +36845,12 @@ spec:
                 name: argocd-cmd-params-cm
                 key: server.tls.ciphers
                 optional: true
+          - name: ARGOCD_TLS_CURVE_PREFERENCES
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: server.tls.curvepreferences
+                optional: true
           - name: ARGOCD_SERVER_CONNECTION_STATUS_CACHE_EXPIRATION
             valueFrom:
               configMapKeyRef:
@@ -36842,6 +36881,18 @@ spec:
                 name: argocd-cmd-params-cm
                 key: redis.server
                 optional: true
+          - name: REDIS_SENTINEL_HOSTS
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: redis.sentinel.hosts
+                optional: true
+          - name: REDIS_SENTINEL_MASTER
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: redis.sentinel.master
+                optional: true
           - name: REDIS_COMPRESSION
             valueFrom:
               configMapKeyRef:
@@ -36853,6 +36904,12 @@ spec:
               configMapKeyRef:
                 name: argocd-cmd-params-cm
                 key: redis.db
+                optional: true
+          - name: ARGOCD_REDIS_KEY_PREFIX
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: redis.key.prefix
                 optional: true
           - name: REDIS_USERNAME
             valueFrom:
@@ -36925,6 +36982,12 @@ spec:
               configMapKeyRef:
                 name: argocd-cmd-params-cm
                 key: otlp.attrs
+                optional: true
+          - name: ARGOCD_SERVER_OTLP_SAMPLE_RATIO
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: otlp.sample.ratio
                 optional: true
           - name: ARGOCD_APPLICATION_NAMESPACES
             valueFrom:
@@ -37121,13 +37184,13 @@ metadata:
   name: argo-cd-argocd-dex-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: dex-server
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:
   replicas: 1
   revisionHistoryLimit: 3
@@ -37140,14 +37203,16 @@ spec:
       annotations:
         checksum/cmd-params: aa7d64947d391a2d4c1edd90e81edcb0b47045cc6d66a35029f20205e39d99dc
       labels:
-        helm.sh/chart: argo-cd-10.12.1
-        app.kubernetes.io/name: argocd-dex-server
-        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/component: dex-server
+        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: argocd-dex-server
         app.kubernetes.io/part-of: argocd
-        app.kubernetes.io/version: "v3.6.1"
+        app.kubernetes.io/version: v3.6.3
     spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 30
       serviceAccountName: argocd-dex-server
       automountServiceAccountToken: true
@@ -37215,7 +37280,7 @@ spec:
           mountPath: /tls
       initContainers:
       - name: copyutil
-        image: quay.io/argoproj/argocd:v3.6.1
+        image: quay.io/argoproj/argocd:v3.6.3
         imagePullPolicy: IfNotPresent
         command:
         - /bin/cp
@@ -37276,13 +37341,13 @@ metadata:
   name: argo-cd-argocd-redis
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-redis
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:
   replicas: 1
   revisionHistoryLimit: 3
@@ -37292,13 +37357,12 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: argo-cd-10.12.1
-        app.kubernetes.io/name: argocd-redis
-        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/component: redis
+        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: argocd-redis
         app.kubernetes.io/part-of: argocd
-        app.kubernetes.io/version: "v3.6.1"
+        app.kubernetes.io/version: v3.6.3
     spec:
       securityContext:
         runAsNonRoot: true
@@ -37365,13 +37429,13 @@ metadata:
   name: argo-cd-argocd-application-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:
   replicas: 1
   revisionHistoryLimit: 5
@@ -37384,16 +37448,18 @@ spec:
     metadata:
       annotations:
         checksum/cmd-params: aa7d64947d391a2d4c1edd90e81edcb0b47045cc6d66a35029f20205e39d99dc
-        checksum/cm: 1028cbf7c805f066bf610a7cab73f1ebc9e7253843e17f98a907e7b890a539c1
+        checksum/cm: 242da43505f526ee990e06b989d4f0b2c93dddcc91e202202441ddbbb8f0a26d
       labels:
-        helm.sh/chart: argo-cd-10.12.1
-        app.kubernetes.io/name: argocd-application-controller
-        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/component: application-controller
+        app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: argocd-application-controller
         app.kubernetes.io/part-of: argocd
-        app.kubernetes.io/version: "v3.6.1"
+        app.kubernetes.io/version: v3.6.3
     spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 30
       serviceAccountName: argocd-application-controller
       automountServiceAccountToken: true
@@ -37401,7 +37467,7 @@ spec:
       - args:
         - /usr/local/bin/argocd-application-controller
         - --metrics-port=8082
-        image: quay.io/argoproj/argocd:v3.6.1
+        image: quay.io/argoproj/argocd:v3.6.3
         imagePullPolicy: IfNotPresent
         name: application-controller
         env:
@@ -37487,6 +37553,24 @@ spec:
                 name: argocd-cmd-params-cm
                 key: controller.metrics.cache.expiration
                 optional: true
+          - name: ARGOCD_APPLICATION_CONTROLLER_METRICS_APPLICATION_LABELS
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: controller.metrics.application.labels
+                optional: true
+          - name: ARGOCD_APPLICATION_CONTROLLER_METRICS_APPLICATION_CONDITIONS
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: controller.metrics.application.conditions
+                optional: true
+          - name: ARGOCD_APPLICATION_CONTROLLER_METRICS_CLUSTER_LABELS
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: controller.metrics.cluster.labels
+                optional: true
           - name: ARGOCD_APPLICATION_CONTROLLER_SELF_HEAL_TIMEOUT_SECONDS
             valueFrom:
               configMapKeyRef:
@@ -37559,6 +37643,18 @@ spec:
                 name: argocd-cmd-params-cm
                 key: redis.server
                 optional: true
+          - name: REDIS_SENTINEL_HOSTS
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: redis.sentinel.hosts
+                optional: true
+          - name: REDIS_SENTINEL_MASTER
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: redis.sentinel.master
+                optional: true
           - name: REDIS_COMPRESSION
             valueFrom:
               configMapKeyRef:
@@ -37570,6 +37666,12 @@ spec:
               configMapKeyRef:
                 name: argocd-cmd-params-cm
                 key: redis.db
+                optional: true
+          - name: ARGOCD_REDIS_KEY_PREFIX
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: redis.key.prefix
                 optional: true
           - name: REDIS_USERNAME
             valueFrom:
@@ -37624,6 +37726,12 @@ spec:
               configMapKeyRef:
                 name: argocd-cmd-params-cm
                 key: otlp.attrs
+                optional: true
+          - name: ARGOCD_APPLICATION_CONTROLLER_OTLP_SAMPLE_RATIO
+            valueFrom:
+              configMapKeyRef:
+                name: argocd-cmd-params-cm
+                key: otlp.sample.ratio
                 optional: true
           - name: ARGOCD_APPLICATION_NAMESPACES
             valueFrom:
@@ -37703,7 +37811,7 @@ spec:
             port: metrics
           initialDelaySeconds: 10
           periodSeconds: 10
-          timeoutSeconds: 1
+          timeoutSeconds: 5
           successThreshold: 1
           failureThreshold: 3
         resources:
@@ -37729,6 +37837,9 @@ spec:
           mountPath: /home/argocd/params
         - name: argocd-application-controller-tmp
           mountPath: /tmp
+        # CA for the OTLP collector, looked up by --otlp-address host.
+        - name: tls-certs
+          mountPath: /app/config/tls
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -37763,6 +37874,10 @@ spec:
           items:
           - key: controller.profile.enabled
             path: profiler.enabled
+      - name: tls-certs
+        configMap:
+          name: argocd-tls-certs-cm
+          optional: true
       dnsPolicy: ClusterFirst
 ---
 # Source: argo-cd/templates/redis-secret-init/serviceaccount.yaml
@@ -37776,13 +37891,13 @@ metadata:
     "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-redis-secret-init
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis-secret-init
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 
 ---
 # Source: argo-cd/templates/redis-secret-init/role.yaml
@@ -37793,13 +37908,13 @@ metadata:
     "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-redis-secret-init
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis-secret-init
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
   name: argo-cd-argocd-redis-secret-init
   namespace: "adhar-system"
 rules:
@@ -37827,13 +37942,13 @@ metadata:
     "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-redis-secret-init
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis-secret-init
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
   name: argo-cd-argocd-redis-secret-init
   namespace: "adhar-system"
 roleRef:
@@ -37856,32 +37971,32 @@ metadata:
     "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
   labels:
-    helm.sh/chart: argo-cd-10.12.1
+    helm.sh/chart: argo-cd-10.20.0
     app.kubernetes.io/name: argocd-redis-secret-init
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis-secret-init
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
-    app.kubernetes.io/version: "v3.6.1"
+    app.kubernetes.io/version: "v3.6.3"
 spec:
   ttlSecondsAfterFinished: 60
   template:
     metadata:
       labels:
-        helm.sh/chart: argo-cd-10.12.1
+        helm.sh/chart: argo-cd-10.20.0
         app.kubernetes.io/name: argocd-redis-secret-init
         app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/component: redis-secret-init
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: argocd
-        app.kubernetes.io/version: "v3.6.1"
+        app.kubernetes.io/version: "v3.6.3"
     spec:
       containers:
       - command:
           - argocd
           - admin
           - redis-initial-password
-        image: quay.io/argoproj/argocd:v3.6.1
+        image: quay.io/argoproj/argocd:v3.6.3
         imagePullPolicy: IfNotPresent
         name: secret-init
         resources:
@@ -37895,6 +38010,9 @@ spec:
           runAsNonRoot: true
           seccompProfile:
             type: RuntimeDefault
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       restartPolicy: OnFailure
       affinity:
         podAntiAffinity:

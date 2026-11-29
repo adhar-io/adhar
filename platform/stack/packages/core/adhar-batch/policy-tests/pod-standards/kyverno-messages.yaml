@@ -1,0 +1,16 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the message the legacy
+# ClusterPolicy refused it with under the 1.19 CLI, without that engine's rule/path suffix.
+adhar-batch-pod-standards:
+  bad: A batch run needs activeDeadlineSeconds and ttlSecondsAfterFinished (design 0025 INV-1).
+  limit-only: A batch run's memory request must equal its limit; a run overcommitted on memory is the one the kernel kills.
+  no-class: A batch run pod needs restartPolicy Never and a batch PriorityClass (adhar-batch or adhar-batch-critical; adhar-batch-volcano or adhar-batch-volcano-critical when it names schedulerName volcano).
+  no-deadline: A batch run needs activeDeadlineSeconds and ttlSecondsAfterFinished (design 0025 INV-1).
+  no-ttl: A batch run needs activeDeadlineSeconds and ttlSecondsAfterFinished (design 0025 INV-1).
+  request-only: A batch run's memory request must equal its limit; a run overcommitted on memory is the one the kernel kills.
+  restarts-in-place: A batch run pod needs restartPolicy Never and a batch PriorityClass (adhar-batch or adhar-batch-critical; adhar-batch-volcano or adhar-batch-volcano-critical when it names schedulerName volcano).
+  schedule-bad: A batch CronJob's job template needs activeDeadlineSeconds and ttlSecondsAfterFinished (design 0025 INV-1), or every run it starts is refused.
+  schedule-limit-only: A batch CronJob's run pod may not mount a PersistentVolumeClaim; a node-local volume pins a preemptible pod to one node.
+  schedule-no-ttl: A batch CronJob's job template needs activeDeadlineSeconds and ttlSecondsAfterFinished (design 0025 INV-1), or every run it starts is refused.
+  schedule-volcano-native-class: A batch CronJob whose run pod names schedulerName volcano needs the PriorityClass adhar-batch-volcano or adhar-batch-volcano-critical (Volcano refuses to reclaim or preempt for a preemptionPolicy Never class).
+  second-container-overcommitted: A batch run's memory request must equal its limit; a run overcommitted on memory is the one the kernel kills.
+  volcano-single-native-class: A batch run pod that names schedulerName volcano needs the PriorityClass adhar-batch-volcano or adhar-batch-volcano-critical (Volcano refuses to reclaim or preempt for a preemptionPolicy Never class).

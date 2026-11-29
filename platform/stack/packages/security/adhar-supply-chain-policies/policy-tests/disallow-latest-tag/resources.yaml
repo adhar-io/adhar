@@ -1,0 +1,84 @@
+apiVersion: v1
+kind: Pod
+metadata: { name: pinned, namespace: team-a }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.localtest.me:8443/library/app:3f2c1ab" }]
+  initContainers: [{ name: migrate, image: "ghcr.io/acme/migrate:1.4.0" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: latest, namespace: team-a }
+spec:
+  containers: [{ name: app, image: "nginx:latest" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: untagged, namespace: team-a }
+spec:
+  containers: [{ name: app, image: "nginx" }]
+---
+# The container is fine; the init container is the one on :latest.
+apiVersion: v1
+kind: Pod
+metadata: { name: init-latest, namespace: team-a }
+spec:
+  containers: [{ name: app, image: "nginx:1.27" }]
+  initContainers: [{ name: migrate, image: "ghcr.io/acme/migrate:latest" }]
+---
+# Excluded by name.
+apiVersion: v1
+kind: Pod
+metadata: { name: console-on-latest, namespace: adhar-system }
+spec:
+  containers: [{ name: app, image: "ghcr.io/adhar-io/adhar-console:latest" }]
+---
+# Excluded by the plane label alone.
+apiVersion: v1
+kind: Pod
+metadata: { name: labelled-on-latest, namespace: platform-by-label }
+spec:
+  containers: [{ name: app, image: "nginx:latest" }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: deployment-on-latest, namespace: team-a }
+spec:
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      containers: [{ name: app, image: "nginx:latest" }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: statefulset-pinned, namespace: team-a }
+spec:
+  serviceName: db
+  selector: { matchLabels: { app: db } }
+  template:
+    metadata: { labels: { app: db } }
+    spec:
+      containers: [{ name: app, image: "postgres:18.4" }]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: cronjob-init-untagged, namespace: team-a }
+spec:
+  schedule: "0 2 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers: [{ name: app, image: "busybox:1.36" }]
+          initContainers: [{ name: prep, image: "busybox" }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: platform-deployment-on-latest, namespace: adhar-system }
+spec:
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      containers: [{ name: app, image: "nginx:latest" }]

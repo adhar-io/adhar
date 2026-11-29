@@ -1,0 +1,36 @@
+# What the policy generates in preview-shop-pr-42: the same two objects the
+# legacy generate rules produced (Kyverno adds its own generate.kyverno.io
+# labels in a cluster; the CLI leaves them out).
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: preview-quota
+  namespace: preview-shop-pr-42
+  labels:
+    app.kubernetes.io/managed-by: kyverno
+    adhar.io/preview: "true"
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "4"
+    limits.memory: 8Gi
+    pods: "20"
+    persistentvolumeclaims: "2"
+    services.nodeports: "0"
+    services.loadbalancers: "0"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: preview-limits
+  namespace: preview-shop-pr-42
+  labels:
+    app.kubernetes.io/managed-by: kyverno
+    adhar.io/preview: "true"
+spec:
+  limits:
+    - type: Container
+      default: {cpu: 250m, memory: 256Mi}
+      defaultRequest: {cpu: 50m, memory: 64Mi}
+      max: {cpu: "1", memory: 2Gi}

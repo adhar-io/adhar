@@ -175,8 +175,8 @@ func TestEveryKyvernoPolicyStatesItsFailurePolicy(t *testing.T) {
 // the go-templating composition is RENDERED for a CompliancePolicy that turns every
 // predefined policy on, and every composition source is walked policy by policy, so
 // a new composition emitting Kyverno policies is held to the same rule. Each
-// composed policy states webhookConfiguration.failurePolicy Ignore, because none of
-// them is a batch policy (DEC-4).
+// composed policy (a CEL ValidatingPolicy since the Kyverno 1.20 migration) states
+// spec.failurePolicy Ignore, because none of them is a batch policy (DEC-4).
 func TestComposedKyvernoPoliciesStateTheirFailurePolicy(t *testing.T) {
 	// The rendered CompliancePolicy: the Objects' manifests are what Kyverno gets.
 	xr := map[string]any{
@@ -193,11 +193,17 @@ func TestComposedKyvernoPoliciesStateTheirFailurePolicy(t *testing.T) {
 		}
 		rendered++
 		name := toString(metaName(m))
-		if got := toString(dig(m, "spec", "webhookConfiguration", "failurePolicy")); got != "Ignore" {
-			t.Errorf("compositions/compliancepolicy/local.yaml composes %s with webhookConfiguration.failurePolicy %q; want Ignore (DEC-4: a policy naming none is registered Fail)", name, got)
+		// Kyverno 1.20 runs only the CEL engine (a kyverno.io ClusterPolicy is
+		// inert there), and a CEL policy reads its webhook failure policy from
+		// spec.failurePolicy; it has no spec.webhookConfiguration.failurePolicy.
+		if !strings.HasPrefix(toString(m["apiVersion"]), "policies.kyverno.io/") {
+			t.Errorf("compositions/compliancepolicy/local.yaml composes %s as %s %s; Kyverno 1.20 enforces only policies.kyverno.io policies", name, toString(m["apiVersion"]), toString(m["kind"]))
 		}
-		if legacy := dig(m, "spec", "failurePolicy"); legacy != nil {
-			t.Errorf("compositions/compliancepolicy/local.yaml composes %s with spec.failurePolicy %v as well; Kyverno refuses both", name, legacy)
+		if got := toString(dig(m, "spec", "failurePolicy")); got != "Ignore" {
+			t.Errorf("compositions/compliancepolicy/local.yaml composes %s with spec.failurePolicy %q; want Ignore (DEC-4: a policy naming none is registered Fail)", name, got)
+		}
+		if wc := dig(m, "spec", "webhookConfiguration", "failurePolicy"); wc != nil {
+			t.Errorf("compositions/compliancepolicy/local.yaml composes %s with webhookConfiguration.failurePolicy %v, which a CEL policy does not read", name, wc)
 		}
 	}
 	if rendered != 4 {
@@ -251,7 +257,9 @@ func TestComposedKyvernoPoliciesStateTheirFailurePolicy(t *testing.T) {
 }
 
 // failClosedMatchConditions reads the shipped webhook matchConditions of a
-// fail-closed policy.
+// fail-closed policy: a CEL policy's spec.matchConditions, which Kyverno copies onto
+// its webhook (1.20 pkg/controllers/webhook/validating.go), or a legacy
+// ClusterPolicy's spec.webhookConfiguration.matchConditions.
 func failClosedMatchConditions(t *testing.T, file, name string) []admissionregistrationv1.MatchCondition {
 	t.Helper()
 	for _, doc := range readYAMLDocs(t, file) {
@@ -259,7 +267,11 @@ func failClosedMatchConditions(t *testing.T, file, name string) []admissionregis
 			continue
 		}
 		var out []admissionregistrationv1.MatchCondition
-		for _, c := range toSlice(dig(doc, "spec", "webhookConfiguration", "matchConditions")) {
+		conds := toSlice(dig(doc, "spec", "webhookConfiguration", "matchConditions"))
+		if strings.HasPrefix(toString(doc["apiVersion"]), "policies.kyverno.io/") {
+			conds = toSlice(dig(doc, "spec", "matchConditions"))
+		}
+		for _, c := range conds {
 			m := c.(map[string]any)
 			out = append(out, admissionregistrationv1.MatchCondition{Name: toString(m["name"]), Expression: toString(m["expression"])})
 		}

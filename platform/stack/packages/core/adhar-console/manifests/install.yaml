@@ -246,6 +246,9 @@ rules:
   resources:
   - applications
   - rollouts
+  # Argo Workflows runs (design 0026 §7.4): the recorder watches their metadata
+  # for lifecycle transitions and pending approvals.
+  - workflows
   verbs:
   - get
   - list
@@ -382,6 +385,124 @@ subjects:
   name: console
   namespace: adhar-system
 ---
+# The console's identity toward argo-server (design 0026 §4.4, D-5). The console
+# reads and writes Workflows through its user-identity gateway; it calls
+# argo-server only for what argo-server alone serves (archive, retry, approvals,
+# lint, artifacts), and argo-server runs in `client` auth mode: it acts with the
+# bearer it is given. Where the API server takes the user's own token the BFF
+# forwards that. Where it does not (impersonation mode), the BFF first asks the
+# API server AS THE USER whether they may (a SubjectAccessReview pinned to the
+# run's namespace) and only then calls argo-server with a 10-minute token for THIS
+# account, minted on demand by TokenRequest — no long-lived token Secret exists.
+#
+# It holds nothing outside Argo Workflows, plus two verbs argo-server needs from
+# its caller: `delete pods` (a retry deletes the failed nodes' pods with the
+# caller's client) and `delete workflows` (deleting an archived run checks it).
+# Its Workflow creates are stamped with the person it acts for: Kyverno's
+# adhar-workflow-provenance keeps the submitter this account names and overwrites
+# everyone else's. Pinned by TestTheConsoleArgoIdentityHoldsOnlyArgo.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adhar-console-argo
+  namespace: adhar-system
+  labels:
+    adhar.io/component: rbac
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-console-argo
+  labels:
+    adhar.io/component: rbac
+rules:
+- apiGroups:
+  - argoproj.io
+  resources:
+  - workflows
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - argoproj.io
+  resources:
+  - workflowtemplates
+  - clusterworkflowtemplates
+  - cronworkflows
+  - workfloweventbindings
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - ''
+  resources:
+  - pods/log
+  verbs:
+  - get
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: adhar-console-argo
+  labels:
+    adhar.io/component: rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: adhar-console-argo
+subjects:
+- kind: ServiceAccount
+  name: adhar-console-argo
+  namespace: adhar-system
+---
+# The console may mint short-lived tokens for adhar-console-argo and for no other
+# ServiceAccount: `resourceNames` is what keeps this from being a token for
+# anything in adhar-system.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-argo-token
+  namespace: adhar-system
+  labels:
+    adhar.io/component: rbac
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - serviceaccounts/token
+  resourceNames:
+  - adhar-console-argo
+  verbs:
+  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-argo-token
+  namespace: adhar-system
+  labels:
+    adhar.io/component: rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-argo-token
+subjects:
+- kind: ServiceAccount
+  name: console
+  namespace: adhar-system
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -497,7 +618,7 @@ spec:
           readOnly: true
       containers:
       - name: adhar-console
-        image: ghcr.io/adhar-io/adhar-console:0.1.186
+        image: ghcr.io/adhar-io/adhar-console:0.1.189
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 3000
@@ -637,6 +758,14 @@ spec:
           value: http://rustfs.adhar-system.svc.cluster.local:9000
         - name: ARGO_ROLLOUTS_URL
           value: http://argo-rollouts-dashboard.adhar-system.svc.cluster.local:3100
+        # argo-server, in-cluster and plain HTTP (TLS ends at the Gateway): the
+        # BFF's archive, retry, approval, lint and artifact calls (design 0026
+        # §6.4), each authorised as the user first. Set even where the
+        # argo-workflows package is off: the console's capability probe asks
+        # argo-server for its version and hides the Workflows module when it
+        # does not answer.
+        - name: ARGO_SERVER_URL
+          value: http://argo-server.adhar-system.svc.cluster.local:2746
         - name: KYVERNO_URL
           value: https://kyverno-svc.adhar-system.svc.cluster.local:443
         - name: CROSSPLANE_URL

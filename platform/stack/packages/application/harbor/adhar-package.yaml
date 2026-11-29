@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: harbor
 category: application
-version: "1.19.2"
+version: "1.19.4"
 description: Harbor OCI registry with vulnerability scanning and replication; internal TLS is minted from the platform CA.
 maintainer:
   name: Adhar Platform Team

@@ -1,0 +1,3 @@
+# Which refusal each `fail` row carries (hack/policy-test.sh).
+scan-governance:
+  review-approved: Only a security reviewer can approve or reject a scan review

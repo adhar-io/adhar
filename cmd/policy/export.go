@@ -5,26 +5,33 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"adhar-io/adhar/cmd/helpers"
 
 	"github.com/spf13/cobra"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/yaml"
 )
 
 var (
 	exportCmd = &cobra.Command{
 		Use:   "export [policy-name]",
-		Short: "Export Kyverno ClusterPolicies to YAML",
-		Long: `Export existing Kyverno ClusterPolicies (kyverno.io/v1) from the cluster to
-YAML. Server-managed fields (status, managedFields, resourceVersion, uid, …) are
-stripped so the output is re-appliable.
+		Short: "Export cluster-wide Kyverno policies to YAML",
+		Long: `Export the cluster-wide Kyverno policies (the CEL types of
+policies.kyverno.io/v1: ValidatingPolicy, ImageValidatingPolicy, MutatingPolicy,
+GeneratingPolicy, DeletingPolicy) from the cluster to YAML. Server-managed fields
+(status, managedFields, resourceVersion, uid, …) are stripped so the output is
+re-appliable. Legacy kyverno.io ClusterPolicies are not exported: Kyverno 1.20
+does not enforce them, so re-applying one would restore nothing.
 
 With --dir=- (or --stdout) the YAML is printed to stdout; otherwise one file per
-policy is written to --dir.
+policy is written to --dir, named <name>.yaml (<name>.<kind>.yaml when policies
+of two kinds share a name).
 
 Examples:
   adhar policy export --all
@@ -66,23 +73,13 @@ func runExportPolicy(cmd *cobra.Command, args []string) error {
 		ctx = context.Background()
 	}
 
-	var items []unstructured.Unstructured
-	if name != "" {
-		obj, err := dyn.Resource(clusterPolicyGVR).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return fmt.Errorf("get ClusterPolicy %s: %w", name, err)
-		}
-		items = append(items, *obj)
-	} else {
-		list, err := dyn.Resource(clusterPolicyGVR).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return fmt.Errorf("list ClusterPolicies: %w", err)
-		}
-		items = list.Items
+	items, err := exportedPolicies(ctx, dyn, name)
+	if err != nil {
+		return err
 	}
 
 	if len(items) == 0 {
-		fmt.Println(helpers.CreateMuted("   No ClusterPolicies to export."))
+		fmt.Println(helpers.CreateMuted("   No Kyverno policies to export."))
 		return nil
 	}
 
@@ -104,7 +101,7 @@ func runExportPolicy(cmd *cobra.Command, args []string) error {
 			fmt.Print(string(out))
 			continue
 		}
-		path := filepath.Join(exportDir, items[i].GetName()+".yaml")
+		path := filepath.Join(exportDir, exportFileName(items, i))
 		if err := os.WriteFile(path, out, 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", path, err)
 		}
@@ -128,4 +125,48 @@ func cleanForExport(obj *unstructured.Unstructured) {
 	unstructured.RemoveNestedField(obj.Object, "metadata", "creationTimestamp")
 	unstructured.RemoveNestedField(obj.Object, "metadata", "selfLink")
 	unstructured.RemoveNestedField(obj.Object, "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration")
+}
+
+// exportedPolicies reads the named cluster-wide CEL policy (every kind carrying the
+// name) or, with no name, all of them. A kind whose CRD is absent is skipped.
+func exportedPolicies(ctx context.Context, dyn dynamic.Interface, name string) ([]unstructured.Unstructured, error) {
+	var items []unstructured.Unstructured
+	for _, k := range helpers.KyvernoPolicyKinds {
+		if k.Namespaced {
+			continue
+		}
+		if name != "" {
+			obj, err := dyn.Resource(k.GVR).Get(ctx, name, metav1.GetOptions{})
+			if err == nil {
+				items = append(items, *obj)
+			} else if !apierrors.IsNotFound(err) && !crdMissing(err) {
+				return nil, fmt.Errorf("get %s %s: %w", k.Kind, name, err)
+			}
+			continue
+		}
+		list, err := dyn.Resource(k.GVR).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			if crdMissing(err) {
+				continue
+			}
+			return nil, fmt.Errorf("list %s: %w", k.Kind, err)
+		}
+		items = append(items, list.Items...)
+	}
+	if name != "" && len(items) == 0 {
+		return nil, fmt.Errorf("no cluster-wide Kyverno policy named %s", name)
+	}
+	return items, nil
+}
+
+// exportFileName is <name>.yaml, or <name>.<kind>.yaml when another exported
+// policy of a different kind has the same name (one file must not overwrite the
+// other).
+func exportFileName(items []unstructured.Unstructured, i int) string {
+	for j := range items {
+		if j != i && items[j].GetName() == items[i].GetName() {
+			return items[i].GetName() + "." + strings.ToLower(items[i].GetKind()) + ".yaml"
+		}
+	}
+	return items[i].GetName() + ".yaml"
 }

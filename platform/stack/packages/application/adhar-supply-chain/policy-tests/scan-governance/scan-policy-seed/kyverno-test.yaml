@@ -1,0 +1,44 @@
+# The seed Job's service account may create the ConfigMaps (it writes scan-policy-global
+# once, with the defaults) but its exemption does not extend to review decisions.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scan-governance-scan-policy-seed
+policies:
+- ../../../kyverno/50-scan-governance.yaml
+resources:
+- ../resources.yaml
+variables: ../../values.yaml
+context: ../cluster.yaml
+userinfo: user.yaml
+results:
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-waivers
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy-global
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-waivers-global
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: PipelineRun
+  resources:
+  - review-approved
+  result: fail

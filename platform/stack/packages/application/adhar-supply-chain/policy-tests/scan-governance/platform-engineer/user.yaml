@@ -1,0 +1,8 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: platform-engineer
+userInfo:
+  username: oidc:eng@noreply.com
+  groups:
+  - oidc:platform-engineer

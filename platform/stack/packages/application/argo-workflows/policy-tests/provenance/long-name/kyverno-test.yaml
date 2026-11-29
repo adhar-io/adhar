@@ -1,0 +1,13 @@
+# The submitter label is always a valid label value.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: provenance-long-name}
+policies: [../../../manifests/platform/provenance.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-provenance
+  kind: Workflow
+  resources: [shop-dev/unnamed]
+  patchedResources: patched.yaml
+  result: pass

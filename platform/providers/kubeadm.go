@@ -73,11 +73,12 @@ const (
 // Node prep pre-pulls them in the background (see KubeadmNodePrepScript) so the
 // download overlaps `kubeadm join` instead of following it, and the Kind
 // provider seeds the same set from the host cache. Keep in sync with
-// platform/controllers/adharplatform/resources/cilium/install.yaml.
+// platform/controllers/adharplatform/resources/cilium/install.yaml
+// (TestCiliumVersionIsPinnedConsistently fails when they drift).
 var CriticalPathImages = []string{
-	"quay.io/cilium/cilium:v1.20.0",
-	"quay.io/cilium/cilium-envoy:v1.37.5-1782911245-7cffc778c923f68a77954a53b1a98d6b5353f004",
-	"quay.io/cilium/operator-generic:v1.20.0",
+	"quay.io/cilium/cilium:v1.20.5",
+	"quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359",
+	"quay.io/cilium/operator-generic:v1.20.5",
 }
 
 const (

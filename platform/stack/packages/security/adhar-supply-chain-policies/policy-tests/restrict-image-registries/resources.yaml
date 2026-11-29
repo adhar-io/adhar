@@ -1,0 +1,82 @@
+# A bare name is docker.io after normalisation; Harbor is allowed with its port.
+apiVersion: v1
+kind: Pod
+metadata: { name: allowed, namespace: team-a }
+spec:
+  containers:
+    - { name: bare, image: "nginx:1.27" }
+    - { name: harbor-edge, image: "harbor.adhar.localtest.me:8443/library/app:3f2c1ab" }
+    - { name: harbor-internal, image: "harbor-core.adhar-system.svc.cluster.local/library/app@sha256:0000000000000000000000000000000000000000000000000000000000000000" }
+  initContainers:
+    - { name: init, image: "cgr.dev/chainguard/busybox:1.36" }
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: foreign, namespace: team-a }
+spec:
+  containers: [{ name: app, image: "registry.example.com/team/app:1.0.0" }]
+---
+# A host that only STARTS with an allowed registry name is still foreign.
+apiVersion: v1
+kind: Pod
+metadata: { name: lookalike, namespace: team-a }
+spec:
+  containers: [{ name: app, image: "ghcr.io.example.com/team/app:1.0.0" }]
+---
+# Harbor on a port the allowlist does not name.
+apiVersion: v1
+kind: Pod
+metadata: { name: harbor-other-port, namespace: team-a }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.localtest.me:9443/library/app:1.0.0" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: foreign-init, namespace: team-a }
+spec:
+  containers: [{ name: app, image: "quay.io/acme/app:1.0.0" }]
+  initContainers: [{ name: init, image: "registry.example.com/team/init:1.0.0" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: foreign-in-platform, namespace: adhar-system }
+spec:
+  containers: [{ name: app, image: "registry.example.com/team/app:1.0.0" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: foreign-in-labelled, namespace: platform-by-label }
+spec:
+  containers: [{ name: app, image: "registry.example.com/team/app:1.0.0" }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: deployment-foreign, namespace: team-a }
+spec:
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      containers: [{ name: app, image: "registry.example.com/team/app:1.0.0" }]
+---
+apiVersion: batch/v1
+kind: Job
+metadata: { name: job-allowed, namespace: team-a }
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers: [{ name: app, image: "public.ecr.aws/docker/library/busybox:1.36" }]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: cronjob-foreign-init, namespace: team-a }
+spec:
+  schedule: "0 2 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers: [{ name: app, image: "busybox:1.36" }]
+          initContainers: [{ name: prep, image: "registry.example.com/team/init:1.0.0" }]

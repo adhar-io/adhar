@@ -1,0 +1,7 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the legacy rule's message.
+adhar-batch-pod-standards:
+  break-a-good-run: A batch run needs activeDeadlineSeconds and ttlSecondsAfterFinished (design 0025 INV-1).
+  break-another-standard: A batch run's memory request must equal its limit; a run overcommitted on memory is the one the kernel kills.
+  label-a-bad-job: A batch run needs activeDeadlineSeconds and ttlSecondsAfterFinished (design 0025 INV-1).
+  break-a-good-schedule: A batch CronJob's run pod may not mount a PersistentVolumeClaim; a node-local volume pins a preemptible pod to one node.
+  drop-the-ttl-of-an-overcommitted-run: A batch run needs activeDeadlineSeconds and ttlSecondsAfterFinished (design 0025 INV-1).

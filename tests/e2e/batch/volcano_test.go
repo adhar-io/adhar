@@ -181,8 +181,18 @@ func TestVolcanoCanaryStagesACopyAndNeverTheShippedProfile(t *testing.T) {
 	if after := treeHash(t, src); after != before {
 		t.Fatal("staging wrote to the stack it copies")
 	}
-	if strings.Join(changed, ",") != "volcano,adhar-batch-volcano,cert-manager" {
-		t.Errorf("switched on %v, want volcano, adhar-batch-volcano and cert-manager (kyverno is on already)", changed)
+	// Staging switches on exactly the Volcano elements the shipped profile has
+	// OFF. Derived from the profile, not hard-coded: cert-manager went on
+	// locally with the delivery chain (2026-11-17), and a fixed list then failed
+	// CI on a profile change that staging handled correctly.
+	var want []string
+	for _, n := range names {
+		if !enabledIn(t, filepath.Join(src, "adhar-appset-local.yaml"), n) {
+			want = append(want, n)
+		}
+	}
+	if len(want) == 0 || strings.Join(changed, ",") != strings.Join(want, ",") {
+		t.Errorf("switched on %v, want exactly the Volcano elements the shipped profile has off: %v", changed, want)
 	}
 	staged, _ := os.ReadFile(filepath.Join(dst, localProfileFiles[0]))
 	problems, err := VolcanoProfileProblems(staged, names)
@@ -329,7 +339,9 @@ func TestLeafQueueIsTheBindingPolicysJoin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const join = `join('-', [ns."adhar.io/organisation", ns."adhar.io/team", ns."adhar.io/tier"])`
+	// The CEL policies' `leaf` variable (the defaulting and the binding policy each).
+	const join = `variables.ns[?'adhar.io/organisation'].orValue('') + '-' + variables.ns[?'adhar.io/team'].orValue('') + '-' +
+        variables.ns[?'adhar.io/tier'].orValue('')`
 	if strings.Count(string(policy), join) < 2 {
 		t.Fatalf("the binding policy no longer derives the leaf as %s", join)
 	}

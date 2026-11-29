@@ -1,0 +1,9 @@
+# The job controller: it creates every Job's Pods.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: reserved-serviceaccount-workloads-job-controller
+userInfo:
+  username: system:serviceaccount:kube-system:job-controller
+  groups:
+    - system:authenticated

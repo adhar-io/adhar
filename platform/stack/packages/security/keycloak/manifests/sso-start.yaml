@@ -52,6 +52,9 @@ data:
   # On return the UI's login page exchanges the code itself and replaces the
   # location with `redirectTo` — which must never be /login, or the next full
   # page load comes straight back here.
+  # The OIDC settings come from Kargo's REST API, the one its own UI reads.
+  # Kargo 1.12 removed the Connect (gRPC) API this page used to POST to
+  # (…KargoService/GetPublicConfig); the REST route answers on 1.11 as well.
   kargo.html: |
     <!doctype html><html><head><meta charset="utf-8"><title>Signing in to Kargo…</title>
     <meta name="viewport" content="width=device-width, initial-scale=1"></head>
@@ -66,8 +69,7 @@ data:
       const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
       const rand = (n) => { const a = new Uint8Array(n); crypto.getRandomValues(a); return b64url(a); };
       try {
-        const res = await fetch('/akuity.io.kargo.service.v1alpha1.KargoService/GetPublicConfig', {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+        const res = await fetch('/v1beta1/system/public-server-config', { headers: { accept: 'application/json' } });
         const oc = (await res.json()).oidcConfig;
         if (!oc || !oc.issuerUrl || !oc.clientId) throw new Error('kargo has no OIDC configured');
         const disc = await (await fetch(oc.issuerUrl.replace(/\/+$/, '') + '/.well-known/openid-configuration')).json();

@@ -5,8 +5,8 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: kargo
 category: application
-version: 1.10.5          # tracks the upstream Helm chart version (generate-manifests.sh)
-appVersion: v1.10.5     # Kargo application image tag
+version: 1.12.7          # tracks the upstream Helm chart version (generate-manifests.sh)
+appVersion: v1.12.7     # Kargo application image tag
 description: Multi-stage GitOps promotion engine that orchestrates progressive delivery across environments.
 maintainer:
   name: Adhar Platform Team

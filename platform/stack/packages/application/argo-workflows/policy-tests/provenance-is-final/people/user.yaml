@@ -1,0 +1,10 @@
+# The team member who submitted the run, with `edit` (patch) on workflows.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: provenance-is-final-people
+userInfo:
+  username: oidc:alice@example.com
+  groups:
+    - oidc:ws-team-acme.payments
+    - system:authenticated

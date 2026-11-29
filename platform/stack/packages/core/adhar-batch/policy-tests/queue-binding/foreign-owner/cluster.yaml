@@ -1,0 +1,22 @@
+# (acme, payments) and (acme-pay, ments) both spell acme-payments-dev: the Queue of
+# that name is team acme-pay/ments'.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: queue-binding-foreign-owner
+spec:
+  crds:
+  - ../crds/queue.yaml
+  - ../crds/podgroup.yaml
+  - ../crds/job.yaml
+  - ../crds/cronjob.yaml
+  resources:
+  - apiVersion: scheduling.volcano.sh/v1beta1
+    kind: Queue
+    metadata:
+      name: acme-payments-dev
+      labels:
+        adhar.io/organisation: acme-pay
+        adhar.io/team: ments
+        adhar.io/batch-queue: 'true'
+        adhar.io/tier: dev

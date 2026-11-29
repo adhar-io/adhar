@@ -1,0 +1,56 @@
+# Each object in resources.yaml before its update (generate-policies.sh writes these
+# into policy-under-test.yaml; the kyverno CLI has no old resource for a CEL policy).
+oldObjects:
+  rebuild-an-old-podgroup:
+    apiVersion: scheduling.volcano.sh/v1beta1
+    kind: PodGroup
+    metadata: { name: rebuild-an-old-podgroup, namespace: shop-dev, labels: { adhar.io/scale-up: "true" } }
+    spec: { minMember: 1, queue: shop-payments-dev }
+  suspend-an-old-schedule:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: CronJob
+    metadata: { name: suspend-an-old-schedule, namespace: shop-dev }
+    spec:
+      schedule: "0 1 * * *"
+      jobTemplate:
+        spec:
+          schedulerName: volcano
+          priorityClassName: adhar-batch-volcano-critical
+          tasks:
+          - name: batch
+            replicas: 1
+            template:
+              spec:
+                restartPolicy: Never
+                containers: [ { name: batch, image: "docker.io/library/busybox:1.36" } ]
+  label-a-run-for-scale-up:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: Job
+    metadata: { name: label-a-run-for-scale-up, namespace: shop-dev }
+    spec:
+      schedulerName: volcano
+      minAvailable: 1
+      tasks:
+      - name: batch
+        replicas: 1
+        template:
+          spec:
+            restartPolicy: Never
+            containers: [ { name: batch, image: "docker.io/library/busybox:1.36" } ]
+  make-an-old-schedule-critical:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: CronJob
+    metadata: { name: make-an-old-schedule-critical, namespace: shop-dev }
+    spec:
+      schedule: "0 1 * * *"
+      jobTemplate:
+        metadata: { labels: { adhar.io/scale-up: "true" } }
+        spec:
+          schedulerName: volcano
+          tasks:
+          - name: batch
+            replicas: 1
+            template:
+              spec:
+                restartPolicy: Never
+                containers: [ { name: batch, image: "docker.io/library/busybox:1.36" } ]

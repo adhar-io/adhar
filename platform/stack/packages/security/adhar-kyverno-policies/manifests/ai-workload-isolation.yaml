@@ -44,12 +44,56 @@
 # once per cluster; when it is set the policy rewrites the pod's
 # `nvidia.com/gpu` request to it, so application manifests stay portable.
 #
-# `background: false`: mutation is admission-time only. `failurePolicy:
+# Admission-time only (no background scan, no mutate-existing). `failurePolicy:
 # Ignore` is the platform's Kyverno default — an outage of the policy engine
 # must never wedge scheduling (ADR-0012); an AI pod admitted during one runs
 # un-isolated and the namespace-plane audit policies report it.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# A CEL MutatingPolicy since the Kyverno 1.20 migration (1.20 deleted the
+# legacy kyverno.io engine; a ClusterPolicy there mutates nothing). The seven
+# legacy rules are the seven `mutations` below, IN THE SAME ORDER, and the
+# order is load-bearing: each mutation reads `object` as the previous ones left
+# it, exactly as each legacy rule read the previous rules' patches. That is why
+# `microvm-runtime` never runs after `microvm-runtime-gpu` (the RuntimeClass is
+# set by then), and why a microVM pod whose GPU was renamed to the passthrough
+# resource gets no `nvidia.com/gpu` toleration (it no longer asks for
+# `nvidia.com/gpu`). The conditions therefore read `object` inline; a
+# `variable` is evaluated once and would freeze the object it saw first.
+#
+# Every mutation is a JSON patch. The legacy strategic merges MERGED keys into
+# spec.nodeSelector, which the Pod schema declares an atomic map, and an
+# ApplyConfiguration is refused on an atomic map; so each key is added on its
+# own when the map exists and the whole map is added when it does not, which
+# is the same object. (The legacy engine also created a missing
+# `spec.tolerations` on `add .../-`; RFC 6902 does not, so the toleration rule
+# adds an absent list whole.)
+#
+# Only the NAMESPACE conditions moved: the policy matches `application-type:
+# ai` namespaces, and the per-rule isolation / gpu-sharing selectors are read
+# from `namespaceObject` (a `NotIn [microvm]` selector also matched a namespace
+# with no isolation label, hence `orValue('') != 'microvm'`).
+#
+# The passthrough ConfigMap is read with resource.List by the label it ships
+# with, not resource.Get: an error anywhere in a MutatingPolicy discards ALL of
+# its mutations, and Get errors when the ConfigMap does not exist (no
+# gpu-operator). The legacy configMap context failed only its own rule, so the
+# RuntimeClass still landed; with Get, a missing ConfigMap would have admitted
+# the pod with no microVM at all. A List that finds nothing is '' — the same
+# "leave nvidia.com/gpu alone" as the shipped empty value. A List that FAILS
+# (the API server unreachable from the admission controller) is still an
+# error, and still costs every mutation; only a microVM pod that asks for a
+# GPU ever makes the call, so that is the one pod it can cost. The legacy
+# configMap context failed its own rule alone; there is no CEL equivalent.
+# The ConfigMap is matched by its `app.kubernetes.io/name: gpu-operator`
+# label as well as its name, so one created by hand without that label is not
+# read (TestTheGpuPassthroughConfigMapCarriesTheLabelTheIsolationPolicyReads).
+#
+# Pods only, as before: the legacy policy could not autogen (it used
+# patchesJson6902), and `autogen.podControllers.controllers: []` keeps the CEL
+# engine from rewriting Deployment/StatefulSet/Job templates, which Argo CD
+# would then report as drift. Proven by policy-tests/ai-workload-isolation{,-no-passthrough}.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: ai-workload-isolation
   annotations:
@@ -65,208 +109,217 @@ metadata:
       dedicated) matches the namespace's platform.adhar.io/gpu-sharing label.
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
-  background: false
   failurePolicy: Ignore
-  rules:
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        platform.adhar.io/application-type: ai
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: nsLabels
+      expression: >-
+        namespaceObject == null ? {} : namespaceObject.metadata.?labels.orValue({})
+    - name: microvm
+      expression: >-
+        variables.nsLabels[?'platform.adhar.io/isolation'].orValue('') == 'microvm'
+    - name: gpuSharing
+      expression: >-
+        variables.nsLabels[?'platform.adhar.io/gpu-sharing'].orValue('')
+    # Lazily evaluated, so only a microVM pod pays for the lookup.
+    - name: passthroughValues
+      expression: >-
+        resource.List('v1', 'configmaps', 'adhar-system',
+          {'app.kubernetes.io/name': 'gpu-operator'}).items.orValue([])
+          .filter(cm, cm.metadata.name == 'adhar-gpu-passthrough')
+          .map(cm, string(cm.?data[?'resource'].orValue('')))
+    - name: passthrough
+      expression: >-
+        variables.passthroughValues.size() > 0 ? variables.passthroughValues[0] : ''
+  mutations:
     # ---- microVM isolation ------------------------------------------------
-    - name: microvm-runtime-gpu
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaceSelector:
-                matchLabels:
-                  platform.adhar.io/application-type: ai
-                  platform.adhar.io/isolation: microvm
-      preconditions:
-        all:
-          # Respect an explicit choice: a pod that names its RuntimeClass
-          # already decided.
-          - key: "{{ request.object.spec.runtimeClassName || '' }}"
-            operator: Equals
-            value: ""
-          - key: "{{ length(request.object.spec.containers[].resources.limits.\"nvidia.com/gpu\" || `[]`) }}"
-            operator: GreaterThan
-            value: 0
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            annotations:
-              platform.adhar.io/isolation-effective: microvm
-              platform.adhar.io/gpu-sharing-effective: dedicated
-          spec:
-            runtimeClassName: kata-qemu-nvidia-gpu
-            nodeSelector:
-              nvidia.com/gpu.workload.config: vm-passthrough
-    - name: microvm-runtime
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaceSelector:
-                matchLabels:
-                  platform.adhar.io/application-type: ai
-                  platform.adhar.io/isolation: microvm
-      preconditions:
-        all:
-          - key: "{{ request.object.spec.runtimeClassName || '' }}"
-            operator: Equals
-            value: ""
-          - key: "{{ length(request.object.spec.containers[].resources.limits.\"nvidia.com/gpu\" || `[]`) }}"
-            operator: Equals
-            value: 0
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            annotations:
-              platform.adhar.io/isolation-effective: microvm
-          spec:
-            runtimeClassName: kata-qemu
-    # The passthrough resource name, once the cluster operator has recorded
-    # it. Runs AFTER microvm-runtime-gpu (rules apply in order) and only when
-    # the ConfigMap names a resource; an empty value leaves `nvidia.com/gpu`
-    # alone, which on a vm-passthrough node means Pending — visible, not
-    # silent.
-    - name: microvm-gpu-passthrough-resource
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaceSelector:
-                matchLabels:
-                  platform.adhar.io/application-type: ai
-                  platform.adhar.io/isolation: microvm
-      context:
-        - name: passthrough
-          configMap:
-            name: adhar-gpu-passthrough
-            namespace: adhar-system
-      preconditions:
-        all:
-          - key: "{{ passthrough.data.resource || '' }}"
-            operator: NotEquals
-            value: ""
-          - key: "{{ passthrough.data.resource || '' }}"
-            operator: NotEquals
-            value: nvidia.com/gpu
-      mutate:
-        foreach:
-          - list: request.object.spec.containers
-            preconditions:
-              all:
-                - key: "{{ element.resources.limits.\"nvidia.com/gpu\" || '' }}"
-                  operator: NotEquals
-                  value: ""
-            patchesJson6902: |-
-              - op: add
-                path: /spec/containers/{{elementIndex}}/resources/limits/{{ replace_all(passthrough.data.resource, '/', '~1') }}
-                value: '{{ element.resources.limits."nvidia.com/gpu" }}'
-              - op: remove
-                path: /spec/containers/{{elementIndex}}/resources/limits/nvidia.com~1gpu
-          - list: request.object.spec.containers
-            preconditions:
-              all:
-                - key: "{{ element.resources.requests.\"nvidia.com/gpu\" || '' }}"
-                  operator: NotEquals
-                  value: ""
-            patchesJson6902: |-
-              - op: add
-                path: /spec/containers/{{elementIndex}}/resources/requests/{{ replace_all(passthrough.data.resource, '/', '~1') }}
-                value: '{{ element.resources.requests."nvidia.com/gpu" }}'
-              - op: remove
-                path: /spec/containers/{{elementIndex}}/resources/requests/nvidia.com~1gpu
+    # microvm-runtime-gpu. Respect an explicit choice: a pod that names its
+    # RuntimeClass already decided.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.microvm &&
+          object.spec.?runtimeClassName.orValue('') == '' &&
+          object.spec.containers.exists(c, c.?resources.?limits[?'nvidia.com/gpu'].hasValue())
+          ? (
+            (has(object.metadata.annotations)
+              ? [
+                JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("platform.adhar.io/isolation-effective"), value: "microvm"},
+                JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("platform.adhar.io/gpu-sharing-effective"), value: "dedicated"}
+                ]
+              : [JSONPatch{op: "add", path: "/metadata/annotations", value: {"platform.adhar.io/isolation-effective": "microvm", "platform.adhar.io/gpu-sharing-effective": "dedicated"}}]) +
+            [JSONPatch{op: "add", path: "/spec/runtimeClassName", value: "kata-qemu-nvidia-gpu"}] +
+            (has(object.spec.nodeSelector)
+              ? [
+                JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey("nvidia.com/gpu.workload.config"), value: "vm-passthrough"}
+                ]
+              : [JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"nvidia.com/gpu.workload.config": "vm-passthrough"}}])
+            )
+          : []
+    # microvm-runtime
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.microvm &&
+          object.spec.?runtimeClassName.orValue('') == '' &&
+          !object.spec.containers.exists(c, c.?resources.?limits[?'nvidia.com/gpu'].hasValue())
+          ? (
+            (has(object.metadata.annotations)
+              ? [
+                JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("platform.adhar.io/isolation-effective"), value: "microvm"}
+                ]
+              : [JSONPatch{op: "add", path: "/metadata/annotations", value: {"platform.adhar.io/isolation-effective": "microvm"}}]) +
+            [JSONPatch{op: "add", path: "/spec/runtimeClassName", value: "kata-qemu"}]
+            )
+          : []
+    # microvm-gpu-passthrough-resource: the passthrough resource name, once
+    # the cluster operator has recorded it. Runs AFTER microvm-runtime-gpu and
+    # only when the ConfigMap names a resource; an empty value leaves
+    # `nvidia.com/gpu` alone, which on a vm-passthrough node means Pending —
+    # visible, not silent. Every container's limit and request is moved to the
+    # new key with its value unchanged (the legacy foreach did one container at
+    # a time; the adds and removes touch distinct keys, so the result is the
+    # same object). The GPU test comes BEFORE the lookup and is not redundant:
+    # a failed resource.List is an error, an error discards every mutation of
+    # this policy, and so a microVM pod with no GPU at all, which never needed
+    # the ConfigMap, would lose its kata RuntimeClass to an API hiccup. With
+    # the test first, `false && <error>` is false and only a microVM GPU pod
+    # ever reads the ConfigMap (the legacy rule failed alone; see the header).
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.microvm &&
+          object.spec.containers.exists(c,
+            c.?resources.?limits[?'nvidia.com/gpu'].orValue('') != '' ||
+            c.?resources.?requests[?'nvidia.com/gpu'].orValue('') != '') &&
+          variables.passthrough != '' &&
+          variables.passthrough != 'nvidia.com/gpu'
+          ? object.spec.containers
+              .filter(c, c.?resources.?limits[?'nvidia.com/gpu'].orValue('') != '')
+              .map(c, JSONPatch{
+                op: "add",
+                path: "/spec/containers/" + string(object.spec.containers.indexOf(c)) +
+                  "/resources/limits/" + jsonpatch.escapeKey(variables.passthrough),
+                value: string(c.resources.limits['nvidia.com/gpu'])
+              }) +
+            object.spec.containers
+              .filter(c, c.?resources.?limits[?'nvidia.com/gpu'].orValue('') != '')
+              .map(c, JSONPatch{
+                op: "remove",
+                path: "/spec/containers/" + string(object.spec.containers.indexOf(c)) +
+                  "/resources/limits/nvidia.com~1gpu"
+              }) +
+            object.spec.containers
+              .filter(c, c.?resources.?requests[?'nvidia.com/gpu'].orValue('') != '')
+              .map(c, JSONPatch{
+                op: "add",
+                path: "/spec/containers/" + string(object.spec.containers.indexOf(c)) +
+                  "/resources/requests/" + jsonpatch.escapeKey(variables.passthrough),
+                value: string(c.resources.requests['nvidia.com/gpu'])
+              }) +
+            object.spec.containers
+              .filter(c, c.?resources.?requests[?'nvidia.com/gpu'].orValue('') != '')
+              .map(c, JSONPatch{
+                op: "remove",
+                path: "/spec/containers/" + string(object.spec.containers.indexOf(c)) +
+                  "/resources/requests/nvidia.com~1gpu"
+              })
+          : []
     # ---- container isolation: GPU placement and sharing -------------------
-    - name: gpu-node-placement
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaceSelector:
-                matchLabels:
-                  platform.adhar.io/application-type: ai
-                matchExpressions:
-                  - {key: platform.adhar.io/isolation, operator: NotIn, values: [microvm]}
-      preconditions:
-        all:
-          - key: "{{ length(request.object.spec.containers[].resources.limits.\"nvidia.com/gpu\" || `[]`) }}"
-            operator: GreaterThan
-            value: 0
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            annotations:
-              platform.adhar.io/isolation-effective: container
-          spec:
-            nodeSelector:
-              nvidia.com/gpu.present: "true"
-    - name: gpu-sharing-mig
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaceSelector:
-                matchLabels:
-                  platform.adhar.io/application-type: ai
-                  platform.adhar.io/gpu-sharing: mig
-                matchExpressions:
-                  - {key: platform.adhar.io/isolation, operator: NotIn, values: [microvm]}
-      preconditions:
-        all:
-          - key: "{{ length(request.object.spec.containers[].resources.limits.\"nvidia.com/gpu\" || `[]`) }}"
-            operator: GreaterThan
-            value: 0
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            annotations:
-              platform.adhar.io/gpu-sharing-effective: mig
-          spec:
-            nodeSelector:
-              nvidia.com/mig.strategy: single
-    - name: gpu-sharing-timeslice
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaceSelector:
-                matchLabels:
-                  platform.adhar.io/application-type: ai
-                  platform.adhar.io/gpu-sharing: timeslice
-                matchExpressions:
-                  - {key: platform.adhar.io/isolation, operator: NotIn, values: [microvm]}
-      preconditions:
-        all:
-          - key: "{{ length(request.object.spec.containers[].resources.limits.\"nvidia.com/gpu\" || `[]`) }}"
-            operator: GreaterThan
-            value: 0
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            annotations:
-              platform.adhar.io/gpu-sharing-effective: timeslice
-          spec:
-            nodeSelector:
-              nvidia.com/gpu.sharing-strategy: time-slicing
-    # GPU pools are conventionally tainted `nvidia.com/gpu:NoSchedule`; every
-    # GPU pod in an AI namespace tolerates it, whichever isolation it got.
-    - name: gpu-taint-toleration
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaceSelector:
-                matchLabels:
-                  platform.adhar.io/application-type: ai
-      preconditions:
-        all:
-          - key: "{{ length(request.object.spec.containers[].resources.limits.\"nvidia.com/gpu\" || `[]`) }}"
-            operator: GreaterThan
-            value: 0
-          - key: "{{ length(request.object.spec.tolerations[?key=='nvidia.com/gpu'] || `[]`) }}"
-            operator: Equals
-            value: 0
-      mutate:
-        patchesJson6902: |-
-          - op: add
-            path: /spec/tolerations/-
-            value: {"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"}
+    # gpu-node-placement
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !variables.microvm &&
+          object.spec.containers.exists(c, c.?resources.?limits[?'nvidia.com/gpu'].hasValue())
+          ? (
+            (has(object.metadata.annotations)
+              ? [
+                JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("platform.adhar.io/isolation-effective"), value: "container"}
+                ]
+              : [JSONPatch{op: "add", path: "/metadata/annotations", value: {"platform.adhar.io/isolation-effective": "container"}}]) +
+            (has(object.spec.nodeSelector)
+              ? [
+                JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey("nvidia.com/gpu.present"), value: "true"}
+                ]
+              : [JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"nvidia.com/gpu.present": "true"}}])
+            )
+          : []
+    # gpu-sharing-mig
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !variables.microvm && variables.gpuSharing == 'mig' &&
+          object.spec.containers.exists(c, c.?resources.?limits[?'nvidia.com/gpu'].hasValue())
+          ? (
+            (has(object.metadata.annotations)
+              ? [
+                JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("platform.adhar.io/gpu-sharing-effective"), value: "mig"}
+                ]
+              : [JSONPatch{op: "add", path: "/metadata/annotations", value: {"platform.adhar.io/gpu-sharing-effective": "mig"}}]) +
+            (has(object.spec.nodeSelector)
+              ? [
+                JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey("nvidia.com/mig.strategy"), value: "single"}
+                ]
+              : [JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"nvidia.com/mig.strategy": "single"}}])
+            )
+          : []
+    # gpu-sharing-timeslice
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !variables.microvm && variables.gpuSharing == 'timeslice' &&
+          object.spec.containers.exists(c, c.?resources.?limits[?'nvidia.com/gpu'].hasValue())
+          ? (
+            (has(object.metadata.annotations)
+              ? [
+                JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("platform.adhar.io/gpu-sharing-effective"), value: "timeslice"}
+                ]
+              : [JSONPatch{op: "add", path: "/metadata/annotations", value: {"platform.adhar.io/gpu-sharing-effective": "timeslice"}}]) +
+            (has(object.spec.nodeSelector)
+              ? [
+                JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey("nvidia.com/gpu.sharing-strategy"), value: "time-slicing"}
+                ]
+              : [JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"nvidia.com/gpu.sharing-strategy": "time-slicing"}}])
+            )
+          : []
+    # gpu-taint-toleration. GPU pools are conventionally tainted
+    # `nvidia.com/gpu:NoSchedule`; every GPU pod in an AI namespace tolerates
+    # it, whichever isolation it got. The legacy engine created a missing
+    # `tolerations` list on `add .../-`; RFC 6902 does not, so an absent list
+    # is added whole.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          object.spec.containers.exists(c, c.?resources.?limits[?'nvidia.com/gpu'].hasValue()) &&
+          !object.spec.?tolerations.orValue([]).exists(t, t.?key.orValue('') == 'nvidia.com/gpu')
+          ? (has(object.spec.tolerations)
+              ? [JSONPatch{
+                  op: "add",
+                  path: "/spec/tolerations/-",
+                  value: {"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"}
+                }]
+              : [JSONPatch{
+                  op: "add",
+                  path: "/spec/tolerations",
+                  value: [{"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"}]
+                }])
+          : []

@@ -1,0 +1,5 @@
+# Which validation refused each `fail` row (hack/policy-test.sh): a CEL policy
+# reports one result per resource, so the opening words of its message are what
+# say which former rule fired.
+adhar-reserved-serviceaccount-workloads:
+  shop/shop-cart-resilience-abc12-x7k2p: Pod shop-cart-resilience-abc12-x7k2p runs as adhar-resilience-gate, which the platform

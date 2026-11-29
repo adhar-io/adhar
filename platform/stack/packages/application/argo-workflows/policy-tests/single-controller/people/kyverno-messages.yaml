@@ -1,0 +1,16 @@
+# Which validation refused each `fail` row (hack/policy-test.sh): a CEL policy
+# reports one result per resource, so the opening words of its message are what
+# say which former rule fired.
+adhar-argo-single-controller:
+  litmus/litmus-workflow-controller: This Pod runs a LitmusChaos chaos-infrastructure image (workflow-controller,
+  litmus/litmus-subscriber: This Pod runs a LitmusChaos chaos-infrastructure image (workflow-controller,
+  litmus/litmus-event-tracker: This Pod runs a LitmusChaos chaos-infrastructure image (workflow-controller,
+  litmus/litmus-argoexec-init: This Pod runs a LitmusChaos chaos-infrastructure image (workflow-controller,
+  litmus/chaos-infrastructure-controller: This Deployment runs a LitmusChaos chaos-infrastructure image (workflow-controller,
+  litmus/chaos-infrastructure-heartbeat: This CronJob runs a LitmusChaos chaos-infrastructure image (workflow-controller,
+  adhar-system/workflow-controller: Deployment/workflow-controller belongs to the platform's Argo Workflows and
+  litmus/workflow-controller: Deployment/workflow-controller belongs to the platform's Argo Workflows and
+  litmus/workflow-controller-configmap: ConfigMap/workflow-controller-configmap belongs to the platform's Argo Workflows and
+  adhar-system/workflow-controller-configmap: ConfigMap/workflow-controller-configmap belongs to the platform's Argo Workflows and
+  workflows.argoproj.io: The argoproj.io workflow CRDs are owned by the
+  clusterworkflowtemplates.argoproj.io: The argoproj.io workflow CRDs are owned by the

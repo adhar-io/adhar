@@ -1,0 +1,33 @@
+# The draft janitor (W2): a draft is deleted once its expiry has passed, or a
+# week after creation when it has no readable expiry; nothing that is not a
+# draft is ever deleted, and nothing outside a dev namespace (where #7 admits
+# drafts) either. `pass` = deleted, `fail` = kept.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: draft-expiry
+policies:
+  - ../../manifests/platform/cleanup.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster.yaml
+results:
+  - policy: adhar-workflow-draft-expiry
+    rule: adhar-workflow-draft-expiry
+    kind: WorkflowTemplate
+    resources:
+      - shop-dev/expired-draft-alice
+      - shop-dev/expired-offset-draft-alice
+      - shop-dev/unlabelled-expiry-draft-alice
+      - shop-dev/garbled-expiry-draft-alice
+    result: pass
+  - policy: adhar-workflow-draft-expiry
+    rule: adhar-workflow-draft-expiry
+    kind: WorkflowTemplate
+    resources:
+      - shop-dev/busy-draft-alice
+      - shop-dev/new-garbled-expiry-draft-alice
+      - shop-prod/expired-draft-in-prod
+      - adhar-system/expired-draft-in-platform
+    result: fail

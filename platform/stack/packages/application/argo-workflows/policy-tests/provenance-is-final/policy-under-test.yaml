@@ -1,0 +1,56 @@
+# FIXTURE COPY of adhar-workflow-provenance-is-final (manifests/platform/policies.yaml).
+#
+# The kyverno CLI gives a CEL policy an UPDATE whose old object IS the new one,
+# so the shipped policy can never see a changed record there. This copy differs
+# from it in exactly one expression: the variable `old` is the run as provenance
+# stamped it on CREATE (shop-dev/running, below) instead of `oldObject`.
+# TestProvenanceIsFinalFixtureIsThisPolicy fails when anything else differs, so
+# a change to the policy has to be made here too.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-workflow-provenance-is-final
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: The submitter of a workflow is not rewritten
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Workflow
+    policies.kyverno.io/description: >-
+      Refuses an update that changes a Workflow's adhar.io/submitted-by
+      annotation or adhar.io/submitter label, which provenance stamps when the
+      Workflow is created, unless the console's argo-server identity makes it.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [UPDATE]
+        resources: [workflows]
+  matchConditions:
+    - name: not-the-console-argo-identity
+      expression: request.userInfo.username != 'system:serviceaccount:adhar-system:adhar-console-argo'
+  variables:
+    - name: old
+      expression: >-
+        {"metadata": dyn({"name": dyn("running"), "namespace": dyn("shop-dev"), "annotations": dyn({"adhar.io/submitted-by": dyn("oidc:alice@example.com")}), "labels": dyn({"adhar.io/submitter": dyn("oidc-alice-example.com")})}), "spec": dyn({"workflowTemplateRef": dyn({"name": dyn("nightly-report")})})}
+  validations:
+    - expression: >-
+        object.metadata.?annotations[?'adhar.io/submitted-by'].orValue('')
+          == variables.old.metadata.?annotations[?'adhar.io/submitted-by'].orValue('')
+        && object.metadata.?labels[?'adhar.io/submitter'].orValue('')
+          == variables.old.metadata.?labels[?'adhar.io/submitter'].orValue('')
+      messageExpression: >-
+        'Workflow ' + object.metadata.name + ' records who submitted it
+        (adhar.io/submitted-by, adhar.io/submitter) when it is created; that
+        record is not changed afterwards.'

@@ -1,0 +1,7 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the message the legacy
+# ClusterPolicy refused it with under the 1.19 CLI, without that engine's rule/path suffix.
+adhar-batch-volcano-classes:
+  volcano-class-job-on-kube-scheduler: The PriorityClasses adhar-batch-volcano and adhar-batch-volcano-critical are for pods that name schedulerName volcano; kube-scheduler would preempt for this one (design 0025 INV-5). Use adhar-batch or adhar-batch-critical.
+  volcano-class-on-kube-scheduler: The PriorityClasses adhar-batch-volcano and adhar-batch-volcano-critical are for pods that name schedulerName volcano; kube-scheduler would preempt for this one (design 0025 INV-5). Use adhar-batch or adhar-batch-critical.
+  volcano-critical-cron-on-kube-scheduler: The PriorityClasses adhar-batch-volcano and adhar-batch-volcano-critical are for pods that name schedulerName volcano; kube-scheduler would preempt for this one (design 0025 INV-5). Use adhar-batch or adhar-batch-critical.
+  volcano-critical-on-default-scheduler: The PriorityClasses adhar-batch-volcano and adhar-batch-volcano-critical are for pods that name schedulerName volcano; kube-scheduler would preempt for this one (design 0025 INV-5). Use adhar-batch or adhar-batch-critical.

@@ -88,3 +88,27 @@ func lineageDetail(job *unstructured.Unstructured) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// The two kit features the batch framework closed without (2026-11-22, design 0025
+// §15.2): the platform composes them and the kit does not run them. The wording is
+// the BatchJob composition's status.message, so the CLI, the Console and the job say
+// one thing.
+const (
+	deferredChunkingNote = "remote chunking needs a kit with KIT-4.1; this kit refuses the run with exit 2 unsupported-distribution"
+	deferredLineageNote  = "lineage emission is not in the kit; no events are sent"
+)
+
+// deferredNotes is what describe says about a job that declares a deferred kit
+// feature. It reads the definition, not the status, so a control plane older than
+// the composition's own warning still says it; a note the job's message already
+// carries is not repeated.
+func deferredNotes(job *unstructured.Unstructured, message string) []string {
+	var notes []string
+	if jobModeOf(job) == modeChunked && !strings.Contains(message, deferredChunkingNote) {
+		notes = append(notes, deferredChunkingNote)
+	}
+	if lineageDetail(job) != "" && !strings.Contains(message, deferredLineageNote) {
+		notes = append(notes, deferredLineageNote)
+	}
+	return notes
+}

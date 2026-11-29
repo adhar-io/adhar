@@ -1,0 +1,43 @@
+# S-1 as a team admin: every reserved identity is reported, an ordinary workload is not.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: reserved-serviceaccount-workloads-people}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Pod
+  resources: [shop/shop-cart-resilience-abc12-x7k2p, shop/borrowed-gate, shop/gameday-checkout-fault-1234567890]
+  result: fail
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Job
+  resources: [shop/shop-cart-resilience-abc12, shop/promote-cart-test-1a2b3c, shop/gameday-by-hand]
+  result: fail
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Deployment
+  resources: [shop-test/gate-forever]
+  result: fail
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Deployment
+  resources: [shop-test/cart]
+  result: pass
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: CronJob
+  resources: [shop/release-nightly]
+  result: fail
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Job
+  resources: [adhar-system/adhar-gate-cart-test-12345]
+  result: skip
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Deployment
+  resources: [adhar-system/platform-release-worker]
+  result: skip
+# Workloads are checked on UPDATE as on CREATE.
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Deployment
+  resources: [shop-test/gate-forever]
+  operation: UPDATE
+  result: fail

@@ -3,10 +3,27 @@
 # or Crossplane may change only adhar.io/batch-hold. That is what makes `patch
 # batchjobs` safe to hand to an operator in prod.
 #
-# `items(...)` and the `to_string` are JMESPath's comparison rather than the deny
-# operators', which would read a value holding `*` as a wildcard pattern.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# A CEL ValidatingPolicy since the Kyverno 1.20 migration (1.20 deleted the legacy
+# engine, so the ClusterPolicy this was would enforce nothing). What carried over,
+# and how:
+#   * the exempt service accounts were a legacy `exclude.subjects`; here they are a
+#     matchCondition on the username they authenticate as, which Kyverno also hands
+#     the API server, so their updates never reach the webhook at all;
+#   * the comparison was JMESPath `to_string(a) != to_string(b)`; CEL `==` on maps
+#     and lists is the same structural comparison (map key order never matters,
+#     list order does), and like the legacy `|| {}` an absent annotations map is
+#     the empty one while an absent labels map is NOT an empty one;
+#   * the message names what changed in the same JSON list the legacy rule printed.
+# The prior object is read through the variable `old` and nowhere else: the kyverno
+# CLI hands a CEL policy the object as its own oldObject on an UPDATE, so the
+# fixture (policy-tests/hold-only, generate-policies.sh) runs a copy whose `old` is
+# the mocked prior object, and TestBatchPolicyCopiesAreTheShippedPolicies holds that
+# copy to this file in everything else.
+#
+# No `system:*` exemption: `edit` grants a team's own ServiceAccounts `patch
+# batchjobs` too, and exempting them would let CI rewrite a definition.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: adhar-batch-hold-only
   annotations:
@@ -19,45 +36,40 @@ metadata:
       A BatchJob changes through Git. Anyone but Argo CD and Crossplane may change only
       its adhar.io/batch-hold annotation.
 spec:
-  background: false
-  webhookConfiguration:
-    failurePolicy: Ignore
-  rules:
-    - name: only-the-hold-annotation-changes
-      match:
-        any:
-          - resources:
-              kinds: ["platform.adhar.io/v1alpha1/BatchJob"]
-              operations: ["UPDATE"]
-      exclude:
-        any:
-          - subjects:
-              - kind: ServiceAccount
-                name: argocd-application-controller
-                namespace: adhar-system
-              - kind: ServiceAccount
-                name: crossplane
-                namespace: adhar-system
-      # No `system:*` precondition: `edit` grants a team's own ServiceAccounts
-      # `patch batchjobs` too, and exempting them would let CI rewrite a definition.
-      context:
-        - name: changed
-          variable:
-            jmesPath: >-
-              [ to_string(request.object.spec) != to_string(request.oldObject.spec) && 'its spec',
-                to_string(request.object.metadata.labels) != to_string(request.oldObject.metadata.labels) && 'its labels',
-                to_string(items(request.object.metadata.annotations || `{}`, 'k', 'v')[?k != 'adhar.io/batch-hold'])
-                  != to_string(items(request.oldObject.metadata.annotations || `{}`, 'k', 'v')[?k != 'adhar.io/batch-hold'])
-                  && 'its annotations'
-              ][?@]
-      validate:
-        failureAction: Enforce
-        message: >-
-          A BatchJob changes through Git; an operator may set or remove only the adhar.io/batch-hold annotation.
-          This update also changes {{ changed }}.
-        deny:
-          conditions:
-            all:
-              - key: "{{ length(changed) }}"
-                operator: GreaterThan
-                value: 0
+  evaluation:
+    background:
+      enabled: false
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["platform.adhar.io"]
+        apiVersions: ["v1alpha1"]
+        resources: ["batchjobs"]
+        operations: ["UPDATE"]
+  matchConditions:
+    - name: not-argocd-or-crossplane
+      expression: >-
+        !(request.userInfo.username in [
+        'system:serviceaccount:adhar-system:argocd-application-controller',
+        'system:serviceaccount:adhar-system:crossplane'])
+  variables:
+    - name: old
+      expression: oldObject
+    - name: newAnnotations
+      expression: "object.metadata.?annotations.orValue({})"
+    - name: oldAnnotations
+      expression: "variables.old.metadata.?annotations.orValue({})"
+    - name: changed
+      expression: >-
+        (object.?spec.orValue(null) != variables.old.?spec.orValue(null) ? ['its spec'] : []) +
+        (object.metadata.?labels.orValue(null) != variables.old.metadata.?labels.orValue(null) ? ['its labels'] : []) +
+        (variables.newAnnotations.all(k, k == 'adhar.io/batch-hold' ||
+           (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k])) &&
+         variables.oldAnnotations.all(k, k == 'adhar.io/batch-hold' || k in variables.newAnnotations)
+         ? [] : ['its annotations'])
+  validations:
+    - expression: "size(variables.changed) == 0"
+      messageExpression: >-
+        'A BatchJob changes through Git; an operator may set or remove only the adhar.io/batch-hold annotation. This update also changes ['
+        + variables.changed.map(c, '"' + c + '"').join(',') + '].'

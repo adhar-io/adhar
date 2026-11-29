@@ -21,9 +21,12 @@ dry-run apply against the cluster (full schema + admission validation). With
 present) — useful when no cluster is reachable.
 
 Examples:
-  adhar policy validate my-clusterpolicy.yaml
-  adhar policy validate --file=my-clusterpolicy.yaml
-  adhar policy validate my-clusterpolicy.yaml --client`,
+  adhar policy validate my-validatingpolicy.yaml
+  adhar policy validate --file=my-validatingpolicy.yaml
+  adhar policy validate my-validatingpolicy.yaml --client
+
+A legacy kyverno.io ClusterPolicy/Policy still validates (the API server accepts
+it) but is flagged: Kyverno 1.20 enforces nothing it says.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: runValidatePolicy,
 	}
@@ -59,6 +62,9 @@ func runValidatePolicy(cmd *cobra.Command, args []string) error {
 	fmt.Printf("   ● Parsed %d manifest document(s)\n", len(objs))
 	for _, o := range objs {
 		fmt.Printf("      • %s/%s\n", o.GetKind(), o.GetName())
+		if w := legacyKyvernoWarning(o); w != "" {
+			fmt.Println(helpers.CreateWarning("        " + w))
+		}
 	}
 
 	if clientOnly {

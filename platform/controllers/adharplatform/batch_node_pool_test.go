@@ -31,73 +31,56 @@ func TestBatchNodePoolPolicyMatchesThePoolNodes(t *testing.T) {
 	if err := sigsyaml.Unmarshal(raw, &policy); err != nil {
 		t.Fatal(err)
 	}
-	if got := toString(dig(policy, "metadata", "annotations", "pod-policies.kyverno.io/autogen-controllers")); got != "none" {
-		t.Errorf("autogen-controllers = %q, want none: mutating a Job or CronJob template would diff against Argo CD and against the run template run integrity compares", got)
+	// A CEL MutatingPolicy since the Kyverno 1.20 migration.
+	if policy["kind"] != "MutatingPolicy" {
+		t.Fatalf("adhar-batch-node-pool is a %v, not a MutatingPolicy", policy["kind"])
 	}
-	if got := toString(dig(policy, "spec", "webhookConfiguration", "failurePolicy")); got != "Ignore" {
+	if got := dig(policy, "spec", "autogen", "podControllers", "controllers"); got == nil || len(toSlice(got)) != 0 {
+		t.Errorf("autogen.podControllers.controllers = %v, want []: mutating a Job or CronJob template would diff against Argo CD and against the run template run integrity compares", got)
+	}
+	if got := toString(dig(policy, "spec", "failurePolicy")); got != "Ignore" {
 		t.Errorf("failurePolicy = %q, want Ignore (a run admitted during an outage runs on the general workers)", got)
 	}
-	rules, _ := dig(policy, "spec", "rules").([]any)
+	rules := toSlice(dig(policy, "spec", "matchConstraints", "resourceRules"))
 	if len(rules) != 1 {
-		t.Fatalf("%d rules, want 1", len(rules))
+		t.Fatalf("%d resource rules, want 1", len(rules))
 	}
-	rule, _ := rules[0].(map[string]any)
-	anyOf, _ := dig(rule, "match", "any").([]any)
-	if len(anyOf) != 1 {
-		t.Fatalf("match.any has %d entries, want 1", len(anyOf))
+	if got := tqJSON(rules[0]); got != `{"apiGroups":[""],"apiVersions":["v1"],"operations":["CREATE"],"resources":["pods"]}` {
+		t.Errorf("the policy matches %s; want Pods on CREATE", got)
 	}
-	res, _ := dig(anyOf[0].(map[string]any), "resources").(map[string]any)
-	if kinds, _ := res["kinds"].([]any); len(kinds) != 1 || kinds[0] != "Pod" {
-		t.Errorf("kinds %v, want [Pod]", kinds)
-	}
-	if ops, _ := res["operations"].([]any); len(ops) != 1 || ops[0] != "CREATE" {
-		t.Errorf("operations %v, want [CREATE]", ops)
-	}
-	if got := toString(dig(res, "selector", "matchLabels", "adhar.io/workload")); got != "batch" {
+	if got := toString(dig(policy, "spec", "matchConstraints", "objectSelector", "matchLabels", "adhar.io/workload")); got != "batch" {
 		t.Errorf("selector adhar.io/workload = %q, want batch: only batch run pods may be sent to the pool", got)
 	}
 
-	ctx := map[string]any{}
-	for _, c := range rule["context"].([]any) {
+	conds := map[string]string{}
+	for _, c := range toSlice(dig(policy, "spec", "matchConditions")) {
 		m := c.(map[string]any)
-		ctx[toString(m["name"])] = m
+		conds[toString(m["name"])] = strings.Join(strings.Fields(toString(m["expression"])), " ")
 	}
-	lookup := toString(dig(ctx["poolNodes"].(map[string]any), "apiCall", "jmesPath"))
-	wantLabel := `"` + globals.BatchNodePoolLabel + `" == '` + globals.BatchNodePoolValue + `'`
-	if !strings.Contains(lookup, wantLabel) {
+	// The pool lookup: a LIST of nodes by the pool's label, the label checked again
+	// on what comes back. A lookup that fails is an error in a matchCondition, which
+	// under failurePolicy Ignore mutates nothing (the legacy default of 0).
+	lookup := conds["a-batch-pool-exists"]
+	if !strings.Contains(lookup, `resource.List('v1', 'nodes', '', {'`+globals.BatchNodePoolLabel+`': '`+globals.BatchNodePoolValue+`'})`) ||
+		!strings.Contains(lookup, `n.metadata.?labels[?'`+globals.BatchNodePoolLabel+`'].orValue('') == '`+globals.BatchNodePoolValue+`'`) {
 		t.Errorf("the pool lookup %q does not select %s=%s", lookup, globals.BatchNodePoolLabel, globals.BatchNodePoolValue)
 	}
-	if def := dig(ctx["poolNodes"].(map[string]any), "apiCall", "default"); fmt.Sprint(def) != "0" {
-		t.Errorf("the pool lookup's default is %v, want 0: an unreadable node list must mutate nothing", def)
+	vars := celVariables(policy)
+	tol := `{'key': '` + globals.BatchNodePoolTaintKey + `', 'operator': 'Equal', 'value': '` + globals.BatchNodePoolTaintValue + `', 'effect': 'NoSchedule'}`
+	if vars["poolToleration"] != tol {
+		t.Errorf("the toleration %s does not tolerate the pool's taint %s=%s:NoSchedule", vars["poolToleration"], globals.BatchNodePoolTaintKey, globals.BatchNodePoolTaintValue)
 	}
-	tol, _ := dig(ctx["poolToleration"].(map[string]any), "variable", "value").([]any)
-	if len(tol) != 1 {
-		t.Fatalf("poolToleration %v", tol)
+	if !strings.Contains(vars["poolPreference"], `'key': dyn('`+globals.BatchNodePoolLabel+`'), 'operator': dyn('In'), 'values': dyn(['`+globals.BatchNodePoolValue+`'])`) {
+		t.Errorf("the preferred affinity %s does not name the pool's label %s=%s", vars["poolPreference"], globals.BatchNodePoolLabel, globals.BatchNodePoolValue)
 	}
-	tm := tol[0].(map[string]any)
-	if tm["key"] != globals.BatchNodePoolTaintKey || tm["value"] != globals.BatchNodePoolTaintValue || tm["effect"] != "NoSchedule" || tm["operator"] != "Equal" {
-		t.Errorf("the toleration %v does not tolerate the pool's taint %s=%s:NoSchedule", tm, globals.BatchNodePoolTaintKey, globals.BatchNodePoolTaintValue)
-	}
-	pref, _ := dig(ctx["poolPreference"].(map[string]any), "variable", "value").([]any)
-	if len(pref) != 1 {
-		t.Fatalf("poolPreference %v", pref)
-	}
-	exprs, _ := dig(pref[0].(map[string]any), "preference", "matchExpressions").([]any)
-	if len(exprs) != 1 {
-		t.Fatalf("preference %v", pref)
-	}
-	e := exprs[0].(map[string]any)
-	if vals, _ := e["values"].([]any); e["key"] != globals.BatchNodePoolLabel || e["operator"] != "In" || len(vals) != 1 || vals[0] != globals.BatchNodePoolValue {
-		t.Errorf("the preferred affinity %v does not name the pool's label %s=%s", e, globals.BatchNodePoolLabel, globals.BatchNodePoolValue)
+	// The idempotence condition: a pod that already tolerates the pool's taint is left alone.
+	if !strings.Contains(conds["not-already-tolerating-the-pool"], `t.?key.orValue('') == '`+globals.BatchNodePoolTaintKey+`'`) {
+		t.Errorf("the policy no longer leaves a pod that tolerates %s alone: %v", globals.BatchNodePoolTaintKey, conds)
 	}
 	// PREFERRED, never required: a full pool must not strand a run a general
 	// worker could take.
-	if strings.Contains(string(raw), "requiredDuringScheduling") {
+	if strings.Contains(blankComments(string(raw)), "requiredDuringScheduling") {
 		t.Error("the policy writes a REQUIRED affinity; a full pool would strand runs a general worker could take")
-	}
-	// The precondition that keeps a cluster without a pool unaffected.
-	if !regexp.MustCompile(`key: "\{\{ poolNodes \}\}"\s+operator: GreaterThan\s+value: 0`).Match(raw) {
-		t.Error("the rule no longer applies only while a pool node exists")
 	}
 
 	// Kyverno's admission controller can list nodes, or the lookup returns its

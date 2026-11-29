@@ -1,0 +1,14 @@
+# The label of a name with non-ASCII letters is what the legacy to_lower made of
+# it (Go's Unicode lower-casing), not merely its ASCII-lowered form.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: provenance-unicode}
+policies: [../../../manifests/platform/provenance.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-provenance
+  kind: Workflow
+  resources: [shop-dev/forged, shop-dev/unnamed]
+  patchedResources: patched.yaml
+  result: pass

@@ -1,0 +1,170 @@
+# Admission requests for policy adhar-workflows-reference-templates
+# (manifests/platform/policies.yaml #5, Audit in W1).
+#
+# What the console's run form and `adhar workflow submit` create.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: from-template, namespace: shop-test}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+  entrypoint: main
+  arguments:
+    parameters: [{name: day, value: monday}]
+  workflowMetadata:
+    labels: {adhar.io/has-approvals: "true"}
+---
+# The platform step catalogue is a template too.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: from-catalogue, namespace: shop-test}
+spec:
+  workflowTemplateRef: {name: adhar-steps, clusterScope: true}
+  entrypoint: http-check
+---
+# A free-form run: its steps never went through review.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: inline-steps, namespace: shop-test}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# A template reference that brings its own volumes and identity along.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: template-plus-overrides, namespace: shop-test}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+  serviceAccountName: payments-bot
+  volumes:
+    - name: host
+      hostPath: {path: /}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: cron-from-template, namespace: shop-test}
+spec:
+  schedules: ["0 3 * * *"]
+  timezone: Asia/Singapore
+  concurrencyPolicy: Forbid
+  workflowSpec:
+    workflowTemplateRef: {name: nightly-report}
+    arguments:
+      parameters: [{name: day, value: monday}]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: cron-inline, namespace: shop-test}
+spec:
+  schedules: ["0 3 * * *"]
+  workflowSpec:
+    entrypoint: main
+    templates:
+      - name: main
+        container: {image: docker.io/library/busybox:1.36}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: day-long, namespace: shop-test}
+spec:
+  activeDeadlineSeconds: 86400
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: two-days, namespace: shop-test}
+spec:
+  activeDeadlineSeconds: 172800
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# The platform's own tasks are free-form in adhar-system (platform-tasks/).
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: platform-inline, namespace: adhar-system}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# A spec key spelled as a wildcard is not an allowed field (the legacy AnyNotIn
+# read `*` as a pattern matching `arguments`, and admitted it).
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: wildcard-key, namespace: shop-test}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+  "*": anything
+---
+# A deadline written as a string still counts as its number (to_number) ...
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: two-days-as-text, namespace: shop-test}
+spec:
+  activeDeadlineSeconds: "172800"
+  entrypoint: main
+  templates: [{name: main, container: {image: docker.io/library/busybox:1.36}}]
+---
+# ... and a template expression, which is no number, as 0.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: deadline-from-parameter, namespace: shop-test}
+spec:
+  activeDeadlineSeconds: "{{workflow.parameters.deadline}}"
+  entrypoint: main
+  templates: [{name: main, container: {image: docker.io/library/busybox:1.36}}]
+---
+# A schedule that starts a saved template but asks for two days (the deadline
+# is read at spec and at spec.workflowSpec; in a workflowSpec it is also a field
+# the saved-template check refuses, so it is set at spec here).
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: cron-two-days, namespace: shop-test}
+spec:
+  schedules: ["0 2 * * *"]
+  activeDeadlineSeconds: 172800
+  workflowSpec:
+    workflowTemplateRef: {name: nightly-report}
+---
+# Two findings at once: inline steps AND a two-day deadline. The legacy policy
+# reported both rules; the one result here names both.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: inline-two-days, namespace: shop-test}
+spec:
+  activeDeadlineSeconds: 172800
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: cron-inline-two-days, namespace: shop-test}
+spec:
+  schedules: ["0 3 * * *"]
+  workflowSpec:
+    activeDeadlineSeconds: 172800
+    entrypoint: main
+    templates:
+      - name: main
+        container: {image: docker.io/library/busybox:1.36}
+---
+# The same Workflow on UPDATE (its own name, so its finding is held separately).
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: inline-two-days-updated, namespace: shop-test}
+spec:
+  activeDeadlineSeconds: 172800
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}

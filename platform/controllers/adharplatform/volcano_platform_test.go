@@ -467,6 +467,12 @@ func TestVolcanoObjectNamesConflictWithNoOtherPackage(t *testing.T) {
 		if strings.HasPrefix(rel, volcanoDir+"/") || !(strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yaml.tmpl")) {
 			return nil
 		}
+		// A package's policy-tests/ is the kyverno CLI's input, never synced: the
+		// batch suites name Volcano's CRDs there so the CLI can map their kinds
+		// (precedent: argo_workflows_test.go).
+		if strings.Contains(filepath.ToSlash(rel), "/policy-tests/") {
+			return nil
+		}
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return nil

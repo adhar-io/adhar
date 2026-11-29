@@ -11,9 +11,3 @@ namespaceSelector:
     labels: {platform.adhar.io/application-type: ai, platform.adhar.io/isolation: container, platform.adhar.io/gpu-sharing: timeslice}
   - name: team-web
     labels: {platform.adhar.io/application-type: service}
-policies:
-  - name: ai-workload-isolation
-    rules:
-      - name: microvm-gpu-passthrough-resource
-        values:
-          passthrough.data.resource: nvidia.com/GA102GL_A10

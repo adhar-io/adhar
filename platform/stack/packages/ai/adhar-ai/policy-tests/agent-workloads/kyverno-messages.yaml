@@ -1,0 +1,25 @@
+# Which check flagged each `fail` row (hack/policy-test.sh): a CEL policy reports
+# one result per resource, so the opening words of its message say which.
+agent-workload-guardrails:
+  checkout-prod/anonymous: Pods in an agent namespace must carry the adhar.io/agent label
+  checkout-prod/half-root: An agent executes instructions chosen at runtime by a model.
+  checkout-prod/host-network: An agent pod may not share the node's network, PID or IPC namespace.
+  checkout-prod/api-token: The default ServiceAccount token has the Kubernetes API as its audience
+  checkout-prod/untraced: Every agent container must export telemetry
+  checkout-prod/no-env: Every agent container must export telemetry
+  checkout-prod/agent-cron: An agent pod may not share the node's network, PID or IPC namespace.
+  # All five, in the rules' order.
+  checkout-prod/everything-wrong: >-
+    Pods in an agent namespace must carry the adhar.io/agent label so every
+    action, span and cost line is attributable to the agent that caused it. An
+    agent executes instructions chosen at runtime by a model. It runs as
+    non-root: set runAsNonRoot: true on the pod or on every container. An agent
+    pod may not share the node's network, PID or IPC namespace. The default
+    ServiceAccount token has the Kubernetes API as its audience and must not be
+    mounted into an agent. The gateway credential is a PROJECTED token with
+    audience `agentgateway`; the composed ServiceAccount already sets
+    automountServiceAccountToken: false, so do not override it. Every agent
+    container must export telemetry: set OTEL_EXPORTER_OTLP_ENDPOINT (the golden
+    path sets it to the platform collector,
+    http://alloy.adhar-system.svc.cluster.local:4318). An agent that cannot be
+    traced cannot be trusted with a budget.

@@ -1,0 +1,209 @@
+# A kpack build pod as kpack creates it: nothing to merge with.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: build-plain
+  namespace: adhar-system
+  labels:
+    image.kpack.io/image: app
+spec:
+  initContainers:
+  - name: prepare
+    image: lifecycle:1
+  - name: analyze
+    image: lifecycle:1
+  containers:
+  - name: completion
+    image: completion:1
+---
+# Lists that already hold other entries: ours goes to the FRONT.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: build-existing
+  namespace: adhar-system
+  labels:
+    image.kpack.io/image: app
+spec:
+  volumes:
+  - name: layers
+    emptyDir: {}
+  initContainers:
+  - name: prepare
+    image: lifecycle:1
+    env:
+    - name: CNB_PLATFORM_API
+      value: '0.13'
+    volumeMounts:
+    - name: layers
+      mountPath: /layers
+  containers:
+  - name: completion
+    image: completion:1
+    env:
+    - name: HOME
+      value: /home
+---
+# Entries already there under our keys (volume name, mountPath, env name) are merged with ours and moved to the front; an empty list just gains ours.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: build-overlap
+  namespace: adhar-system
+  labels:
+    image.kpack.io/image: app
+spec:
+  volumes:
+  - name: adhar-ca-bundle
+    configMap:
+      name: other-ca
+      defaultMode: 420
+  - name: z
+    emptyDir: {}
+  initContainers:
+  - name: prepare
+    image: lifecycle:1
+    env:
+    - name: A
+      value: a
+    - name: SSL_CERT_DIR
+      value: /old
+    - name: B
+      value: b
+    volumeMounts:
+    - name: other
+      mountPath: /etc/adhar-ca
+    - name: z
+      mountPath: /z
+  containers:
+  - name: completion
+    image: completion:1
+    env: []
+    volumeMounts: []
+---
+# No init containers: none are added. Container b already carries everything (idempotent).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: build-no-init
+  namespace: adhar-system
+  labels:
+    image.kpack.io/image: app
+spec:
+  containers:
+  - name: a
+    image: a:1
+  - name: b
+    image: b:1
+    env:
+    - name: SSL_CERT_DIR
+      value: /etc/ssl/certs:/etc/adhar-ca
+    volumeMounts:
+    - name: adhar-ca-bundle
+      mountPath: /etc/adhar-ca
+      readOnly: true
+  volumes:
+  - name: adhar-ca-bundle
+    configMap:
+      name: adhar-ca-bundle
+---
+# Not a kpack build pod.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unlabelled
+  namespace: adhar-system
+spec:
+  containers:
+  - name: a
+    image: a:1
+---
+# A kpack-labelled pod outside adhar-system.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: build-elsewhere
+  namespace: team-a
+  labels:
+    image.kpack.io/image: app
+spec:
+  containers:
+  - name: a
+    image: a:1
+---
+# A Deployment: the legacy rule had no Pod-controller autogen, neither does this.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: build-deploy
+  namespace: adhar-system
+  labels:
+    image.kpack.io/image: app
+spec:
+  selector:
+    matchLabels:
+      a: b
+  template:
+    metadata:
+      labels:
+        a: b
+        image.kpack.io/image: app
+    spec:
+      containers:
+      - name: a
+        image: a:1
+---
+# Our keys sitting LATE in each list: merged (fields the strategic merge kept survive) and moved to the front.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: late-entries
+  namespace: adhar-system
+  labels:
+    image.kpack.io/image: app
+spec:
+  volumes:
+  - name: a
+    emptyDir: {}
+  - name: b
+    emptyDir: {}
+  - name: adhar-ca-bundle
+    configMap:
+      name: x
+      items:
+      - key: ca.crt
+        path: ca.crt
+      optional: true
+  containers:
+  - name: c1
+    image: c:1
+    volumeMounts:
+    - name: a
+      mountPath: /a
+    - name: weird
+      mountPath: /etc/adhar-ca
+      subPath: sub
+      readOnly: false
+    - name: b
+      mountPath: /b
+    env:
+    - name: X
+      value: x
+    - name: Y
+      value: y
+    - name: SSL_CERT_DIR
+      valueFrom:
+        configMapKeyRef:
+          name: cm
+          key: k
+  - name: c2
+    image: c:1
+    volumeMounts:
+    - name: a
+      mountPath: /a
+  initContainers:
+  - name: i1
+    image: i:1
+    env:
+    - name: SSL_CERT_DIR
+      value: /x

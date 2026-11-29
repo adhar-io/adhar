@@ -1,0 +1,23 @@
+# The Kyverno cleanup controller's permission to delete expired workflow drafts
+# (cleanup.yaml, docs/design/0026 §6.4; W2). Kept apart from cleanup.yaml because
+# the kyverno CLI (`make policy-test`) refuses a policy file holding anything but
+# policies.
+---
+# What the cleanup controller may do to WorkflowTemplates. It aggregates into
+# kyverno:cleanup-controller (security/kyverno), which selects ClusterRoles by
+# this label. Only WorkflowTemplates: Workflows have their own TTL, and nothing
+# else here expires.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-workflow-draft-cleanup
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: rbac
+    rbac.kyverno.io/aggregate-to-cleanup-controller: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "20"
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflowtemplates]
+    verbs: [get, list, watch, delete]

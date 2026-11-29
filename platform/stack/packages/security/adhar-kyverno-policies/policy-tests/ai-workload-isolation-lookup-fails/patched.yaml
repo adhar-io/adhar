@@ -1,0 +1,134 @@
+# The pods as the LEGACY ClusterPolicy (Kyverno 1.19) left them, copied from
+# ai-workload-isolation-no-passthrough/patched.yaml: a failed lookup must change
+# none of them.
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    platform.adhar.io/isolation-effective: microvm
+  name: cpu-microvm
+  namespace: vision-prod
+spec:
+  containers:
+  - image: ghcr.io/example/api:1.0
+    name: api
+  runtimeClassName: kata-qemu
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: explicit-runc
+  namespace: vision-prod
+spec:
+  containers:
+  - image: ghcr.io/example/api:1.0
+    name: api
+  runtimeClassName: runc
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    platform.adhar.io/gpu-sharing-effective: mig
+    platform.adhar.io/isolation-effective: container
+  name: gpu-mig
+  namespace: embed-prod
+spec:
+  containers:
+  - image: ghcr.io/example/model:1.0
+    name: model
+    resources:
+      limits:
+        nvidia.com/gpu: '2'
+  nodeSelector:
+    nvidia.com/gpu.present: 'true'
+    nvidia.com/mig.strategy: single
+  tolerations:
+  - key: dedicated
+    operator: Exists
+  - effect: NoSchedule
+    key: nvidia.com/gpu
+    operator: Exists
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    platform.adhar.io/gpu-sharing-effective: mig
+    platform.adhar.io/isolation-effective: container
+  name: gpu-mig-tolerated
+  namespace: embed-prod
+spec:
+  containers:
+  - image: ghcr.io/example/model:1.0
+    name: model
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+  nodeSelector:
+    nvidia.com/gpu.present: 'true'
+    nvidia.com/mig.strategy: single
+  tolerations:
+  - effect: NoSchedule
+    key: nvidia.com/gpu
+    operator: Exists
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cpu-container
+  namespace: embed-prod
+spec:
+  containers:
+  - image: ghcr.io/example/api:1.0
+    name: api
+    resources:
+      limits:
+        cpu: '1'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    platform.adhar.io/gpu-sharing-effective: timeslice
+    platform.adhar.io/isolation-effective: container
+  name: gpu-slice
+  namespace: slice-prod
+spec:
+  containers:
+  - image: ghcr.io/example/model:1.0
+    name: model
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+  nodeSelector:
+    nvidia.com/gpu.present: 'true'
+    nvidia.com/gpu.sharing-strategy: time-slicing
+  tolerations:
+  - effect: NoSchedule
+    key: nvidia.com/gpu
+    operator: Exists
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    platform.adhar.io/gpu-sharing-effective: mig
+    platform.adhar.io/isolation-effective: container
+  name: gpu-noiso
+  namespace: noiso-prod
+spec:
+  containers:
+  - image: ghcr.io/example/model:1.0
+    name: model
+    resources:
+      limits:
+        nvidia.com/gpu: '1'
+  nodeSelector:
+    nvidia.com/gpu.present: 'true'
+    nvidia.com/mig.strategy: single
+  tolerations:
+  - effect: NoSchedule
+    key: nvidia.com/gpu
+    operator: Exists

@@ -13,10 +13,31 @@
 #
 # Mode: Audit, per the platform convention (ADR-0019 and adhar-ai-guardrails):
 # visible first, enforcing once a week of PolicyReports shows what fires. The
-# mutate rule is the exception — it adds, it never blocks, and it is what gives
+# mutation is the exception — it adds, it never blocks, and it is what gives
 # every agent's telemetry its identity without each team wiring it by hand.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# Two CEL policies since the Kyverno 1.20 migration (1.20 deleted the legacy
+# engine; a ClusterPolicy enforces nothing there): the five checks are the
+# ValidatingPolicy agent-workload-guardrails (the name the ClusterPolicy had),
+# the identity injection is the MutatingPolicy agent-workload-identity.
+#
+# The legacy policy matched Pods only, so Kyverno's default autogen applied the
+# same rules to the pod template of every Deployment, StatefulSet, DaemonSet,
+# ReplicaSet, ReplicationController, Job and CronJob. Those generated rules named
+# the kinds with no API group, so they also matched another group's kind of the
+# same name — a Volcano Job (batch.volcano.sh), which keeps its pods under
+# spec.tasks, not spec.template, so the checks could only report it as failing.
+# That noise is not carried: only the built-in
+# groups are matched here (an Argo Rollout was never covered). Both policies here name
+# those kinds themselves and read the pod template where the kind keeps it
+# (variables podSpec / podMeta), instead of relying on Kyverno's CEL autogen:
+# that autogen has no ReplicationController target, and it rewrites only the
+# apply configurations of a MutatingPolicy, never a JSON patch, which the
+# injection needs (below). `autogen` is therefore off on both.
+# `emitWarning: true` is `validationActions: [Audit, Warn]`.
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: agent-workload-guardrails
   labels:
@@ -32,145 +53,188 @@ metadata:
       label), run as non-root without host namespaces, must not mount the default
       ServiceAccount token (the agent's gateway credential is a projected token),
       and must export telemetry over OTLP. Agent and environment identity is
-      injected into every container's environment from the namespace labels.
+      injected into every container's environment from the namespace labels
+      (MutatingPolicy agent-workload-identity, below).
 spec:
-  webhookConfiguration:
-    failurePolicy: Ignore
-  validationFailureAction: Audit
-  # The mutate rule reads request.namespace and the rules below use the
-  # namespace selector; neither is available in a background scan.
-  background: false
-  emitWarning: true
-  rules:
-    # ------------------------------------------------------------------ 1
-    - name: require-agent-label
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              operations: [CREATE, UPDATE]
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/agent-isolation: "true"
-      validate:
-        message: >-
-          Pods in an agent namespace must carry the adhar.io/agent label so every
-          action, span and cost line is attributable to the agent that caused it.
-        pattern:
-          metadata:
-            labels:
-              adhar.io/agent: "?*"
-    # ------------------------------------------------------------------ 2
-    - name: run-as-non-root
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              operations: [CREATE, UPDATE]
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/agent-isolation: "true"
-      validate:
-        message: >-
-          An agent executes instructions chosen at runtime by a model. It runs as
-          non-root: set runAsNonRoot: true on the pod or on every container.
-        anyPattern:
-          - spec:
-              securityContext:
-                runAsNonRoot: true
-          - spec:
-              containers:
-                - securityContext:
-                    runAsNonRoot: true
-    # ------------------------------------------------------------------ 3
-    - name: no-host-namespaces
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              operations: [CREATE, UPDATE]
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/agent-isolation: "true"
-      validate:
-        message: An agent pod may not share the node's network, PID or IPC namespace.
-        pattern:
-          spec:
-            =(hostNetwork): false
-            =(hostPID): false
-            =(hostIPC): false
-    # ------------------------------------------------------------------ 4
-    - name: no-default-serviceaccount-token
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              operations: [CREATE, UPDATE]
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/agent-isolation: "true"
-      validate:
-        message: >-
-          The default ServiceAccount token has the Kubernetes API as its audience
-          and must not be mounted into an agent. The gateway credential is a
-          PROJECTED token with audience `agentgateway`; the composed ServiceAccount
-          already sets automountServiceAccountToken: false, so do not override it.
-        pattern:
-          spec:
-            =(automountServiceAccountToken): false
-    # ------------------------------------------------------------------ 5
-    - name: require-otlp-export
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              operations: [CREATE, UPDATE]
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/agent-isolation: "true"
-      validate:
-        message: >-
-          Every agent container must export telemetry: set
-          OTEL_EXPORTER_OTLP_ENDPOINT (the golden path sets it to the platform
-          collector, http://alloy.adhar-system.svc.cluster.local:4318). An agent
-          that cannot be traced cannot be trusted with a budget.
-        # `^(env)` is Kyverno's existence anchor: AT LEAST ONE env entry must
-        # match. Without it a pattern list element has to match EVERY element
-        # of the resource list, so any second variable — including the two
-        # `inject-agent-identity` adds below — failed the rule.
-        pattern:
-          spec:
-            containers:
-              - ^(env):
-                  - name: OTEL_EXPORTER_OTLP_ENDPOINT
-                    value: "?*"
-    # ------------------------------------------------------------------ 6
-    # Identity for telemetry, injected rather than typed. The composition labels
-    # the namespace; this copies those labels into every container's environment
-    # so the OpenTelemetry SDK can stamp `adhar.agent` / `adhar.environment` on
-    # each span and metric with no per-agent configuration. `+(...)` adds the
-    # variable only when the container does not already set it.
-    - name: inject-agent-identity
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              operations: [CREATE]
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/agent-isolation: "true"
-      context:
-        - name: ns
-          apiCall:
-            urlPath: "/api/v1/namespaces/{{ request.namespace }}"
-            jmesPath: "metadata.labels"
-      mutate:
-        patchStrategicMerge:
-          spec:
-            containers:
-              - (name): "?*"
-                env:
-                  - name: ADHAR_AGENT
-                    value: '{{ ns."adhar.io/agent" }}'
-                  - name: ADHAR_ENVIRONMENT
-                    value: '{{ ns."adhar.io/environment" }}'
+  failurePolicy: Ignore
+  validationActions: [Audit, Warn]
+  # Admission only, as before: the checks are about what is being admitted.
+  evaluation:
+    background:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, replicationcontrollers]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets, replicasets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+    namespaceSelector:
+      matchLabels:
+        adhar.io/agent-isolation: "true"
+  variables:
+    # The pod, or the pod template a controller creates pods from.
+    - name: podSpec
+      expression: >-
+        request.kind.kind == 'Pod' ? object.spec
+        : request.kind.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec
+        : object.spec.template.spec
+    - name: podMeta
+      expression: >-
+        request.kind.kind == 'Pod' ? object.metadata
+        : request.kind.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.?metadata.orValue({})
+        : object.spec.template.?metadata.orValue({})
+    # The five former rules, each the test its rule made (true: it passes).
+    # 1 require-agent-label (`adhar.io/agent: "?*"`: present and not empty)
+    - name: labelled
+      expression: >-
+        variables.podMeta.?labels[?'adhar.io/agent'].orValue('') != ''
+    # 2 run-as-non-root (anyPattern: the pod, or every container)
+    - name: nonRoot
+      expression: >-
+        variables.podSpec.?securityContext.?runAsNonRoot.orValue(false) == true
+        || variables.podSpec.containers.all(c, c.?securityContext.?runAsNonRoot.orValue(false) == true)
+    # 3 no-host-namespaces (`=(hostNetwork): false`: absent, or false)
+    - name: noHostNamespaces
+      expression: >-
+        variables.podSpec.?hostNetwork.orValue(false) == false
+        && variables.podSpec.?hostPID.orValue(false) == false
+        && variables.podSpec.?hostIPC.orValue(false) == false
+    # 4 no-default-serviceaccount-token
+    - name: noDefaultToken
+      expression: >-
+        variables.podSpec.?automountServiceAccountToken.orValue(false) == false
+    # 5 require-otlp-export: every container that declares an environment sets
+    #   the variable to a non-empty value. The legacy `^(env)` existence anchor:
+    #   at least ONE env entry matches, any number of others is fine, and a
+    #   container with no `env` key at all is not checked (an empty list is).
+    #   That last gap is the legacy rule's, kept as it was.
+    - name: traced
+      expression: >-
+        variables.podSpec.containers.all(c, !has(c.env) || c.env.exists(e,
+          e.?name.orValue('') == 'OTEL_EXPORTER_OTLP_ENDPOINT' && e.?value.orValue('') != ''))
+    # The message of every check that fails, in the rules' order. A
+    # ValidatingPolicy stops at its FIRST failing validation and reports only
+    # that one; the legacy policy reported (and warned about) each failing rule,
+    # so a pod wrong in three ways showed three findings. As five validations,
+    # an Audit soak would count only the first and hide the rest, so the checks
+    # are one validation whose message names every failure.
+    - name: failures
+      expression: >-
+        (variables.labelled ? [] : ["Pods in an agent namespace must carry the adhar.io/agent label so every action, span and cost line is attributable to the agent that caused it."])
+        + (variables.nonRoot ? [] : ["An agent executes instructions chosen at runtime by a model. It runs as non-root: set runAsNonRoot: true on the pod or on every container."])
+        + (variables.noHostNamespaces ? [] : ["An agent pod may not share the node's network, PID or IPC namespace."])
+        + (variables.noDefaultToken ? [] : ["The default ServiceAccount token has the Kubernetes API as its audience and must not be mounted into an agent. The gateway credential is a PROJECTED token with audience `agentgateway`; the composed ServiceAccount already sets automountServiceAccountToken: false, so do not override it."])
+        + (variables.traced ? [] : ["Every agent container must export telemetry: set OTEL_EXPORTER_OTLP_ENDPOINT (the golden path sets it to the platform collector, http://alloy.adhar-system.svc.cluster.local:4318). An agent that cannot be traced cannot be trusted with a budget."])
+  validations:
+    - expression: variables.failures.size() == 0
+      messageExpression: variables.failures.join(' ')
+---
+# 6 — Identity for telemetry, injected rather than typed. The composition labels
+# the namespace; this copies those labels into every container's environment so
+# the OpenTelemetry SDK can stamp `adhar.agent` / `adhar.environment` on each
+# span and metric with no per-agent configuration. On CREATE, as before.
+#
+# The legacy rule read the namespace's labels with an API call and merged the two
+# variables into each container by strategic merge. That merge is written out
+# as a JSON patch of each container's `env`, so the result is the same object:
+# ADHAR_AGENT then ADHAR_ENVIRONMENT first, then the container's other variables
+# in their order; a variable of either name the container already set is that
+# entry with its value overwritten (a valueFrom stays, as the merge left it).
+# Init containers are not touched. The labels are namespaceObject here, the
+# namespace Kyverno already resolved for the request, so the injection no longer
+# depends on an API call. A namespace missing either label made the legacy rule
+# fail to substitute and mutate nothing; it still mutates nothing.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: agent-workload-identity
+  labels:
+    app.kubernetes.io/name: adhar-ai
+    adhar.io/component: ai
+    adhar.io/plane: control
+  annotations:
+    policies.kyverno.io/title: Agent Workload Identity
+    policies.kyverno.io/category: Agentic AI
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Injects ADHAR_AGENT and ADHAR_ENVIRONMENT into every container of a Pod,
+      or of a workload's pod template, in an AgentWorkload namespace, from the
+      namespace's adhar.io/agent and adhar.io/environment labels.
+spec:
+  failurePolicy: Ignore
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods, replicationcontrollers]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [deployments, statefulsets, daemonsets, replicasets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs, cronjobs]
+    namespaceSelector:
+      matchLabels:
+        adhar.io/agent-isolation: "true"
+  matchConditions:
+    - name: the-namespace-names-the-agent-and-environment
+      expression: >-
+        namespaceObject != null
+        && 'adhar.io/agent' in namespaceObject.metadata.?labels.orValue({})
+        && 'adhar.io/environment' in namespaceObject.metadata.?labels.orValue({})
+  variables:
+    - name: specPath
+      expression: >-
+        request.kind.kind == 'Pod' ? '/spec'
+        : request.kind.kind == 'CronJob' ? '/spec/jobTemplate/spec/template/spec'
+        : '/spec/template/spec'
+    - name: podSpec
+      expression: >-
+        request.kind.kind == 'Pod' ? object.spec
+        : request.kind.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec
+        : object.spec.template.spec
+    - name: injected
+      expression: >-
+        {'ADHAR_AGENT': namespaceObject.metadata.labels['adhar.io/agent'],
+        'ADHAR_ENVIRONMENT': namespaceObject.metadata.labels['adhar.io/environment']}
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.podSpec.containers.map(c, has(c.env)
+            ? JSONPatch{op: "replace",
+                path: variables.specPath + "/containers/" + string(variables.podSpec.containers.indexOf(c)) + "/env",
+                value: ['ADHAR_AGENT', 'ADHAR_ENVIRONMENT'].map(n,
+                    c.env.exists(e, e.?name.orValue('') == n)
+                    && has(c.env.filter(e, e.?name.orValue('') == n)[0].valueFrom)
+                    ? {'name': dyn(n), 'value': dyn(variables.injected[n]),
+                        'valueFrom': dyn(c.env.filter(e, e.?name.orValue('') == n)[0].valueFrom)}
+                    : {'name': dyn(n), 'value': dyn(variables.injected[n])})
+                  + c.env.filter(e, !(e.?name.orValue('') in ['ADHAR_AGENT', 'ADHAR_ENVIRONMENT']))}
+            : JSONPatch{op: "add",
+                path: variables.specPath + "/containers/" + string(variables.podSpec.containers.indexOf(c)) + "/env",
+                value: ['ADHAR_AGENT', 'ADHAR_ENVIRONMENT'].map(n, {'name': n, 'value': variables.injected[n]})})

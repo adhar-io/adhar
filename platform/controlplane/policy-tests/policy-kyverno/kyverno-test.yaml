@@ -1,0 +1,471 @@
+# policy-kyverno: the four ValidatingPolicies compositions/policy/kyverno.yaml
+# (KCL) composes (policies.yaml), against the corpus in resources.yaml. Every
+# expected result is the verdict the LEGACY ClusterPolicy of the same name
+# returned under the 1.19 CLI (the worst of its rules), with two deliberate
+# exceptions:
+#   * ReplicationController is a skip: Kyverno's CEL autogen does not generate a
+#     ReplicationController variant (the legacy autogen did);
+#   * the UPDATE rows prove the policies still validate updates, as the legacy
+#     rules (which named no operations) did. The CLI hands a CEL policy the
+#     object itself as oldObject, so an UPDATE row is an UNCHANGED update, and an
+#     unchanged update of an object that already violates is ALLOWED (pass):
+#     the legacy Enforce rules skipped it (allowExistingViolations, default true;
+#     kyverno 1.19 pkg/engine/handlers/validation/validate_resource.go). update/
+#     proves the other half with a mocked oldObject: an update that BREAKS a rule
+#     is refused.
+# kyverno-messages.yaml says WHICH validation refused each failing resource of
+# require-limits, whose two legacy rules (cpu, memory) are now two validations.
+# Run by make policy-test (hack/policy-test.sh).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: policy-kyverno
+policies:
+- policies.yaml
+resources:
+- resources.yaml
+results:
+- policy: baseline-require-limits
+  kind: Pod
+  resources:
+  - good
+  - limits-init-missing
+  - limits-int-cpu
+  - priv-container
+  - priv-init
+  - priv-ephemeral
+  - priv-second-container
+  - priv-explicit-false
+  - priv-empty-sc
+  - root-pod-false
+  - root-container-false
+  - root-pod-true-only
+  - root-init-false
+  - hostpath
+  - hostpath-second
+  - volumes-empty
+  result: pass
+- policy: baseline-require-limits
+  kind: Deployment
+  resources:
+  - deployment-good
+  result: pass
+- policy: baseline-require-limits
+  kind: StatefulSet
+  resources:
+  - statefulset-good
+  result: pass
+- policy: baseline-require-limits
+  kind: DaemonSet
+  resources:
+  - daemonset-good
+  result: pass
+- policy: baseline-require-limits
+  kind: ReplicaSet
+  resources:
+  - replicaset-good
+  result: pass
+- policy: baseline-require-limits
+  kind: Job
+  resources:
+  - job-good
+  result: pass
+- policy: baseline-require-limits
+  kind: CronJob
+  resources:
+  - cronjob-good
+  result: pass
+- policy: baseline-require-limits
+  kind: Pod
+  resources:
+  - bare
+  - limits-cpu-only
+  - limits-mem-only
+  - limits-requests-only
+  - limits-second-container-missing
+  - limits-empty-cpu
+  - priv-true-string
+  - root-container-true-only
+  - hostpath-init-only-volume-empty
+  result: fail
+- policy: baseline-require-limits
+  kind: Deployment
+  resources:
+  - deployment-bad
+  result: fail
+- policy: baseline-require-limits
+  kind: StatefulSet
+  resources:
+  - statefulset-bad
+  result: fail
+- policy: baseline-require-limits
+  kind: DaemonSet
+  resources:
+  - daemonset-bad
+  result: fail
+- policy: baseline-require-limits
+  kind: ReplicaSet
+  resources:
+  - replicaset-bad
+  result: fail
+- policy: baseline-require-limits
+  kind: Job
+  resources:
+  - job-bad
+  result: fail
+- policy: baseline-require-limits
+  kind: CronJob
+  resources:
+  - cronjob-bad
+  result: fail
+- policy: baseline-require-limits
+  kind: ReplicationController
+  resources:
+  - replicationcontroller-bad
+  - replicationcontroller-good
+  result: skip
+- policy: baseline-disallow-privileged
+  kind: Pod
+  resources:
+  - good
+  - priv-explicit-false
+  result: pass
+- policy: baseline-disallow-privileged
+  kind: Deployment
+  resources:
+  - deployment-good
+  result: pass
+- policy: baseline-disallow-privileged
+  kind: StatefulSet
+  resources:
+  - statefulset-good
+  result: pass
+- policy: baseline-disallow-privileged
+  kind: DaemonSet
+  resources:
+  - daemonset-good
+  result: pass
+- policy: baseline-disallow-privileged
+  kind: ReplicaSet
+  resources:
+  - replicaset-good
+  result: pass
+- policy: baseline-disallow-privileged
+  kind: Job
+  resources:
+  - job-good
+  result: pass
+- policy: baseline-disallow-privileged
+  kind: CronJob
+  resources:
+  - cronjob-good
+  result: pass
+- policy: baseline-disallow-privileged
+  kind: Pod
+  resources:
+  - bare
+  - limits-cpu-only
+  - limits-mem-only
+  - limits-requests-only
+  - limits-second-container-missing
+  - limits-init-missing
+  - limits-int-cpu
+  - priv-container
+  - priv-init
+  - priv-ephemeral
+  - priv-second-container
+  - priv-empty-sc
+  - root-pod-false
+  - root-container-false
+  - root-pod-true-only
+  - root-init-false
+  - hostpath
+  - hostpath-second
+  - volumes-empty
+  - limits-empty-cpu
+  - priv-true-string
+  - root-container-true-only
+  - hostpath-init-only-volume-empty
+  result: fail
+- policy: baseline-disallow-privileged
+  kind: Deployment
+  resources:
+  - deployment-bad
+  result: fail
+- policy: baseline-disallow-privileged
+  kind: StatefulSet
+  resources:
+  - statefulset-bad
+  result: fail
+- policy: baseline-disallow-privileged
+  kind: DaemonSet
+  resources:
+  - daemonset-bad
+  result: fail
+- policy: baseline-disallow-privileged
+  kind: ReplicaSet
+  resources:
+  - replicaset-bad
+  result: fail
+- policy: baseline-disallow-privileged
+  kind: Job
+  resources:
+  - job-bad
+  result: fail
+- policy: baseline-disallow-privileged
+  kind: CronJob
+  resources:
+  - cronjob-bad
+  result: fail
+- policy: baseline-disallow-privileged
+  kind: ReplicationController
+  resources:
+  - replicationcontroller-bad
+  - replicationcontroller-good
+  result: skip
+- policy: baseline-require-non-root
+  kind: Pod
+  resources:
+  - good
+  - root-container-false
+  - root-pod-true-only
+  result: pass
+- policy: baseline-require-non-root
+  kind: Deployment
+  resources:
+  - deployment-good
+  result: pass
+- policy: baseline-require-non-root
+  kind: StatefulSet
+  resources:
+  - statefulset-good
+  result: pass
+- policy: baseline-require-non-root
+  kind: DaemonSet
+  resources:
+  - daemonset-good
+  result: pass
+- policy: baseline-require-non-root
+  kind: ReplicaSet
+  resources:
+  - replicaset-good
+  result: pass
+- policy: baseline-require-non-root
+  kind: Job
+  resources:
+  - job-good
+  result: pass
+- policy: baseline-require-non-root
+  kind: CronJob
+  resources:
+  - cronjob-good
+  result: pass
+- policy: baseline-require-non-root
+  kind: Pod
+  resources:
+  - bare
+  - limits-cpu-only
+  - limits-mem-only
+  - limits-requests-only
+  - limits-second-container-missing
+  - limits-init-missing
+  - limits-int-cpu
+  - priv-container
+  - priv-init
+  - priv-ephemeral
+  - priv-second-container
+  - priv-explicit-false
+  - priv-empty-sc
+  - root-pod-false
+  - root-init-false
+  - hostpath
+  - hostpath-second
+  - volumes-empty
+  - limits-empty-cpu
+  - priv-true-string
+  - root-container-true-only
+  - hostpath-init-only-volume-empty
+  result: fail
+- policy: baseline-require-non-root
+  kind: Deployment
+  resources:
+  - deployment-bad
+  result: fail
+- policy: baseline-require-non-root
+  kind: StatefulSet
+  resources:
+  - statefulset-bad
+  result: fail
+- policy: baseline-require-non-root
+  kind: DaemonSet
+  resources:
+  - daemonset-bad
+  result: fail
+- policy: baseline-require-non-root
+  kind: ReplicaSet
+  resources:
+  - replicaset-bad
+  result: fail
+- policy: baseline-require-non-root
+  kind: Job
+  resources:
+  - job-bad
+  result: fail
+- policy: baseline-require-non-root
+  kind: CronJob
+  resources:
+  - cronjob-bad
+  result: fail
+- policy: baseline-require-non-root
+  kind: ReplicationController
+  resources:
+  - replicationcontroller-bad
+  - replicationcontroller-good
+  result: skip
+- policy: baseline-disallow-host-path
+  kind: Pod
+  resources:
+  - good
+  - bare
+  - limits-cpu-only
+  - limits-mem-only
+  - limits-requests-only
+  - limits-second-container-missing
+  - limits-init-missing
+  - limits-int-cpu
+  - priv-container
+  - priv-init
+  - priv-ephemeral
+  - priv-second-container
+  - priv-explicit-false
+  - priv-empty-sc
+  - root-pod-false
+  - root-container-false
+  - root-pod-true-only
+  - root-init-false
+  - volumes-empty
+  - limits-empty-cpu
+  - priv-true-string
+  - root-container-true-only
+  - hostpath-init-only-volume-empty
+  result: pass
+- policy: baseline-disallow-host-path
+  kind: Deployment
+  resources:
+  - deployment-good
+  result: pass
+- policy: baseline-disallow-host-path
+  kind: StatefulSet
+  resources:
+  - statefulset-good
+  result: pass
+- policy: baseline-disallow-host-path
+  kind: DaemonSet
+  resources:
+  - daemonset-good
+  result: pass
+- policy: baseline-disallow-host-path
+  kind: ReplicaSet
+  resources:
+  - replicaset-good
+  result: pass
+- policy: baseline-disallow-host-path
+  kind: Job
+  resources:
+  - job-good
+  result: pass
+- policy: baseline-disallow-host-path
+  kind: CronJob
+  resources:
+  - cronjob-good
+  result: pass
+- policy: baseline-disallow-host-path
+  kind: Pod
+  resources:
+  - hostpath
+  - hostpath-second
+  result: fail
+- policy: baseline-disallow-host-path
+  kind: Deployment
+  resources:
+  - deployment-bad
+  result: fail
+- policy: baseline-disallow-host-path
+  kind: StatefulSet
+  resources:
+  - statefulset-bad
+  result: fail
+- policy: baseline-disallow-host-path
+  kind: DaemonSet
+  resources:
+  - daemonset-bad
+  result: fail
+- policy: baseline-disallow-host-path
+  kind: ReplicaSet
+  resources:
+  - replicaset-bad
+  result: fail
+- policy: baseline-disallow-host-path
+  kind: Job
+  resources:
+  - job-bad
+  result: fail
+- policy: baseline-disallow-host-path
+  kind: CronJob
+  resources:
+  - cronjob-bad
+  result: fail
+- policy: baseline-disallow-host-path
+  kind: ReplicationController
+  resources:
+  - replicationcontroller-bad
+  - replicationcontroller-good
+  result: skip
+- policy: baseline-require-limits
+  kind: Pod
+  resources:
+  - bare
+  operation: UPDATE
+  result: pass
+- policy: baseline-require-limits
+  kind: Pod
+  resources:
+  - good
+  operation: UPDATE
+  result: pass
+- policy: baseline-disallow-privileged
+  kind: Pod
+  resources:
+  - bare
+  operation: UPDATE
+  result: pass
+- policy: baseline-disallow-privileged
+  kind: Pod
+  resources:
+  - good
+  operation: UPDATE
+  result: pass
+- policy: baseline-require-non-root
+  kind: Pod
+  resources:
+  - bare
+  operation: UPDATE
+  result: pass
+- policy: baseline-require-non-root
+  kind: Pod
+  resources:
+  - good
+  operation: UPDATE
+  result: pass
+- policy: baseline-disallow-host-path
+  kind: Pod
+  resources:
+  - hostpath
+  operation: UPDATE
+  result: pass
+- policy: baseline-disallow-host-path
+  kind: Pod
+  resources:
+  - good
+  operation: UPDATE
+  result: pass

@@ -46,7 +46,12 @@ spec:
 # (§4.4). A tenant pod reaches it only the way a person does, through the Gateway,
 # where every call still authenticates as its caller. `remote-node` covers a
 # Gateway served from the nodes' host network (clusters with no cloud load
-# balancer, provider.GatewayHostNetworkRequired).
+# balancer, provider.GatewayHostNetworkRequired). `kube-apiserver` is the
+# `adhar workflow` CLI's path (design 0026 §9): it reaches argo-server through
+# the API server's service proxy, so the connection comes FROM the API server —
+# `host`/`remote-node` on a kubeadm cluster, but on a managed control plane
+# (EKS, AKS, GKE) the API server is outside the cluster and only this entity
+# names it. Every proxied call still authenticates as its caller (client mode).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -62,7 +67,7 @@ spec:
     matchLabels:
       app: argo-server
   ingress:
-    - fromEntities: [ingress, host, remote-node]
+    - fromEntities: [ingress, host, remote-node, kube-apiserver]
       toPorts:
         - ports:
             - port: "2746"

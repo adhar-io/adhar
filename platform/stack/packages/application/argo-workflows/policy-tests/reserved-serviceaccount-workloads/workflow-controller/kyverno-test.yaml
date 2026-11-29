@@ -1,0 +1,17 @@
+# The workflow controller may run a game day's step Pod as adhar-gameday, for its Workflow.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: reserved-serviceaccount-workloads-workflow-controller}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Pod
+  resources: [shop/gameday-checkout-fault-1234567890]
+  result: pass
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Pod
+  resources: [shop/shop-cart-resilience-abc12-x7k2p]
+  result: fail

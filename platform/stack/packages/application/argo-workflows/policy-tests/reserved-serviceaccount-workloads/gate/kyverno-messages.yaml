@@ -1,0 +1,13 @@
+# Which validation refused each `fail` row (hack/policy-test.sh): a CEL policy
+# reports one result per resource, so the opening words of its message are what
+# say which former rule fired.
+adhar-reserved-serviceaccount-workloads:
+  adhar-system/adhar-gate-borrowed-identity: Job adhar-gate-borrowed-identity was started by a resilience gate
+  adhar-system/adhar-gate-own-command: Job adhar-gate-own-command was started by a resilience gate
+  adhar-system/adhar-gate-bash-function: Job adhar-gate-bash-function was started by a resilience gate
+  adhar-system/adhar-gate-wildcard-env: Job adhar-gate-wildcard-env was started by a resilience gate
+  adhar-system/adhar-gate-post-start: Job adhar-gate-post-start was started by a resilience gate
+  adhar-system/adhar-gate-exec-probe: Job adhar-gate-exec-probe was started by a resilience gate
+  adhar-system/adhar-gate-host-path: Job adhar-gate-host-path was started by a resilience gate
+  adhar-system/adhar-gate-other-script: Job adhar-gate-other-script was started by a resilience gate
+  adhar-system/adhar-gate-host-pid: Job adhar-gate-host-pid was started by a resilience gate

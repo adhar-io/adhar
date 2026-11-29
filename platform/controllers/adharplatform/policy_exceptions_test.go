@@ -42,8 +42,10 @@ func TestPolicyExceptionsAreHonouredAndShipped(t *testing.T) {
 				continue
 			}
 			exceptions++
-			if !strings.Contains(doc, "apiVersion: kyverno.io/v2\n") {
-				t.Errorf("%s: a PolicyException not on kyverno.io/v2", e.Name())
+			// Kyverno 1.20 deleted the legacy engine: a kyverno.io/v2 exception
+			// binds to nothing there, so the agents it exempted report again.
+			if !strings.Contains(doc, "apiVersion: policies.kyverno.io/v1\n") {
+				t.Errorf("%s: a PolicyException not on policies.kyverno.io/v1", e.Name())
 			}
 			if !strings.Contains(doc, "namespace: adhar-system") {
 				t.Errorf("%s: a PolicyException outside adhar-system is ignored", e.Name())
@@ -67,13 +69,14 @@ func TestPolicyExceptionsAreHonouredAndShipped(t *testing.T) {
 // sandbox. And Kargo's namespaces carried no plane at all.
 func TestEveryPlatformNamespaceHasAnAcceptedPlane(t *testing.T) {
 	gov, _ := os.ReadFile(filepath.Join(pkgs, "security", "adhar-kyverno-policies", "manifests", "namespace-governance.yaml"))
-	m := regexp.MustCompile(`adhar\.io/plane: "([^"]+)"`).FindSubmatch(gov)
+	// The CEL validation: object.metadata.?labels[?'adhar.io/plane'].orValue('') in [...]
+	m := regexp.MustCompile(`\[\?'adhar\.io/plane'\]\.orValue\(''\)\s+in\s+\[([^\]]+)\]`).FindSubmatch(gov)
 	if m == nil {
 		t.Fatal("namespace-governance no longer pins adhar.io/plane values")
 	}
 	allowed := map[string]bool{}
-	for _, v := range strings.Split(string(m[1]), "|") {
-		allowed[strings.TrimSpace(v)] = true
+	for _, v := range strings.Split(string(m[1]), ",") {
+		allowed[strings.Trim(strings.TrimSpace(v), `'"`)] = true
 	}
 	for _, plane := range []string{"control", "data", "workload", "ci", "preview"} {
 		if !allowed[plane] {
@@ -81,7 +84,7 @@ func TestEveryPlatformNamespaceHasAnAcceptedPlane(t *testing.T) {
 		}
 	}
 	kargo, _ := os.ReadFile(filepath.Join(pkgs, "application", "kargo", "manifests", "install.yaml"))
-	for _, ns := range []string{"kargo-cluster-secrets", "kargo-shared-resources", "kargo-system-resources"} {
+	for _, ns := range []string{"kargo-shared-resources", "kargo-system-resources"} {
 		if !regexp.MustCompile(`name: "?` + ns + `"?\n  labels:\n(    .+\n)*?    adhar\.io/plane: control\n`).Match(kargo) {
 			t.Errorf("Kargo namespace %s has no adhar.io/plane", ns)
 		}

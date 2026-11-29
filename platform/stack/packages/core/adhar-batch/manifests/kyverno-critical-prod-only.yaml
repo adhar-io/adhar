@@ -2,61 +2,86 @@
 # adhar.io/scale-up: "true" are prod's (design 0025 §4.4,
 # §4.7, §10.3): a dev or test run neither outranks a prod run nor buys a node. The
 # composition refuses the same definitions with a readable message; this is what
-# holds for a Job somebody writes by hand. Written against the Pod so autogen covers
-# Job and CronJob, and against the run as well as the pod it makes.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# holds for a Job somebody writes by hand. Held on the Pod, the Job and the CronJob,
+# so a run is refused when it is written as well as when it makes a pod.
+#
+# A CEL ValidatingPolicy since the Kyverno 1.20 migration (1.20 deleted the legacy
+# engine). The legacy policy was written against the Pod and Kyverno's autogen
+# carried it to Job and CronJob (pod-policies.kyverno.io/autogen-controllers:
+# Job,CronJob). CEL autogen would add Deployments, StatefulSets, DaemonSets and
+# ReplicaSets too, and rewrites paths in a way that cannot read a template that has
+# no metadata, so autogen is off and the three kinds are matched here, each read
+# through `pods` (the Pod, or the pod template of the Job or CronJob). The two rules
+# are two validations with the same messages. One deliberate difference: the legacy
+# pattern required the pod template to HAVE metadata, so a CronJob outside prod
+# whose template carried no labels at all was refused with the scale-up message;
+# with no label there is no scale-up, and it is admitted. The prior object is read
+# through `old` only (policy-tests/critical-prod-only/update, generate-policies.sh).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: adhar-batch-critical-prod-only
   annotations:
     argocd.argoproj.io/sync-wave: "1"
-    pod-policies.kyverno.io/autogen-controllers: Job,CronJob
     policies.kyverno.io/title: "Batch: critical priority and scale-up are for prod"
     policies.kyverno.io/category: Batch
     policies.kyverno.io/severity: high
-    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/subject: Pod, Job, CronJob
     policies.kyverno.io/description: >-
       The PriorityClasses adhar-batch-critical and adhar-batch-volcano-critical and the
       label adhar.io/scale-up are permitted only in namespaces labelled adhar.io/environment prod.
 spec:
-  background: false
-  webhookConfiguration:
-    failurePolicy: Ignore
-  rules:
-    - name: critical-priority-only-in-prod
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-              operations: ["CREATE", "UPDATE"]
-      exclude:
-        any:
-          - resources:
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/environment: prod
-      validate:
-        failureAction: Enforce
-        message: The PriorityClasses adhar-batch-critical and adhar-batch-volcano-critical are for prod environment namespaces only.
-        pattern:
-          spec:
-            =(priorityClassName): "!adhar-batch-critical & !adhar-batch-volcano-critical"
-    - name: scale-up-only-in-prod
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-              operations: ["CREATE", "UPDATE"]
-      exclude:
-        any:
-          - resources:
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/environment: prod
-      validate:
-        failureAction: Enforce
-        message: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test backlog never buys a node.
-        pattern:
-          metadata:
-            =(labels):
-              =(adhar.io/scale-up): "!true"
+  evaluation:
+    background:
+      enabled: false
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    # The legacy `exclude` of namespaces labelled adhar.io/environment: prod. NotIn
+    # also matches a namespace with no such label, as that exclude did.
+    namespaceSelector:
+      matchExpressions:
+        - key: adhar.io/environment
+          operator: NotIn
+          values: [prod]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["pods"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        resources: ["jobs", "cronjobs"]
+        operations: ["CREATE", "UPDATE"]
+  variables:
+    - name: old
+      expression: oldObject
+    # The pod of the object and of the prior one: the Pod itself, or the pod template
+    # of the Job or CronJob. None on a CREATE (the API server hands a null oldObject,
+    # Kyverno's own evaluation an empty one).
+    - name: pods
+      expression: >-
+        [object, variables.old].map(x, x == null || !has(x.kind) ? dyn(null) :
+        x.kind == 'Pod' ? dyn(x) :
+        x.kind == 'Job' ? dyn(x.spec.?template.orValue({})) :
+        dyn(x.spec.?jobTemplate.?spec.?template.orValue({})))
+    - name: critical
+      expression: >-
+        variables.pods.map(p, p != null &&
+        p.?spec.?priorityClassName.orValue('') in ['adhar-batch-critical', 'adhar-batch-volcano-critical'])
+    - name: scaleUp
+      expression: >-
+        variables.pods.map(p, p != null && p.?metadata.?labels[?'adhar.io/scale-up'].orValue('') == 'true')
+  # Each fails only when the object breaks it and the prior object did not: the
+  # legacy rules' allowExistingViolations, which they did not state but inherited
+  # (Kyverno's default is true), so an UPDATE of a pod or run admitted while Kyverno
+  # was down (failurePolicy Ignore) still goes through, the Job controller's removal
+  # of its tracking finalizer included.
+  validations:
+    - expression: "!variables.critical[0] || variables.critical[1]"
+      message: The PriorityClasses adhar-batch-critical and adhar-batch-volcano-critical are for prod environment namespaces only.
+    - expression: "!variables.scaleUp[0] || variables.scaleUp[1]"
+      message: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test backlog never buys a node.

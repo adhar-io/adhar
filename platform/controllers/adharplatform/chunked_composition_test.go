@@ -307,8 +307,8 @@ func TestLineageSetsTheOpenLineageClientsVariables(t *testing.T) {
 	if got := tqJSON(env["OPENLINEAGE_API_KEY"]); got != `{"secretKeyRef":{"key":"token","name":"ledger-openmetadata","optional":true}}` {
 		t.Errorf("OPENLINEAGE_API_KEY = %s; optional, so a missing token never keeps a run from starting", got)
 	}
-	if strings.Contains(fmt.Sprint(bjStatus(t, docs)["message"]), "lineage") {
-		t.Errorf("a warning with the receiver present: %v", bjStatus(t, docs)["message"])
+	if strings.Contains(fmt.Sprint(bjStatus(t, docs)["message"]), "OpenMetadata") {
+		t.Errorf("a missing-receiver warning with the receiver present: %v", bjStatus(t, docs)["message"])
 	}
 	if reqs := calRequirements(docs); dig(reqs, "lineageReceiver", "matchName") != "openmetadata" || dig(reqs, "lineageReceiver", "namespace") != "adhar-system" {
 		t.Errorf("the receiver is not looked up: %v", reqs["lineageReceiver"])
@@ -352,6 +352,79 @@ func TestLineageSetsTheOpenLineageClientsVariables(t *testing.T) {
 	env, _ = envOf(t, single, append(bjCluster(t), chExtras(t)...))
 	if env["OPENLINEAGE_NAMESPACE"] != "adhar/acme/payments/shop/prod" || env["OPENLINEAGE_API_KEY"] != nil {
 		t.Errorf("single-mode lineage: NAMESPACE %v API_KEY %v", env["OPENLINEAGE_NAMESPACE"], env["OPENLINEAGE_API_KEY"])
+	}
+}
+
+// The batch framework closed on 2026-11-22 with the platform half of remote chunking
+// and lineage built and the kit half deferred (design 0025 §15.2). The definition is
+// still accepted, so the job itself must say what its runs will do: a chunked run is
+// refused by the kit with exit 2, and a lineage job sends nothing. Each note appears
+// only on the job it is about, on both paths, and the XRD says the same where a person
+// reads the field.
+const (
+	chDeferredChunkingNote = "remote chunking needs a kit with KIT-4.1; this kit refuses the run with exit 2 unsupported-distribution"
+	chDeferredLineageNote  = "lineage emission is not in the kit; no events are sent"
+)
+
+func TestDeferredKitFeaturesAreSaidOnTheJob(t *testing.T) {
+	message := func(t *testing.T, xr map[string]any, cluster []map[string]any) string {
+		return fmt.Sprint(bjStatus(t, vcMustRender(t, xr, cluster, nil))["message"])
+	}
+	lineageOff := map[string]any{"lineage": nil}
+	chunkedOnly := bjWithParams(chXR(t), lineageOff)
+	single := bjXR(t, "xr-scheduled.yaml")
+	singleLineage := bjWithParams(single, map[string]any{"lineage": map[string]any{"enabled": true}})
+	lineageDeclaredOff := bjWithParams(single, map[string]any{"lineage": map[string]any{"enabled": false, "url": "http://marquez.data.svc:5000"}})
+	partitioned := vcXR(t, "xr-partitioned.yaml")
+	singleCluster := append(bjCluster(t), chExtras(t)...)
+
+	for name, c := range map[string]struct {
+		xr                map[string]any
+		cluster           []map[string]any
+		chunking, lineage bool
+	}{
+		"chunked with lineage, natively":       {chXR(t), chNative(t), true, true},
+		"chunked with lineage, on Volcano":     {chXR(t), chCluster(t), true, true},
+		"chunked without lineage":              {chunkedOnly, chNative(t), true, false},
+		"chunked without lineage, on Volcano":  {chunkedOnly, chCluster(t), true, false},
+		"single with lineage":                  {singleLineage, singleCluster, false, true},
+		"single with lineage to its own store": {bjWithParams(single, map[string]any{"lineage": map[string]any{"enabled": true, "url": "http://marquez.data.svc:5000"}}), singleCluster, false, true},
+		"single":                               {single, singleCluster, false, false},
+		"single with lineage declared off":     {lineageDeclaredOff, singleCluster, false, false},
+		"partitioned":                          {partitioned, vcCluster(t), false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			msg := message(t, c.xr, c.cluster)
+			if got := strings.Contains(msg, chDeferredChunkingNote); got != c.chunking {
+				t.Errorf("the chunking note present = %v, want %v: %q", got, c.chunking, msg)
+			}
+			if got := strings.Contains(msg, chDeferredLineageNote); got != c.lineage {
+				t.Errorf("the lineage note present = %v, want %v: %q", got, c.lineage, msg)
+			}
+		})
+	}
+
+	// A note is a warning, never a refusal: the job composes and its schedule is not
+	// suspended for it, and a missing Queue still leads the message.
+	scheduled := bjWithParams(chXR(t), map[string]any{"schedule": map[string]any{"cron": "30 1 * * *", "timeZone": "Asia/Singapore"}})
+	docs := vcMustRender(t, scheduled, chNative(t), nil)
+	if c := bjCondition(t, docs, "PrerequisitesReady"); c["status"] != "True" {
+		t.Errorf("a deferred kit feature made a prerequisite of the job: %v", c)
+	}
+	if msg := fmt.Sprint(bjStatus(t, docs)["message"]); !strings.HasPrefix(msg, "scheduled ") || !strings.Contains(msg, chDeferredChunkingNote) {
+		t.Errorf("status.message = %q, want the schedule first and the note after it", msg)
+	}
+
+	// The XRD says it where the field is described, in the composition's words.
+	xrd := readYAMLDocs(t, filepath.Join(controlPlaneDir(t), "xrd/batchjob.xrd.yaml"))[0]
+	v0 := dig(xrd, "spec", "versions").([]any)[0].(map[string]any)
+	props := dig(v0, "schema", "openAPIV3Schema", "properties", "spec", "properties", "parameters", "properties").(map[string]any)
+	flat := func(v any) string { return strings.Join(strings.Fields(fmt.Sprint(v)), " ") }
+	if d := flat(dig(props, "mode", "description")); !strings.Contains(d, chDeferredChunkingNote) {
+		t.Errorf("mode's description does not say chunked is deferred: %s", d)
+	}
+	if d := flat(dig(props, "lineage", "description")); !strings.Contains(d, chDeferredLineageNote) {
+		t.Errorf("lineage's description does not say emission is deferred: %s", d)
 	}
 }
 
@@ -645,20 +718,15 @@ func chTemplateText(t *testing.T, cluster []map[string]any) string {
 	return dig(cm, "data", "template.yaml").(string)
 }
 
-// chValuesTemplate is the templateYaml a suite's values.yaml hands the policy.
+// chValuesTemplate is the template a suite's cluster.yaml hands the policy:
+// ConfigMap ledger-run (batch_policy_fixtures_test.go reads both of its keys).
 func chValuesTemplate(t *testing.T, file string) string {
 	t.Helper()
-	docs := readYAMLDocs(t, file)
-	pols := asList(dig(docs[0], "policies"))
-	if len(pols) != 1 {
-		t.Fatalf("%s mocks %d policies", file, len(pols))
+	b, err := json.Marshal(runTemplateInCluster(t, file, "ledger-run"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	rules := asList(pols[0].(map[string]any)["rules"])
-	if len(rules) != 1 {
-		t.Fatalf("%s mocks %d rules", file, len(rules))
-	}
-	s, _ := dig(rules[0].(map[string]any), "values", "templateYaml").(string)
-	return s
+	return string(b)
 }
 
 // The suites prove the policies against what a chunked BatchJob really composes. The
@@ -691,8 +759,8 @@ func TestChunkedRunIntegrityFixturesAreTheComposedTemplates(t *testing.T) {
 		}
 	}
 	for file, want := range map[string]string{
-		"native/values.yaml":        native,
-		"volcano/values.yaml":       volcano,
+		"native/cluster.yaml":       native,
+		"volcano/cluster.yaml":      volcano,
 		"volcano/run-template.json": volcano,
 		"native/run-template.json":  native,
 	} {
@@ -701,7 +769,7 @@ func TestChunkedRunIntegrityFixturesAreTheComposedTemplates(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := string(raw)
-		if strings.HasSuffix(file, "values.yaml") {
+		if strings.HasSuffix(file, "cluster.yaml") {
 			got = chValuesTemplate(t, filepath.Join(dir, file))
 		}
 		if canonicalJSON(t, file, []byte(got)) != canonicalJSON(t, "the composed template.yaml", []byte(want)) {
@@ -721,10 +789,10 @@ func TestChunkedRunIntegrityFixturesAreTheComposedTemplates(t *testing.T) {
 	if tqJSON(ac["env"]) != tqJSON(tc["env"]) || tqJSON(ac["envFrom"]) != tqJSON(tc["envFrom"]) {
 		t.Error("native/job-as-admitted.json does not carry the composed env and envFrom; run with ADHAR_UPDATE_GOLDEN=1")
 	}
-	// Both suites run the shipped policies (the CLI copies the generators keep in step).
+	// Both suites run the shipped policies.
 	for file, policy := range map[string]string{
-		"native/kyverno-test.yaml":  "../../run-integrity/policy-under-test.yaml",
-		"volcano/kyverno-test.yaml": "../../volcano-run-integrity/policy-under-test.yaml",
+		"native/kyverno-test.yaml":  "../../../manifests/kyverno-run-integrity.yaml",
+		"volcano/kyverno-test.yaml": "../../../manifests/volcano/kyverno-run-integrity.yaml",
 	} {
 		docs := readYAMLDocs(t, filepath.Join(dir, file))
 		if fmt.Sprint(docs[0]["policies"]) != "["+policy+"]" {

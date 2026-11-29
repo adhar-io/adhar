@@ -591,7 +591,7 @@ See `examples/` directory for complete samples:
 **November 8, 2025** - All control plane features completed using **KCL-based Crossplane compositions**.
 
 ### Technology Stack
-- **Crossplane**: v2.3.0+ (tested on v2.4.2) 
+- **Crossplane**: v2.3.0+ (tested on v2.5.0) 
 - **Function**: function-kcl v0.9.0+
 - **Language**: KCL (Kubernetes Configuration Language)
 - **Pattern**: Declarative, GitOps-driven infrastructure
@@ -605,8 +605,9 @@ See `examples/` directory for complete samples:
 
 #### 2. Policy (Compliance & Security)
 **XRD**: `compliancepolicies.platform.adhar.io`
-- **Compositions**: `kyverno`, `opa-gatekeeper`
+- **Compositions**: `kyverno`, `opa-gatekeeper`, `local` (compliancepolicy-local, what `examples/compliance-policy.yaml` selects)
 - **Features**: Resource limits enforcement, privileged container prevention, compliance standards (CIS, NIST, PCI-DSS, HIPAA), audit/enforce modes
+- **Kyverno output**: CEL `ValidatingPolicy` objects (`policies.kyverno.io/v1`, `validationActions` `[Audit]` / `[Deny]`), not `kyverno.io` ClusterPolicies, which Kyverno 1.20 no longer enforces. Proven against the legacy verdicts by `platform/controlplane/policy-tests/` (`make policy-test`). Two legacy behaviours are written in: each policy also matches `pods/ephemeralcontainers` (a privileged container added by `kubectl debug`), and in enforce an UPDATE of an object that ALREADY broke a check is allowed (legacy `allowExistingViolations`); `policy-tests/*/update/` proves that half with a mocked `oldObject`
 
 #### 3. Secrets Management
 **XRD**: `secrets.platform.adhar.io`

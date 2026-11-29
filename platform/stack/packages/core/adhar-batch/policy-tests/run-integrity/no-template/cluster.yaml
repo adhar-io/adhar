@@ -1,0 +1,12 @@
+# A cluster where the BatchJob has no run template: only another job's ConfigMap.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: run-integrity-no-template
+spec:
+  resources:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: { name: importer-run, namespace: dev }
+      data:
+        template.yaml: "apiVersion: batch/v1\nkind: Job\n"

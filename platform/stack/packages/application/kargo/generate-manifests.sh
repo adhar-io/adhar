@@ -1,13 +1,29 @@
 #!/bin/bash
-set -e
+set -euo pipefail
+
+# Regenerate with the Makefile-pinned Helm (`make helm`, then PATH=<repo>/bin:$PATH).
+cd "$(dirname "$0")"
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="1.11.4"
+CHART_VERSION="1.12.7"
+CHART="oci://ghcr.io/akuity/kargo-charts/kargo"
 
-echo "# KARGO INSTALL RESOURCES" >${INSTALL_YAML}
-echo "# This file is auto-generated with 'platform/stack/packages/application/kargo/generate-manifests.sh'" >>${INSTALL_YAML}
+# Pull first, render from the tarball. `helm template oci://…` under Helm 4
+# prints "Pulled: …" and "Digest: …" on STDOUT, so they landed in install.yaml as
+# a YAML document with no kind, which Argo CD refuses for the whole package.
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+helm pull "$CHART" --version "$CHART_VERSION" -d "$WORK" >/dev/null
 
-helm template --namespace adhar-system kargo oci://ghcr.io/akuity/kargo-charts/kargo -f values.yaml --version ${CHART_VERSION} --set crds.enabled=true >>${INSTALL_YAML}
+echo "# KARGO INSTALL RESOURCES" >"${INSTALL_YAML}"
+echo "# This file is auto-generated with 'platform/stack/packages/application/kargo/generate-manifests.sh'" >>"${INSTALL_YAML}"
+
+helm template --namespace adhar-system kargo "$WORK/kargo-${CHART_VERSION}.tgz" -f values.yaml --set crds.enabled=true >>"${INSTALL_YAML}"
+
+if grep -qE '^(Pulled|Digest): ' "${INSTALL_YAML}"; then
+  echo "generate-manifests: helm wrote pull progress into ${INSTALL_YAML}" >&2
+  exit 1
+fi
 
 # Labels the chart cannot set on its own namespaces. Keep last.
 python3 post-render.py "${INSTALL_YAML}"

@@ -1,10 +1,27 @@
 #!/bin/bash
 set -e
 
-# Tekton ships release manifests (no official Helm chart). Pinned versions:
-PIPELINE_VERSION="v0.65.0"
-TRIGGERS_VERSION="v0.30.0"
-DASHBOARD_VERSION="v0.52.0"
+# Tekton ships release manifests (no official Helm chart). Pinned versions.
+#
+# The three move TOGETHER: each Dashboard release names the Pipelines and
+# Triggers lines it supports (v0.74.0 LTS: Pipelines v1.18.x LTS, Triggers
+# v0.37.x), so Triggers stays on v0.37.x until a Dashboard release lists a
+# newer line.
+#
+# After any bump run the guards that read this output:
+#   go test ./platform/controllers/adharplatform/ -run 'Tekton|AffinityRelocator|IgnoreDifferences'
+# TestEveryShippedTektonObjectFitsItsCRDSchema is the one that matters most:
+# since Pipelines v0.70.0 the CRDs carry structural schemas, the apiserver
+# validates and prunes against them, and Argo CD's server-side apply REJECTS a
+# manifest carrying a field the schema does not declare.
+PIPELINE_VERSION="v1.18.0"
+TRIGGERS_VERSION="v0.37.3"
+DASHBOARD_VERSION="v0.74.0"
+
+# Releases moved off storage.googleapis.com/tekton-releases (which stops at
+# Pipelines v1.4 / Triggers v0.33) to infra.tekton.dev, which serves every
+# release, old and new, byte for byte.
+RELEASES="https://infra.tekton.dev/tekton-releases"
 
 INSTALL_YAML="manifests/install.yaml"
 
@@ -12,10 +29,10 @@ echo "# TEKTON INSTALL RESOURCES (pipelines ${PIPELINE_VERSION}, triggers ${TRIG
 echo "# Auto-generated with 'platform/stack/packages/application/tekton/generate-manifests.sh'" >> ${INSTALL_YAML}
 
 for url in \
-  "https://storage.googleapis.com/tekton-releases/pipeline/previous/${PIPELINE_VERSION}/release.yaml" \
-  "https://storage.googleapis.com/tekton-releases/triggers/previous/${TRIGGERS_VERSION}/release.yaml" \
-  "https://storage.googleapis.com/tekton-releases/triggers/previous/${TRIGGERS_VERSION}/interceptors.yaml" \
-  "https://storage.googleapis.com/tekton-releases/dashboard/previous/${DASHBOARD_VERSION}/release-full.yaml"; do
+  "${RELEASES}/pipeline/previous/${PIPELINE_VERSION}/release.yaml" \
+  "${RELEASES}/triggers/previous/${TRIGGERS_VERSION}/release.yaml" \
+  "${RELEASES}/triggers/previous/${TRIGGERS_VERSION}/interceptors.yaml" \
+  "${RELEASES}/dashboard/previous/${DASHBOARD_VERSION}/release-full.yaml"; do
   echo "---" >> ${INSTALL_YAML}
   curl -sSfL "$url" >> ${INSTALL_YAML}
 done
@@ -70,6 +87,93 @@ for d in docs:
 with open(path, "w") as fh:
     yaml.safe_dump_all([d for d in docs if d], fh, default_flow_style=False, sort_keys=False)
 print(f"enableServiceLinks=false on {len(patched)} workload(s): {', '.join(patched)}")
+PYEOF
+
+# Two settings this platform depends on, applied here because the release
+# manifests do not carry them. Both were hand-edited into manifests/install.yaml
+# until 2026-11-27, where the next regeneration would have reverted them without
+# a word (and with them every Maven build and every TaskRun admission).
+#
+# 1. config-defaults `default-pod-template`: every TaskRun pod gets fsGroup 1000,
+#    so the shared workspace volume is group-owned by -- and writable to -- the
+#    uid the platform's Tasks run as. The Tasks set `runAsUser: 1000` (they
+#    must: Pod Security `restricted` rejects a step container that can run as
+#    root: `container "step-mvn" must set securityContext.runAsNonRoot`).
+#    Dropping to uid 1000 without an fsGroup made the workspace unwritable and
+#    every Maven build died with
+#
+#      java.nio.file.AccessDeniedException: /workspace/source/.m2
+#
+#    fsGroup is a POD-level setting, so it cannot live in a Task's stepTemplate;
+#    setting it here applies to every TaskRun in the cluster, including ones
+#    created later by triggers.
+#
+#    fsGroupChangePolicy is Always, NOT OnRootMismatch. OnRootMismatch makes the
+#    kubelet check only the volume ROOT: once that is group 1000 it skips the
+#    recursive pass, so anything a DIFFERENT uid wrote deeper in a reused
+#    workspace keeps its old ownership. A pipeline whose clone once ran as root
+#    stayed broken for every later run:
+#
+#      failed to create directory '/workspace/source/src/.../node_modules':
+#      Permission denied (os error 13)
+#
+#    Always re-applies group ownership on every mount, so a reused PVC
+#    self-heals. The cost is a recursive chgrp at mount time, negligible for
+#    source workspaces.
+#
+# 2. feature-flags `set-security-context: "true"`: Tekton must stamp a
+#    securityContext on the containers it injects. With it false, `prepare`,
+#    `place-scripts` and `working-dir-initializer` get none, and any TaskRun pod
+#    is rejected the moment Pod Security `restricted` applies to its namespace:
+#
+#      pods "release-adhar-ui-...-publish-pod" is forbidden: violates PodSecurity
+#      "restricted:latest": allowPrivilegeEscalation != false (containers
+#      "prepare", "place-scripts", "working-dir-initializer", "step-publish" ...)
+#
+#    (TaskRun reason=PodAdmissionFailed, a Degraded adhar-libraries.) Upstream
+#    made "true" the default in Pipelines v1.16.0; it is still set here so the
+#    platform does not depend on a default that has already moved once.
+#
+# The step stops if either ConfigMap is missing or the key it sets does not
+# take, rather than writing a manifest without them.
+python3 - ${INSTALL_YAML} <<'PYEOF'
+import sys, yaml
+
+path = sys.argv[1]
+docs = [d for d in yaml.safe_load_all(open(path)) if d]
+
+POD_TEMPLATE = """securityContext:
+  fsGroup: 1000
+  fsGroupChangePolicy: Always
+"""
+want = {
+    "config-defaults": ("default-pod-template", POD_TEMPLATE),
+    "feature-flags": ("set-security-context", "true"),
+}
+done = []
+for d in docs:
+    name = (d.get("metadata") or {}).get("name")
+    if d.get("kind") != "ConfigMap" or name not in want:
+        continue
+    key, value = want[name]
+    d.setdefault("data", {})[key] = value
+    done.append(name)
+if sorted(done) != sorted(want):
+    sys.exit(f"platform Tekton settings: expected exactly one each of {sorted(want)}, patched {sorted(done)}")
+
+with open(path, "w") as fh:
+    yaml.safe_dump_all(docs, fh, default_flow_style=False, sort_keys=False)
+
+for d in yaml.safe_load_all(open(path)):
+    name = ((d or {}).get("metadata") or {}).get("name")
+    if d and d.get("kind") == "ConfigMap" and name in want:
+        key, value = want[name]
+        if d["data"].get(key) != value:
+            sys.exit(f"ConfigMap/{name} {key} did not take")
+tpl = yaml.safe_load(POD_TEMPLATE)
+if tpl != {"securityContext": {"fsGroup": 1000, "fsGroupChangePolicy": "Always"}}:
+    sys.exit("default-pod-template no longer parses to the fsGroup settings")
+print("platform settings: config-defaults default-pod-template (fsGroup 1000, Always), feature-flags set-security-context=true")
 PYEOF
 
 # Upstream Tekton ships its own Namespace objects (tekton-pipelines,

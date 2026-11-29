@@ -1,0 +1,15 @@
+# What the cluster holds when the image policies read the platform signing key:
+# the public half of Secret adhar-system/cosign-key (a throwaway test key, never a
+# platform one). The legacy attestors named the Secret (keys.secret); the CEL
+# attestors read it with resource.Get, so it has to be in the cluster.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: cluster
+spec:
+  resources:
+    - apiVersion: v1
+      kind: Secret
+      metadata: { name: cosign-key, namespace: adhar-system }
+      data:
+        cosign.pub: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFb3pPTHRMSVAwS3NDU1A5c2tMQnNMWjdkNDI3eApGWTZMc0NBVW5PR1J5VnNTeUJjVUtDQmFFdzhZdTNNcmdxZ1NSNXhuS0pQSy9TN1R3TDhJNS8zZlJBPT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==

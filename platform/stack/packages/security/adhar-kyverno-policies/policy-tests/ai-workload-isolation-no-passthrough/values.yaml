@@ -1,0 +1,28 @@
+# The labels of the namespaces the pods live in (the policy is keyed on them).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: values
+namespaceSelector:
+- name: vision-prod
+  labels:
+    platform.adhar.io/application-type: ai
+    platform.adhar.io/isolation: microvm
+    platform.adhar.io/gpu-sharing: mig
+- name: embed-prod
+  labels:
+    platform.adhar.io/application-type: ai
+    platform.adhar.io/isolation: container
+    platform.adhar.io/gpu-sharing: mig
+- name: slice-prod
+  labels:
+    platform.adhar.io/application-type: ai
+    platform.adhar.io/isolation: container
+    platform.adhar.io/gpu-sharing: timeslice
+- name: noiso-prod
+  labels:
+    platform.adhar.io/application-type: ai
+    platform.adhar.io/gpu-sharing: mig
+- name: team-web
+  labels:
+    platform.adhar.io/application-type: service

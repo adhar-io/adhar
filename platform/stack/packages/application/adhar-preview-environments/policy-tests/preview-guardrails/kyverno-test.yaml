@@ -1,0 +1,19 @@
+# ADR-0017: every preview namespace gets the quota and the limit range; nothing
+# else does.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: preview-guardrails}
+policies: [../../kyverno/10-preview-guardrails.yaml]
+resources: [resources.yaml]
+results:
+- policy: preview-namespace-guardrails
+  isGeneratingPolicy: true
+  kind: Namespace
+  resources: [preview-shop-pr-42]
+  generatedResource: generated.yaml
+  result: pass
+- policy: preview-namespace-guardrails
+  isGeneratingPolicy: true
+  kind: Namespace
+  resources: [shop-dev, preview-shop-pr-43]
+  result: skip

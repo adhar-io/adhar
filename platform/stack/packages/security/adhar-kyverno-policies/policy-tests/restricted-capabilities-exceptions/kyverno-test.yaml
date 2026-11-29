@@ -1,0 +1,44 @@
+# The argocd, console and crossplane exceptions against the restricted
+# profile's disallow-capabilities-strict (restricted-policy.yaml, rendered from
+# the chart). The legacy exceptions lifted only that policy's require-drop-all
+# rule and left adding-capabilities-strict in force; the CEL policy is both
+# checks in one, so lifting it whole would also excuse a pod that adds
+# SYS_ADMIN. Every row is the verdict the LEGACY ClusterPolicy and kyverno.io/v2
+# exceptions gave the same resource under the 1.19 CLI (the worst of the two
+# rules): an excepted resource that adds nothing beyond NET_BIND_SERVICE is a
+# `pass`, one that adds more is a `fail`, in a container, an init container,
+# an ephemeral container or a controller's pod template alike.
+# Rows carry no `rule`: a CEL policy has no named rules.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restricted-capabilities-exceptions
+policies:
+  - restricted-policy.yaml
+resources:
+  - resources.yaml
+exceptions:
+  - ../../manifests/exceptions-argocd.yaml
+  - ../../manifests/exceptions-console.yaml
+  - ../../manifests/exceptions-crossplane.yaml
+results:
+  - policy: disallow-capabilities-strict
+    kind: Pod
+    resources: [argocd-adds-net-bind, argocd-plain, adhar-console-plain, upbound-provider-aws-plain]
+    result: pass
+  - policy: disallow-capabilities-strict
+    kind: Pod
+    resources: [argocd-adds-sys-admin, adhar-console-init-net-raw, crossplane-ephemeral-ptrace, argocd-elsewhere]
+    result: fail
+  - policy: disallow-capabilities-strict
+    kind: Deployment
+    resources: [argocd-dex-server]
+    result: pass
+  - policy: disallow-capabilities-strict
+    kind: Deployment
+    resources: [argocd-server]
+    result: fail
+  - policy: disallow-capabilities-strict
+    kind: ReplicaSet
+    resources: [argocd-repo-server-5d9f]
+    result: fail

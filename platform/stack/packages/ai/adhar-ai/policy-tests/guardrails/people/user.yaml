@@ -1,0 +1,10 @@
+# A person: the policy is about the agent's identity, so nothing applies.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: platform-admin
+userInfo:
+  username: oidc:admin@noreply.com
+  groups:
+    - oidc:platform-admin
+    - system:authenticated

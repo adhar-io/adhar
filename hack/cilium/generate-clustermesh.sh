@@ -8,7 +8,22 @@ set -e
 # a dedicated file that is applied on-demand when federating a second cluster.
 HACK_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HACK_DIR/../../platform/controllers/adharplatform/resources/cilium/clustermesh.yaml"
-CILIUM_VERSION="1.20.0"
+# Keep in step with generate-manifests.sh (TestCiliumVersionIsPinnedConsistently).
+CILIUM_VERSION="1.20.5"
+# Same pin, same reason, as generate-manifests.sh.
+KUBE_VERSION="1.37.0"
+
+# Same check, same reason, as generate-manifests.sh: the two manifests are one
+# rendering split in two, and Helm 3 and Helm 4 coalesce a null differently.
+HELM_FOUND="$(helm version --template '{{.Version}}' 2>/dev/null || true)"
+case "$HELM_FOUND" in
+    v4.*) ;;
+    *)
+        echo "refusing to render Cilium with helm '${HELM_FOUND:-not found}': this generator is written for Helm 4" >&2
+        echo "(run 'make helm' and put \$PWD/bin first on PATH; Helm 3 renders empty settings from the same values)" >&2
+        exit 1
+        ;;
+esac
 
 helm repo add cilium https://helm.cilium.io/ >/dev/null 2>&1 || true
 helm repo update cilium >/dev/null
@@ -33,6 +48,7 @@ CA_KEY="$(python3 "$HACK_DIR/read-cilium-ca.py" "$INSTALL" key)"
 
 TMP="$(mktemp)"
 helm template cilium cilium/cilium --namespace adhar-system --version "$CILIUM_VERSION" \
+  --kube-version "$KUBE_VERSION" \
   -f "$HACK_DIR/values.yaml" \
   --set tls.ca.cert="$CA_CRT" \
   --set tls.ca.key="$CA_KEY" \
@@ -43,14 +59,16 @@ helm template cilium cilium/cilium --namespace adhar-system --version "$CILIUM_V
   --set clustermesh.apiserver.tls.auto.method=helm \
   > "$TMP"
 
-python3 - "$TMP" "$OUT" <<'PY'
+python3 - "$TMP" "$OUT" "$CILIUM_VERSION" <<'PY'
 import sys, re
-src, out = sys.argv[1], sys.argv[2]
+src, out, version = sys.argv[1], sys.argv[2], sys.argv[3]
 docs = open(src).read().split('\n---\n')
 keep = [d.strip('\n') for d in docs
         if (m := re.search(r'^# Source:\s*(\S+)', d, re.M))
         and 'clustermesh-apiserver/' in m.group(1) and d.strip()]
 header = open(out).read().split('\n---\n', 1)[0] + '\n---\n'  # preserve existing header
+# ...except the chart version it names, which is this render's.
+header = re.sub(r'the Cilium \d+\.\d+\.\d+ Helm chart', f'the Cilium {version} Helm chart', header)
 open(out, 'w').write(header + ('\n---\n'.join(keep)) + '\n')
 print(f"wrote {out}: {len(keep)} clustermesh-apiserver objects")
 PY

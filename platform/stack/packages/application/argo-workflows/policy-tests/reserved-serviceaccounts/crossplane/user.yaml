@@ -1,0 +1,12 @@
+# Crossplane's core: it applies what a function-go-templating composition renders
+# directly in the XR's namespace — the GameDay composition's WorkflowTemplate (G1).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: reserved-serviceaccounts-crossplane
+userInfo:
+  username: system:serviceaccount:adhar-system:crossplane
+  groups:
+    - system:serviceaccounts
+    - system:serviceaccounts:adhar-system
+    - system:authenticated

@@ -45,6 +45,13 @@ spec:
                 parameters:
                   type: object
                   properties:
+                    name:
+                      type: string
+                      description: >-
+                        The repository's name in Gitea (and the default image and
+                        package repository name). Defaults to the resource name; an
+                        Application sets it from its source URL, which need not
+                        match the application's own name.
                     displayName:
                       type: string
                       description: Human-friendly name shown in the console (defaults to the resource name).
@@ -75,6 +82,29 @@ spec:
                         Create the repository with an initial commit. A repo with
                         no commits has no default branch, which Argo CD reports as
                         `unknown revision` rather than as an empty repository.
+                    git:
+                      type: object
+                      description: The Gitea repository itself.
+                      properties:
+                        enabled:
+                          type: boolean
+                          default: true
+                          description: >-
+                            Off for code hosted outside the platform's Gitea (an
+                            Application whose source is on GitHub still needs its
+                            Harbor project).
+                    ci:
+                      type: object
+                      description: The paved-road CI (app-ci, adhar-supply-chain).
+                      properties:
+                        webhook:
+                          type: boolean
+                          default: true
+                          description: >-
+                            Ensure the organisation has the Gitea webhook that starts
+                            app-ci on push. app-ci registers it only on the `adhar`
+                            organisation, so a repository anywhere else would never
+                            build. Ignored when git is disabled.
                     container:
                       type: object
                       description: The Harbor project images are pushed to.
@@ -82,13 +112,26 @@ spec:
                         enabled:
                           type: boolean
                           default: true
+                        project:
+                          type: string
+                          description: >-
+                            The Harbor project; defaults to the organisation. An
+                            Application sets it from its image (`library` for the
+                            platform's default registry).
+                        image:
+                          type: string
+                          description: The image repository inside the project; defaults to the repository name.
                         public:
                           type: boolean
                           default: false
+                          description: >-
+                            Applied only when the project is created. Nodes pull
+                            platform images without credentials, so a project
+                            workloads run from must be public.
                         quotaGB:
                           type: integer
                           default: 10
-                          description: Storage limit for the project; -1 means unlimited.
+                          description: Storage limit for the project, applied when it is created; -1 means unlimited.
                     packages:
                       type: object
                       description: Nexus hosted repositories for language packages.

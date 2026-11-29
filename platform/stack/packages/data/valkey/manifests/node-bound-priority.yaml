@@ -19,8 +19,24 @@
 # platform cache is matched — a team's own Valkey is not a platform
 # dependency and gets no claim on a node. The PriorityClass itself ships with
 # the cnpg package at wave -10, which every profile enables.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# A CEL MutatingPolicy since the Kyverno 1.20 migration (1.20 removed the
+# engine that ran the kyverno.io ClusterPolicy this was). The legacy rule's
+# parts, one for one:
+#   * match Pod (no operations named: CREATE and UPDATE) with the two
+#     adhar-cache labels -> matchConstraints + objectSelector; the namespace
+#     (adhar-system) -> a matchCondition on the request;
+#   * precondition "no priorityClassName yet" -> a matchCondition;
+#   * the apiCall context reading the class's `value` -> resource.Get, read
+#     inside the mutation. A class that cannot be read is an error, and with
+#     failurePolicy Ignore the pod is admitted unmutated — as the legacy
+#     apiCall error left it;
+#   * patchStrategicMerge of both fields -> an ApplyConfiguration of both.
+# No Pod-controller variant, as before (the selector turns Kyverno's autogen
+# off; autogen.podControllers.controllers says so explicitly).
+# Proven by policy-tests/node-bound-priority.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: adhar-cache-node-bound-priority
   annotations:
@@ -31,44 +47,49 @@ metadata:
       Gives adhar-cache pods the adhar-node-bound PriorityClass so a pod whose
       node-local volume allows exactly one node can preempt its way onto it.
 spec:
-  background: false
-  webhookConfiguration:
-    failurePolicy: Ignore
-  rules:
-    - name: adhar-cache-priority
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaces: [adhar-system]
-              selector:
-                matchLabels:
-                  app.kubernetes.io/name: valkey
-                  app.kubernetes.io/instance: adhar-cache
-      preconditions:
-        all:
-          - key: "{{ request.object.spec.priorityClassName || '' }}"
-            operator: Equals
-            value: ""
-      # The class's integer value, read from the live PriorityClass rather than
-      # copied here, so a change to the class cannot leave this patch stale.
-      context:
-        - name: nodeBoundValue
-          apiCall:
-            urlPath: /apis/scheduling.k8s.io/v1/priorityclasses/adhar-node-bound
-            jmesPath: value
-      mutate:
-        patchStrategicMerge:
-          spec:
-            priorityClassName: adhar-node-bound
-            # Both fields, not just the name. The apiserver's built-in Priority
-            # admission plugin runs BEFORE mutating webhooks and has already
-            # stamped `priority: 0` for a pod with no class; its validation then
-            # recomputes from the class this webhook added and refuses the pod:
-            #   the integer value of priority (0) must not be provided in pod
-            #   spec; priority admission controller computed 900000 from the
-            #   given PriorityClass name
-            # — the StatefulSet could not create adhar-cache-0 at all (Azure,
-            # 2026-10-10). Setting the value the plugin will compute makes the
-            # two agree.
-            priority: "{{ nodeBoundValue }}"
+  failurePolicy: Ignore
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    objectSelector:
+      matchLabels:
+        app.kubernetes.io/name: valkey
+        app.kubernetes.io/instance: adhar-cache
+  matchConditions:
+    - name: in-the-platform-namespace
+      expression: request.namespace == "adhar-system"
+    - name: no-priority-class-yet
+      expression: object.spec.?priorityClassName.orValue("") == ""
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        # Both fields, not just the name. The apiserver's built-in Priority
+        # admission plugin runs BEFORE mutating webhooks and has already
+        # stamped `priority: 0` for a pod with no class; its validation then
+        # recomputes from the class this webhook added and refuses the pod:
+        #   the integer value of priority (0) must not be provided in pod
+        #   spec; priority admission controller computed 900000 from the
+        #   given PriorityClass name
+        # — the StatefulSet could not create adhar-cache-0 at all (Azure,
+        # 2026-10-10). Setting the value the plugin will compute makes the
+        # two agree. The value is read from the live PriorityClass rather
+        # than copied here, so a change to the class cannot leave this
+        # patch stale.
+        expression: >-
+          Object{spec: Object.spec{
+            priorityClassName: "adhar-node-bound",
+            priority: int(resource.Get("scheduling.k8s.io/v1", "priorityclasses", "", "adhar-node-bound").value)
+          }}

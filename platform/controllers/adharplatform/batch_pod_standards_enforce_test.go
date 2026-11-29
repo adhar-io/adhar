@@ -2,10 +2,8 @@ package adharplatform
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -44,88 +42,91 @@ func podStandardsPolicies(t *testing.T) map[string]map[string]any {
 	return out
 }
 
-// Every rule refuses, and an UPDATE of an object admitted while the rule audited
-// is still allowed (stop, resume and hold patch existing runs and schedules). The
-// webhook stays fail-open (D18): only run integrity and the queue binding fail
-// closed.
+// Every standard refuses, and an UPDATE of an object admitted while the standard
+// audited is still allowed (stop, resume and hold patch existing runs and schedules).
+// The webhook stays fail-open (D18): only run integrity and the queue binding fail
+// closed. Both are CEL ValidatingPolicies since the Kyverno 1.20 migration, which has
+// no allowExistingViolations switch: each validation says it itself, failing only when
+// the new object breaks its standard and the prior one (`old`, oldObject) did not.
 func TestBatchPodStandardsAreEnforced(t *testing.T) {
+	existing := regexp.MustCompile(`^!\('([a-z-]+)' in variables\.broken\[0\]\) \|\| '([a-z-]+)' in variables\.broken\[1\]$`)
 	for name, p := range podStandardsPolicies(t) {
-		if fp := dig(p, "spec", "webhookConfiguration", "failurePolicy"); fp != "Ignore" {
-			t.Errorf("%s: webhookConfiguration.failurePolicy is %v; D18 keeps the pod standards Ignore", name, fp)
+		if p["kind"] != "ValidatingPolicy" || dig(p, "spec", "rules") != nil {
+			t.Errorf("%s is a %v, not a CEL ValidatingPolicy", name, p["kind"])
 		}
-		rules := policyRules(p)
-		if len(rules) == 0 {
-			t.Fatalf("%s has no rules", name)
+		if fp := dig(p, "spec", "failurePolicy"); fp != "Ignore" {
+			t.Errorf("%s: failurePolicy is %v; D18 keeps the pod standards Ignore", name, fp)
 		}
-		for _, r := range rules {
-			if a := dig(r, "validate", "failureAction"); a != "Enforce" {
-				t.Errorf("%s/%v: failureAction %v; the pod standards are Enforce from Phase 3 (§10.3)", name, r["name"], a)
+		if got := tqJSON(dig(p, "spec", "validationActions")); got != `["Deny"]` {
+			t.Errorf("%s: validationActions %s; the pod standards are Enforce from Phase 3 (§10.3)", name, got)
+		}
+		old := false
+		for _, v := range toSlice(dig(p, "spec", "variables")) {
+			m := v.(map[string]any)
+			old = old || (m["name"] == "old" && m["expression"] == "oldObject")
+		}
+		if !old {
+			t.Errorf("%s reads no prior object (`old`: oldObject), so stopping a run admitted under Audit is refused", name)
+		}
+		validations := toSlice(dig(p, "spec", "validations"))
+		if len(validations) == 0 {
+			t.Fatalf("%s has no validations", name)
+		}
+		for _, v := range validations {
+			expr := strings.TrimSpace(toString(v.(map[string]any)["expression"]))
+			if m := existing.FindStringSubmatch(expr); m == nil || m[1] != m[2] {
+				t.Errorf("%s: validation %q does not allow an existing violation of its own standard", name, expr)
 			}
-			if v := dig(r, "validate", "allowExistingViolations"); v != true {
-				t.Errorf("%s/%v: allowExistingViolations is %v; it must be stated true, or stopping a run admitted under Audit is refused", name, r["name"], v)
-			}
-		}
-		if dig(p, "spec", "validationFailureAction") != nil {
-			t.Errorf("%s sets the policy-level validationFailureAction; the rules carry it", name)
 		}
 	}
 }
 
-// Kyverno's autogen gives a rule that matches Jobs no CronJob rule, so each Job (or
-// Volcano Job) rule has a twin for the CronJob kind whose validation is the same
-// one moved under spec.jobTemplate. The twins follow the Job rules in the same
-// order; a standard changed on one side only would leave schedules creating runs
-// the other side refuses, or admit what it refuses.
+// Kyverno's autogen gives a policy that matches Jobs no CronJob rule, so each
+// standard holds the CronJob (or Volcano CronJob) too, on its job template. As CEL
+// policies the two cannot drift: every standard is computed ONCE, in `broken`, from
+// `runs`, which takes the Job's spec and pod or the CronJob's spec.jobTemplate ones,
+// and a CronJob is a batch schedule by its JOB TEMPLATE's label, which the runs
+// inherit. Every refusal still has its Job and its CronJob message.
 func TestBatchPodStandardsHaveCronJobTwins(t *testing.T) {
-	kinds := map[string][2]string{
-		"adhar-batch-pod-standards":         {"batch/v1/Job", "batch/v1/CronJob"},
-		"adhar-batch-volcano-pod-standards": {"batch.volcano.sh/v1alpha1/Job", "batch.volcano.sh/v1alpha1/CronJob"},
-	}
+	groups := map[string]string{"adhar-batch-pod-standards": "batch", "adhar-batch-volcano-pod-standards": "batch.volcano.sh"}
 	for name, p := range podStandardsPolicies(t) {
-		var jobs, crons []map[string]any
-		for _, r := range policyRules(p) {
-			b, _ := json.Marshal(dig(r, "match"))
-			switch {
-			case strings.Contains(string(b), `"`+kinds[name][1]+`"`):
-				crons = append(crons, r)
-			case strings.Contains(string(b), `"`+kinds[name][0]+`"`):
-				jobs = append(jobs, r)
-			default:
-				t.Errorf("%s/%v matches neither %v", name, r["name"], kinds[name])
+		var resources []string
+		for _, r := range toSlice(dig(p, "spec", "matchConstraints", "resourceRules")) {
+			rm := r.(map[string]any)
+			if tqJSON(rm["apiGroups"]) != `["`+groups[name]+`"]` {
+				t.Errorf("%s matches API groups %v, want %s", name, rm["apiGroups"], groups[name])
+			}
+			for _, res := range toSlice(rm["resources"]) {
+				resources = append(resources, toString(res))
 			}
 		}
-		if len(jobs) == 0 || len(jobs) != len(crons) {
-			t.Errorf("%s: %d Job rules and %d CronJob twins; every standard needs both", name, len(jobs), len(crons))
-			continue
+		sort.Strings(resources)
+		if strings.Join(resources, ",") != "cronjobs,jobs" {
+			t.Errorf("%s matches %v; every standard needs the Job and its CronJob twin", name, resources)
 		}
-		for i := range jobs {
-			j, c := jobs[i], crons[i]
-			// The twin selects batch schedules by the JOB TEMPLATE's label, which the
-			// runs inherit.
-			pre, _ := json.Marshal(c["preconditions"])
-			if !strings.Contains(string(pre), `request.object.spec.jobTemplate.metadata.labels.\"adhar.io/workload\"`) || !strings.Contains(string(pre), `"batch"`) {
-				t.Errorf("%s/%v does not select batch schedules by spec.jobTemplate's adhar.io/workload label: %s", name, c["name"], pre)
-			}
-			if pat := dig(j, "validate", "pattern", "spec"); pat != nil {
-				if got := dig(c, "validate", "pattern", "spec", "jobTemplate", "spec"); !reflect.DeepEqual(got, pat) {
-					t.Errorf("%s: %v checks spec %v but its twin %v checks spec.jobTemplate.spec %v", name, j["name"], pat, c["name"], got)
-				}
-				continue
-			}
-			jf, _ := dig(j, "validate", "foreach").([]any)
-			cf, _ := dig(c, "validate", "foreach").([]any)
-			if len(jf) != 1 || len(cf) != 1 {
-				t.Errorf("%s: %v / %v are neither a pattern nor one foreach", name, j["name"], c["name"])
-				continue
-			}
-			je, ce := jf[0].(map[string]any), cf[0].(map[string]any)
-			list, _ := je["list"].(string)
-			want := strings.Replace(list, "request.object.spec.", "request.object.spec.jobTemplate.spec.", 1)
-			if ce["list"] != want {
-				t.Errorf("%s/%v iterates %v; its Job rule iterates %q, so it must iterate %q", name, c["name"], ce["list"], list, want)
-			}
-			if !reflect.DeepEqual(je["deny"], ce["deny"]) {
-				t.Errorf("%s: %v and its twin %v deny on different conditions", name, j["name"], c["name"])
+		var cond string
+		for _, c := range toSlice(dig(p, "spec", "matchConditions")) {
+			cond += toString(c.(map[string]any)["expression"])
+		}
+		if !strings.Contains(cond, "object.spec.?jobTemplate.?metadata.?labels[?'adhar.io/workload'].orValue('') == 'batch'") ||
+			!strings.Contains(cond, "object.metadata.?labels[?'adhar.io/workload'].orValue('') == 'batch'") {
+			t.Errorf("%s does not select batch schedules by spec.jobTemplate's adhar.io/workload label and runs by their own: %s", name, cond)
+		}
+		vars := map[string]string{}
+		for _, v := range toSlice(dig(p, "spec", "variables")) {
+			m := v.(map[string]any)
+			vars[toString(m["name"])] = toString(m["expression"])
+		}
+		if !strings.Contains(vars["runs"], "x.kind == 'CronJob'") || !strings.Contains(vars["runs"], "x.spec.?jobTemplate.?spec") {
+			t.Errorf("%s: `runs` does not read a CronJob's job template: %s", name, vars["runs"])
+		}
+		if strings.Contains(vars["broken"], ".kind") || strings.Contains(vars["broken"], "jobTemplate") {
+			t.Errorf("%s: `broken` checks the Job and the CronJob differently; a standard changed on one side only would leave schedules creating runs the other side refuses", name)
+		}
+		for _, v := range toSlice(dig(p, "spec", "validations")) {
+			msg := toString(v.(map[string]any)["messageExpression"])
+			if !strings.HasPrefix(strings.TrimSpace(msg), "variables.job ?") || !strings.Contains(msg, "CronJob") {
+				t.Errorf("%s: a refusal without its Job and CronJob messages: %s", name, msg)
 			}
 		}
 	}

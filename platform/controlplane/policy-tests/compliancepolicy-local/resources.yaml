@@ -1,0 +1,831 @@
+# The corpus both composed-policy fixtures run against: a Pod per edge of the
+# four legacy patterns (missing vs empty vs stated values, every container kind,
+# string-typed booleans, an integer quantity), and a good and a bad copy of each
+# Pod controller. The expected verdicts in kyverno-test.yaml are what the LEGACY
+# ClusterPolicies returned for each resource under the 1.19 CLI, so this proves
+# the CEL policies equivalent, not merely self-consistent.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    securityContext:
+      privileged: false
+      runAsNonRoot: true
+  securityContext:
+    runAsNonRoot: true
+  volumes:
+  - name: tmp
+    emptyDir: {}
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bare
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: limits-cpu-only
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: '1'
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: limits-mem-only
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        memory: 1Gi
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: limits-requests-only
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      requests:
+        cpu: '1'
+        memory: 1Gi
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: limits-second-container-missing
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  - name: side
+    image: registry.example/app:1.0
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: limits-init-missing
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  initContainers:
+  - name: init
+    image: registry.example/app:1.0
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: limits-int-cpu
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 1
+        memory: 1Gi
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-container
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    securityContext:
+      privileged: true
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-init
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  initContainers:
+  - name: init
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    securityContext:
+      privileged: true
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-ephemeral
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  ephemeralContainers:
+  - name: dbg
+    image: registry.example/app:1.0
+    securityContext:
+      privileged: true
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-second-container
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    securityContext:
+      privileged: false
+  - name: side
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    securityContext:
+      privileged: true
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-explicit-false
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    securityContext:
+      privileged: false
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-empty-sc
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    securityContext: {}
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: root-pod-false
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  securityContext:
+    runAsNonRoot: false
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: root-container-false
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    securityContext:
+      runAsNonRoot: false
+  securityContext:
+    runAsNonRoot: true
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: root-pod-true-only
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  securityContext:
+    runAsNonRoot: true
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: root-init-false
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  initContainers:
+  - name: init
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    securityContext:
+      runAsNonRoot: false
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostpath
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  volumes:
+  - name: h
+    hostPath:
+      path: /var
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostpath-second
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  volumes:
+  - name: t
+    emptyDir: {}
+  - name: h
+    hostPath:
+      path: /var
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: volumes-empty
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  volumes: []
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deployment-bad
+  namespace: shop-dev
+spec:
+  selector:
+    matchLabels:
+      app: deployment-bad
+  template:
+    metadata:
+      labels:
+        app: deployment-bad
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        securityContext:
+          privileged: true
+          runAsNonRoot: false
+      volumes:
+      - name: h
+        hostPath:
+          path: /var
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deployment-good
+  namespace: shop-dev
+spec:
+  selector:
+    matchLabels:
+      app: deployment-good
+  template:
+    metadata:
+      labels:
+        app: deployment-good
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      securityContext:
+        runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: statefulset-bad
+  namespace: shop-dev
+spec:
+  selector:
+    matchLabels:
+      app: statefulset-bad
+  template:
+    metadata:
+      labels:
+        app: statefulset-bad
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        securityContext:
+          privileged: true
+          runAsNonRoot: false
+      volumes:
+      - name: h
+        hostPath:
+          path: /var
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: statefulset-good
+  namespace: shop-dev
+spec:
+  selector:
+    matchLabels:
+      app: statefulset-good
+  template:
+    metadata:
+      labels:
+        app: statefulset-good
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      securityContext:
+        runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: daemonset-bad
+  namespace: shop-dev
+spec:
+  selector:
+    matchLabels:
+      app: daemonset-bad
+  template:
+    metadata:
+      labels:
+        app: daemonset-bad
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        securityContext:
+          privileged: true
+          runAsNonRoot: false
+      volumes:
+      - name: h
+        hostPath:
+          path: /var
+
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: daemonset-good
+  namespace: shop-dev
+spec:
+  selector:
+    matchLabels:
+      app: daemonset-good
+  template:
+    metadata:
+      labels:
+        app: daemonset-good
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      securityContext:
+        runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: replicaset-bad
+  namespace: shop-dev
+spec:
+  selector:
+    matchLabels:
+      app: replicaset-bad
+  template:
+    metadata:
+      labels:
+        app: replicaset-bad
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        securityContext:
+          privileged: true
+          runAsNonRoot: false
+      volumes:
+      - name: h
+        hostPath:
+          path: /var
+
+---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: replicaset-good
+  namespace: shop-dev
+spec:
+  selector:
+    matchLabels:
+      app: replicaset-good
+  template:
+    metadata:
+      labels:
+        app: replicaset-good
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      securityContext:
+        runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: job-bad
+  namespace: shop-dev
+spec:
+  template:
+    metadata:
+      labels:
+        app: job-bad
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        securityContext:
+          privileged: true
+          runAsNonRoot: false
+      volumes:
+      - name: h
+        hostPath:
+          path: /var
+      restartPolicy: Never
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: job-good
+  namespace: shop-dev
+spec:
+  template:
+    metadata:
+      labels:
+        app: job-good
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      securityContext:
+        runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      restartPolicy: Never
+
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cronjob-bad
+  namespace: shop-dev
+spec:
+  schedule: 0 2 * * *
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: cronjob-bad
+        spec:
+          containers:
+          - name: app
+            image: registry.example/app:1.0
+            securityContext:
+              privileged: true
+              runAsNonRoot: false
+          volumes:
+          - name: h
+            hostPath:
+              path: /var
+          restartPolicy: Never
+
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cronjob-good
+  namespace: shop-dev
+spec:
+  schedule: 0 2 * * *
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: cronjob-good
+        spec:
+          containers:
+          - name: app
+            image: registry.example/app:1.0
+            resources:
+              limits:
+                cpu: 500m
+                memory: 256Mi
+            securityContext:
+              privileged: false
+              runAsNonRoot: true
+          securityContext:
+            runAsNonRoot: true
+          volumes:
+          - name: tmp
+            emptyDir: {}
+          restartPolicy: Never
+
+---
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: replicationcontroller-bad
+  namespace: shop-dev
+spec:
+  selector:
+    app: replicationcontroller-bad
+  template:
+    metadata:
+      labels:
+        app: replicationcontroller-bad
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        securityContext:
+          privileged: true
+          runAsNonRoot: false
+      volumes:
+      - name: h
+        hostPath:
+          path: /var
+
+---
+apiVersion: v1
+kind: ReplicationController
+metadata:
+  name: replicationcontroller-good
+  namespace: shop-dev
+spec:
+  selector:
+    app: replicationcontroller-good
+  template:
+    metadata:
+      labels:
+        app: replicationcontroller-good
+    spec:
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      securityContext:
+        runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: limits-empty-cpu
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    resources:
+      limits:
+        cpu: ''
+        memory: 256Mi
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: priv-true-string
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    securityContext:
+      privileged: 'true'
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: root-container-true-only
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+    securityContext:
+      runAsNonRoot: true
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostpath-init-only-volume-empty
+  namespace: shop-dev
+spec:
+  containers:
+  - name: app
+    image: registry.example/app:1.0
+  volumes: []

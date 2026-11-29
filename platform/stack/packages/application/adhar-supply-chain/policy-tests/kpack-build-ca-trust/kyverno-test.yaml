@@ -1,0 +1,22 @@
+# kpack-build-ca-trust (a CEL MutatingPolicy since the Kyverno 1.20 migration):
+# every kpack build pod comes out exactly as the legacy strategic-merge rule left
+# it — patched.yaml was produced by the LEGACY policy under the 1.19 CLI, so list
+# order (patched entries first) and the fields a merged entry keeps are held too.
+# Pods that are not kpack builds in adhar-system, and pod controllers, are skips.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: kpack-build-ca-trust
+policies:
+  - ../../kyverno/10-kpack-build-ca-trust.yaml
+resources:
+  - resources.yaml
+variables: ../values.yaml
+results:
+  - policy: kpack-build-ca-trust
+    kind: Pod
+    resources: [build-plain, build-existing, build-overlap, build-no-init, late-entries]
+    patchedResources: patched.yaml
+    result: pass
+  - { policy: kpack-build-ca-trust, kind: Pod, resources: [unlabelled, build-elsewhere], result: skip }
+  - { policy: kpack-build-ca-trust, kind: Deployment, resources: [build-deploy], result: skip }

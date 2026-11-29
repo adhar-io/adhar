@@ -1,9 +1,12 @@
 # supply-chain-policies — ADR-0019 admission pack (Audit → Enforce)
 
-Three Kyverno `ClusterPolicy` objects, shipped **twice**: once in Audit mode and
-once in Enforce mode. The pair differ only in `failureAction` (and, for the
-signature policy, in digest pinning), so **what the Audit stage reports is
-exactly what the Enforce stage would block**.
+Three Kyverno CEL policies (`policies.kyverno.io/v1`: two `ValidatingPolicy`,
+one `ImageValidatingPolicy`), shipped **twice**: once in Audit mode and once in
+Enforce mode. The pair differ only in `validationActions` (`[Audit]` /
+`[Deny]`), in digest pinning for the signature policy, and in the one legacy
+rule the Enforce stage keeps — an UPDATE of an object that ALREADY violated is
+let through (see "CEL migration"). So **what the Audit stage reports for new
+workloads is exactly what the Enforce stage would block**.
 
 | Policy (audit / enforce) | What it checks |
 |---|---|
@@ -35,13 +38,16 @@ cosign sign --key=k8s://adhar-system/cosign-key --tlog-upload=false \
   Rekor to look up, so the attestor MUST set `rekor.ignoreTlog: true`. The policy
   that shipped before this package pointed at `https://rekor.sigstore.dev`, which
   made every platform-built image fail verification — invisible only because the
-  policy could only Audit.
+  policy could only Audit. (In the CEL attestor the field is
+  `ctlog.insecureIgnoreTlog: true`.)
 * **Kyverno can read the key directly.** Kyverno runs in `adhar-system` and its
   `kyverno:admission-controller` Role grants `get` on Secrets there, so the
-  `keys.secret` attestor reads the live public half. Nothing to copy, nothing to
-  keep in sync when the key is rotated.
-* **Keyless is kept as an alternative** (`attestors[0].count: 1` — any one entry
-  satisfies the rule) for `ghcr.io/adhar-io/*`: `.goreleaser.yaml` `docker_signs`
+  `platformKey` attestor reads the live public half at admission time
+  (`resource.Get` of the Secret, base64-decoded — what the legacy `keys.secret`
+  attestor did). Nothing to copy, nothing to keep in sync when the key is rotated.
+* **Keyless is kept as an alternative** (the validation accepts an image that
+  EITHER attestor verifies, the key first — the legacy `count: 1`) for
+  `ghcr.io/adhar-io/*`: `.goreleaser.yaml` `docker_signs`
   runs `cosign sign --yes` inside the `release` GitHub Actions workflow with
   `id-token: write`, so those images carry a Fulcio certificate with issuer
   `https://token.actions.githubusercontent.com` and subject
@@ -79,17 +85,16 @@ the other two files in `manifests/enforce/`. They are separate files precisely s
 each can be staged independently — signatures first is the usual order, registry
 allowlist last (it is the loosest rule and needs tightening first, see below).
 
-**To enforce for only some namespaces,** add a `namespaceSelector` to the
-enforce policies' `match` block, e.g.
+**To enforce for only some namespaces,** add a requirement to the enforce
+policies' `matchConstraints.namespaceSelector` (keep the two exclusions), e.g.
 
 ```yaml
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/supply-chain: enforce
+    namespaceSelector:
+      matchExpressions:
+        # ... the two exclusions below stay ...
+        - key: adhar.io/supply-chain
+          operator: In
+          values: ["enforce"]
 ```
 
 and label the namespaces you want gated. That is the recommended first step on a
@@ -107,21 +112,20 @@ label — so an Enforce flip can never brick the platform:
   ApplicationSet stamps on every namespace it creates via
   `managedNamespaceMetadata`.
 
-`adhar-system` and `kube-system` appear in **every** rule's exclude block. Gating
+`adhar-system` and `kube-system` appear in **every** policy's namespaceSelector. Gating
 the platform's own reconcile loop is an ADR-0012-class cluster-wide risk, and
 foundation images are pinned at the release boundary instead.
 
 Note that `application/supply-chain/manifests/40-verify-images.yaml` already
 ships a *narrow* always-Enforce policy (`verify-supply-chain-images`) covering
-only `harbor-core.adhar-system.svc.cluster.local/library/*` outside
-`adhar-system`, with its public key patched in at sync time by the
-`cosign-policy-sync` Job. This package is the broader, staged rollout around it;
-the two are consistent (same key, same `ignoreTlog` posture).
+only the Harbor `library` project outside `adhar-system`, reading the same
+`cosign-key` Secret. This package is the broader, staged rollout around it; the
+two are consistent (same key, same `ignoreTlog` posture).
 
 ## Before you enforce
 
-1. `kubectl get clusterpolicyreport -o wide` — the Audit stage must be clean for
-   the namespaces you are about to gate.
+1. `kubectl get policyreport -A -o wide` — the Audit stage must be clean for the
+   namespaces you are about to gate.
 2. Tighten `restrict-image-registries` — `docker.io`, `ghcr.io` and `quay.io` are
    broad enough that the rule verifies very little. Target end state: Harbor
    (including proxy-cache projects) plus `cgr.dev`.
@@ -137,3 +141,33 @@ the two are consistent (same key, same `ignoreTlog` posture).
    asking for `failurePolicy: Fail` (the drill included). That is why the drill
    hard-requires a ready `kyverno-admission-controller` before it asserts
    anything.
+
+## CEL migration (Kyverno 1.20)
+
+Kyverno 1.20 deleted the `kyverno.io` ClusterPolicy engine: a ClusterPolicy left
+behind enforces nothing, silently. Every policy here is now a CEL type of the
+SAME name, so Argo CD prunes the old object and creates the new one in one sync.
+Proof lives in `policy-tests/` (`make policy-test`): `disallow-latest-tag` and
+`restrict-image-registries` keep the legacy fixtures' verdicts row for row;
+`verify-image-signatures` runs on rendered copies of the two templates (the CLI
+cannot load a `.tmpl`; `TestSignaturePolicyFixturesAreTheRenderedTemplates`
+keeps them identical) and is offline by design. Its signed / unsigned /
+wrong-key / init-container / Deployment verdicts were proven against a real
+OCI registry with cosign-signed images, legacy policy on the 1.19 CLI against
+the CEL policy on the 1.20 CLI: identical.
+
+What has no exact CEL equivalent, and what stands in for it:
+
+* **Autogen.** The one `core/v1 pods` rule (no objectSelector, no excluded
+  rules) is what makes Kyverno generate the Deployment / DaemonSet / StatefulSet
+  / ReplicaSet / Job / CronJob twins. ReplicationController is no longer among
+  them (legacy autogen included it).
+* **`allowExistingViolations`** (on by default for a legacy Enforce rule: an
+  UPDATE of an object that already violated is let through). The two Enforce
+  ValidatingPolicies write it into their expression; the Audit ones never had it.
+* **verifyImages' "unchanged image" skip.** The legacy rule did not re-verify an
+  unchanged image it had already verified on UPDATE. A match condition skips an
+  UPDATE that changes no image (any changed image re-verifies them all).
+* **Reports.** A Pod with no in-scope image is a `pass` row for the signature
+  policy (legacy: no row); at Audit, an image whose registry cannot be reached
+  is an `error` (legacy: `fail`). At Enforce both still deny.

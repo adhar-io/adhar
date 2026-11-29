@@ -1575,7 +1575,9 @@ controller:
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s - a contended node misses a 1 s probe and
+    # kubelet kills a healthy pod (TestNoBootstrapProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 5
 
   # -- terminationGracePeriodSeconds for container lifecycle hook
   terminationGracePeriodSeconds: 30
@@ -1946,7 +1948,8 @@ dex:
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s (disabled today; safe if enabled).
+    timeoutSeconds: 5
 
   readinessProbe:
     # -- Enable Kubernetes readiness probe for Dex >= 2.28.0
@@ -1966,7 +1969,8 @@ dex:
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s (disabled today; safe if enabled).
+    timeoutSeconds: 5
 
   # -- terminationGracePeriodSeconds for container lifecycle hook
   terminationGracePeriodSeconds: 30
@@ -2835,7 +2839,9 @@ server:
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s - a contended node misses a 1 s probe and
+    # kubelet kills a healthy pod (TestNoBootstrapProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 5
 
   livenessProbe:
     # -- Minimum consecutive failures for the [probe] to be considered failed after having succeeded
@@ -2847,7 +2853,9 @@ server:
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s - a contended node misses a 1 s probe and
+    # kubelet kills a healthy pod (TestNoBootstrapProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 5
 
   # -- terminationGracePeriodSeconds for container lifecycle hook
   terminationGracePeriodSeconds: 30
@@ -3515,7 +3523,9 @@ repoServer:
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s - a contended node misses a 1 s probe and
+    # kubelet kills a healthy pod (TestNoBootstrapProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 5
 
   livenessProbe:
     # -- Minimum consecutive failures for the [probe] to be considered failed after having succeeded
@@ -3527,7 +3537,9 @@ repoServer:
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s - a contended node misses a 1 s probe and
+    # kubelet kills a healthy pod (TestNoBootstrapProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 5
 
   # -- terminationGracePeriodSeconds for container lifecycle hook
   terminationGracePeriodSeconds: 30
@@ -3901,7 +3913,9 @@ applicationSet:
     # -- How often (in seconds) to perform the [probe]
     periodSeconds: 10
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s - a contended node misses a 1 s probe and
+    # kubelet kills a healthy pod (TestNoBootstrapProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 5
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Minimum consecutive failures for the [probe] to be considered failed after having succeeded
@@ -3915,7 +3929,9 @@ applicationSet:
     # -- How often (in seconds) to perform the [probe]
     periodSeconds: 10
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s - a contended node misses a 1 s probe and
+    # kubelet kills a healthy pod (TestNoBootstrapProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 5
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Minimum consecutive failures for the [probe] to be considered failed after having succeeded
@@ -4301,7 +4317,9 @@ notifications:
     # -- How often (in seconds) to perform the [probe]
     periodSeconds: 10
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s - a contended node misses a 1 s probe and
+    # kubelet kills a healthy pod (TestNoBootstrapProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 5
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Minimum consecutive failures for the [probe] to be considered failed after having succeeded
@@ -4315,7 +4333,9 @@ notifications:
     # -- How often (in seconds) to perform the [probe]
     periodSeconds: 10
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s - a contended node misses a 1 s probe and
+    # kubelet kills a healthy pod (TestNoBootstrapProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 5
     # -- Minimum consecutive successes for the [probe] to be considered successful after having failed
     successThreshold: 1
     # -- Minimum consecutive failures for the [probe] to be considered failed after having succeeded
@@ -4799,7 +4819,9 @@ commitServer:
     # -- How often (in seconds) to perform the [probe]
     periodSeconds: 10
     # -- Number of seconds after which the [probe] times out
-    timeoutSeconds: 1
+    # adhar: raised from the chart's 1 s - a contended node misses a 1 s probe and
+    # kubelet kills a healthy pod (TestNoBootstrapProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 5
     # -- Minimum consecutive failures for the [probe] to be considered failed after having succeeded
     failureThreshold: 3
 

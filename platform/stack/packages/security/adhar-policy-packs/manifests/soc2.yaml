@@ -7,8 +7,25 @@
 # appear in PolicyReports without blocking anything (ADR-0019 staged rollout).
 # Policy names carry the `soc2-` prefix so the pack can coexist with the
 # baseline security/kyverno-policies package's cluster-scoped policies.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# CEL ValidatingPolicies since the Kyverno 1.20 migration (1.20 deleted the
+# legacy kyverno.io engine; a ClusterPolicy enforces nothing there). What
+# carries over, and how:
+#   * the six excluded namespaces are a namespaceSelector on
+#     `kubernetes.io/metadata.name` (the label the API server stamps on every
+#     namespace): an excluded workload reports nothing, as with `exclude`;
+#   * a policy that matches only Pods is still applied to their controllers.
+#     Kyverno generates the variants itself (Deployment, StatefulSet, DaemonSet,
+#     ReplicaSet, Job, CronJob; `object.spec` becomes the pod template's spec and
+#     `object.metadata.labels` the pod template's labels). A ReplicationController
+#     is no longer among them. A namespaceSelector keeps that autogen; an
+#     objectSelector or an excludeResourceRule would turn it off;
+#   * a kind the legacy rule named with no API group (Job, CronJob, ...) matched
+#     every group's, Volcano's among them: `apiGroups: ["*"]` keeps that reach;
+#   * every JMESPath expression is written out as CEL beside the rule it came from.
+# Proven both ways by policy-tests/ (make policy-test).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: soc2-require-pinned-images
   labels:
@@ -24,43 +41,42 @@ metadata:
       pinned by digest or an explicit tag, and the mutable `:latest` tag is
       disallowed. Audit mode: violations are reported, not blocked.
 spec:
-  validationFailureAction: Audit
-  background: true
   failurePolicy: Ignore
-  rules:
-    - name: require-digest-or-tag
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-                - adhar-system
-                - crossplane-system
-                - local-path-storage
-      validate:
-        message: >-
-          Images must be pinned by digest (`@sha256:...`) or an explicit tag;
-          `:latest` and untagged images are not reproducible.
-        foreach:
-          - list: "request.object.spec.containers"
-            deny:
-              conditions:
-                any:
-                  - key: "{{ element.image }}"
-                    operator: Equals
-                    value: "*:latest"
-                  - key: "{{ (contains(element.image, ':') || contains(element.image, '@')) }}"
-                    operator: Equals
-                    value: false
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - adhar-system
+            - crossplane-system
+            - local-path-storage
+  validations:
+    # Legacy: foreach container, deny when `image` equals the wildcard `*:latest`
+    # or when `contains(image, ':') || contains(image, '@')` is false.
+    - expression: >-
+        object.spec.containers.all(c,
+          !c.image.endsWith(':latest') &&
+          (c.image.contains(':') || c.image.contains('@')))
+      message: >-
+        Images must be pinned by digest (`@sha256:...`) or an explicit tag;
+        `:latest` and untagged images are not reproducible.
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: soc2-require-workload-labels
   labels:
@@ -79,49 +95,49 @@ metadata:
       composes carries (a BatchJob's runs and schedules among them). Audit
       mode: violations are reported, not blocked.
 spec:
-  validationFailureAction: Audit
-  background: true
   failurePolicy: Ignore
-  rules:
-    - name: require-app-and-owner-labels
-      match:
-        any:
-          - resources:
-              kinds:
-                - Deployment
-                - StatefulSet
-                - DaemonSet
-                - Job
-                - CronJob
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-                - adhar-system
-                - crossplane-system
-                - local-path-storage
-      validate:
-        message: >-
-          The label `app.kubernetes.io/name` and an owner (`adhar.io/owner`, or
-          the hierarchy's `adhar.io/team`) are required on workload controllers.
-        # The team is the owner ADR-0026's hierarchy records on everything a
-        # composition emits; requiring adhar.io/owner alone failed every composed
-        # run and schedule, which no team can label (the composition owns them).
-        anyPattern:
-          - metadata:
-              labels:
-                app.kubernetes.io/name: "?*"
-                adhar.io/owner: "?*"
-          - metadata:
-              labels:
-                app.kubernetes.io/name: "?*"
-                adhar.io/team: "?*"
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources:
+          - deployments
+          - statefulsets
+          - daemonsets
+          - jobs
+          - cronjobs
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - adhar-system
+            - crossplane-system
+            - local-path-storage
+  validations:
+    # The team is the owner ADR-0026's hierarchy records on everything a
+    # composition emits; requiring adhar.io/owner alone failed every composed
+    # run and schedule, which no team can label (the composition owns them).
+    # Legacy: anyPattern of {name: "?*", owner: "?*"} / {name: "?*", team: "?*"}.
+    - expression: >-
+        object.metadata.?labels[?'app.kubernetes.io/name'].orValue('') != '' &&
+        (object.metadata.?labels[?'adhar.io/owner'].orValue('') != '' ||
+         object.metadata.?labels[?'adhar.io/team'].orValue('') != '')
+      message: >-
+        The label `app.kubernetes.io/name` and an owner (`adhar.io/owner`, or
+        the hierarchy's `adhar.io/team`) are required on workload controllers.
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: soc2-restrict-image-registries
   labels:
@@ -141,64 +157,57 @@ metadata:
       registries before relying on the findings. Audit mode: violations are
       reported, not blocked.
 spec:
-  validationFailureAction: Audit
-  background: true
   failurePolicy: Ignore
-  rules:
-    - name: allowed-registries
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-                - adhar-system
-                - crossplane-system
-                - local-path-storage
-      validate:
-        message: >-
-          Image registry is not in the approved allowlist (platform registries
-          / trusted public registries). Extend the allowlist in the
-          soc2-restrict-image-registries policy for your organization.
-        foreach:
-          - list: "request.object.spec.containers"
-            deny:
-              conditions:
-                all:
-                  # PLACEHOLDER ALLOWLIST: platform registries first, then
-                  # common public registries. Adjust before enforcing.
-                  - key: "{{ element.image }}"
-                    operator: NotEquals
-                    value: "gitea.adhar.localtest.me*"
-                  - key: "{{ element.image }}"
-                    operator: NotEquals
-                    value: "harbor.*"
-                  # The same Harbor by its in-cluster Service, which is how the
-                  # control plane names images it composes (a BatchJob's runs).
-                  # "harbor.*" does not match "harbor-core.…".
-                  - key: "{{ element.image }}"
-                    operator: NotEquals
-                    value: "harbor-core.adhar-system.svc.cluster.local/*"
-                  - key: "{{ element.image }}"
-                    operator: NotEquals
-                    value: "ghcr.io/*"
-                  - key: "{{ element.image }}"
-                    operator: NotEquals
-                    value: "quay.io/*"
-                  - key: "{{ element.image }}"
-                    operator: NotEquals
-                    value: "docker.io/*"
-                  - key: "{{ element.image }}"
-                    operator: NotEquals
-                    value: "registry.k8s.io/*"
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - adhar-system
+            - crossplane-system
+            - local-path-storage
+  validations:
+    # PLACEHOLDER ALLOWLIST: platform registries first, then common public
+    # registries. Adjust before enforcing. Legacy: foreach container, deny when
+    # the image equals NONE of these wildcards; each trailing `*` is a prefix:
+    #   gitea.adhar.localtest.me*   harbor.*   ghcr.io/*   quay.io/*
+    #   docker.io/*   registry.k8s.io/*
+    #   harbor-core.adhar-system.svc.cluster.local/*
+    # The last is the same Harbor by its in-cluster Service, which is how the
+    # control plane names images it composes (a BatchJob's runs). "harbor.*"
+    # does not match "harbor-core.…".
+    - expression: >-
+        object.spec.containers.all(c,
+          [
+            'gitea.adhar.localtest.me',
+            'harbor.',
+            'harbor-core.adhar-system.svc.cluster.local/',
+            'ghcr.io/',
+            'quay.io/',
+            'docker.io/',
+            'registry.k8s.io/'
+          ].exists(prefix, c.image.startsWith(prefix)))
+      message: >-
+        Image registry is not in the approved allowlist (platform registries
+        / trusted public registries). Extend the allowlist in the
+        soc2-restrict-image-registries policy for your organization.
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: soc2-require-pod-probes
   labels:
@@ -214,51 +223,51 @@ metadata:
       unhealthy workloads: every container must define both a livenessProbe
       and a readinessProbe. Audit mode: violations are reported, not blocked.
 spec:
-  validationFailureAction: Audit
-  background: true
   failurePolicy: Ignore
-  rules:
-    - name: require-liveness-readiness
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-                - adhar-system
-                - crossplane-system
-                - local-path-storage
-      # A batch run has nothing to probe: it runs to completion, serves nothing, and
-      # its failure is an exit code (design 0025 §5.7). A precondition rather than an
-      # exclude: a selector in match or exclude would turn this rule's autogen off.
-      preconditions:
-        all:
-          - key: "{{ request.object.metadata.labels.\"adhar.io/workload\" || '' }}"
-            operator: NotEquals
-            value: batch
-      validate:
-        message: >-
-          Every container must define both a livenessProbe and a
-          readinessProbe.
-        foreach:
-          - list: "request.object.spec.containers"
-            deny:
-              conditions:
-                any:
-                  - key: livenessProbe
-                    operator: AllNotIn
-                    value: "{{ element.keys(@) }}"
-                  - key: readinessProbe
-                    operator: AllNotIn
-                    value: "{{ element.keys(@) }}"
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - adhar-system
+            - crossplane-system
+            - local-path-storage
+  # A batch run has nothing to probe: it runs to completion, serves nothing, and
+  # its failure is an exit code (design 0025 §5.7). A matchCondition rather than
+  # an objectSelector: an objectSelector would turn this policy's autogen off,
+  # and autogen reads this label off the POD TEMPLATE of a Job or CronJob, which
+  # is where the BatchJob composition puts it. Reported as `skip`, as the legacy
+  # precondition was.
+  matchConditions:
+    - name: not-a-batch-run
+      expression: >-
+        object.metadata.?labels[?'adhar.io/workload'].orValue('') != 'batch'
+  validations:
+    # Legacy: foreach container, deny when `livenessProbe` or `readinessProbe`
+    # is not among the container's keys.
+    - expression: >-
+        object.spec.containers.all(c,
+          has(c.livenessProbe) && has(c.readinessProbe))
+      message: >-
+        Every container must define both a livenessProbe and a
+        readinessProbe.
 ---
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: soc2-audit-networkpolicy-presence
   labels:
@@ -276,37 +285,40 @@ metadata:
       reports namespaces with no NetworkPolicy. Audit mode: violations are
       reported, not blocked.
 spec:
-  validationFailureAction: Audit
-  background: true
   failurePolicy: Ignore
-  rules:
-    - name: namespace-has-networkpolicy
-      match:
-        any:
-          - resources:
-              kinds: ["Namespace"]
-      exclude:
-        any:
-          - resources:
-              names:
-                - kube-system
-                - kube-public
-                - kube-node-lease
-                - adhar-system
-                - crossplane-system
-                - local-path-storage
-      context:
-        - name: policyCount
-          apiCall:
-            urlPath: "/apis/networking.k8s.io/v1/namespaces/{{ request.object.metadata.name }}/networkpolicies"
-            jmesPath: "items | length(@)"
-      validate:
-        message: >-
-          The namespace has no NetworkPolicy. Define at least one so traffic
-          in the namespace is segmented by intent.
-        deny:
-          conditions:
-            all:
-              - key: "{{ policyCount }}"
-                operator: Equals
-                value: 0
+  validationActions:
+    - Audit
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  # The legacy rule excluded these by `names`. A matchCondition on the
+  # Namespace's own name reports them as `skip` where `exclude` reported nothing.
+  matchConditions:
+    - name: not-a-platform-namespace
+      expression: >-
+        !(object.metadata.name in [
+          'kube-system',
+          'kube-public',
+          'kube-node-lease',
+          'adhar-system',
+          'crossplane-system',
+          'local-path-storage'
+        ])
+  variables:
+    # Legacy: apiCall GET /apis/networking.k8s.io/v1/namespaces/<name>/networkpolicies
+    # with jmesPath `items | length(@)`. If the list cannot be read the policy
+    # errors and, being failurePolicy: Ignore and Audit, blocks nothing.
+    - name: policyCount
+      expression: >-
+        resource.List('networking.k8s.io/v1', 'networkpolicies', object.metadata.name).items.orValue([]).size()
+  validations:
+    - expression: variables.policyCount > 0
+      message: >-
+        The namespace has no NetworkPolicy. Define at least one so traffic
+        in the namespace is segmented by intent.

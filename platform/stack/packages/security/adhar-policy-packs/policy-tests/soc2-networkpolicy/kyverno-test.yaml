@@ -1,0 +1,19 @@
+# soc2-audit-networkpolicy-presence (CEL ValidatingPolicy since the Kyverno 1.20
+# migration): a namespace with at least one NetworkPolicy passes, one with none
+# fails, and the platform's own namespaces are out of scope (`skip`: the
+# exclusion is a matchCondition). The count is read from the cluster with
+# resource.List, which replaced the legacy apiCall; cluster.yaml is that cluster.
+# Rows carry no `rule`: a CEL policy has no named rules.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: soc2-networkpolicy
+policies:
+  - ../../manifests/soc2.yaml
+resources:
+  - resources.yaml
+context: cluster.yaml
+results:
+  - { policy: soc2-audit-networkpolicy-presence, kind: Namespace, resources: [segmented, two-policies], result: pass }
+  - { policy: soc2-audit-networkpolicy-presence, kind: Namespace, resources: [flat-open, neighbour-has-one], result: fail }
+  - { policy: soc2-audit-networkpolicy-presence, kind: Namespace, resources: [adhar-system, kube-system], result: skip }

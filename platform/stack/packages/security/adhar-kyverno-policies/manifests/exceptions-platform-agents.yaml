@@ -8,9 +8,20 @@
 # policies keep enforcing everything else for them and everything for
 # everyone else. Kyverno honours exceptions only from adhar-system
 # (security/kyverno values: features.policyExceptions.namespace).
+# A policies.kyverno.io PolicyException since the Kyverno 1.20 migration (the
+# kyverno.io/v2 kind binds only to the legacy engine 1.20 deleted). What changed
+# shape, not meaning:
+#   * `policyRefs` names whole policies. The legacy form named rules, and named
+#     every rule of each policy the platform ships, so nothing is wider;
+#   * kinds, namespaces and name patterns are matchConditions, ALL of which must
+#     hold. A pod a controller creates has no name at admission, only a
+#     generateName, which the legacy name match read too;
+#   * the pod-controller variants Kyverno generates for a Pod policy are covered
+#     by the same exception: it is evaluated against the controller itself.
+# Proven by policy-tests/pod-security-baseline.
 ---
 # The CNI and its Envoy/operator: eBPF datapath, host networking, BPF and cgroup mounts, privileged init containers.
-apiVersion: kyverno.io/v2
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: platform-agent-cilium
@@ -18,52 +29,38 @@ metadata:
   labels:
     app.kubernetes.io/part-of: adhar-kyverno-policies
 spec:
-  exceptions:
-  - policyName: disallow-capabilities
-    ruleNames:
-    - adding-capabilities
-    - autogen-adding-capabilities
-  - policyName: disallow-host-namespaces
-    ruleNames:
-    - host-namespaces
-    - autogen-host-namespaces
-  - policyName: disallow-host-path
-    ruleNames:
-    - host-path
-    - autogen-host-path
-  - policyName: disallow-host-ports
-    ruleNames:
-    - host-ports-none
-    - autogen-host-ports-none
-  - policyName: disallow-privileged-containers
-    ruleNames:
-    - privileged-containers
-    - autogen-privileged-containers
-  - policyName: disallow-selinux
-    ruleNames:
-    - selinux-type
-    - autogen-selinux-type
-    - selinux-user-role
-    - autogen-selinux-user-role
-  - policyName: restrict-apparmor-profiles
-    ruleNames:
-    - app-armor
-    - autogen-app-armor
-  - policyName: restrict-seccomp
-    ruleNames:
-    - check-seccomp
-    - autogen-check-seccomp
-  match:
-    any:
-    - resources:
-        kinds: [Pod, DaemonSet, Deployment, ReplicaSet, StatefulSet]
-        namespaces: [adhar-system]
-        names:
-        - cilium
-        - "cilium-*"
+  policyRefs:
+  - name: disallow-capabilities
+    kind: ValidatingPolicy
+  - name: disallow-host-namespaces
+    kind: ValidatingPolicy
+  - name: disallow-host-path
+    kind: ValidatingPolicy
+  - name: disallow-host-ports
+    kind: ValidatingPolicy
+  - name: disallow-privileged-containers
+    kind: ValidatingPolicy
+  - name: disallow-selinux
+    kind: ValidatingPolicy
+  - name: restrict-apparmor-profiles
+    kind: ValidatingPolicy
+  - name: restrict-seccomp
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['adhar-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n == 'cilium' ||
+        n.startsWith('cilium-'))
 ---
 # Runtime security: reads kernel events (privileged) and host paths (/proc, /etc, container runtime socket).
-apiVersion: kyverno.io/v2
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: platform-agent-falco
@@ -71,26 +68,26 @@ metadata:
   labels:
     app.kubernetes.io/part-of: adhar-kyverno-policies
 spec:
-  exceptions:
-  - policyName: disallow-host-path
-    ruleNames:
-    - host-path
-    - autogen-host-path
-  - policyName: disallow-privileged-containers
-    ruleNames:
-    - privileged-containers
-    - autogen-privileged-containers
-  match:
-    any:
-    - resources:
-        kinds: [Pod, DaemonSet, Deployment, ReplicaSet, StatefulSet]
-        namespaces: [adhar-system]
-        names:
-        - falco
-        - "falco-*"
+  policyRefs:
+  - name: disallow-host-path
+    kind: ValidatingPolicy
+  - name: disallow-privileged-containers
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['adhar-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n == 'falco' ||
+        n.startsWith('falco-'))
 ---
 # eBPF runtime enforcement: host PID namespace, BPF filesystem, privileged.
-apiVersion: kyverno.io/v2
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: platform-agent-tetragon
@@ -98,30 +95,28 @@ metadata:
   labels:
     app.kubernetes.io/part-of: adhar-kyverno-policies
 spec:
-  exceptions:
-  - policyName: disallow-host-namespaces
-    ruleNames:
-    - host-namespaces
-    - autogen-host-namespaces
-  - policyName: disallow-host-path
-    ruleNames:
-    - host-path
-    - autogen-host-path
-  - policyName: disallow-privileged-containers
-    ruleNames:
-    - privileged-containers
-    - autogen-privileged-containers
-  match:
-    any:
-    - resources:
-        kinds: [Pod, DaemonSet, Deployment, ReplicaSet, StatefulSet]
-        namespaces: [adhar-system]
-        names:
-        - tetragon
-        - "tetragon-*"
+  policyRefs:
+  - name: disallow-host-namespaces
+    kind: ValidatingPolicy
+  - name: disallow-host-path
+    kind: ValidatingPolicy
+  - name: disallow-privileged-containers
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['adhar-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n == 'tetragon' ||
+        n.startsWith('tetragon-'))
 ---
 # Node metrics: reads /proc and /sys of the host and listens on the host network.
-apiVersion: kyverno.io/v2
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: platform-agent-node-exporter
@@ -129,29 +124,27 @@ metadata:
   labels:
     app.kubernetes.io/part-of: adhar-kyverno-policies
 spec:
-  exceptions:
-  - policyName: disallow-host-namespaces
-    ruleNames:
-    - host-namespaces
-    - autogen-host-namespaces
-  - policyName: disallow-host-path
-    ruleNames:
-    - host-path
-    - autogen-host-path
-  - policyName: disallow-host-ports
-    ruleNames:
-    - host-ports-none
-    - autogen-host-ports-none
-  match:
-    any:
-    - resources:
-        kinds: [Pod, DaemonSet, Deployment, ReplicaSet, StatefulSet]
-        namespaces: [adhar-system]
-        names:
-        - "prometheus-prometheus-node-exporter*"
+  policyRefs:
+  - name: disallow-host-namespaces
+    kind: ValidatingPolicy
+  - name: disallow-host-path
+    kind: ValidatingPolicy
+  - name: disallow-host-ports
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['adhar-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.startsWith('prometheus-prometheus-node-exporter'))
 ---
 # Velero node agent: reads host paths for pod volume backups and restores.
-apiVersion: kyverno.io/v2
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: platform-agent-velero-node-agent
@@ -159,22 +152,24 @@ metadata:
   labels:
     app.kubernetes.io/part-of: adhar-kyverno-policies
 spec:
-  exceptions:
-  - policyName: disallow-host-path
-    ruleNames:
-    - host-path
-    - autogen-host-path
-  match:
-    any:
-    - resources:
-        kinds: [Pod, DaemonSet, Deployment, ReplicaSet, StatefulSet]
-        namespaces: [adhar-system]
-        names:
-        - node-agent
-        - "node-agent-*"
+  policyRefs:
+  - name: disallow-host-path
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['adhar-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n == 'node-agent' ||
+        n.startsWith('node-agent-'))
 ---
 # Writes the containerd certs.d host config so nodes can pull from the in-cluster Harbor.
-apiVersion: kyverno.io/v2
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: platform-agent-harbor-node-registry-trust
@@ -182,21 +177,23 @@ metadata:
   labels:
     app.kubernetes.io/part-of: adhar-kyverno-policies
 spec:
-  exceptions:
-  - policyName: disallow-host-path
-    ruleNames:
-    - host-path
-    - autogen-host-path
-  match:
-    any:
-    - resources:
-        kinds: [Pod, DaemonSet, Deployment, ReplicaSet, StatefulSet]
-        namespaces: [adhar-system]
-        names:
-        - "harbor-node-registry-trust*"
+  policyRefs:
+  - name: disallow-host-path
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['adhar-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.startsWith('harbor-node-registry-trust'))
 ---
 # Host-network proxy that lets the kube-apiserver reach Keycloak's discovery on every control-plane node.
-apiVersion: kyverno.io/v2
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: platform-agent-oidc-loopback-proxy
@@ -204,21 +201,23 @@ metadata:
   labels:
     app.kubernetes.io/part-of: adhar-kyverno-policies
 spec:
-  exceptions:
-  - policyName: disallow-host-namespaces
-    ruleNames:
-    - host-namespaces
-    - autogen-host-namespaces
-  match:
-    any:
-    - resources:
-        kinds: [Pod, DaemonSet, Deployment, ReplicaSet, StatefulSet]
-        namespaces: [adhar-system]
-        names:
-        - "oidc-loopback-proxy*"
+  policyRefs:
+  - name: disallow-host-namespaces
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['adhar-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.startsWith('oidc-loopback-proxy'))
 ---
 # The operator's init container sets vm.max_map_count (a node sysctl), which needs privilege.
-apiVersion: kyverno.io/v2
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: platform-agent-opensearch
@@ -226,22 +225,24 @@ metadata:
   labels:
     app.kubernetes.io/part-of: adhar-kyverno-policies
 spec:
-  exceptions:
-  - policyName: disallow-privileged-containers
-    ruleNames:
-    - privileged-containers
-    - autogen-privileged-containers
-  match:
-    any:
-    - resources:
-        kinds: [Pod, DaemonSet, Deployment, ReplicaSet, StatefulSet]
-        namespaces: [adhar-system]
-        names:
-        - "opensearch-nodes*"
-        - "opensearch-bootstrap*"
+  policyRefs:
+  - name: disallow-privileged-containers
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['adhar-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.startsWith('opensearch-nodes') ||
+        n.startsWith('opensearch-bootstrap'))
 ---
 # The cloud's CSI node driver (mounts block devices: privileged + host paths) and cloud-controller-manager (host network).
-apiVersion: kyverno.io/v2
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: platform-agent-cloud-integration
@@ -249,26 +250,24 @@ metadata:
   labels:
     app.kubernetes.io/part-of: adhar-kyverno-policies
 spec:
-  exceptions:
-  - policyName: disallow-host-namespaces
-    ruleNames:
-    - host-namespaces
-    - autogen-host-namespaces
-  - policyName: disallow-host-path
-    ruleNames:
-    - host-path
-    - autogen-host-path
-  - policyName: disallow-privileged-containers
-    ruleNames:
-    - privileged-containers
-    - autogen-privileged-containers
-  match:
-    any:
-    - resources:
-        kinds: [Pod, DaemonSet, Deployment, ReplicaSet, StatefulSet]
-        namespaces: [kube-system]
-        names:
-        - "*csi-node*"
-        - "*csi-controller*"
-        - "*cloud-controller-manager*"
-        - "csi-*"
+  policyRefs:
+  - name: disallow-host-namespaces
+    kind: ValidatingPolicy
+  - name: disallow-host-path
+    kind: ValidatingPolicy
+  - name: disallow-privileged-containers
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['kube-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.contains('csi-node') ||
+        n.contains('csi-controller') ||
+        n.contains('cloud-controller-manager') ||
+        n.startsWith('csi-'))

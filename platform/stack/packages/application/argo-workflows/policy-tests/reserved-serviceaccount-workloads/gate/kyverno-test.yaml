@@ -1,0 +1,19 @@
+# A gate may start the resilience runner in adhar-system exactly as its CronJob defines it, and nothing else.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: reserved-serviceaccount-workloads-gate}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Job
+  resources: [adhar-system/adhar-gate-cart-test-12345]
+  result: pass
+- policy: adhar-reserved-serviceaccount-workloads
+  kind: Job
+  resources: [adhar-system/adhar-gate-borrowed-identity, adhar-system/adhar-gate-own-command, adhar-system/adhar-gate-bash-function,
+    adhar-system/adhar-gate-wildcard-env, adhar-system/adhar-gate-post-start, adhar-system/adhar-gate-exec-probe, adhar-system/adhar-gate-host-path,
+    adhar-system/adhar-gate-other-script, adhar-system/adhar-gate-host-pid]
+  result: fail

@@ -108,7 +108,10 @@ def _daemonset_manifest(pkg_root):
     Charts pulled at sync time are invisible here, so this can only
     under-detect — it never fails a package for a DaemonSet it does not ship.
     """
-    for root, _, names in os.walk(pkg_root):
+    for root, dirs, names in os.walk(pkg_root):
+        # A policy fixture (policy-tests/) is kyverno CLI input, never synced:
+        # it may hold a DaemonSet precisely to prove a policy refuses one.
+        dirs[:] = [d for d in dirs if d != "policy-tests"]
         for name in sorted(names):
             if name == "adhar-package.yaml":
                 continue

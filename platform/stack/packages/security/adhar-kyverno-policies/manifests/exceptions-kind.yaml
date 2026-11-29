@@ -1,72 +1,57 @@
-apiVersion: kyverno.io/v2
+# Kubernetes' own system pods and Kind's (kube-system, local-path-storage).
+# A policies.kyverno.io PolicyException since the Kyverno 1.20 migration (the
+# kyverno.io/v2 kind binds only to the legacy engine 1.20 deleted). What changed
+# shape, not meaning:
+#   * `policyRefs` names whole policies. The legacy form named rules, and named
+#     every rule of each policy the platform ships, so nothing is wider;
+#   * kinds, namespaces and name patterns are matchConditions, ALL of which must
+#     hold. A pod a controller creates has no name at admission, only a
+#     generateName, which the legacy name match read too;
+#   * the pod-controller variants Kyverno generates for a Pod policy are covered
+#     by the same exception: it is evaluated against the controller itself.
+# Proven by policy-tests/pod-security-baseline.
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: system-adhar-operation
   namespace: adhar-system
 spec:
-  exceptions:
-  - policyName: disallow-host-path
-    ruleNames:
-    - host-path
-    - autogen-host-path
-  - policyName: disallow-privilege-escalation
-    ruleNames:
-    - privilege-escalation
-    - autogen-privilege-escalation
-  - policyName: disallow-privileged-containers
-    ruleNames:
-    - privileged-containers
-    - autogen-privileged-containers
-  - policyName: disallow-capabilities-strict
-    ruleNames:
-    - require-drop-all
-    - autogen-require-drop-all
-    - adding-capabilities-strict
-    - autogen-adding-capabilities-strict
-    - adding-capabilities
-    - autogen-adding-capabilities
-  - policyName: disallow-capabilities
-    ruleNames:
-    - adding-capabilities
-    - autogen-adding-capabilities
-  - policyName: require-run-as-nonroot
-    ruleNames:
-    - run-as-non-root
-    - autogen-run-as-non-root
-  - policyName: restrict-seccomp-strict
-    ruleNames:
-    - check-seccomp-strict
-    - autogen-check-seccomp-strict
-  - policyName: restrict-volume-types
-    ruleNames:
-    - restricted-volumes
-    - autogen-restricted-volumes
-  - policyName: disallow-host-namespaces
-    ruleNames:
-    - host-namespaces
-    - autogen-host-namespaces
+  policyRefs:
+  - name: disallow-host-path
+    kind: ValidatingPolicy
+  - name: disallow-privilege-escalation
+    kind: ValidatingPolicy
+  - name: disallow-privileged-containers
+    kind: ValidatingPolicy
+  - name: disallow-capabilities-strict
+    kind: ValidatingPolicy
+  - name: disallow-capabilities
+    kind: ValidatingPolicy
+  - name: require-run-as-nonroot
+    kind: ValidatingPolicy
+  - name: restrict-seccomp-strict
+    kind: ValidatingPolicy
+  - name: restrict-volume-types
+    kind: ValidatingPolicy
+  - name: disallow-host-namespaces
+    kind: ValidatingPolicy
   # The control-plane static pods (kube-apiserver, etcd, controller-manager,
   # scheduler) bind host ports by design.
-  - policyName: disallow-host-ports
-    ruleNames:
-    - host-ports-none
-    - autogen-host-ports-none
-  match:
-    any:
-    - resources:
-        kinds:
-        - Pod
-        - Deployment
-        - ReplicaSet
-        - StatefulSet
-        - DaemonSet
-        namespaces:
-        - kube-system
-        - local-path-storage
-        names:
-        # TODO: this should be more targeted than blanket *
-        - kube-*
-        - kindnet*
-        - local-path*
-        - coredns*
-        - etcd-*
+  - name: disallow-host-ports
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'Deployment', 'ReplicaSet', 'StatefulSet', 'DaemonSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['kube-system', 'local-path-storage']
+  - name: name
+    # TODO: this should be more targeted than a name prefix
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.startsWith('kube-') ||
+        n.startsWith('kindnet') ||
+        n.startsWith('local-path') ||
+        n.startsWith('coredns') ||
+        n.startsWith('etcd-'))

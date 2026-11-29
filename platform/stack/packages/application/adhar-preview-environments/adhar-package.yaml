@@ -8,7 +8,7 @@ kind: AdharPackage
 name: adhar-preview-environments
 category: application
 version: "0.1.0"
-description: 'Guardrails for ephemeral preview namespaces (ADR-0017): Kyverno rules that stamp every preview namespace with a ResourceQuota and a LimitRange.'
+description: 'Guardrails for ephemeral preview namespaces (ADR-0017): a Kyverno GeneratingPolicy that stamps every preview namespace with a ResourceQuota and a LimitRange.'
 maintainer:
   name: Adhar Platform Team
   url: https://github.com/adhar-io/adhar

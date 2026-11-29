@@ -73,12 +73,42 @@
       "Bash(python3 -I -)",
       "Bash(unzip -oq ~/.m2/repository/org/springframework/batch/spring-batch-core/6.0.4/spring-batch-core-6.0.4-sources.jar 'org/springframework/batch/core/launch/*')",
       "Bash(make policy-test *)",
-      "Bash(gofmt -l cmd/cluster)"
+      "Bash(gofmt -l cmd/cluster)",
+      "Bash(kubectl --request-timeout=30s -n adhar-system get pipelineruns --sort-by=.metadata.creationTimestamp --no-headers)",
+      "Bash(kubectl --request-timeout=30s get nodes -o wide)",
+      "Bash(gofmt -l platform/workflows)",
+      "Bash(gofmt -w platform/workflows/gvr.go)",
+      "Bash(~/.deno/bin/deno check *)",
+      "Bash(kubectl -n adhar-system get svc/argo-server deploy/argo-server deploy/workflow-controller)",
+      "Bash(kubectl -n adhar-system get workflows)",
+      "Bash(gofmt -l platform/workflows/)",
+      "Bash(KUBEBUILDER_ASSETS=/Users/tapas-pc/Documents/Work/Adhar/adhar/bin/k8s/1.36.2-darwin-arm64 go test ./platform/controllers/adharplatform/ -run 'Batch.*\\(Doc|Design\\)|Docs|BatchDesign' -count=1)",
+      "Bash(curl -sSL -H 'User-Agent: generic-client' https://api.github.com/repos/tektoncd/pipeline/pulls/10687)",
+      "Bash(curl -sSL -H 'User-Agent: generic-client' https://api.github.com/rate_limit)",
+      "Bash(bin/kyverno-v1.19.0 test *)",
+      "Bash(KUBEBUILDER_ASSETS=/Users/tapas-pc/Documents/Work/Adhar/adhar/bin/k8s/1.36.2-darwin-arm64 go test ./platform/controllers/adharplatform/ -run 'Cilium|Gateway|Hubble|ClusterMesh|Clustermesh|Mesh|HostNetwork|SecretSync' -count=1)",
+      "Bash(echo \"gate exit=$?\")",
+      "Bash(grep -n 'strategy\\\\|\\\\$image ' platform/controlplane/configuration/compositions/apps/argocd-multienv.yaml)",
+      "Bash(awk -F\"from \" '{print $2}')",
+      "Bash(kubectl --context adhar auth can-i --list --as=probe-user@example.com --as-group=oidc:base-user)",
+      "Bash(kubectl --context adhar auth whoami)",
+      "Bash(kubectl --context adhar -n adhar-system get deploy adhar-console)",
+      "Bash(kubectl --context adhar -n adhar-system get deploy adhar-console -o go-template='{{range .spec.template.spec.containers}}== {{.name}}{{\"\\\\n\"}}{{range .env}}{{.name}}{{if .valueFrom}} \\(from {{if .valueFrom.secretKeyRef}}secret {{.valueFrom.secretKeyRef.name}}{{else if .valueFrom.configMapKeyRef}}cm {{.valueFrom.configMapKeyRef.name}}{{else}}field{{end}}\\){{end}}{{\"\\\\n\"}}{{end}}{{range .envFrom}}envFrom {{.}}{{\"\\\\n\"}}{{end}}{{end}}')",
+      "Bash(KUBEBUILDER_ASSETS=/Users/tapas-pc/Documents/Work/Adhar/adhar/bin/k8s/1.36.2-darwin-arm64 go test ./platform/controllers/adharplatform/ -count=1)",
+      "Bash(kubectl --context adhar -n adhar-system logs job/config --tail=400)",
+      "Bash(KUBEBUILDER_ASSETS=/Users/tapas-pc/Documents/Work/Adhar/adhar/bin/k8s/1.36.2-darwin-arm64 go test ./platform/controllers/adharplatform/ -count=1 -run 'TestBatchPriorityClassesNeverPreempt|TestManualRunsAdmittedUncheckedRaiseAnAlert')",
+      "Bash(kubectl --context adhar -n adhar-system get cm argocd-rbac-cm -o 'go-template={{range $k,$v := .data}}== {{$k}}{{\"\\\\n\"}}{{$v}}{{\"\\\\n\"}}{{end}}')"
     ],
     "additionalDirectories": [
       "/Users/tapas-pc/Documents/Work/Adhar/AdharWS/adhar-kit/adhar-kit-batch/src/main/java/com/adhar/kit/batch/scheduler/quartz",
       "/Users/tapas-pc/Documents/Work/Adhar/AdharWS/adhar-templates/templates/springboot-web-service/skeleton",
-      "/Users/tapas-pc/Documents/Work/Adhar/AdharWS/adhar-kit"
+      "/Users/tapas-pc/Documents/Work/Adhar/AdharWS/adhar-kit",
+      "/Users/tapas-pc/Documents/Work/Anication/AdharWS/adhar-console/packages/shell-ui/src",
+      "/Users/tapas-pc/Documents/Work/Anication/AdharWS/adhar-console/apps/console/app/server/workflows",
+      "/Users/tapas-pc/Documents/Work/Anication/AdharWS/adhar-console/modules/platform/src/views",
+      "/Users/tapas-pc/Documents/Work/Anication/AdharWS/adhar-console/modules/platform/src/workflows/data",
+      "/Users/tapas-pc/Documents/Work/Anication/AdharWS/adhar-console/modules/platform/src/workflows/model",
+      "/Users/tapas-pc/Documents/Work/Anication/AdharWS/adhar-console/modules/platform/src/workflows/views"
     ]
   }
 }

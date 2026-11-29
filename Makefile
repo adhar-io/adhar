@@ -232,11 +232,12 @@ run: manifests generate fmt vet ## Run a controller from your host.
 # Kind node from the host cache (and only while the local registry cache is
 # cold). Everything else is pulled through the persistent pull-through caches
 # (adhar-registry-cache-* containers, volume adhar-registry-cache) that the
-# first `adhar up` populates. Keep in sync with platform/providers/kind/preload.go.
+# first `adhar up` populates. Keep in sync with provider.CriticalPathImages
+# (platform/providers/kubeadm.go); TestCiliumVersionIsPinnedConsistently checks it.
 ADHAR_PRELOAD_IMAGES ?= \
-	quay.io/cilium/cilium:v1.20.0 \
-	quay.io/cilium/cilium-envoy:v1.37.5-1782911245-7cffc778c923f68a77954a53b1a98d6b5353f004 \
-	quay.io/cilium/operator-generic:v1.20.0
+	quay.io/cilium/cilium:v1.20.5 \
+	quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359 \
+	quay.io/cilium/operator-generic:v1.20.5
 
 .PHONY: preload-images
 preload-images: ## Pre-pull the Cilium critical-path images into the host cache so a COLD first `adhar up` seeds them into the Kind node (later runs use the local registry cache instead). Runs as part of `make build`; set ADHAR_SKIP_PRELOAD=1 to skip.

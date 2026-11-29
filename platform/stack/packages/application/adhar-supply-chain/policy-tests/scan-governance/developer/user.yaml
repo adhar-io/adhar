@@ -1,0 +1,9 @@
+# A developer: platform-developer holds `edit` cluster-wide, so RBAC alone would
+# let them write a waiver or approve their own run.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: developer
+userInfo:
+  username: oidc:dev@noreply.com
+  groups: [oidc:platform-developer, system:authenticated]

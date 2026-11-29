@@ -1,0 +1,43 @@
+# The cluster the suites run against: the Volcano kinds (crds/, the kyverno CLI's
+# mapping only; core/volcano ships the real CRDs; paths resolve from the suite
+# directory, one below this one) and the leaf Queues the Team composition composes
+# and labels: team acme/payments' dev and test leaves, and team acme/ledger's dev
+# leaf (team B).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: queue-binding
+spec:
+  crds:
+  - ../crds/queue.yaml
+  - ../crds/podgroup.yaml
+  - ../crds/job.yaml
+  - ../crds/cronjob.yaml
+  resources:
+  - apiVersion: scheduling.volcano.sh/v1beta1
+    kind: Queue
+    metadata:
+      name: acme-payments-dev
+      labels:
+        adhar.io/organisation: acme
+        adhar.io/team: payments
+        adhar.io/batch-queue: 'true'
+        adhar.io/tier: dev
+  - apiVersion: scheduling.volcano.sh/v1beta1
+    kind: Queue
+    metadata:
+      name: acme-payments-test
+      labels:
+        adhar.io/organisation: acme
+        adhar.io/team: payments
+        adhar.io/batch-queue: 'true'
+        adhar.io/tier: test
+  - apiVersion: scheduling.volcano.sh/v1beta1
+    kind: Queue
+    metadata:
+      name: acme-ledger-dev
+      labels:
+        adhar.io/organisation: acme
+        adhar.io/team: ledger
+        adhar.io/batch-queue: 'true'
+        adhar.io/tier: dev

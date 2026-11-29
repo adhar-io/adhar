@@ -119,18 +119,21 @@ func TestBatchJobBucketReachesEveryRunPod(t *testing.T) {
 				dig(es, "metadata", "name") != name+"-s3" || dig(es, "metadata", "namespace") != ns {
 				t.Fatalf("s3-credentials is %v %v %v/%v", es["apiVersion"], es["kind"], dig(es, "metadata", "namespace"), dig(es, "metadata", "name"))
 			}
-			if store := dig(es, "spec", "secretStoreRef"); !reflect.DeepEqual(store, map[string]any{"kind": "ClusterSecretStore", "name": "platform-object-storage"}) {
-				t.Errorf("the credential is read through %v, want ClusterSecretStore platform-object-storage", store)
+			// A tenant job reads its organisation's OWN object-store identity through
+			// the organisation's store (2026-11-29); the root credential through the
+			// shared platform-object-storage store reached every workload namespace.
+			if store := dig(es, "spec", "secretStoreRef"); !reflect.DeepEqual(store, map[string]any{"kind": "ClusterSecretStore", "name": "tenant-acme"}) {
+				t.Errorf("the credential is read through %v, want the organisation's ClusterSecretStore tenant-acme", store)
 			}
 			if dig(es, "spec", "target", "name") != name+"-s3" {
 				t.Errorf("the ExternalSecret writes %v, which the run does not read", dig(es, "spec", "target", "name"))
 			}
 			wantData := []any{
-				map[string]any{"secretKey": "ADHAR_S3_ACCESS_KEY", "remoteRef": map[string]any{"key": "root-creds", "property": "rootUser"}},
-				map[string]any{"secretKey": "ADHAR_S3_SECRET_KEY", "remoteRef": map[string]any{"key": "root-creds", "property": "rootPassword"}},
+				map[string]any{"secretKey": "ADHAR_S3_ACCESS_KEY", "remoteRef": map[string]any{"key": "tenant-acme-delivery", "property": "s3AccessKey"}},
+				map[string]any{"secretKey": "ADHAR_S3_SECRET_KEY", "remoteRef": map[string]any{"key": "tenant-acme-delivery", "property": "s3SecretKey"}},
 			}
 			if got := dig(es, "spec", "data"); !reflect.DeepEqual(got, wantData) {
-				t.Errorf("the ExternalSecret maps %v, want root-creds rootUser/rootPassword", got)
+				t.Errorf("the ExternalSecret maps %v, want the organisation's s3AccessKey/s3SecretKey (never root-creds)", got)
 			}
 			if dig(es, "metadata", "labels", "adhar.io/batch-job") != name {
 				t.Errorf("the ExternalSecret lacks the job's labels: %v", dig(es, "metadata", "labels"))
@@ -254,56 +257,33 @@ func TestBatchJobXRDDefinesTheBucket(t *testing.T) {
 	}
 }
 
-// The ExternalSecret only works because three things outside the composition agree:
-// the store serves environment namespaces, an environment namespace carries the label
-// it selects, and its ServiceAccount may read root-creds, which holds both keys.
+// The ExternalSecret only works because three things outside the BatchJob agree: the
+// organisation's store serves the organisation's environment namespaces, an
+// environment namespace carries the labels it selects, and the organisation's setup
+// Job writes the object-store keys into the one Secret the store may read.
 func TestTheBucketCredentialIsReadableFromAnEnvironmentNamespace(t *testing.T) {
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
+	docs := renderOrganisation(t, nil)
+	store := composedManifest(docs, "ClusterSecretStore", "tenant-acme")
+	if store == nil {
+		t.Fatal("the Organisation composes no store tenant-acme")
 	}
-	var store, role map[string]any
-	for _, d := range readYAMLDocs(t, filepath.Join(root, "platform/stack/packages/security/external-secrets/manifests/platform-store.yaml")) {
-		if d["kind"] == "ClusterSecretStore" && dig(d, "metadata", "name") == "platform-object-storage" {
-			store = d
-		}
-		if d["kind"] == "Role" && dig(d, "metadata", "name") == "eso-store-object-storage" {
-			role = d
+	sel := fmt.Sprint(dig(store, "spec", "conditions"))
+	for _, want := range []string{"adhar.io/organisation", "acme", "adhar.io/plane", "workload"} {
+		if !strings.Contains(sel, want) {
+			t.Errorf("the organisation's store does not select %q: %s", want, sel)
 		}
 	}
-	if store == nil || role == nil {
-		t.Fatal("security/external-secrets ships no platform-object-storage store and its Role")
-	}
-	served := false
-	for _, c := range asList(dig(store, "spec", "conditions")) {
-		for _, e := range asList(dig(c.(map[string]any), "namespaceSelector", "matchExpressions")) {
-			m := e.(map[string]any)
-			if m["key"] == "adhar.io/plane" && m["operator"] == "In" && strings.Contains(fmt.Sprint(m["values"]), "workload") {
-				served = true
-			}
+	_, job := organisationSetupJob(t, docs)
+	script := strings.Join(toStrings(firstContainer(t, job)["args"]), "\n")
+	for _, key := range []string{"s3AccessKey=", "s3SecretKey="} {
+		if !strings.Contains(script, key) {
+			t.Errorf("the organisation's setup Job does not write %s into its Secret", key)
 		}
-	}
-	if !served {
-		t.Errorf("platform-object-storage does not serve adhar.io/plane=workload namespaces: %v", dig(store, "spec", "conditions"))
-	}
-	readable := false
-	for _, r := range asList(role["rules"]) {
-		m := r.(map[string]any)
-		if strings.Contains(fmt.Sprint(m["resources"]), "secrets") && strings.Contains(fmt.Sprint(m["resourceNames"]), "root-creds") {
-			readable = true
-		}
-	}
-	if !readable {
-		t.Error("the store's ServiceAccount may not read root-creds")
 	}
 	env := readConfigurationFile(t, "compositions/env/local.yaml")
-	if !strings.Contains(env, "adhar.io/plane: workload") {
-		t.Error("the Environment composition no longer labels its namespace adhar.io/plane: workload, which the store selects")
-	}
-	rustfs := string(bkRead(t, filepath.Join(root, "platform/stack/packages/data/rustfs/manifests/install.yaml")))
-	for _, key := range []string{"rootUser:", "rootPassword:"} {
-		if !strings.Contains(rustfs, key) {
-			t.Errorf("root-creds no longer carries %s", key)
+	for _, want := range []string{"adhar.io/plane: workload", "adhar.io/organisation: {{ $org | quote }}"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("the Environment composition no longer labels its namespace %q, which the organisation's store selects", want)
 		}
 	}
 }
@@ -488,7 +468,7 @@ func bkAdmitted(t *testing.T, templateText string) map[string]any {
 // really composes: a run of that template is admitted, and one whose S3 variables
 // point at another Secret is not. With ADHAR_UPDATE_GOLDEN=1 this test writes
 // run-template.json and job-as-admitted.json (KUBEBUILDER_ASSETS), then
-// generate-resources.sh builds values.yaml and resources.yaml from them.
+// generate-resources.sh builds cluster.yaml and resources.yaml from them.
 func TestBucketRunIntegrityFixtureIsTheComposedTemplate(t *testing.T) {
 	text := bkTemplateText(t)
 	dir := bkIntegrityDir(t)
@@ -516,14 +496,8 @@ func TestBucketRunIntegrityFixtureIsTheComposedTemplate(t *testing.T) {
 	if tqJSON(fixture) != tqJSON(tpl) {
 		t.Error("bucket-run-integrity/run-template.json is not the composed template (ADHAR_UPDATE_GOLDEN=1 rewrites it)")
 	}
-	values := readYAMLDocs(t, filepath.Join(dir, "values.yaml"))[0]
-	rules := asList(asList(values["policies"])[0].(map[string]any)["rules"])
-	var mocked map[string]any
-	if err := json.Unmarshal([]byte(fmt.Sprint(dig(rules[0].(map[string]any), "values", "templateYaml"))), &mocked); err != nil {
-		t.Fatalf("values.yaml's templateYaml does not parse: %v", err)
-	}
-	if tqJSON(mocked) != tqJSON(tpl) {
-		t.Error("bucket-run-integrity/values.yaml mocks another template than the composed one (run generate-resources.sh)")
+	if tqJSON(runTemplateInCluster(t, filepath.Join(dir, "cluster.yaml"), "reconciler-run")) != tqJSON(tpl) {
+		t.Error("bucket-run-integrity/cluster.yaml hands the policy another template than the composed one (run generate-resources.sh)")
 	}
 	var admitted map[string]any
 	if err := json.Unmarshal(bkRead(t, filepath.Join(dir, "job-as-admitted.json")), &admitted); err != nil {

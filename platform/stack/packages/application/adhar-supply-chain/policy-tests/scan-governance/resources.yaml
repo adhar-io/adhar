@@ -1,0 +1,53 @@
+# The four governed ConfigMaps, wherever they live, and one that is not governed.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: scan-policy, namespace: team-a }
+data: { mode: enforce }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: scan-waivers, namespace: team-a }
+data: { waivers.json: "[]" }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: scan-policy-global, namespace: adhar-system }
+data: { mode: enforce }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: scan-waivers-global, namespace: adhar-system }
+data: { waivers.json: "[]" }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: app-settings, namespace: team-a }
+data: { a: b }
+---
+# Scan reviews: a PipelineRun in adhar-system whose adhar.io/scan-approval says
+# approved / rejected is a DECISION; any other value, none at all, or the same
+# annotation outside adhar-system is not.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata: { name: review-approved, namespace: adhar-system, annotations: { adhar.io/scan-approval: approved } }
+spec: { pipelineRef: { name: app-ci } }
+---
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata: { name: review-rejected, namespace: adhar-system, annotations: { adhar.io/scan-approval: rejected } }
+spec: { pipelineRef: { name: app-ci } }
+---
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata: { name: review-pending, namespace: adhar-system, annotations: { adhar.io/scan-approval: pending } }
+spec: { pipelineRef: { name: app-ci } }
+---
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata: { name: run-unannotated, namespace: adhar-system }
+spec: { pipelineRef: { name: app-ci } }
+---
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata: { name: approved-elsewhere, namespace: team-a, annotations: { adhar.io/scan-approval: approved } }
+spec: { pipelineRef: { name: app-ci } }

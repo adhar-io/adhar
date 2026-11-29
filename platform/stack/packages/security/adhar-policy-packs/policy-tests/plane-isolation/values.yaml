@@ -1,0 +1,20 @@
+# The kyverno CLI sees no cluster, so the namespaces' labels are stated here.
+# `kubernetes.io/metadata.name` is the label the API server stamps on every
+# namespace; the policy's namespaceSelector excludes the system ones by it.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: values
+namespaceSelector:
+  - name: adhar-system
+    labels: { kubernetes.io/metadata.name: adhar-system, adhar.io/plane: control }
+  - name: kube-system
+    labels: { kubernetes.io/metadata.name: kube-system }
+  - name: local-path-storage
+    labels: { kubernetes.io/metadata.name: local-path-storage }
+  - name: shop-dev
+    labels: { kubernetes.io/metadata.name: shop-dev, adhar.io/plane: workload }
+  - name: lake
+    labels: { kubernetes.io/metadata.name: lake, adhar.io/plane: data }
+  - name: unlabelled
+    labels: { kubernetes.io/metadata.name: unlabelled }

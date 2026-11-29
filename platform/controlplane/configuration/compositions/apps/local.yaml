@@ -499,6 +499,132 @@ spec:
                 {{- end }}
             {{- end }}
             {{- end }}
+    - step: repository
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- /* REPOSITORY — the same step in every Application composition
+                   (application-multienv, application-argocd, application-local-argocd);
+                   TestTheRepositoryStepIsIdenticalInEveryApplicationComposition keeps
+                   the copies equal.
+
+                   Every Application composes a Repository (compositions/repository) for
+                   what it is built from and deployed from: the Gitea repository of
+                   `source.repoURL`, the app-ci webhook of its organisation, and the
+                   Harbor project its image is pushed to. Each is created only if it is
+                   missing — the console scaffolder has normally made the repository
+                   already, and `library` exists in every Harbor — so this changes
+                   nothing that is there and provisions what is not: an Application
+                   written by hand, deployed by the CLI, or pointing at an organisation
+                   app-ci was never registered on.
+
+                   Source outside the platform's Gitea → no git half (git.enabled:
+                   false); an image outside the platform's Harbor → no container half;
+                   neither → no Repository. The Harbor project is created PUBLIC with no
+                   quota because nodes pull platform images anonymously and a project is
+                   shared by every application in it.
+
+                   The Repository does not hold the Application's readiness (a Harbor
+                   that is briefly down must not stop a deployment); its state is the
+                   `RepositoryReady` condition. Multi-environment applications wait for
+                   their Project's image registry before rendering it, so a project with
+                   its own registry never gets a `library` project created by mistake. */ -}}
+            {{- $xr := .observed.composite.resource -}}
+            {{- $p := default (dict) $xr.spec.parameters -}}
+            {{- $name := $xr.metadata.name -}}
+            {{- $xrns := $xr.metadata.namespace -}}
+            {{- $desired := dig "desired" "resources" (dict) . -}}
+            {{- $observed := dig "observed" "resources" (dict) . -}}
+            {{- $projStatus := dig "project" "resource" "status" "atProvider" "manifest" "status" (dict) $observed -}}
+            {{- $waiting := and (hasKey $desired "project") (not (hasKey $projStatus "imageRegistry")) -}}
+            {{- $gitea := "gitea-http.adhar-system.svc.cluster.local:3000" -}}
+            {{- $src := toString (dig "source" "repoURL" "" $p) -}}
+            {{- $src = regexReplaceAll "^https?://gitea\\.[^/]+/" $src (printf "http://%s/" $gitea) -}}
+            {{- $gitOrg := "" -}}{{- $gitRepo := "" -}}
+            {{- if regexMatch "^https?://gitea-http\\.adhar-system\\.svc\\.cluster\\.local:3000/[^/]+/[^/]+$" (trimSuffix "/" $src) -}}
+            {{-   $parts := splitList "/" (trimSuffix ".git" (trimSuffix "/" (regexReplaceAll "^https?://[^/]+/" $src ""))) -}}
+            {{-   $gitOrg = index $parts 0 -}}{{- $gitRepo = index $parts 1 -}}
+            {{- end -}}
+            {{- $registry := toString (dig "imageRegistry" "harbor-core.adhar-system.svc.cluster.local/library" $projStatus) -}}
+            {{- $image := toString (default (printf "%s/%s" $registry $name) (dig "image" "repository" "" $p)) -}}
+            {{- $harborProject := "" -}}{{- $imageName := "" -}}
+            {{- if regexMatch "^harbor(-core\\.adhar-system\\.svc\\.cluster\\.local|\\.[^/]+)/[^/]+/.+" $image -}}
+            {{-   $rest := regexReplaceAll "^[^/]+/" $image "" -}}
+            {{-   $harborProject = index (splitList "/" $rest) 0 -}}
+            {{-   $imageName = trimPrefix (printf "%s/" $harborProject) $rest -}}
+            {{- end -}}
+            {{- $org := toString (dig "organisation" "adhar" $projStatus) -}}
+            {{- $team := toString (dig "team" "platform" $projStatus) -}}
+            {{- $project := toString (default "adhar" (dig "project" "" $p)) -}}
+            {{- if and (not $waiting) (or $gitRepo $harborProject) }}
+            ---
+            apiVersion: platform.adhar.io/v1alpha1
+            kind: Repository
+            metadata:
+              name: {{ quote $name }}
+              namespace: {{ quote $xrns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: repository
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                adhar.io/application: {{ quote $name }}
+                adhar.io/project: {{ quote $project }}
+                app.kubernetes.io/managed-by: adhar
+            spec:
+              parameters:
+                name: {{ quote (default $name $gitRepo) }}
+                organisation: {{ quote (default "adhar" $gitOrg) }}
+                description: {{ quote (toString (dig "description" "" $p)) }}
+                defaultBranch: main
+                autoInit: true
+                git: {enabled: {{ ne $gitRepo "" }}}
+                ci: {webhook: true}
+                container:
+                  enabled: {{ ne $harborProject "" }}
+                  {{- if $harborProject }}
+                  project: {{ quote $harborProject }}
+                  image: {{ quote $imageName }}
+                  public: true
+                  quotaGB: -1
+                  {{- end }}
+                packages: {enabled: false}
+                organisationLabel: {{ quote $org }}
+                team: {{ quote $team }}
+                project: {{ quote $project }}
+            {{- end }}
+            {{- $obsRepo := dig "repository" "resource" (dict) $observed -}}
+            {{- $rc := dict -}}
+            {{- range (dig "status" "conditions" (list) $obsRepo) }}{{ if eq .type "Ready" }}{{ $rc = . }}{{ end }}{{ end -}}
+            {{- $prov := dict -}}
+            {{- range (dig "status" "conditions" (list) $obsRepo) }}{{ if eq .type "Provisioned" }}{{ $prov = . }}{{ end }}{{ end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ClaimConditions
+            conditions:
+              - type: RepositoryReady
+                target: Composite
+                {{- if $waiting }}
+                status: "False"
+                reason: WaitingForProject
+                message: "waiting for the project to publish its image registry"
+                {{- else if not (or $gitRepo $harborProject) }}
+                status: "True"
+                reason: External
+                message: "source and image are both outside the platform; nothing to provision"
+                {{- else if eq (toString (get $rc "status")) "True" }}
+                status: "True"
+                reason: Provisioned
+                message: {{ quote (printf "Repository %s/%s: %s" $xrns $name (toString (default "provisioned" (get $prov "message")))) }}
+                {{- else }}
+                status: "False"
+                reason: Provisioning
+                message: {{ quote (printf "Repository %s/%s: %s" $xrns $name (toString (default "being composed" (get $prov "message")))) }}
+                {{- end }}
     - step: ready
       functionRef:
         name: function-auto-ready

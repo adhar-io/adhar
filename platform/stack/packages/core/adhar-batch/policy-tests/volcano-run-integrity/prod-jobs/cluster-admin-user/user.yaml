@@ -1,0 +1,9 @@
+# A user a ClusterRoleBinding binds to cluster-admin by name (the legacy
+# exclude.clusterRoles read the binding; no group says so).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: break-glass
+userInfo:
+  username: "oidc:breakglass@example.com"
+  groups: [system:authenticated]

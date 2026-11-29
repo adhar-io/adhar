@@ -1,22 +1,32 @@
-apiVersion: kyverno.io/v2
+# ingress-nginx binds host ports.
+# A policies.kyverno.io PolicyException since the Kyverno 1.20 migration (the
+# kyverno.io/v2 kind binds only to the legacy engine 1.20 deleted). What changed
+# shape, not meaning:
+#   * `policyRefs` names whole policies. The legacy form named rules, and named
+#     every rule of each policy the platform ships, so nothing is wider;
+#   * kinds, namespaces and name patterns are matchConditions, ALL of which must
+#     hold. A pod a controller creates has no name at admission, only a
+#     generateName, which the legacy name match read too;
+#   * the pod-controller variants Kyverno generates for a Pod policy are covered
+#     by the same exception: it is evaluated against the controller itself.
+# Proven by policy-tests/pod-security-baseline.
+apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
   name: ingress-nginx-adhar-operation
   namespace: adhar-system
 spec:
-  exceptions:
-  - policyName: disallow-host-ports
-    ruleNames:
-    - host-ports-none
-    - autogen-host-ports-none
-  match:
-    any:
-    - resources:
-        kinds:
-        - Pod
-        - Deployment
-        - ReplicaSet
-        namespaces:
-        - ingress-nginx
-        names:
-        - ingress-nginx*
+  policyRefs:
+  - name: disallow-host-ports
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'Deployment', 'ReplicaSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['ingress-nginx']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.startsWith('ingress-nginx'))

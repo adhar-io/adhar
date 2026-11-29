@@ -1,0 +1,9 @@
+# provider-kubernetes: it applies the Objects a composition renders, the Release's promotion Job among them.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: reserved-serviceaccount-workloads-provider-kubernetes
+userInfo:
+  username: system:serviceaccount:adhar-system:provider-kubernetes
+  groups:
+    - system:authenticated

@@ -1,0 +1,17 @@
+# A ConfigMap that carries only template.yaml (what the composition renders before
+# it adds template.json) is still read while the YAML is under Kyverno 1.20's
+# 4,882-byte yaml.parse cap, as this template (testdata/batchjob/xr-ondemand.yaml) is.
+# ../../volcano-run-integrity/yaml-only is a template over it.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: run-integrity-yaml-only
+policies:
+  - ../../../manifests/kyverno-run-integrity.yaml
+resources:
+  - ../resources.yaml
+context: cluster.yaml
+userinfo: ../people/user.yaml
+results:
+  - { isValidatingPolicy: true, policy: adhar-batch-run-integrity, kind: Job, resources: [run-ok, run-canonicalised-quantity], result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-run-integrity, kind: Job, resources: [deny-image], result: fail }

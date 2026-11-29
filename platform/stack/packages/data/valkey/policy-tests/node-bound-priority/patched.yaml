@@ -1,0 +1,33 @@
+# The shared cache's pods as adhar-cache-node-bound-priority leaves them:
+# identical to what the legacy ClusterPolicy produced under the 1.19 CLI.
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    app.kubernetes.io/component: valkey
+    app.kubernetes.io/instance: adhar-cache
+    app.kubernetes.io/name: valkey
+  name: adhar-cache-0
+  namespace: adhar-system
+spec:
+  containers:
+  - image: valkey/valkey:8.1
+    name: valkey
+  priority: 900000
+  priorityClassName: adhar-node-bound
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    app.kubernetes.io/instance: adhar-cache
+    app.kubernetes.io/name: valkey
+  name: adhar-cache-1
+  namespace: adhar-system
+spec:
+  containers:
+  - image: valkey/valkey:8.1
+    name: valkey
+  priority: 900000
+  priorityClassName: adhar-node-bound

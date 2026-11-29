@@ -1,0 +1,9 @@
+# The Argo Workflows controller: it creates every Workflow's step Pods.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: reserved-serviceaccount-workloads-workflow-controller
+userInfo:
+  username: system:serviceaccount:adhar-system:argo
+  groups:
+    - system:authenticated

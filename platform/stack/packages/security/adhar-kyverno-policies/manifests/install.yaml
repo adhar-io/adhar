@@ -1,17 +1,17 @@
 # KYVERNO-POLICIES INSTALL RESOURCES
 # This file is auto-generated with 'platform/stack/packages/security/adhar-kyverno-policies/generate-manifests.sh'
 ---
-# Source: kyverno-policies/templates/baseline/disallow-capabilities.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/disallow-capabilities.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
   name: disallow-capabilities
   annotations:
     policies.kyverno.io/title: Disallow Capabilities
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
-    kyverno.io/kyverno-version: v1.19.0
-    policies.kyverno.io/minversion: 1.6.0
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
     policies.kyverno.io/subject: Pod
     policies.kyverno.io/description: >-
@@ -23,61 +23,53 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: adding-capabilities
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      preconditions:
-        all:
-        - key: "{{ request.operation || 'BACKGROUND' }}"
-          operator: NotEquals
-          value: DELETE
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          Any capabilities added beyond the allowed list (AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER,
-          FSETID, KILL, MKNOD, NET_BIND_SERVICE, SETFCAP, SETGID, SETPCAP, SETUID, SYS_CHROOT)
-          are disallowed.
-        deny:
-          conditions:
-            all:
-            - key: "{{ request.object.spec.[ephemeralContainers, initContainers, containers][].securityContext.capabilities.add[] }}"
-              operator: AnyNotIn
-              value:
-              - AUDIT_WRITE
-              - CHOWN
-              - DAC_OVERRIDE
-              - FOWNER
-              - FSETID
-              - KILL
-              - MKNOD
-              - NET_BIND_SERVICE
-              - SETFCAP
-              - SETGID
-              - SETPCAP
-              - SETUID
-              - SYS_CHROOT
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        (!has(object.spec.containers) || object.spec.containers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.capabilities) || 
+          !has(c.securityContext.capabilities.add) || 
+          c.securityContext.capabilities.add.all(cap, cap in ['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD', 'NET_BIND_SERVICE', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT']))) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.capabilities) || 
+          !has(c.securityContext.capabilities.add) || 
+          c.securityContext.capabilities.add.all(cap, cap in ['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD', 'NET_BIND_SERVICE', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT']))) &&
+        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.capabilities) || 
+          !has(c.securityContext.capabilities.add) || 
+          c.securityContext.capabilities.add.all(cap, cap in ['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD', 'NET_BIND_SERVICE', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT'])))
+      message: >-
+        Any capabilities added beyond the allowed list (AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER,
+        FSETID, KILL, MKNOD, NET_BIND_SERVICE, SETFCAP, SETGID, SETPCAP, SETUID, SYS_CHROOT)
+        are disallowed.
+  
+  validationActions: 
+    - Audit
+
 ---
-# Source: kyverno-policies/templates/baseline/disallow-host-namespaces.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/disallow-host-namespaces.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
   name: disallow-host-namespaces
   annotations:
     policies.kyverno.io/title: Disallow Host Namespaces
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
-    kyverno.io/kyverno-version: v1.19.0
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
     policies.kyverno.io/subject: Pod
     policies.kyverno.io/description: >-
@@ -92,34 +84,33 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: host-namespaces
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          Sharing the host namespaces is disallowed. The fields spec.hostNetwork,
-          spec.hostIPC, and spec.hostPID must be unset or set to `false`.
-        pattern:
-          spec:
-            =(hostPID): "false"
-            =(hostIPC): "false"
-            =(hostNetwork): "false"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        (!has(object.spec.hostPID) || object.spec.hostPID == false) &&
+        (!has(object.spec.hostIPC) || object.spec.hostIPC == false) &&
+        (!has(object.spec.hostNetwork) || object.spec.hostNetwork == false)
+      message: >-
+        Sharing the host namespaces is disallowed. The fields spec.hostNetwork,
+        spec.hostIPC, and spec.hostPID must be unset or set to `false`.
+  
+  validationActions: 
+    - Audit
+
+
 ---
-# Source: kyverno-policies/templates/baseline/disallow-host-path.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/disallow-host-path.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
   name: disallow-host-path
   annotations:
@@ -127,7 +118,8 @@ metadata:
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
     policies.kyverno.io/subject: Pod,Volume
-    kyverno.io/kyverno-version: v1.19.0
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
     policies.kyverno.io/description: >-
       HostPath volumes let Pods use host directories and volumes in containers.
@@ -140,32 +132,30 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: host-path
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          HostPath volumes are forbidden. The field spec.volumes[*].hostPath must be unset.
-        pattern:
-          spec:
-            =(volumes):
-              - X(hostPath): "null"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        !has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))
+      message: >-
+        HostPath volumes are forbidden. The field spec.volumes[*].hostPath must be unset.
+  
+  validationActions: 
+    - Audit
+
+
 ---
-# Source: kyverno-policies/templates/baseline/disallow-host-ports.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/disallow-host-ports.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
   name: disallow-host-ports
   annotations:
@@ -173,7 +163,8 @@ metadata:
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
     policies.kyverno.io/subject: Pod
-    kyverno.io/kyverno-version: v1.19.0
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
     policies.kyverno.io/description: >-
       Access to host ports allows potential snooping of network traffic and should not be
@@ -186,55 +177,54 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: host-ports-none
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          Use of host ports is disallowed. The fields spec.containers[*].ports[*].hostPort
-          , spec.initContainers[*].ports[*].hostPort, and spec.ephemeralContainers[*].ports[*].hostPort
-          must either be unset or set to `0`.
-        pattern:
-          spec:
-            =(ephemeralContainers):
-              - =(ports):
-                  - =(hostPort): 0
-            =(initContainers):
-              - =(ports):
-                  - =(hostPort): 0
-            containers:
-              - =(ports):
-                  - =(hostPort): 0
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        (!has(object.spec.containers) || object.spec.containers.all(c, 
+          !has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0))) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, 
+          !has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0))) &&
+        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, 
+          !has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0)))
+      message: >-
+        Use of host ports is disallowed. The fields spec.containers[*].ports[*].hostPort
+        , spec.initContainers[*].ports[*].hostPort, and spec.ephemeralContainers[*].ports[*].hostPort
+        must either be unset or set to `0`.
+  
+  validationActions: 
+    - Audit
+
+
 ---
-# Source: kyverno-policies/templates/baseline/disallow-host-process.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/disallow-host-probes.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
-  name: disallow-host-process
+  name: disallow-host-probes
   annotations:
-    policies.kyverno.io/title: Disallow hostProcess
+    policies.kyverno.io/title: Disallow Host in Probes and Lifecycle Handlers
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
     policies.kyverno.io/subject: Pod
-    kyverno.io/kyverno-version: v1.19.0
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
+    kyverno.io/pod-security-version: "latest (v1.36)"
     policies.kyverno.io/description: >-
-      Windows pods offer the ability to run HostProcess containers which enables privileged
-      access to the Windows node. Privileged access to the host is disallowed in the baseline
-      policy. HostProcess pods are an alpha feature as of Kubernetes v1.22. This policy ensures
-      the `hostProcess` field, if present, is set to `false`.
+      Pointing a probe or lifecycle handler at a host other than the Pod itself lets a
+      container make the kubelet reach arbitrary network endpoints on its behalf and should
+      not be allowed. This policy ensures the `host` field is unset or empty on the `httpGet`
+      and `tcpSocket` handlers of `livenessProbe`, `readinessProbe`, `startupProbe`,
+      `lifecycle.postStart`, and `lifecycle.preStop`.
     
   labels: 
     app.kubernetes.io/component: kyverno
@@ -242,45 +232,113 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: host-process-containers
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          HostProcess containers are disallowed. The fields spec.securityContext.windowsOptions.hostProcess,
-          spec.containers[*].securityContext.windowsOptions.hostProcess, spec.initContainers[*].securityContext.windowsOptions.hostProcess,
-          and spec.ephemeralContainers[*].securityContext.windowsOptions.hostProcess must either be undefined
-          or set to `false`.
-        pattern:
-          spec:
-            =(ephemeralContainers):
-              - =(securityContext):
-                  =(windowsOptions):
-                    =(hostProcess): "false"
-            =(initContainers):
-              - =(securityContext):
-                  =(windowsOptions):
-                    =(hostProcess): "false"
-            containers:
-              - =(securityContext):
-                  =(windowsOptions):
-                    =(hostProcess): "false"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  variables:
+    - name: allContainers
+      expression: >-
+        object.spec.containers
+        + object.spec.?initContainers.orValue([])
+        + object.spec.?ephemeralContainers.orValue([])
+
+  validations:
+    - expression: >-
+        variables.allContainers.all(c,
+          [
+            c.?livenessProbe.orValue({}),
+            c.?readinessProbe.orValue({}),
+            c.?startupProbe.orValue({}),
+            c.?lifecycle.?postStart.orValue({}),
+            c.?lifecycle.?preStop.orValue({})
+          ].all(h,
+            h.?httpGet.?host.orValue('') == '' &&
+            h.?tcpSocket.?host.orValue('') == ''))
+      message: >-
+        Probes and lifecycle handlers must not target a specific host. The fields
+        livenessProbe, readinessProbe, startupProbe, lifecycle.postStart, and
+        lifecycle.preStop must leave httpGet.host and tcpSocket.host unset or empty
+        in spec.containers[*], spec.initContainers[*], and spec.ephemeralContainers[*].
+  
+  validationActions: 
+    - Audit
+
 ---
-# Source: kyverno-policies/templates/baseline/disallow-privileged-containers.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/disallow-host-process.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-host-process
+  annotations:
+    policies.kyverno.io/title: Disallow HostProcess
+    policies.kyverno.io/category: Pod Security Standards (Baseline)
+    policies.kyverno.io/severity: "medium"
+    policies.kyverno.io/subject: Pod
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
+    kyverno.io/kubernetes-version: ">=1.25.0-0"
+    policies.kyverno.io/description: >-
+      HostProcess containers can access the host and should not be allowed. This policy ensures
+      the `hostProcess` field is unset or set to `false`.
+    
+  labels: 
+    app.kubernetes.io/component: kyverno
+    app.kubernetes.io/instance: kyverno-policies
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: kyverno-policies
+    app.kubernetes.io/part-of: kyverno-policies
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        (!has(object.spec.securityContext) || 
+         !has(object.spec.securityContext.windowsOptions) || 
+         !has(object.spec.securityContext.windowsOptions.hostProcess) || 
+         object.spec.securityContext.windowsOptions.hostProcess == false) &&
+        (!has(object.spec.containers) || object.spec.containers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.windowsOptions) || 
+          !has(c.securityContext.windowsOptions.hostProcess) || 
+          c.securityContext.windowsOptions.hostProcess == false)) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.windowsOptions) || 
+          !has(c.securityContext.windowsOptions.hostProcess) || 
+          c.securityContext.windowsOptions.hostProcess == false)) &&
+        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.windowsOptions) || 
+          !has(c.securityContext.windowsOptions.hostProcess) || 
+          c.securityContext.windowsOptions.hostProcess == false))
+      message: >-
+        HostProcess containers are disallowed. The fields spec.securityContext.windowsOptions.hostProcess,
+        spec.containers[*].securityContext.windowsOptions.hostProcess,
+        spec.initContainers[*].securityContext.windowsOptions.hostProcess, and
+        spec.ephemeralContainers[*].securityContext.windowsOptions.hostProcess must be unset or set to `false`.
+  
+  validationActions: 
+    - Audit
+
+
+---
+# Source: kyverno-policies/templates/baseline/disallow-privileged-containers.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
   name: disallow-privileged-containers
   annotations:
@@ -288,7 +346,8 @@ metadata:
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
     policies.kyverno.io/subject: Pod
-    kyverno.io/kyverno-version: v1.19.0
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
     policies.kyverno.io/description: >-
       Privileged mode disables most security mechanisms and must not be allowed. This policy
@@ -300,54 +359,47 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: privileged-containers
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          Privileged mode is disallowed. The fields spec.containers[*].securityContext.privileged
-          and spec.initContainers[*].securityContext.privileged must be unset or set to `false`.
-        pattern:
-          spec:
-            =(ephemeralContainers):
-              - =(securityContext):
-                  =(privileged): "false"
-            =(initContainers):
-              - =(securityContext):
-                  =(privileged): "false"
-            containers:
-              - =(securityContext):
-                  =(privileged): "false"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        (!has(object.spec.containers) || object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || c.securityContext.privileged == false)) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || c.securityContext.privileged == false)) &&
+        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || c.securityContext.privileged == false))
+      message: >-
+        Privileged mode is disallowed. The fields spec.containers[*].securityContext.privileged
+        and spec.initContainers[*].securityContext.privileged must be unset or set to `false`.
+  
+  validationActions: 
+    - Audit
+
+
 ---
-# Source: kyverno-policies/templates/baseline/disallow-proc-mount.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/disallow-proc-mount.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
   name: disallow-proc-mount
   annotations:
-    policies.kyverno.io/title: Disallow procMount
+    policies.kyverno.io/title: Disallow /proc Mount Type
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
     policies.kyverno.io/subject: Pod
-    kyverno.io/kyverno-version: v1.19.0
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
+    kyverno.io/pod-security-version: "latest (v1.36)"
     policies.kyverno.io/description: >-
-      The default /proc masks are set up to reduce attack surface and should be required. This policy
-      ensures nothing but the default procMount can be specified. Note that in order for users
-      to deviate from the `Default` procMount requires setting a feature gate at the API
-      server.
+      The default /proc masks are set up to reduce attack surface and should be required.
+      This policy ensures the `procMount` field is unset or set to `Default`.
     
   labels: 
     app.kubernetes.io/component: kyverno
@@ -355,42 +407,44 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: check-proc-mount
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          Changing the proc mount from the default is not allowed. The fields
-          spec.containers[*].securityContext.procMount, spec.initContainers[*].securityContext.procMount,
-          and spec.ephemeralContainers[*].securityContext.procMount must be unset or
-          set to `Default`.
-        pattern:
-          spec:
-            =(ephemeralContainers):
-              - =(securityContext):
-                  =(procMount): "Default"
-            =(initContainers):
-              - =(securityContext):
-                  =(procMount): "Default"
-            containers:
-              - =(securityContext):
-                  =(procMount): "Default"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        (!has(object.spec.containers) || object.spec.containers.all(c,
+          !has(c.securityContext) ||
+          !has(c.securityContext.procMount) ||
+          c.securityContext.procMount == 'Default')) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c,
+          !has(c.securityContext) ||
+          !has(c.securityContext.procMount) ||
+          c.securityContext.procMount == 'Default')) &&
+        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c,
+          !has(c.securityContext) ||
+          !has(c.securityContext.procMount) ||
+          c.securityContext.procMount == 'Default'))
+      message: >-
+        The default /proc masks are set up to reduce attack surface. The fields
+        spec.containers[*].securityContext.procMount,
+        spec.initContainers[*].securityContext.procMount, and
+        spec.ephemeralContainers[*].securityContext.procMount must be unset or set to `Default`.
+  
+  validationActions: 
+    - Audit
+
+
 ---
-# Source: kyverno-policies/templates/baseline/disallow-selinux.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/disallow-selinux.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
   name: disallow-selinux
   annotations:
@@ -398,11 +452,13 @@ metadata:
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
     policies.kyverno.io/subject: Pod
-    kyverno.io/kyverno-version: v1.19.0
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
+    kyverno.io/pod-security-version: "latest (v1.36)"
     policies.kyverno.io/description: >-
-      SELinux options can be used to escalate privileges and should not be allowed. This policy
-      ensures that the `seLinuxOptions` field is undefined.
+      Setting custom SELinux options may be used to bypass discretionary access control and
+      should not be allowed. This policy ensures SELinux options are restricted.
     
   labels: 
     app.kubernetes.io/component: kyverno
@@ -410,100 +466,68 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: selinux-type
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          Setting the SELinux type is restricted. The fields
-          spec.securityContext.seLinuxOptions.type, spec.containers[*].securityContext.seLinuxOptions.type,
-          , spec.initContainers[*].securityContext.seLinuxOptions, and spec.ephemeralContainers[*].securityContext.seLinuxOptions.type
-          must either be unset or set to one of the allowed values (container_t, container_init_t, or container_kvm_t).
-        pattern:
-          spec:
-            =(securityContext):
-              =(seLinuxOptions):
-                =(type): "container_t | container_init_t | container_kvm_t"
-            =(ephemeralContainers):
-              - =(securityContext):
-                  =(seLinuxOptions):
-                    =(type): "container_t | container_init_t | container_kvm_t"
-            =(initContainers):
-              - =(securityContext):
-                  =(seLinuxOptions):
-                    =(type): "container_t | container_init_t | container_kvm_t"
-            containers:
-              - =(securityContext):
-                  =(seLinuxOptions):
-                    =(type): "container_t | container_init_t | container_kvm_t"
-    - name: selinux-user-role
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          Setting the SELinux user or role is forbidden. The fields
-          spec.securityContext.seLinuxOptions.user, spec.securityContext.seLinuxOptions.role,
-          spec.containers[*].securityContext.seLinuxOptions.user, spec.containers[*].securityContext.seLinuxOptions.role,
-          spec.initContainers[*].securityContext.seLinuxOptions.user, spec.initContainers[*].securityContext.seLinuxOptions.role,
-          spec.ephemeralContainers[*].securityContext.seLinuxOptions.user, and spec.ephemeralContainers[*].securityContext.seLinuxOptions.role
-          must be unset.
-        pattern:
-          spec:
-            =(securityContext):
-              =(seLinuxOptions):
-                X(user): "null"
-                X(role): "null"
-            =(ephemeralContainers):
-              - =(securityContext):
-                  =(seLinuxOptions):
-                    X(user): "null"
-                    X(role): "null"
-            =(initContainers):
-              - =(securityContext):
-                  =(seLinuxOptions):
-                    X(user): "null"
-                    X(role): "null"
-            containers:
-              - =(securityContext):
-                  =(seLinuxOptions):
-                    X(user): "null"
-                    X(role): "null"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        (!has(object.spec.securityContext) || 
+         !has(object.spec.securityContext.seLinuxOptions) || 
+         (!has(object.spec.securityContext.seLinuxOptions.type) || object.spec.securityContext.seLinuxOptions.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']) &&
+         (!has(object.spec.securityContext.seLinuxOptions.user) || object.spec.securityContext.seLinuxOptions.user == '') &&
+         (!has(object.spec.securityContext.seLinuxOptions.role) || object.spec.securityContext.seLinuxOptions.role == '')) &&
+        (!has(object.spec.containers) || object.spec.containers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.seLinuxOptions) || 
+          (!has(c.securityContext.seLinuxOptions.type) || c.securityContext.seLinuxOptions.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']) &&
+          (!has(c.securityContext.seLinuxOptions.user) || c.securityContext.seLinuxOptions.user == '') &&
+          (!has(c.securityContext.seLinuxOptions.role) || c.securityContext.seLinuxOptions.role == ''))) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.seLinuxOptions) || 
+          (!has(c.securityContext.seLinuxOptions.type) || c.securityContext.seLinuxOptions.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']) &&
+          (!has(c.securityContext.seLinuxOptions.user) || c.securityContext.seLinuxOptions.user == '') &&
+          (!has(c.securityContext.seLinuxOptions.role) || c.securityContext.seLinuxOptions.role == ''))) &&
+        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.seLinuxOptions) || 
+          (!has(c.securityContext.seLinuxOptions.type) || c.securityContext.seLinuxOptions.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']) &&
+          (!has(c.securityContext.seLinuxOptions.user) || c.securityContext.seLinuxOptions.user == '') &&
+          (!has(c.securityContext.seLinuxOptions.role) || c.securityContext.seLinuxOptions.role == '')))
+      message: >-
+        Setting custom SELinux options is disallowed. The fields
+        spec.securityContext.seLinuxOptions, spec.containers[*].securityContext.seLinuxOptions,
+        spec.initContainers[*].securityContext.seLinuxOptions, and
+        spec.ephemeralContainers[*].securityContext.seLinuxOptions must be unset or restricted.
+  
+  validationActions: 
+    - Audit
+
+
 ---
-# Source: kyverno-policies/templates/baseline/restrict-apparmor-profiles.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/restrict-apparmor-profiles.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
   name: restrict-apparmor-profiles
   annotations:
-    policies.kyverno.io/title: Restrict AppArmor
+    policies.kyverno.io/title: Restrict AppArmor Profiles
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
-    policies.kyverno.io/subject: Pod, Annotation
-    policies.kyverno.io/minversion: 1.3.0
-    kyverno.io/kyverno-version: v1.19.0
+    policies.kyverno.io/subject: Pod
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
     policies.kyverno.io/description: >-
-      On supported hosts, the 'runtime/default' AppArmor profile is applied by default.
-      The default policy should prevent overriding or disabling the policy, or restrict
-      overrides to an allowed set of profiles. This policy ensures Pods do not
-      specify any other AppArmor profiles than `runtime/default` or `localhost/*`.
+      AppArmor profiles should be restricted to allowed values. This policy ensures
+      AppArmor profiles are unset or set to allowed values.
     
   labels: 
     app.kubernetes.io/component: kyverno
@@ -511,34 +535,58 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: app-armor
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          Specifying other AppArmor profiles is disallowed. The annotation
-          `container.apparmor.security.beta.kubernetes.io` if defined
-          must not be set to anything other than `runtime/default` or `localhost/*`.
-        pattern:
-          =(metadata):
-            =(annotations):
-              =(container.apparmor.security.beta.kubernetes.io/*): "runtime/default | localhost/*"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        (!has(object.metadata) || 
+         !has(object.metadata.annotations) ||
+         object.metadata.annotations.filter(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/')).all(k, 
+           object.metadata.annotations[k] in ['', 'runtime/default'] ||
+           object.metadata.annotations[k].startsWith('localhost/'))) &&
+        (!has(object.spec.securityContext) || 
+         !has(object.spec.securityContext.appArmorProfile) || 
+         !has(object.spec.securityContext.appArmorProfile.type) || 
+         object.spec.securityContext.appArmorProfile.type in ['RuntimeDefault', 'Localhost']) &&
+        (!has(object.spec.containers) || object.spec.containers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.appArmorProfile) || 
+          !has(c.securityContext.appArmorProfile.type) || 
+          c.securityContext.appArmorProfile.type in ['RuntimeDefault', 'Localhost'])) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.appArmorProfile) || 
+          !has(c.securityContext.appArmorProfile.type) || 
+          c.securityContext.appArmorProfile.type in ['RuntimeDefault', 'Localhost'])) &&
+        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.appArmorProfile) || 
+          !has(c.securityContext.appArmorProfile.type) || 
+          c.securityContext.appArmorProfile.type in ['RuntimeDefault', 'Localhost']))
+      message: >-
+        AppArmor profiles must be restricted. The annotation
+        metadata.annotations['container.apparmor.security.beta.kubernetes.io/*'] must be empty,
+        `runtime/default`, or start with `localhost/`, and
+        spec.securityContext.appArmorProfile.type,
+        spec.containers[*].securityContext.appArmorProfile.type,
+        spec.initContainers[*].securityContext.appArmorProfile.type, and
+        spec.ephemeralContainers[*].securityContext.appArmorProfile.type must be unset, `RuntimeDefault`, or `Localhost`.
+  
+  validationActions: 
+    - Audit
+
 ---
-# Source: kyverno-policies/templates/baseline/restrict-seccomp.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/restrict-seccomp.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
   name: restrict-seccomp
   annotations:
@@ -546,7 +594,8 @@ metadata:
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
     policies.kyverno.io/subject: Pod
-    kyverno.io/kyverno-version: v1.19.0
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
     policies.kyverno.io/description: >-
       The seccomp profile must not be explicitly set to Unconfined. This policy,
@@ -559,66 +608,67 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: check-seccomp
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          Use of custom Seccomp profiles is disallowed. The fields
-          spec.securityContext.seccompProfile.type,
-          spec.containers[*].securityContext.seccompProfile.type,
-          spec.initContainers[*].securityContext.seccompProfile.type, and
-          spec.ephemeralContainers[*].securityContext.seccompProfile.type
-          must be unset or set to `RuntimeDefault` or `Localhost`.
-        pattern:
-          spec:
-            =(securityContext):
-              =(seccompProfile):
-                =(type): "RuntimeDefault | Localhost"
-            =(ephemeralContainers):
-            - =(securityContext):
-                =(seccompProfile):
-                  =(type): "RuntimeDefault | Localhost"
-            =(initContainers):
-            - =(securityContext):
-                =(seccompProfile):
-                  =(type): "RuntimeDefault | Localhost"
-            containers:
-            - =(securityContext):
-                =(seccompProfile):
-                  =(type): "RuntimeDefault | Localhost"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        (!has(object.spec.securityContext) || 
+         !has(object.spec.securityContext.seccompProfile) || 
+         !has(object.spec.securityContext.seccompProfile.type) || 
+         object.spec.securityContext.seccompProfile.type in ['RuntimeDefault', 'Localhost']) &&
+        (!has(object.spec.containers) || object.spec.containers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.seccompProfile) || 
+          !has(c.securityContext.seccompProfile.type) || 
+          c.securityContext.seccompProfile.type in ['RuntimeDefault', 'Localhost'])) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.seccompProfile) || 
+          !has(c.securityContext.seccompProfile.type) || 
+          c.securityContext.seccompProfile.type in ['RuntimeDefault', 'Localhost'])) &&
+        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, 
+          !has(c.securityContext) || 
+          !has(c.securityContext.seccompProfile) || 
+          !has(c.securityContext.seccompProfile.type) || 
+          c.securityContext.seccompProfile.type in ['RuntimeDefault', 'Localhost']))
+      message: >-
+        Use of custom Seccomp profiles is disallowed. The fields
+        spec.securityContext.seccompProfile.type,
+        spec.containers[*].securityContext.seccompProfile.type,
+        spec.initContainers[*].securityContext.seccompProfile.type, and
+        spec.ephemeralContainers[*].securityContext.seccompProfile.type
+        must be unset or set to `RuntimeDefault` or `Localhost`.
+  
+  validationActions: 
+    - Audit
+
+
 ---
-# Source: kyverno-policies/templates/baseline/restrict-sysctls.yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# Source: kyverno-policies/templates/baseline/restrict-sysctls.cel.yaml
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
 metadata:
   name: restrict-sysctls
   annotations:
-    policies.kyverno.io/title: Restrict sysctls
+    policies.kyverno.io/title: Restrict Sysctls
     policies.kyverno.io/category: Pod Security Standards (Baseline)
     policies.kyverno.io/severity: "medium"
     policies.kyverno.io/subject: Pod
-    kyverno.io/kyverno-version: v1.19.0
+    kyverno.io/kyverno-version: v1.20.0
+    policies.kyverno.io/minversion: 1.17.0
     kyverno.io/kubernetes-version: ">=1.25.0-0"
+    kyverno.io/pod-security-version: "latest (v1.36)"
     policies.kyverno.io/description: >-
-      Sysctls can disable security mechanisms or affect all containers on a
-      host, and should be disallowed except for an allowed "safe" subset. A
-      sysctl is considered safe if it is namespaced in the container or the
-      Pod, and it is isolated from other Pods or processes on the same Node.
-      This policy ensures that only those "safe" subsets can be specified in
-      a Pod.
+      Sysctls can disable security mechanisms or affect all containers on a host and should be
+      restricted. This policy ensures only safe sysctls are allowed.
     
   labels: 
     app.kubernetes.io/component: kyverno
@@ -626,30 +676,24 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: kyverno-policies
     app.kubernetes.io/part-of: kyverno-policies
-    app.kubernetes.io/version: "3.9.0"
-    helm.sh/chart: kyverno-policies-3.9.0
+    app.kubernetes.io/version: "3.10.0"
+    helm.sh/chart: kyverno-policies-3.10.0
 spec:
-  background: true
   failurePolicy: Ignore
-  validationFailureAction: Audit
-  rules:
-    - name: check-sysctls
-      match:
-        any:
-        - resources:
-            kinds:
-              - Pod
-      validate:
-        failureAction: Audit
-        allowExistingViolations: true
-        message: >-
-          Setting additional sysctls above the allowed type is disallowed.
-          The field spec.securityContext.sysctls must be unset or not use any other names
-          than kernel.shm_rmid_forced, net.ipv4.ip_local_port_range,
-          net.ipv4.ip_unprivileged_port_start, net.ipv4.tcp_syncookies and
-          net.ipv4.ping_group_range.
-        pattern:
-          spec:
-            =(securityContext):
-              =(sysctls):
-                - =(name): "kernel.shm_rmid_forced | net.ipv4.ip_local_port_range | net.ipv4.ip_unprivileged_port_start | net.ipv4.tcp_syncookies | net.ipv4.ping_group_range"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+    - expression: >-
+        !has(object.spec.securityContext) ||
+        !has(object.spec.securityContext.sysctls) ||
+        object.spec.securityContext.sysctls.all(s, s.name in ['kernel.shm_rmid_forced', 'net.ipv4.ip_local_port_range', 'net.ipv4.tcp_syncookies', 'net.ipv4.ping_group_range', 'net.ipv4.ip_unprivileged_port_start', 'net.ipv4.ip_local_reserved_ports', 'net.ipv4.tcp_keepalive_time', 'net.ipv4.tcp_fin_timeout', 'net.ipv4.tcp_keepalive_intvl', 'net.ipv4.tcp_keepalive_probes', 'net.ipv4.tcp_rmem', 'net.ipv4.tcp_wmem'])
+      message: >-
+        Sysctls must be restricted to safe values. The field spec.securityContext.sysctls[*].name
+        must be one of the allowed safe sysctls.
+  
+  validationActions: 
+    - Audit

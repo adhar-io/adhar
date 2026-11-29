@@ -131,6 +131,8 @@ func checkVerificationSemantics(t *testing.T, docs []map[string]any) {
 	window := regexp.MustCompile(`min_over_time\(.*\[(\d+)s:30s\]\)`)
 	age := regexp.MustCompile(`\(time\(\) - kube_pod_created\{[^}]*\}\) > (\d+)\)`)
 	seen := 0
+	degraded := map[string]bool{}
+	var healthy []string
 	for _, at := range manifestsOfKind(docs, "AnalysisTemplate") {
 		metrics, _ := dig(at, "spec", "metrics").([]any)
 		for _, m := range metrics {
@@ -151,11 +153,39 @@ func checkVerificationSemantics(t *testing.T, docs []map[string]any) {
 				}
 				return int(d.Seconds()) + n*int(iv.Seconds())
 			}
+			num := func(k string) int {
+				switch c := mm[k].(type) {
+				case int:
+					return c
+				case int64:
+					return int(c)
+				case float64:
+					return int(c)
+				}
+				return -1
+			}
 			switch {
-			case strings.HasSuffix(name, "-rollout-healthy"):
+			case strings.HasSuffix(name, "-not-degraded"):
 				seen++
+				degraded[strings.TrimSuffix(name, "-not-degraded")] = true
 				if !strings.Contains(q, `phase="Degraded"`) {
 					t.Errorf("%s does not fail on a Degraded Rollout: %s", name, q)
+				}
+				if f := num("failureLimit"); f < 0 || f > 1 {
+					t.Errorf("%s: failureLimit %d; a Degraded release must fail the Stage fast", name, f)
+				}
+			case strings.HasSuffix(name, "-rollout-healthy"):
+				seen++
+				healthy = append(healthy, strings.TrimSuffix(name, "-rollout-healthy"))
+				// Failures count only at the end (2026-11-25): every sample's window reaches back
+				// before the verification began, so a first deployment still settling failed its
+				// first two samples — and, at failureLimit 1, the Stage — although it was Healthy
+				// minutes later. Only a Rollout never Healthy in any sample may fail this check.
+				if f, c := num("failureLimit"), num("count"); f != c-1 {
+					t.Errorf("%s: failureLimit %d with count %d; early samples see the time before verification began, so only a Rollout never Healthy in any sample may fail (failureLimit = count-1)", name, f, c)
+				}
+				if strings.Contains(q, `phase="Degraded"`) {
+					t.Errorf("%s still adds the Degraded check; with failures counted at the end it would let a release that degrades late pass — Degraded belongs on -not-degraded: %s", name, q)
 				}
 				w := window.FindStringSubmatch(q)
 				if w == nil {
@@ -179,5 +209,10 @@ func checkVerificationSemantics(t *testing.T, docs []map[string]any) {
 	}
 	if seen < 2 {
 		t.Fatalf("rendered %d rollout/pod checks; this test checks nothing", seen)
+	}
+	for _, app := range healthy {
+		if !degraded[app] {
+			t.Errorf("%s has an eventual-health check but no -not-degraded check: a Degraded release would no longer fail the Stage", app)
+		}
 	}
 }

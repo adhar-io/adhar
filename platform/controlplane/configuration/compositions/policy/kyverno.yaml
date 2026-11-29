@@ -2,7 +2,7 @@
 # Policy Composition using Kyverno
 # Provides compliance and security policy enforcement using Kyverno
 #
-# Every ClusterPolicy states failurePolicy Ignore (user decision DEC-4,
+# Every policy states failurePolicy Ignore (user decision DEC-4,
 # 2026-11-14): security/kyverno no longer forces Ignore on every webhook, and a
 # policy naming none is registered Fail, so a Kyverno outage would refuse every
 # Pod in the cluster. Only core/adhar-batch's run integrity and queue binding
@@ -42,17 +42,48 @@ spec:
             reporting = params.get("reporting", {})
             notifications = params.get("notifications", {})
             
-            # Convert enforcement mode to Kyverno validation failure action
-            validationFailureAction = "Audit" if enforcementMode == "audit" else "Enforce"
-            
+            # Convert enforcement mode to a CEL ValidatingPolicy action: audit reports,
+            # enforce denies (the legacy validationFailureAction Audit / Enforce).
+            #
+            # CEL since the Kyverno 1.20 migration (1.20 deleted the legacy kyverno.io
+            # engine; a ClusterPolicy enforces nothing there). Names, messages,
+            # annotations, background scanning and the action carry over; each legacy
+            # pattern is written out as CEL beside it (a bare pattern key "must be
+            # present", `=(key)` "if present", `X(key)` "must be absent", a list pattern
+            # "every element", "?*" a non-empty value). A policy reports ONE result per
+            # resource, not one per named rule. Kyverno still applies each Pod-only
+            # policy to Deployment/StatefulSet/DaemonSet/ReplicaSet/Job/CronJob itself,
+            # but no longer to a ReplicationController. Proven against the legacy
+            # verdicts by platform/controlplane/policy-tests/policy-kyverno, whose
+            # expressions TestComposedKyvernoPolicyFixturesAreWhatTheCompositionsEmit
+            # finds verbatim here.
+            validationAction = "Audit" if enforcementMode == "audit" else "Deny"
+            # Legacy allowExistingViolations (on by default for every Enforce rule): an
+            # UPDATE is refused only when it BREAKS a rule, so an object that already
+            # broke it can still be labelled, have a finalizer removed or be debugged.
+            # Enforce (only: legacy Audit had no such skip) therefore appends
+            # `|| (request.operation == 'UPDATE' && !(<the same check on oldObject>))`
+            # to each expression. A background scan evaluates as CREATE, and the
+            # Pod-controller variants rewrite oldObject.spec like object.spec.
+            podsOnCreateAndUpdate = {
+                resourceRules = [{
+                    apiGroups = [""]
+                    apiVersions = ["v1"]
+                    operations = ["CREATE", "UPDATE"]
+                    # pods/ephemeralcontainers: the legacy Pod rules also saw the subresource
+                    # `kubectl debug` writes; a CEL policy sees only what it names.
+                    resources = ["pods", "pods/ephemeralcontainers"]
+                }]
+            }
+
             # Generate predefined policies if enabled
             predefinedPolicies = []
-            
+
             # Require resource limits
             if predefined.get("requireResourceLimits", True):
                 predefinedPolicies.append({
-                    apiVersion = "kyverno.io/v1"
-                    kind = "ClusterPolicy"
+                    apiVersion = "policies.kyverno.io/v1"
+                    kind = "ValidatingPolicy"
                     metadata = {
                         name = "${displayName}-require-limits"
                         annotations = {
@@ -64,66 +95,30 @@ spec:
                         }
                     }
                     spec = {
-                        validationFailureAction = validationFailureAction
-                        background = True
-                        webhookConfiguration = {
-                            failurePolicy = "Ignore"
-                        }
-                        rules = [{
-                            name = "require-cpu-limits"
-                            match = {
-                                any = [{
-                                    resources = {
-                                        kinds = ["Pod"]
-                                    }
-                                }]
-                            }
-                            validate = {
+                        failurePolicy = "Ignore"
+                        validationActions = [validationAction]
+                        evaluation = {background = {enabled = True}}
+                        matchConstraints = podsOnCreateAndUpdate
+                        validations = [
+                            # Legacy rule require-cpu-limits: containers: [ resources: { limits: { cpu: "?*" } } ].
+                            {
+                                expression = "object.spec.containers.all(c, string(c.?resources.?limits.?cpu.orValue('')) != '')" if validationAction == "Audit" else "object.spec.containers.all(c, string(c.?resources.?limits.?cpu.orValue('')) != '') || (request.operation == 'UPDATE' && !(oldObject.spec.containers.all(c, string(c.?resources.?limits.?cpu.orValue('')) != '')))"
                                 message = "CPU limits are required for all containers"
-                                pattern = {
-                                    spec = {
-                                        containers = [{
-                                            resources = {
-                                                limits = {
-                                                    cpu = "?*"
-                                                }
-                                            }
-                                        }]
-                                    }
-                                }
-                            }
-                        }, {
-                            name = "require-memory-limits"
-                            match = {
-                                any = [{
-                                    resources = {
-                                        kinds = ["Pod"]
-                                    }
-                                }]
-                            }
-                            validate = {
+                            },
+                            # Legacy rule require-memory-limits: containers: [ resources: { limits: { memory: "?*" } } ].
+                            {
+                                expression = "object.spec.containers.all(c, string(c.?resources.?limits.?memory.orValue('')) != '')" if validationAction == "Audit" else "object.spec.containers.all(c, string(c.?resources.?limits.?memory.orValue('')) != '') || (request.operation == 'UPDATE' && !(oldObject.spec.containers.all(c, string(c.?resources.?limits.?memory.orValue('')) != '')))"
                                 message = "Memory limits are required for all containers"
-                                pattern = {
-                                    spec = {
-                                        containers = [{
-                                            resources = {
-                                                limits = {
-                                                    memory = "?*"
-                                                }
-                                            }
-                                        }]
-                                    }
-                                }
                             }
-                        }]
+                        ]
                     }
                 })
-            
+
             # Disallow privileged containers
             if predefined.get("disallowPrivilegedContainers", True):
                 predefinedPolicies.append({
-                    apiVersion = "kyverno.io/v1"
-                    kind = "ClusterPolicy"
+                    apiVersion = "policies.kyverno.io/v1"
+                    kind = "ValidatingPolicy"
                     metadata = {
                         name = "${displayName}-disallow-privileged"
                         annotations = {
@@ -135,41 +130,26 @@ spec:
                         }
                     }
                     spec = {
-                        validationFailureAction = validationFailureAction
-                        background = True
-                        webhookConfiguration = {
-                            failurePolicy = "Ignore"
-                        }
-                        rules = [{
-                            name = "disallow-privileged-containers"
-                            match = {
-                                any = [{
-                                    resources = {
-                                        kinds = ["Pod"]
-                                    }
-                                }]
-                            }
-                            validate = {
+                        failurePolicy = "Ignore"
+                        validationActions = [validationAction]
+                        evaluation = {background = {enabled = True}}
+                        matchConstraints = podsOnCreateAndUpdate
+                        validations = [
+                            # Legacy rule disallow-privileged-containers: containers: [ securityContext: { privileged: false } ]
+                            # with no anchors: every container must STATE privileged: false (unset fails).
+                            {
+                                expression = "object.spec.containers.all(c, c.?securityContext.?privileged.orValue(true) == false)" if validationAction == "Audit" else "object.spec.containers.all(c, c.?securityContext.?privileged.orValue(true) == false) || (request.operation == 'UPDATE' && !(oldObject.spec.containers.all(c, c.?securityContext.?privileged.orValue(true) == false)))"
                                 message = "Privileged mode is not allowed. Set privileged to false"
-                                pattern = {
-                                    spec = {
-                                        containers = [{
-                                            securityContext = {
-                                                privileged = False
-                                            }
-                                        }]
-                                    }
-                                }
                             }
-                        }]
+                        ]
                     }
                 })
-            
+
             # Require non-root user
             if predefined.get("requireNonRootUser", True):
                 predefinedPolicies.append({
-                    apiVersion = "kyverno.io/v1"
-                    kind = "ClusterPolicy"
+                    apiVersion = "policies.kyverno.io/v1"
+                    kind = "ValidatingPolicy"
                     metadata = {
                         name = "${displayName}-require-non-root"
                         annotations = {
@@ -181,39 +161,26 @@ spec:
                         }
                     }
                     spec = {
-                        validationFailureAction = validationFailureAction
-                        background = True
-                        webhookConfiguration = {
-                            failurePolicy = "Ignore"
-                        }
-                        rules = [{
-                            name = "require-run-as-non-root"
-                            match = {
-                                any = [{
-                                    resources = {
-                                        kinds = ["Pod"]
-                                    }
-                                }]
-                            }
-                            validate = {
+                        failurePolicy = "Ignore"
+                        validationActions = [validationAction]
+                        evaluation = {background = {enabled = True}}
+                        matchConstraints = podsOnCreateAndUpdate
+                        validations = [
+                            # Legacy rule require-run-as-non-root: spec: { securityContext: { runAsNonRoot: true } } with no
+                            # anchors: the POD must state runAsNonRoot: true (containers are not read).
+                            {
+                                expression = "object.spec.?securityContext.?runAsNonRoot.orValue(false) == true" if validationAction == "Audit" else "object.spec.?securityContext.?runAsNonRoot.orValue(false) == true || (request.operation == 'UPDATE' && !(oldObject.spec.?securityContext.?runAsNonRoot.orValue(false) == true))"
                                 message = "Containers must run as non-root user"
-                                pattern = {
-                                    spec = {
-                                        securityContext = {
-                                            runAsNonRoot = True
-                                        }
-                                    }
-                                }
                             }
-                        }]
+                        ]
                     }
                 })
-            
+
             # Disallow host path
             if predefined.get("disallowHostPath", True):
                 predefinedPolicies.append({
-                    apiVersion = "kyverno.io/v1"
-                    kind = "ClusterPolicy"
+                    apiVersion = "policies.kyverno.io/v1"
+                    kind = "ValidatingPolicy"
                     metadata = {
                         name = "${displayName}-disallow-host-path"
                         annotations = {
@@ -225,34 +192,20 @@ spec:
                         }
                     }
                     spec = {
-                        validationFailureAction = validationFailureAction
-                        background = True
-                        webhookConfiguration = {
-                            failurePolicy = "Ignore"
-                        }
-                        rules = [{
-                            name = "disallow-host-path"
-                            match = {
-                                any = [{
-                                    resources = {
-                                        kinds = ["Pod"]
-                                    }
-                                }]
-                            }
-                            validate = {
+                        failurePolicy = "Ignore"
+                        validationActions = [validationAction]
+                        evaluation = {background = {enabled = True}}
+                        matchConstraints = podsOnCreateAndUpdate
+                        validations = [
+                            # Legacy rule disallow-host-path: =(volumes): [ X(hostPath): "null" ].
+                            {
+                                expression = "object.spec.?volumes.orValue([]).all(v, !has(v.hostPath))" if validationAction == "Audit" else "object.spec.?volumes.orValue([]).all(v, !has(v.hostPath)) || (request.operation == 'UPDATE' && !(oldObject.spec.?volumes.orValue([]).all(v, !has(v.hostPath))))"
                                 message = "HostPath volumes are not allowed"
-                                pattern = {
-                                    spec = {
-                                        "=(volumes)" = [{
-                                            "X(hostPath)" = "null"
-                                        }]
-                                    }
-                                }
                             }
-                        }]
+                        ]
                     }
                 })
-            
+
             # Generate PolicyReport CRD for reporting
             policyReport = {
                 apiVersion = "wgpolicyk8s.io/v1alpha2"

@@ -1,0 +1,117 @@
+# One resource per behaviour of adhar-cache-node-bound-priority
+# (kyverno-test.yaml asserts the result, patched.yaml the outcome).
+#   adhar-cache-0        the shared cache's pod as the API server hands it to
+#                        the webhook: no class, `priority: 0` already stamped
+#   adhar-cache-1        an explicitly empty class, no priority yet
+#   adhar-cache-classed  already has a class: left alone
+#   team-cache-0         a team's own Valkey: no claim on a node
+#   adhar-cache-elsewhere the cache's labels outside adhar-system
+#   not-valkey           only one of the two labels matches
+#   adhar-cache (StatefulSet) no Pod-controller variant, as before
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adhar-cache-0
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/instance: adhar-cache
+    app.kubernetes.io/component: valkey
+spec:
+  priority: 0
+  containers:
+    - name: valkey
+      image: valkey/valkey:8.1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adhar-cache-1
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/instance: adhar-cache
+spec:
+  priorityClassName: ""
+  containers:
+    - name: valkey
+      image: valkey/valkey:8.1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adhar-cache-classed
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/instance: adhar-cache
+spec:
+  priorityClassName: system-cluster-critical
+  priority: 2000000000
+  containers:
+    - name: valkey
+      image: valkey/valkey:8.1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: team-cache-0
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/instance: team-cache
+spec:
+  containers:
+    - name: valkey
+      image: valkey/valkey:8.1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adhar-cache-elsewhere
+  namespace: team-a
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/instance: adhar-cache
+spec:
+  containers:
+    - name: valkey
+      image: valkey/valkey:8.1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: not-valkey
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/instance: adhar-cache
+spec:
+  containers:
+    - name: redis
+      image: redis:7
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: adhar-cache
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/instance: adhar-cache
+spec:
+  serviceName: adhar-cache
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: valkey
+      app.kubernetes.io/instance: adhar-cache
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: valkey
+        app.kubernetes.io/instance: adhar-cache
+    spec:
+      containers:
+        - name: valkey
+          image: valkey/valkey:8.1

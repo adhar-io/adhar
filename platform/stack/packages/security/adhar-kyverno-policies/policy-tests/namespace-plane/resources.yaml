@@ -1,0 +1,56 @@
+# One namespace per accepted plane, the three ways to be wrong (no label, a
+# plane nobody defined, an empty value), and two of the six excluded names.
+apiVersion: v1
+kind: Namespace
+metadata: { name: plane-control, labels: { adhar.io/plane: control } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: plane-data, labels: { adhar.io/plane: data } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: plane-workload, labels: { adhar.io/plane: workload } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: plane-ci, labels: { adhar.io/plane: ci } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: plane-preview, labels: { adhar.io/plane: preview } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: no-labels-at-all }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: other-labels-only, labels: { team: payments } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: unknown-plane, labels: { adhar.io/plane: edge } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: empty-plane, labels: { adhar.io/plane: "" } }
+---
+# "control | data" is one pattern with alternatives, not a value: the string
+# itself is not a plane.
+apiVersion: v1
+kind: Namespace
+metadata: { name: two-planes-in-one-value, labels: { adhar.io/plane: "control | data" } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: kube-system }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: cilium-secrets }
+---
+# Excluded by NAME only: a namespace that merely starts like one is checked.
+apiVersion: v1
+kind: Namespace
+metadata: { name: kube-system-tools }

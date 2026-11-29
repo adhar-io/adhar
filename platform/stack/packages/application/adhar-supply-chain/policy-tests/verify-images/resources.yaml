@@ -1,0 +1,67 @@
+# Out of scope: anything that is not the Harbor `library` project — upstream
+# images, another Harbor project, docker.io's own `library`.
+apiVersion: v1
+kind: Pod
+metadata: { name: out-of-scope-images, namespace: team-a }
+spec:
+  containers:
+    - { name: app, image: "harbor.adhar.localtest.me:8443/team/app:1.0.0" }
+    - { name: hub, image: "docker.io/library/nginx:1.27" }
+  initContainers:
+    - { name: init, image: "busybox:1.36" }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: deployment-out-of-scope, namespace: team-a }
+spec:
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      containers: [{ name: app, image: "registry.example.com/team/app:1.0.0" }]
+---
+# In scope (`harbor.*/library/*`), on a registry that cannot be reached:
+# `.invalid` never resolves (RFC 6761), so this is decided offline.
+apiVersion: v1
+kind: Pod
+metadata: { name: unreachable-by-tag, namespace: team-a }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.invalid/library/app:1.0.0" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: unreachable-by-digest, namespace: team-a }
+spec:
+  containers:
+    - name: app
+      image: "harbor.adhar.invalid/library/app@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: cronjob-init-unreachable, namespace: team-a }
+spec:
+  schedule: "0 2 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers: [{ name: app, image: "busybox:1.36" }]
+          initContainers: [{ name: prep, image: "harbor.adhar.invalid/library/prep:1.0.0" }]
+---
+# Only adhar-system is skipped — by name. A namespace labelled as the control
+# plane is NOT (unlike the supply-chain-policies pack): this policy's exclusion
+# exists because kpack builds there, not to spare the platform.
+apiVersion: v1
+kind: Pod
+metadata: { name: unsigned-in-adhar-system, namespace: adhar-system }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.invalid/library/app:1.0.0" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: unreachable-in-labelled, namespace: platform-by-label }
+spec:
+  containers:
+    - name: app
+      image: "harbor.adhar.invalid/library/app@sha256:0000000000000000000000000000000000000000000000000000000000000000"

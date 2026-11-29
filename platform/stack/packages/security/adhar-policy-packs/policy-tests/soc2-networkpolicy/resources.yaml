@@ -1,0 +1,26 @@
+# Namespaces with and without a NetworkPolicy (cluster.yaml holds the policies),
+# and two of the six platform namespaces the policy leaves alone.
+apiVersion: v1
+kind: Namespace
+metadata: { name: segmented }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: two-policies }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: flat-open }
+---
+# The only NetworkPolicy named like this namespace lives in ANOTHER namespace.
+apiVersion: v1
+kind: Namespace
+metadata: { name: neighbour-has-one }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: adhar-system }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: kube-system }

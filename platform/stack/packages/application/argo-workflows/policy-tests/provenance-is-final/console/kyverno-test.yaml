@@ -1,0 +1,14 @@
+# The console's argo-server identity may record the person it acts for after a
+# memoized resubmit (design §4.4), as it may on CREATE.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: provenance-is-final-console}
+policies: [../policy-under-test.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-provenance-is-final
+  kind: Workflow
+  resources: [shop-dev/renamed]
+  operation: UPDATE
+  result: skip

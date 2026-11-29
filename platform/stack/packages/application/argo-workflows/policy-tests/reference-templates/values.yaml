@@ -1,0 +1,13 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: reference-templates
+namespaceSelector:
+  - name: shop-test
+    labels:
+      adhar.io/plane: workload
+      adhar.io/project: shop
+      adhar.io/tier: test
+  - name: adhar-system
+    labels:
+      kubernetes.io/metadata.name: adhar-system

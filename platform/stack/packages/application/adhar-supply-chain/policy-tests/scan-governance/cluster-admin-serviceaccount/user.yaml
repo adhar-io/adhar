@@ -1,0 +1,10 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: cluster-admin-serviceaccount
+userInfo:
+  username: system:serviceaccount:ops:ops-bot
+  groups:
+  - system:serviceaccounts
+  - system:serviceaccounts:ops
+  - system:authenticated

@@ -1,0 +1,8 @@
+# A user bound to cluster-admin in dev only is a person in prod.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: dev-admin
+userInfo:
+  username: "oidc:dev-admin@example.com"
+  groups: [system:authenticated]

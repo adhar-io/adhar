@@ -1,0 +1,69 @@
+# adhar-ai-guardrails as the agent: what it writes must be attributable, and it
+# may not apply platform workloads directly (create, update or delete), except
+# its own self-managed bookkeeping. Audit: a `fail` is a report, not a refusal.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: guardrails-adhar-ai}
+policies: [../../../manifests/kyverno-policy.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- policy: adhar-ai-guardrails
+  kind: ConfigMap
+  resources: [adhar-system/agent-note]
+  result: pass
+- policy: adhar-ai-guardrails
+  kind: ConfigMap
+  resources: [adhar-system/unattributed-note]
+  result: fail
+- policy: adhar-ai-guardrails
+  kind: ConfigMap
+  resources: [adhar-system/unattributed-note]
+  operation: UPDATE
+  result: fail
+- policy: adhar-ai-guardrails
+  kind: Pod
+  resources: [adhar-system/mislabelled-pod]
+  result: fail
+- policy: adhar-ai-guardrails
+  kind: Deployment
+  resources: [adhar-system/direct-deploy]
+  result: fail
+- policy: adhar-ai-guardrails
+  kind: Deployment
+  resources: [adhar-system/direct-deploy]
+  operation: DELETE
+  result: fail
+- policy: adhar-ai-guardrails
+  kind: Deployment
+  resources: [adhar-system/self-managed-deploy]
+  result: pass
+- policy: adhar-ai-guardrails
+  kind: Deployment
+  resources: [adhar-system/self-managed-deploy]
+  operation: DELETE
+  result: pass
+- policy: adhar-ai-guardrails
+  kind: CronJob
+  resources: [adhar-system/direct-cron]
+  result: fail
+- policy: adhar-ai-guardrails
+  kind: Application
+  resources: [adhar-system/direct-app]
+  operation: DELETE
+  result: fail
+# A ConfigMap's DELETE is not checked: only the workload check matches deletes.
+- policy: adhar-ai-guardrails
+  kind: ConfigMap
+  resources: [adhar-system/unattributed-note]
+  operation: DELETE
+  result: skip
+- policy: adhar-ai-guardrails
+  kind: Service
+  resources: [adhar-system/agent-service]
+  result: skip
+# Unlabelled AND a direct workload write: one result naming both findings.
+- policy: adhar-ai-guardrails
+  kind: Deployment
+  resources: [adhar-system/unattributed-deploy]
+  result: fail

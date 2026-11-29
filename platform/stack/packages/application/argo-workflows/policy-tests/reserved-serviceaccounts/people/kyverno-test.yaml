@@ -1,0 +1,40 @@
+# INV-3 as a team member: a team's own identities are admitted, every way of
+# naming a reserved one is refused, and so is an identity chosen at run time.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: reserved-serviceaccounts-people}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: Workflow
+  resources: [shop-dev/uses-template, shop-dev/own-serviceaccount]
+  result: pass
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: Workflow
+  resources: [shop-dev/gate-serviceaccount, shop-dev/executor-serviceaccount, shop-dev/templated-deprecated-alias]
+  result: fail
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: Workflow
+  resources: [shop-dev/gate-serviceaccount]
+  operation: UPDATE
+  result: fail
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: WorkflowTemplate
+  resources: [shop-dev/template-level, shop-dev/inline-task, shop-dev/pod-spec-patch, shop-dev/pod-spec-patch-yaml, shop-dev/pod-spec-patch-lowercase,
+    shop-dev/pod-spec-patch-deprecated-alias, shop-dev/templated-serviceaccount, shop-dev/gameday-checkout]
+  result: fail
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: WorkflowTemplate
+  resources: [shop-dev/release-bot, shop-dev/pod-spec-patch-own-alias]
+  result: pass
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: CronWorkflow
+  resources: [shop-dev/cron-gate]
+  result: fail
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: Workflow
+  resources: [adhar-system/platform-run]
+  result: skip

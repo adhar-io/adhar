@@ -9,6 +9,7 @@ import (
 	"adhar-io/adhar/cmd/helpers"
 
 	"github.com/spf13/cobra"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 var (
@@ -18,18 +19,20 @@ var (
 		Long: `Apply a compliance policy.
 
 Default (control-plane) mode creates a CompliancePolicy XR. The
-Crossplane control plane reconciles it into Kyverno ClusterPolicies — the same
+Crossplane control plane reconciles it into Kyverno ValidatingPolicies — the same
 declarative path the Adhar Console uses, so a policy request is identical
 regardless of entry point.
 
-Power-user mode (--file) applies a raw Kyverno policy manifest (ClusterPolicy /
-Policy, or any Kubernetes manifest) directly via server-side apply.
+Power-user mode (--file) applies a raw Kyverno policy manifest (a CEL policy of
+policies.kyverno.io: ValidatingPolicy, MutatingPolicy, …, or any Kubernetes
+manifest) directly via server-side apply. A legacy kyverno.io ClusterPolicy /
+Policy is applied with a warning: Kyverno 1.20 accepts it and enforces nothing.
 
 Examples:
   adhar policy apply --name=baseline --mode=enforce
   adhar policy apply --name=baseline --namespace=team-a
-  adhar policy apply --file=my-clusterpolicy.yaml
-  adhar policy apply --file=my-clusterpolicy.yaml --dry-run`,
+  adhar policy apply --file=my-validatingpolicy.yaml
+  adhar policy apply --file=my-validatingpolicy.yaml --dry-run`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: runApplyPolicy,
 	}
@@ -94,6 +97,9 @@ func applyPolicyFile(ctx context.Context, file string) error {
 			verb = "validated (dry-run)"
 		}
 		fmt.Printf("   ● %s %s/%s\n", verb, obj.GetKind(), obj.GetName())
+		if w := legacyKyvernoWarning(obj); w != "" {
+			fmt.Println(helpers.CreateWarning("   " + w))
+		}
 	}
 	fmt.Println(helpers.CreateSuccess("Policy manifest applied successfully."))
 	return nil
@@ -139,6 +145,16 @@ func applyPolicyXR(ctx context.Context) error {
 	}
 
 	fmt.Println(helpers.CreateSuccess(fmt.Sprintf("CompliancePolicy %s created in namespace %s", applyName, ns)))
-	fmt.Println(helpers.CreateMuted("   The control plane will reconcile it into Kyverno ClusterPolicies."))
+	fmt.Println(helpers.CreateMuted("   The control plane will reconcile it into Kyverno ValidatingPolicies."))
 	return nil
+}
+
+// legacyKyvernoWarning is a warning for a kyverno.io ClusterPolicy/Policy, which
+// the API server still accepts and Kyverno 1.20 no longer enforces; "" otherwise.
+func legacyKyvernoWarning(obj *unstructured.Unstructured) string {
+	gvk := obj.GroupVersionKind()
+	if gvk.Group != "kyverno.io" || (gvk.Kind != "ClusterPolicy" && gvk.Kind != "Policy") {
+		return ""
+	}
+	return fmt.Sprintf("%s %s is a legacy kyverno.io policy: Kyverno 1.20 accepts it and enforces NOTHING. Rewrite it as a policies.kyverno.io/v1 ValidatingPolicy / MutatingPolicy / GeneratingPolicy / ImageValidatingPolicy.", gvk.Kind, obj.GetName())
 }

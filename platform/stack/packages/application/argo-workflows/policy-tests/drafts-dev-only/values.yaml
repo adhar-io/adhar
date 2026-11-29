@@ -1,0 +1,23 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: drafts-dev-only
+namespaceSelector:
+  - name: shop-dev
+    labels:
+      adhar.io/plane: workload
+      adhar.io/project: shop
+      adhar.io/tier: dev
+  - name: shop-test
+    labels:
+      adhar.io/plane: workload
+      adhar.io/project: shop
+      adhar.io/tier: test
+  - name: shop-prod
+    labels:
+      adhar.io/plane: workload
+      adhar.io/project: shop
+      adhar.io/tier: prod
+  - name: adhar-system
+    labels:
+      kubernetes.io/metadata.name: adhar-system

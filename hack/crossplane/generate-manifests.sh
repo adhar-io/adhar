@@ -6,7 +6,7 @@ HACK_DIR="$(cd "$(dirname "$0")" && pwd)"
 # of the directory the script is invoked from.
 INSTALL_YAML="$HACK_DIR/../../platform/controllers/adharplatform/resources/crossplane/install.yaml"
 INSTALL_HA_YAML="$HACK_DIR/../../platform/controllers/adharplatform/resources/crossplane/install-ha.yaml"
-CROSSPLANE_VERSION="v2.4.2"
+CROSSPLANE_VERSION="v2.5.0"
 CROSSPLANE_NAMESPACE="adhar-system"
 
 # Use Helm to generate the Crossplane manifest including CRDs

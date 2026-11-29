@@ -1,0 +1,10 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: scan-policy-seed
+userInfo:
+  username: system:serviceaccount:adhar-system:scan-policy-seed
+  groups:
+  - system:serviceaccounts
+  - system:serviceaccounts:adhar-system
+  - system:authenticated

@@ -255,16 +255,18 @@ func TestTheSharedCacheGetsTheNodeBoundPriorityByMutation(t *testing.T) {
 		}
 	}
 	src := strings.Join(code, "\n")
+	// A CEL MutatingPolicy since Kyverno 1.20 (a kyverno.io ClusterPolicy is
+	// accepted by 1.20 and enforces nothing); policy-tests/node-bound-priority
+	// proves the mutation.
 	for _, want := range []string{
-		"kind: ClusterPolicy",
-		"kinds: [Pod]",
+		"apiVersion: policies.kyverno.io/v1\nkind: MutatingPolicy",
+		"resources: [pods]",
 		"app.kubernetes.io/instance: adhar-cache",
-		"priorityClassName: " + nodeBoundName,
+		`priorityClassName: "` + nodeBoundName + `"`,
 		// The built-in Priority admission plugin stamps priority: 0 before any
 		// webhook runs and then rejects a pod whose class disagrees with it, so
 		// the mutation must set the integer too — from the live class, not a copy.
-		"urlPath: /apis/scheduling.k8s.io/v1/priorityclasses/" + nodeBoundName,
-		`priority: "{{ nodeBoundValue }}"`,
+		`priority: int(resource.Get("scheduling.k8s.io/v1", "priorityclasses", "", "` + nodeBoundName + `").value)`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("valkey's node-bound mutation lost %q", want)

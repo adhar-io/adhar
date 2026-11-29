@@ -1,0 +1,5 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): word for word what the
+# legacy ClusterPolicy refused it with under the 1.19 CLI.
+adhar-batch-volcano-prod-jobs-name-a-batchjob:
+  labelled-elsewhere-in-prod: 'In a prod environment a Volcano Job must be a run of a deployed BatchJob: start it with `adhar batch run` or from the Console, which build it from the BatchJob''s run template.'
+  one-off-in-prod: 'In a prod environment a Volcano Job must be a run of a deployed BatchJob: start it with `adhar batch run` or from the Console, which build it from the BatchJob''s run template.'

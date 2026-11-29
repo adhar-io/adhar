@@ -1,0 +1,14 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the message the legacy
+# ClusterPolicy refused it with under the 1.19 CLI, without that engine's rule/path suffix.
+adhar-batch-volcano-prod-only:
+  critical-in-dev: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.
+  cron-critical-in-dev: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.
+  cron-no-jobtemplate-spec-in-dev: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.
+  cron-no-tasks-in-dev: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.
+  cron-scale-up-in-dev: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test gang never buys a node.
+  no-tasks-in-dev: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.
+  podgroup-scale-up-in-dev: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test gang never buys a node.
+  scale-up-in-dev: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test gang never buys a node.
+  task-critical-in-dev: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.
+  task-without-spec-in-dev: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.
+  task-without-template-in-dev: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.

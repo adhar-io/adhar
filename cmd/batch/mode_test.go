@@ -2,6 +2,8 @@ package batch
 
 import (
 	"context"
+	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -107,5 +109,59 @@ func TestListAndRunsShowModeChunked(t *testing.T) {
 	single := runViewOf(runRowOf(jobObject("importer-1", "dev", "importer", "running", at), nil, testNow), testNow)
 	if strings.Contains(runsTable([]runView{single}).Render(), "MODE") {
 		t.Error("a table of single runs grew a MODE column")
+	}
+}
+
+// The framework closed with remote chunking and lineage emission deferred in the kit
+// (design 0025 §15.2). `describe` says so for a job that declares either, from the
+// definition (a control plane older than the composition's warning has no message),
+// once (a message that already carries the note is not repeated), and for no other job.
+func TestDescribeSaysWhatTheKitDoesNotRunYet(t *testing.T) {
+	describe := func(job *unstructured.Unstructured, message string) string {
+		t.Helper()
+		stdout := os.Stdout
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stdout = w
+		printDescription(job, jobView{Name: job.GetName(), Namespace: job.GetNamespace(), Message: message}, nil, false)
+		os.Stdout = stdout
+		_ = w.Close()
+		b, _ := io.ReadAll(r)
+		return string(b)
+	}
+	chunking := "remote chunking needs a kit with KIT-4.1; this kit refuses the run with exit 2 unsupported-distribution"
+	lineage := "lineage emission is not in the kit; no events are sent"
+
+	out := describe(chunkedXR("ledger", "dev"), "on demand")
+	for _, want := range []string{chunking, lineage} {
+		if strings.Count(out, want) != 1 {
+			t.Errorf("describe of a chunked job with lineage says %q %d times, want once:\n%s", want, strings.Count(out, want), out)
+		}
+	}
+	if out := describe(chunkedXR("ledger", "dev"), "on demand; "+chunking+"; "+lineage); strings.Count(out, chunking) != 1 || strings.Count(out, lineage) != 1 {
+		t.Errorf("a note the job's own message carries is repeated:\n%s", out)
+	}
+
+	lineageOnly := batchJobXR("importer", "prod", "", "")
+	_ = unstructured.SetNestedField(lineageOnly.Object, true, "spec", "parameters", "lineage", "enabled")
+	if out := describe(lineageOnly, ""); !strings.Contains(out, lineage) || strings.Contains(out, chunking) {
+		t.Errorf("a single job with lineage:\n%s", out)
+	}
+	chunkedOnly := chunkedXR("ledger", "dev")
+	unstructured.RemoveNestedField(chunkedOnly.Object, "spec", "parameters", "lineage")
+	if out := describe(chunkedOnly, ""); !strings.Contains(out, chunking) || strings.Contains(out, lineage) {
+		t.Errorf("a chunked job without lineage:\n%s", out)
+	}
+	partitioned := batchJobXR("settle", "prod", "", "")
+	_ = unstructured.SetNestedField(partitioned.Object, "partitioned", "spec", "parameters", "mode")
+	for name, job := range map[string]*unstructured.Unstructured{"single": batchJobXR("importer", "prod", "", ""), "partitioned": partitioned} {
+		if out := describe(job, ""); strings.Contains(out, "note ") {
+			t.Errorf("a %s job carries a note:\n%s", name, out)
+		}
+	}
+	if got := deferredNotes(chunkedXR("ledger", "dev"), ""); len(got) != 2 || got[0] != deferredChunkingNote || got[1] != deferredLineageNote {
+		t.Errorf("deferredNotes = %q (describe -o json's notes)", got)
 	}
 }

@@ -1,0 +1,109 @@
+# WorkflowTemplates as the cleanup controller finds them, for the DeletingPolicy
+# adhar-workflow-draft-expiry (manifests/platform/cleanup.yaml). A row that
+# passes is DELETED; one that fails is kept.
+#
+# Fixed dates: one already past stays past, 2099 stays ahead.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: expired-draft-alice
+  namespace: shop-dev
+  creationTimestamp: "2026-10-28T09:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-11-01T00:00:00Z"}
+spec: {entrypoint: main}
+---
+# An offset expiry is compared as an instant, not as text.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: expired-offset-draft-alice
+  namespace: shop-dev
+  creationTimestamp: "2026-10-28T09:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-11-01T07:59:00+08:00"}
+spec: {entrypoint: main}
+---
+# Saved again and again: created long ago, but its expiry is still ahead.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: busy-draft-alice
+  namespace: shop-dev
+  creationTimestamp: "2026-01-01T00:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2099-01-01T00:00:00Z"}
+spec: {entrypoint: main}
+---
+# No readable expiry (written while Kyverno was down): a week after creation.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: unlabelled-expiry-draft-alice
+  namespace: shop-dev
+  creationTimestamp: "2026-01-01T00:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+spec: {entrypoint: main}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: garbled-expiry-draft-alice
+  namespace: shop-dev
+  creationTimestamp: "2026-01-01T00:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "next friday"}
+spec: {entrypoint: main}
+---
+# …but not before that week is up.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: new-garbled-expiry-draft-alice
+  namespace: shop-dev
+  creationTimestamp: "2099-01-01T00:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "next friday"}
+spec: {entrypoint: main}
+---
+# Not a draft: an old template in a dev namespace is never touched, whatever it
+# is annotated with.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: nightly-report
+  namespace: shop-dev
+  creationTimestamp: "2026-01-01T00:00:00Z"
+  annotations: {adhar.io/draft-expires: "2026-01-01T00:00:00Z"}
+spec: {entrypoint: main}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: published-from-draft
+  namespace: shop-dev
+  creationTimestamp: "2026-01-01T00:00:00Z"
+  labels: {adhar.io/workflow-draft: "false"}
+  annotations: {adhar.io/draft-expires: "2026-01-01T00:00:00Z"}
+spec: {entrypoint: main}
+---
+# A draft label outside dev (written from Git while Kyverno was down, so #7
+# never saw it) is Argo CD's, not the designer's: kept, however expired.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: expired-draft-in-prod
+  namespace: shop-prod
+  creationTimestamp: "2026-01-01T00:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-01-01T00:00:00Z"}
+spec: {entrypoint: main}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: expired-draft-in-platform
+  namespace: adhar-system
+  creationTimestamp: "2026-01-01T00:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+spec: {entrypoint: main}

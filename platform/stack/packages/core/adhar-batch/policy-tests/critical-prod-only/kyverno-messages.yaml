@@ -1,0 +1,9 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the message the legacy
+# ClusterPolicy refused it with under the 1.19 CLI, without that engine's rule/path suffix.
+adhar-batch-critical-prod-only:
+  critical-cron-in-test: The PriorityClasses adhar-batch-critical and adhar-batch-volcano-critical are for prod environment namespaces only.
+  critical-in-dev: The PriorityClasses adhar-batch-critical and adhar-batch-volcano-critical are for prod environment namespaces only.
+  critical-pod-in-dev: The PriorityClasses adhar-batch-critical and adhar-batch-volcano-critical are for prod environment namespaces only.
+  scale-up-in-test: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test backlog never buys a node.
+  scale-up-pod-in-dev: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test backlog never buys a node.
+  volcano-critical-in-dev: The PriorityClasses adhar-batch-critical and adhar-batch-volcano-critical are for prod environment namespaces only.

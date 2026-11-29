@@ -1,0 +1,15 @@
+# The class the cnpg package ships (data/cnpg/manifests/priorityclass.yaml),
+# which the policy reads its integer value from.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: cluster
+spec:
+  resources:
+    - apiVersion: scheduling.k8s.io/v1
+      kind: PriorityClass
+      metadata:
+        name: adhar-node-bound
+      value: 900000
+      globalDefault: false
+      preemptionPolicy: PreemptLowerPriority

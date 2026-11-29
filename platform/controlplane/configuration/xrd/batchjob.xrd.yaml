@@ -120,7 +120,10 @@ spec:
                         Job without it. `chunked` is the same manager-and-workers shape for
                         remote chunking (D11): the manager reads, the workers process and write
                         the chunks it sends over the RabbitMQ queues `chunking` names, and every
-                        pod is told so by ADHAR_BATCH_DISTRIBUTION=chunked.
+                        pod is told so by ADHAR_BATCH_DISTRIBUTION=chunked. NOT RUNNABLE YET
+                        (deferred 2026-11-22, design 0025 §15.2): remote chunking needs a kit
+                        with KIT-4.1; this kit refuses the run with exit 2
+                        unsupported-distribution, and the job's status.message says so.
                       enum: [single, partitioned, chunked]
                       default: single
                     workers:
@@ -175,7 +178,10 @@ spec:
                         default /api/v1/lineage), OPENLINEAGE_NAMESPACE (the job's place in the
                         hierarchy, adhar/<organisation>/<team>/<project>/<environment>) and, when
                         credentialsSecretRef names one, OPENLINEAGE_API_KEY. Lineage is advisory:
-                        a receiver that is down or refuses the token never fails a run.
+                        a receiver that is down or refuses the token never fails a run. NOTHING
+                        IS SENT YET (deferred 2026-11-22, design 0025 §15.2): lineage emission
+                        is not in the kit; no events are sent. The variables are set and the
+                        job's status.message says so.
                       properties:
                         enabled:
                           type: boolean

@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: tekton
 category: application
-version: "v0.65.0"
+version: "v1.18.0"
 description: Tekton Pipelines, Triggers and Dashboard — the platform's Kubernetes-native CI engine, dashboard gated by Keycloak.
 maintainer:
   name: Adhar Platform Team
@@ -17,7 +17,7 @@ license: Apache-2.0
 homepage: https://tekton.dev
 adharCompatibility:
   minVersion: "0.1.0"
-  notes: Manifests vendored from https://storage.googleapis.com/tekton-releases (no upstream Helm chart).
+  notes: Manifests vendored from https://infra.tekton.dev/tekton-releases (no upstream Helm chart).
 dependencies:
   - name: external-secrets
     category: security

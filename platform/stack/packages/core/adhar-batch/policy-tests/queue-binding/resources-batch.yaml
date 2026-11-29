@@ -462,3 +462,23 @@ spec:
   - name: batch
     image: docker.io/library/busybox:1.36
   schedulerName: volcano
+---
+# A single run on Volcano whose template names Volcano's `default` queue among other
+# annotations: the queue is replaced, the other annotations kept.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: single-default-queue
+  namespace: shop-dev
+spec:
+  template:
+    metadata:
+      annotations:
+        scheduling.volcano.sh/queue-name: default
+        example.io/keep: "yes"
+    spec:
+      schedulerName: volcano
+      restartPolicy: Never
+      containers:
+      - name: batch
+        image: docker.io/library/busybox:1.36

@@ -6,8 +6,15 @@
 # failurePolicy Ignore: a Kyverno outage must never stop a scheduled run over a
 # provenance stamp. A manual run admitted while Kyverno is down keeps the client's
 # stamp and raises BatchRunAdmittedUnchecked (alerts.yaml).
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# A CEL MutatingPolicy since the Kyverno 1.20 migration (1.20 deleted the legacy
+# engine). The legacy rule was a patchStrategicMerge of two annotations; here it is
+# the same object as an ApplyConfiguration, which merges a map key by key exactly as
+# that patch did (every other annotation is kept, a missing map is created). The
+# policy matches Jobs, not Pods, so Kyverno generates nothing for controllers, as
+# before (policy-tests/actor holds the result to the legacy policy's, byte for byte).
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
 metadata:
   name: adhar-batch-actor
   annotations:
@@ -19,27 +26,33 @@ metadata:
       Records the identity that created a batch run on the Job and on its pod
       template, overwriting anything the client wrote.
 spec:
-  background: false
-  webhookConfiguration:
-    failurePolicy: Ignore
-  rules:
-    - name: stamp-the-actor
-      match:
-        any:
-          - resources:
-              kinds: ["batch/v1/Job"]
-              operations: ["CREATE"]
-              selector:
-                matchExpressions:
-                  - key: adhar.io/batch-job
-                    operator: Exists
-      mutate:
-        patchStrategicMerge:
-          metadata:
-            annotations:
-              adhar.io/batch-actor: "{{ request.userInfo.username }}"
-          spec:
-            template:
-              metadata:
-                annotations:
-                  adhar.io/batch-actor: "{{ request.userInfo.username }}"
+  evaluation:
+    background:
+      enabled: false
+  failurePolicy: Ignore
+  matchConstraints:
+    objectSelector:
+      matchExpressions:
+        - key: adhar.io/batch-job
+          operator: Exists
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        resources: ["jobs"]
+        operations: ["CREATE"]
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {'adhar.io/batch-actor': request.userInfo.username}
+            },
+            spec: Object.spec{
+              template: Object.spec.template{
+                metadata: Object.spec.template.metadata{
+                  annotations: {'adhar.io/batch-actor': request.userInfo.username}
+                }
+              }
+            }
+          }

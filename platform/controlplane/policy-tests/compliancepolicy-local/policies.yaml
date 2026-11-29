@@ -1,0 +1,143 @@
+# What compositions/compliancepolicy/local.yaml composes for a CompliancePolicy
+# `baseline` in enforce mode with every predefined policy on (the manifests of its
+# provider-kubernetes Objects). Not hand-written: the composition is the source,
+# and TestComposedKyvernoPolicyFixturesAreWhatTheCompositionsEmit renders it and
+# fails if this file differs.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-require-limits
+  labels:
+    app.kubernetes.io/managed-by: crossplane
+    policy.adhar.io/name: baseline
+  annotations:
+    policies.kyverno.io/title: Require Resource Limits
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+spec:
+  failurePolicy: Ignore
+  validationActions:
+  - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+      - pods/ephemeralcontainers
+  validations:
+  - expression: "object.spec.containers.all(c,\n  string(c.?resources.?limits.?cpu.orValue('')) != '' &&\n  string(c.?resources.?limits.?memory.orValue('')) != '') ||\n(request.operation == 'UPDATE' && !(oldObject.spec.containers.all(c,\n  string(c.?resources.?limits.?cpu.orValue('')) != '' &&\n  string(c.?resources.?limits.?memory.orValue('')) != '')))"
+    message: CPU and memory limits are required for all containers
+
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-disallow-privileged
+  labels:
+    app.kubernetes.io/managed-by: crossplane
+    policy.adhar.io/name: baseline
+  annotations:
+    policies.kyverno.io/title: Disallow Privileged Containers
+    policies.kyverno.io/category: Pod Security Standards (Baseline)
+    policies.kyverno.io/severity: high
+spec:
+  failurePolicy: Ignore
+  validationActions:
+  - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+      - pods/ephemeralcontainers
+  validations:
+  - expression: "(object.spec.containers +\n object.spec.?initContainers.orValue([]) +\n object.spec.?ephemeralContainers.orValue([])).all(c,\n  c.?securityContext.?privileged.orValue(false) == false) ||\n(request.operation == 'UPDATE' && !((oldObject.spec.containers +\n oldObject.spec.?initContainers.orValue([]) +\n oldObject.spec.?ephemeralContainers.orValue([])).all(c,\n  c.?securityContext.?privileged.orValue(false) == false)))"
+    message: Privileged mode is disallowed. Set privileged to false
+
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-require-non-root
+  labels:
+    app.kubernetes.io/managed-by: crossplane
+    policy.adhar.io/name: baseline
+  annotations:
+    policies.kyverno.io/title: Require Non-Root User
+    policies.kyverno.io/category: Pod Security Standards (Restricted)
+    policies.kyverno.io/severity: medium
+spec:
+  failurePolicy: Ignore
+  validationActions:
+  - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+      - pods/ephemeralcontainers
+  validations:
+  - expression: "object.spec.?securityContext.?runAsNonRoot.orValue(true) == true && object.spec.containers.all(c,\n  c.?securityContext.?runAsNonRoot.orValue(true) == true) ||\n(request.operation == 'UPDATE' && !(oldObject.spec.?securityContext.?runAsNonRoot.orValue(true) == true && oldObject.spec.containers.all(c,\n  c.?securityContext.?runAsNonRoot.orValue(true) == true)))"
+    message: Containers must run as non-root user
+
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-disallow-host-path
+  labels:
+    app.kubernetes.io/managed-by: crossplane
+    policy.adhar.io/name: baseline
+  annotations:
+    policies.kyverno.io/title: Disallow hostPath Volumes
+    policies.kyverno.io/category: Pod Security Standards (Baseline)
+    policies.kyverno.io/severity: medium
+spec:
+  failurePolicy: Ignore
+  validationActions:
+  - Deny
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ''
+      apiVersions:
+      - v1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - pods
+      - pods/ephemeralcontainers
+  validations:
+  - expression: object.spec.?volumes.orValue([]).all(v, !has(v.hostPath)) || (request.operation == 'UPDATE' && !(oldObject.spec.?volumes.orValue([]).all(v, !has(v.hostPath))))
+    message: HostPath volumes are disallowed

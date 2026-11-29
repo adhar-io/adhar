@@ -1,0 +1,102 @@
+# Admission requests for policy adhar-ai-guardrails (manifests/kyverno-policy.yaml).
+# Each kyverno-test.yaml beside this file replays them as one identity; the
+# operation (CREATE / UPDATE / DELETE) is set per expected result.
+#
+# A ConfigMap the agent writes, labelled as AI-originated, and one that is not.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-note
+  namespace: adhar-system
+  labels: {adhar.io/origin: adhar-ai}
+data: {note: hello}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: unattributed-note
+  namespace: adhar-system
+data: {note: hello}
+---
+# A Pod the agent starts with the wrong origin.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mislabelled-pod
+  namespace: adhar-system
+  labels: {adhar.io/origin: someone-else}
+spec:
+  containers: [{name: c, image: docker.io/library/busybox:1.37.0}]
+---
+# A platform workload the agent applies directly, even labelled: refused.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: direct-deploy
+  namespace: adhar-system
+  labels: {adhar.io/origin: adhar-ai}
+spec:
+  selector: {matchLabels: {app: direct-deploy}}
+  template:
+    metadata: {labels: {app: direct-deploy}}
+    spec:
+      containers: [{name: c, image: docker.io/library/busybox:1.37.0}]
+---
+# The agent's own bookkeeping workload (origin + self-managed): exempt.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: self-managed-deploy
+  namespace: adhar-system
+  labels: {adhar.io/origin: adhar-ai, adhar.io/self-managed: "true"}
+spec:
+  selector: {matchLabels: {app: self-managed-deploy}}
+  template:
+    metadata: {labels: {app: self-managed-deploy}}
+    spec:
+      containers: [{name: c, image: docker.io/library/busybox:1.37.0}]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: direct-cron
+  namespace: adhar-system
+spec:
+  schedule: "0 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers: [{name: c, image: docker.io/library/busybox:1.37.0}]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: direct-app
+  namespace: adhar-system
+spec:
+  project: default
+---
+# A kind neither check names: not evaluated.
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-service
+  namespace: adhar-system
+spec:
+  ports: [{port: 80}]
+---
+# A platform workload the agent applies directly WITHOUT the origin label: both
+# checks fail, and both are reported (the legacy policy's two rules each did).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unattributed-deploy
+  namespace: adhar-system
+spec:
+  selector: {matchLabels: {app: unattributed-deploy}}
+  template:
+    metadata: {labels: {app: unattributed-deploy}}
+    spec:
+      containers: [{name: c, image: docker.io/library/busybox:1.37.0}]

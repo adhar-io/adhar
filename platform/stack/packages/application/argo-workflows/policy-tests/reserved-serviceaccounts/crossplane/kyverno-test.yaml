@@ -1,0 +1,23 @@
+# Crossplane may write the game-day template that runs as adhar-gameday, and
+# nothing else that names a reserved identity: the exemption is for
+# WorkflowTemplates only.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: reserved-serviceaccounts-crossplane}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: WorkflowTemplate
+  resources: [shop-dev/gameday-checkout]
+  result: skip
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: Workflow
+  resources: [shop-dev/gate-serviceaccount]
+  result: fail
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: CronWorkflow
+  resources: [shop-dev/cron-gate]
+  result: fail

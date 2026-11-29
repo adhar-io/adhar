@@ -7,8 +7,14 @@
 # UNAUTHORIZED for a Harbor project that does not exist, and `npm publish`
 # reports a 404.
 #
-# Everything is idempotent: re-applying converges, and pointing this at systems
-# that were set up by hand adopts them rather than failing.
+# Everything is idempotent: each piece is looked up first and created only if it
+# is missing, so re-applying converges and pointing this at systems that were set
+# up by hand adopts them. Nothing is ever changed or deleted — removing this
+# object leaves the repository, its images and its packages where they are.
+#
+# You rarely write one by hand: every Application composes a Repository for its
+# own source repository and image. Declare one directly for a repository no
+# Application deploys yet (a library, a monorepo being split).
 apiVersion: platform.adhar.io/v1alpha1
 kind: Repository
 metadata:

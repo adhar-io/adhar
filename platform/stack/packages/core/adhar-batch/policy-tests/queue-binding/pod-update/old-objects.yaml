@@ -1,0 +1,257 @@
+# Each object in ../resources.yaml and existing.yaml before its update (generate-policies.sh
+# writes these into ../policy-under-test.yaml; the kyverno CLI has no old resource for a
+# CEL policy). The pods of ../resources.yaml were admitted on the namespace's own leaf.
+oldObjects:
+  volcano-pod-team-b-queue: &id001
+    metadata:
+      annotations: {scheduling.volcano.sh/queue-name: acme-payments-dev}
+    spec: {schedulerName: volcano}
+  volcano-pod-wildcard-queue: *id001
+  volcano-pod-unset: *id001
+  volcano-pod-own-queue: *id001
+  vcjob-wrong-to-wrong-queue:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: Job
+    metadata: {name: vcjob-wrong-to-wrong-queue, namespace: shop-dev}
+    spec:
+      queue: acme-ledger-dev
+      tasks:
+      - name: batch
+        replicas: 1
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - {name: batch, image: busybox}
+  vcjob-right-to-wrong-queue:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: Job
+    metadata: {name: vcjob-right-to-wrong-queue, namespace: shop-dev}
+    spec:
+      queue: acme-payments-dev
+      tasks:
+      - name: batch
+        replicas: 1
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - {name: batch, image: busybox}
+  podgroup-wrong-to-wrong-queue:
+    apiVersion: scheduling.volcano.sh/v1beta1
+    kind: PodGroup
+    metadata: {name: podgroup-wrong-to-wrong-queue, namespace: shop-dev}
+    spec: {minMember: 1, queue: acme-payments-test}
+  pod-wrong-queue-removed:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: pod-wrong-queue-removed
+      namespace: shop-dev
+      annotations: {scheduling.volcano.sh/queue-name: acme-ledger-dev}
+    spec:
+      schedulerName: volcano
+      containers:
+      - {name: batch, image: busybox}
+  group-name-pod-relabelled:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: group-name-pod-relabelled
+      namespace: shop-dev
+      annotations: {scheduling.k8s.io/group-name: some-group}
+    spec:
+      containers:
+      - {name: batch, image: busybox}
+  group-name-added-to-a-pod:
+    apiVersion: v1
+    kind: Pod
+    metadata: {name: group-name-added-to-a-pod, namespace: shop-dev}
+    spec:
+      containers:
+      - {name: batch, image: busybox}
+  cron-wrong-template-queue-suspended:
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata: {name: cron-wrong-template-queue-suspended, namespace: shop-dev}
+    spec:
+      schedule: 0 1 * * *
+      jobTemplate:
+        spec:
+          template:
+            metadata:
+              annotations: {scheduling.volcano.sh/queue-name: acme-ledger-dev}
+            spec:
+              schedulerName: volcano
+              restartPolicy: Never
+              containers:
+              - {name: batch, image: busybox}
+  cron-right-to-wrong-template-queue:
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata: {name: cron-right-to-wrong-template-queue, namespace: shop-dev}
+    spec:
+      schedule: 0 1 * * *
+      jobTemplate:
+        spec:
+          template:
+            metadata:
+              annotations: {scheduling.volcano.sh/queue-name: acme-payments-dev}
+            spec:
+              schedulerName: volcano
+              restartPolicy: Never
+              containers:
+              - {name: batch, image: busybox}
+  cron-group-name-template-suspended:
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata: {name: cron-group-name-template-suspended, namespace: shop-dev}
+    spec:
+      schedule: 0 1 * * *
+      jobTemplate:
+        spec:
+          template:
+            metadata:
+              annotations: {scheduling.k8s.io/group-name: some-group}
+            spec:
+              restartPolicy: Never
+              containers:
+              - {name: batch, image: busybox}
+  cron-group-name-template-added:
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata: {name: cron-group-name-template-added, namespace: shop-dev}
+    spec:
+      schedule: 0 1 * * *
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: Never
+              containers:
+              - {name: batch, image: busybox}
+  vcjob-not-preemptable-relabelled:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: Job
+    metadata:
+      name: vcjob-not-preemptable-relabelled
+      namespace: shop-dev
+      labels: {volcano.sh/preemptable: 'false'}
+    spec:
+      queue: acme-payments-dev
+      tasks:
+      - name: batch
+        replicas: 1
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - {name: batch, image: busybox}
+  vcjob-made-not-preemptable:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: Job
+    metadata: {name: vcjob-made-not-preemptable, namespace: shop-dev}
+    spec:
+      queue: acme-payments-dev
+      tasks:
+      - name: batch
+        replicas: 1
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - {name: batch, image: busybox}
+  vcjob-ssh-relabelled:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: Job
+    metadata: {name: vcjob-ssh-relabelled, namespace: shop-dev}
+    spec:
+      queue: acme-payments-dev
+      plugins:
+        ssh: []
+        env: []
+      tasks:
+      - name: batch
+        replicas: 1
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - {name: batch, image: busybox}
+  vccron-ssh-relabelled:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: CronJob
+    metadata: {name: vccron-ssh-relabelled, namespace: shop-dev}
+    spec:
+      schedule: 0 1 * * *
+      jobTemplate:
+        spec:
+          queue: acme-payments-dev
+          plugins:
+            ssh: []
+          tasks:
+          - name: batch
+            replicas: 1
+            template:
+              spec:
+                restartPolicy: Never
+                containers:
+                - {name: batch, image: busybox}
+  vcjob-svc-added:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: Job
+    metadata: {name: vcjob-svc-added, namespace: shop-dev}
+    spec:
+      queue: acme-payments-dev
+      plugins:
+        env: []
+      tasks:
+      - name: batch
+        replicas: 1
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+            - {name: batch, image: busybox}
+  vccron-wrong-to-wrong-queue:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: CronJob
+    metadata: {name: vccron-wrong-to-wrong-queue, namespace: shop-dev}
+    spec:
+      schedule: 0 1 * * *
+      jobTemplate:
+        spec:
+          queue: acme-ledger-dev
+          tasks:
+          - name: batch
+            replicas: 1
+            template:
+              spec:
+                restartPolicy: Never
+                containers:
+                - {name: batch, image: busybox}
+  vccron-right-to-wrong-queue:
+    apiVersion: batch.volcano.sh/v1alpha1
+    kind: CronJob
+    metadata: {name: vccron-right-to-wrong-queue, namespace: shop-dev}
+    spec:
+      schedule: 0 1 * * *
+      jobTemplate:
+        spec:
+          queue: acme-payments-dev
+          tasks:
+          - name: batch
+            replicas: 1
+            template:
+              spec:
+                restartPolicy: Never
+                containers:
+                - {name: batch, image: busybox}
+  pod-unset-to-wrong-queue:
+    apiVersion: v1
+    kind: Pod
+    metadata: {name: pod-unset-to-wrong-queue, namespace: shop-dev}
+    spec:
+      schedulerName: volcano
+      containers:
+      - {name: batch, image: busybox}

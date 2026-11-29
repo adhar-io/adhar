@@ -21,7 +21,11 @@ resources:
   - metrics.yaml
   - rules.yaml
   - networkpolicy.yaml
+  - rbac.yaml
   - policies.yaml
+  - provenance.yaml
+  - cleanup-rbac.yaml
+  - cleanup.yaml
 patches:
   - path: workflow-controller-configmap.yaml
   - path: controller-patch.yaml

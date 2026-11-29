@@ -11,14 +11,9 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-// Kyverno + policy-report GVRs used by the dynamic client.
+// Policy-report GVRs used by the dynamic client. The policy kinds themselves are
+// helpers.KyvernoPolicyKinds (the CEL types Kyverno enforces).
 var (
-	clusterPolicyGVR = schema.GroupVersionResource{
-		Group: "kyverno.io", Version: "v1", Resource: "clusterpolicies",
-	}
-	policyGVR = schema.GroupVersionResource{
-		Group: "kyverno.io", Version: "v1", Resource: "policies",
-	}
 	policyReportGVR = schema.GroupVersionResource{
 		Group: "wgpolicyk8s.io", Version: "v1alpha2", Resource: "policyreports",
 	}

@@ -1,0 +1,6 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): a tag the
+# mutating webhook did not pin is refused by verifyDigest, before any registry
+# lookup.
+verify-image-signatures-enforce:
+  unreachable-by-tag: "image harbor.adhar.localtest.me.invalid/library/app:1.0.0 does not have a digest"
+  cronjob-init-unreachable: "image harbor.adhar.localtest.me.invalid/library/prep:1.0.0 does not have a digest"

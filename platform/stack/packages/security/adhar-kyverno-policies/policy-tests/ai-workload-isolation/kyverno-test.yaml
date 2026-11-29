@@ -1,0 +1,43 @@
+# ai-workload-isolation (a CEL MutatingPolicy since the Kyverno 1.20 migration):
+# every pod comes out exactly as the legacy ClusterPolicy left it (patched.yaml
+# was produced by the legacy policy under the 1.19 CLI). resources.yaml says
+# which legacy rule each pod exercises; a pod the policy matches but leaves
+# alone is asserted unchanged, and a pod outside an `ai` namespace is a skip.
+# The passthrough ConfigMap names a product (cluster.yaml); the sibling suite
+# ai-workload-isolation-no-passthrough is the cluster without gpu-operator.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: ai-workload-isolation
+policies:
+  - ../../manifests/ai-workload-isolation.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+context: cluster.yaml
+results:
+  - policy: ai-workload-isolation
+    kind: Pod
+    resources:
+      - gpu-microvm
+      - gpu-microvm-two
+      - gpu-microvm-merge
+      - gpu-microvm-request-only
+      - cpu-microvm
+      - explicit-runc
+      - explicit-runc-gpu
+      - gpu-mig
+      - gpu-mig-tolerated
+      - cpu-container
+      - gpu-slice
+      - gpu-noiso
+    patchedResources: patched.yaml
+    result: pass
+  - policy: ai-workload-isolation
+    kind: Pod
+    resources: [plain]
+    result: skip
+  - policy: ai-workload-isolation
+    kind: Deployment
+    resources: [model]
+    result: skip

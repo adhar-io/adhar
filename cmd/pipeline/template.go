@@ -13,15 +13,25 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// templateDeprecation is the one-line notice `adhar pipeline template` prints
+// (design 0026 D-21): "pipelines" are Tekton on this platform, and Argo
+// WorkflowTemplates belong to `adhar workflow`. It keeps working for one
+// release.
+const templateDeprecation = "Argo WorkflowTemplates moved to `adhar workflow` " +
+	"(submit --from template/NAME, list, get, watch); this alias is removed after one release"
+
 var templateCmd = &cobra.Command{
 	Use:   "template",
-	Short: "Manage pipeline templates",
+	Short: "Manage pipeline templates (deprecated: use adhar workflow)",
 	Long: `Manage pipeline templates (Argo WorkflowTemplates).
 
+Deprecated: ` + templateDeprecation + `.
+
 Examples:
-  adhar pipeline template list
-  adhar pipeline template list --namespace=argo`,
-	RunE: runTemplate,
+  adhar workflow submit --from template/NAME -p key=value
+  adhar pipeline template list`,
+	Deprecated: templateDeprecation,
+	RunE:       runTemplate,
 }
 
 var templateListCmd = &cobra.Command{
@@ -31,7 +41,10 @@ var templateListCmd = &cobra.Command{
 
 Examples:
   adhar pipeline template list`,
-	RunE: runTemplateList,
+	// Cobra prints a Deprecated notice only for the command that RUNS, so the
+	// parent's notice alone never reaches `adhar pipeline template list`.
+	Deprecated: templateDeprecation,
+	RunE:       runTemplateList,
 }
 
 func init() {

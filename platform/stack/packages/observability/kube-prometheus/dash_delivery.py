@@ -295,9 +295,11 @@ def ci():
            (ts("Failing tasks", "TaskRuns inside pipelines that failed per interval, by task.",
                [T(f'sum by (task) (increase(tekton_pipelines_controller_pipelinerun_taskrun_duration_seconds_count{{{PL}, status="failed"}}[$__rate_interval])) > 0', "{{task}}")],
                draw="bars", decimals=0), 8),
-           (ts("TaskRun pod start latency", "Time from TaskRun creation to its pod being scheduled, by task: image "
-               "pulls, node scale-up and CI volume binding show up here.",
-               [T(f'max by (task) (tekton_pipelines_controller_taskruns_pod_latency_milliseconds{{{TK}}}) / 1000', "{{task}}")],
+           # A HISTOGRAM since Tekton Pipelines v1.11.0 (it was a gauge with a `pod` label
+           # at v0.65.0): reading the bare name returns nothing, so this is a quantile.
+           (ts("TaskRun pod start latency (p95)", "Time from TaskRun creation to its pod being scheduled, by task "
+               "(95th percentile): image pulls, node scale-up and CI volume binding show up here.",
+               [T(f'histogram_quantile(0.95, sum by (le, task) (rate(tekton_pipelines_controller_taskruns_pod_latency_milliseconds_bucket{{{TK}}}[$__rate_interval]))) / 1000', "{{task}}")],
                unit="s"), 8))
     d.line(8,
            (ts("Running & waiting", "Running PipelineRuns / TaskRuns, and runs waiting on pipeline / task resolution "
@@ -306,9 +308,14 @@ def ci():
                 T(f'max(tekton_pipelines_controller_running_taskruns{{{TK}}})', "taskruns"),
                 T(f'max(tekton_pipelines_controller_running_pipelineruns_waiting_on_pipeline_resolution{{{TK}}}) + max(tekton_pipelines_controller_running_pipelineruns_waiting_on_task_resolution{{{TK}}})', "waiting on resolution")],
                decimals=0), 8),
-           (ts("Controller work queue & reconcile", "Tekton controller work-queue depth and reconcile latency p99.",
-               [T(f'sum by (reconciler) (tekton_pipelines_controller_work_queue_depth{{{TK}}})', "{{reconciler}} depth"),
-                T(f'histogram_quantile(0.99, sum by (le) (rate(tekton_pipelines_controller_reconcile_latency_bucket{{{TK}}}[$__rate_interval]))) / 1000', "reconcile p99 (s)")],
+           # Tekton Pipelines v1.10.0 moved its metrics from OpenCensus to OpenTelemetry:
+           # the work queue is knative's kn_workqueue_* (label `name`, not `reconciler`),
+           # and reconcile_latency is gone; time spent processing an item replaces it and
+           # is already in seconds.
+           (ts("Controller work queue & reconcile", "Tekton controller work-queue depth and the time one reconcile "
+               "takes (p99).",
+               [T(f'sum by (name) (kn_workqueue_depth{{{TK}}})', "{{name}} depth"),
+                T(f'histogram_quantile(0.99, sum by (le) (rate(kn_workqueue_process_duration_seconds_bucket{{{TK}}}[$__rate_interval])))', "reconcile p99 (s)")],
                overrides=[{"matcher": {"id": "byRegexp", "options": "reconcile.*"},
                            "properties": [{"id": "unit", "value": "s"}, {"id": "custom.axisPlacement", "value": "right"}]}]), 8),
            (ts("Triggers", "Tekton Triggers objects (EventListeners, TriggerTemplates, bindings, interceptors) and "
@@ -316,7 +323,7 @@ def ci():
                [T(f'max(controller_eventlistener_count{{{TT}}})', "event listeners"),
                 T(f'max(controller_triggertemplate_count{{{TT}}})', "trigger templates"),
                 T(f'max(controller_triggerbinding_count{{{TT}}}) + max(controller_clustertriggerbinding_count{{{TT}}})', "bindings"),
-                T(f'sum(rate(controller_reconcile_count{{{TT}}}[$__rate_interval]))', "reconciles/s")],
+                T(f'sum(rate(kn_workqueue_adds_total{{{TT}}}[$__rate_interval]))', "reconciles/s")],
                overrides=[{"matcher": {"id": "byName", "options": "reconciles/s"},
                            "properties": [{"id": "unit", "value": "ops"}, {"id": "custom.axisPlacement", "value": "right"}]}]), 8))
 

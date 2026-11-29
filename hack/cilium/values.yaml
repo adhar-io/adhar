@@ -39,7 +39,11 @@ debug:
   # - datapath
   # - policy
   # - tagged
-  verbose: ~
+  # ADHAR: left UNSET on purpose (was `verbose: ~`, the chart default). Helm 4 keeps an
+  # explicit null from a -f file as a present key, so the chart's
+  # `hasKey` test passes and renders an EMPTY `debug-verbose: ""` into install.yaml,
+  # which Helm 3 never did (TestCiliumManifestIsWhatTheGeneratorProduces).
+  # verbose: ~
   # -- Set the agent-internal metrics sampling frequency. This sets the
   # frequency of the internal sampling of the agent metrics. These are
   # available via the "cilium-dbg shell -- metrics -s" command and are
@@ -249,10 +253,10 @@ image:
   # @schema
   override: ~
   repository: "quay.io/cilium/cilium"
-  tag: "v1.20.0"
+  tag: "v1.20.5"
   pullPolicy: "IfNotPresent"
   # cilium-digest
-  digest: sha256:383968cd5e8873f7976fa76aa6196045643558f4cc9518a207b9335cb24a0e93
+  digest: sha256:aa72499f075ad729947ea91b026218aceba24f1a8e4534bf36b8368c7c561526
   useDigest: false
 # -- Scheduling configurations for cilium pods
 scheduling:
@@ -978,7 +982,14 @@ envoyConfig:
   # -- SecretsNamespace is the namespace in which envoy SDS will retrieve secrets from.
   secretsNamespace:
     # -- Create secrets namespace for CiliumEnvoyConfig CRDs.
-    create: true
+    # ADHAR: false. The secrets namespace IS the platform namespace (ADR-0011),
+    # which exists before Cilium is applied. With `create: true` the chart renders
+    # a `kind: Namespace` for adhar-system into install.yaml, and the controller
+    # would force-apply it: the platform namespace relabelled
+    # `app.kubernetes.io/part-of: cilium` with Cilium as a field owner. It used
+    # to be deleted from install.yaml BY HAND after every regeneration
+    # (TestCiliumManifestIsWhatTheGeneratorProduces).
+    create: false
     # -- The name of the secret namespace to which Cilium agents are given read access.
     name: adhar-system
   # -- Interval in which an attempt is made to reconcile failed EnvoyConfigs. If the duration is zero, the retry is deactivated.
@@ -1023,7 +1034,14 @@ ingressController:
   # -- SecretsNamespace is the namespace in which envoy SDS will retrieve TLS secrets from.
   secretsNamespace:
     # -- Create secrets namespace for Ingress.
-    create: true
+    # ADHAR: false. The secrets namespace IS the platform namespace (ADR-0011),
+    # which exists before Cilium is applied. With `create: true` the chart renders
+    # a `kind: Namespace` for adhar-system into install.yaml, and the controller
+    # would force-apply it: the platform namespace relabelled
+    # `app.kubernetes.io/part-of: cilium` with Cilium as a field owner. It used
+    # to be deleted from install.yaml BY HAND after every regeneration
+    # (TestCiliumManifestIsWhatTheGeneratorProduces).
+    create: false
     # -- Name of Ingress secret namespace.
     name: adhar-system
     # -- Enable secret sync, which will make sure all TLS secrets used by Ingress are synced to secretsNamespace.name.
@@ -1127,7 +1145,14 @@ gatewayAPI:
   # -- SecretsNamespace is the namespace in which envoy SDS will retrieve TLS secrets from.
   secretsNamespace:
     # -- Create secrets namespace for Gateway API.
-    create: true
+    # ADHAR: false. The secrets namespace IS the platform namespace (ADR-0011),
+    # which exists before Cilium is applied. With `create: true` the chart renders
+    # a `kind: Namespace` for adhar-system into install.yaml, and the controller
+    # would force-apply it: the platform namespace relabelled
+    # `app.kubernetes.io/part-of: cilium` with Cilium as a field owner. It used
+    # to be deleted from install.yaml BY HAND after every regeneration
+    # (TestCiliumManifestIsWhatTheGeneratorProduces).
+    create: false
     # -- Name of Gateway API secret namespace.
     name: adhar-system
     # -- Enable secret sync, which will make sure all TLS secrets used by Ingress are synced to secretsNamespace.name.
@@ -1282,7 +1307,7 @@ endpointHealthChecking:
   # -- Enable connectivity health checking between virtual endpoints.
   enabled: true
 # -- Max duration to wait for envoy to respond to configuration changes. Default "10s".
-endpointPolicyUpdateTimeoutDuration: null
+endpointPolicyUpdateTimeoutDuration: ""
 endpointRoutes:
   # @schema
   # type: [boolean, string]
@@ -1409,8 +1434,8 @@ certgen:
     # @schema
     override: ~
     repository: "quay.io/cilium/certgen"
-    tag: "v0.4.8"
-    digest: "sha256:e65f1d15a0ffaf2df32797c8ad1c797fc64dad11c274cd96a2eafa89d712cdc3"
+    tag: "v0.4.14"
+    digest: "sha256:2f89929b7474b739d5225d69f44bd70d9e28067ff6dc7fdbe0f6407828fb8395"
     useDigest: false
     pullPolicy: "IfNotPresent"
   # @schema
@@ -1556,6 +1581,9 @@ hubble:
           # This option has no effect when TLS is disabled.
           enabled: false
           useSecret: false
+          # @schema
+          # type: [null, string]
+          # @schema
           # -- Name of the ConfigMap containing the CA to validate client certificates against.
           # If mTLS is enabled and this is unspecified, it will default to the
           # same CA used for Hubble metrics server certificates.
@@ -1769,6 +1797,7 @@ hubble:
       # privateKey:
       #   algorithm: ECDSA
       # -- Private key options. These include the key algorithm and size, the used encoding and the rotation policy used when hubble.tls.auto.method=certmanager.
+      # `rotationPolicy` defaults to `Always` unless set here.
       # https://cert-manager.io/docs/reference/api-docs/#cert-manager.io/v1.CertificatePrivateKey
       privateKey: {}
     # -- The Hubble server certificate and private key
@@ -1802,9 +1831,9 @@ hubble:
       # @schema
       override: ~
       repository: "quay.io/cilium/hubble-relay"
-      tag: "v1.20.0"
+      tag: "v1.20.5"
       # hubble-relay-digest
-      digest: sha256:2ca16981c7eb98df0ba9c9d18896bb9ca628b5cbd40dc9801339f4741f91ee94
+      digest: sha256:d0b3f5b944adc4a79f82ac51bcdc2d723b734c2c97872d8551626ad48b3c5538
       useDigest: false
       pullPolicy: "IfNotPresent"
     # -- Specifies the resources for the hubble-relay pods
@@ -2079,8 +2108,8 @@ hubble:
         # @schema
         override: ~
         repository: "quay.io/cilium/hubble-ui-backend"
-        tag: "v0.13.5"
-        digest: "sha256:fac0c300ae119274edca11fd89b1ad23c788792d8bc4ea2ba631c709e8d3c688"
+        tag: "v0.13.6"
+        digest: "sha256:83b3fc763f3d49948c306bf49b08277383e195904b9ca5c0c0022b2112628787"
         useDigest: false
         pullPolicy: "IfNotPresent"
       # -- Hubble-ui backend security context.
@@ -2112,8 +2141,8 @@ hubble:
         # @schema
         override: ~
         repository: "quay.io/cilium/hubble-ui"
-        tag: "v0.13.5"
-        digest: "sha256:f7d514fc54d784ed6df9d58cf0e97648b143f92b766dd1780ed3fc845bd4c516"
+        tag: "v0.13.6"
+        digest: "sha256:049a80a03585c043d0c3121bdc518c72b0fd42bae07e4bcce0fdb8f1e88041d0"
         useDigest: false
         pullPolicy: "IfNotPresent"
       # -- Hubble-ui frontend security context.
@@ -2455,7 +2484,11 @@ k8s:
   # @schema
   # -- A space separated list of Kubernetes API server URLs to use with the client.
   # For example "https://192.168.0.1:6443 https://192.168.0.2:6443"
-  apiServerURLs: ~
+  # ADHAR: left UNSET on purpose (was `apiServerURLs: ~`, the chart default). Helm 4 keeps an
+  # explicit null from a -f file as a present key, so the chart's
+  # `hasKey` test passes and renders an EMPTY `--k8s-api-server-urls=` flag into install.yaml,
+  # which Helm 3 never did (TestCiliumManifestIsWhatTheGeneratorProduces).
+  # apiServerURLs: ~
 # -- Keep the deprecated selector labels when deploying Cilium DaemonSet.
 keepDeprecatedLabels: false
 # -- Keep the deprecated probes when deploying Cilium DaemonSet
@@ -2665,7 +2698,11 @@ nodePort:
   #
   #   addresses: ["192.168.1.0/24", "2001::/64"]
   #
-  addresses: ~
+  # ADHAR: left UNSET on purpose (was `addresses: ~`, the chart default). Helm 4 keeps an
+  # explicit null from a -f file as a present key, so the chart's
+  # `hasKey` test passes and renders an EMPTY `nodeport-addresses: ""` into install.yaml,
+  # which Helm 3 never did (TestCiliumManifestIsWhatTheGeneratorProduces).
+  # addresses: ~
   # -- Set to true to prevent applications binding to service ports.
   bindProtection: true
   # -- Append NodePort range to ip_local_reserved_ports if clash with ephemeral
@@ -2782,7 +2819,7 @@ envoy:
   # "strict-ads" for ADS with strict snapshot cache behavior and generated
   # snapshot consistency checks. Null value omits setting this option.
   # Cilium Agent defaults missing option to "split" to keep upgrades in the legacy mode.
-  # @default -- `ads` for new 1.20+ installations; none when `upgradeCompatibility` is set below `1.20`
+  # @default -- none
   xdsMode: ~
   # @schema
   # type: [null, boolean]
@@ -2879,6 +2916,9 @@ envoy:
   # @schema
   # -- Max duration to wait for endpoint policies to be restored on restart. Default "3m".
   policyRestoreTimeoutDuration: null
+  # @schema
+  # type: [null, integer]
+  # @schema
   # -- Time in seconds to block Envoy worker thread while an upstream HTTP connection is closing. If set to 0, the connection is closed immediately (with TCP RST). If set to -1, the connection is closed asynchronously in the background.
   httpUpstreamLingerTimeout: null
   # -- Envoy container image.
@@ -2888,9 +2928,9 @@ envoy:
     # @schema
     override: ~
     repository: "quay.io/cilium/cilium-envoy"
-    tag: "v1.37.5-1782911245-7cffc778c923f68a77954a53b1a98d6b5353f004"
+    tag: "v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359"
     pullPolicy: "IfNotPresent"
-    digest: "sha256:583057dd4f7d54cd41efff3c413aa0b148ac201f522e2c3336851fa89c78b039"
+    digest: "sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7"
     useDigest: false
   # -- Init containers added to the cilium Envoy DaemonSet.
   initContainers: []
@@ -3183,7 +3223,14 @@ tls:
   # -- Configures where secrets used in CiliumNetworkPolicies will be looked for
   secretsNamespace:
     # -- Create secrets namespace for TLS Interception secrets.
-    create: true
+    # ADHAR: false. The secrets namespace IS the platform namespace (ADR-0011),
+    # which exists before Cilium is applied. With `create: true` the chart renders
+    # a `kind: Namespace` for adhar-system into install.yaml, and the controller
+    # would force-apply it: the platform namespace relabelled
+    # `app.kubernetes.io/part-of: cilium` with Cilium as a field owner. It used
+    # to be deleted from install.yaml BY HAND after every regeneration
+    # (TestCiliumManifestIsWhatTheGeneratorProduces).
+    create: false
     # -- Name of TLS Interception secret namespace.
     name: adhar-system
   # -- Configures settings for synchronization of TLS Interception Secrets
@@ -3295,15 +3342,15 @@ operator:
     # @schema
     override: ~
     repository: "quay.io/cilium/operator"
-    tag: "v1.20.0"
+    tag: "v1.20.5"
     # operator-generic-digest
-    genericDigest: sha256:80744a8cc7c91c2f9e6347629406844eb35d79b30a732c6d41c15b17232a74f3
+    genericDigest: sha256:c6e7de6665aa9701db86c4fe46828a75a0d167afe084a9ffb5bce34b2c4fa8c4
     # operator-azure-digest
-    azureDigest: sha256:4506f8d0c9f2dd187313f71b37a789986c1c1699f59c52973941df9eb5ccae0c
+    azureDigest: sha256:80dbf632a2c49315d37d1c154f775efdb713a2c8ee1436657255e60a33d26cc6
     # operator-aws-digest
-    awsDigest: sha256:a0e50fa611fa3e2e8b1c9521a3e813576034a0b3d626e9c128ac01f8f7dfd0fa
+    awsDigest: sha256:a22e3a18046db179141563cec088d054d8bb0e2c949516086cd6d56448f1859d
     # operator-alibabacloud-digest
-    alibabacloudDigest: sha256:52535dba067abf5b1cce2a666ee3f9430a1682ade3bf11db5f118436e84ad2e9
+    alibabacloudDigest: sha256:44c975fb0d8da251783a7cbe82eb8388be938200de5e524d4206db83eb426d12
     useDigest: false
     pullPolicy: "IfNotPresent"
     suffix: ""
@@ -3354,6 +3401,8 @@ operator:
     - key: "node-role.kubernetes.io/control-plane"
       operator: Exists
     - key: "node-role.kubernetes.io/master" #deprecated
+      operator: Exists
+    - key: "node-role.kubernetes.io/etcd"
       operator: Exists
     - key: "node.kubernetes.io/not-ready"
       operator: Exists
@@ -3635,9 +3684,9 @@ preflight:
     # @schema
     override: ~
     repository: "quay.io/cilium/cilium"
-    tag: "v1.20.0"
+    tag: "v1.20.5"
     # cilium-digest
-    digest: sha256:383968cd5e8873f7976fa76aa6196045643558f4cc9518a207b9335cb24a0e93
+    digest: sha256:aa72499f075ad729947ea91b026218aceba24f1a8e4534bf36b8368c7c561526
     useDigest: false
     pullPolicy: "IfNotPresent"
   envoy:
@@ -3648,9 +3697,9 @@ preflight:
       # @schema
       override: ~
       repository: "quay.io/cilium/cilium-envoy"
-      tag: "v1.37.5-1782911245-7cffc778c923f68a77954a53b1a98d6b5353f004"
+      tag: "v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359"
       pullPolicy: "IfNotPresent"
-      digest: "sha256:583057dd4f7d54cd41efff3c413aa0b148ac201f522e2c3336851fa89c78b039"
+      digest: "sha256:bdef13043ebaa7b9dcd8e3a86be41080bb5369e017cd759a12daf89e2b8fafe7"
       useDigest: false
   # -- The priority class to use for the preflight pod.
   priorityClassName: ""
@@ -3917,9 +3966,9 @@ clustermesh:
       # @schema
       override: ~
       repository: "quay.io/cilium/clustermesh-apiserver"
-      tag: "v1.20.0"
+      tag: "v1.20.5"
       # clustermesh-apiserver-digest
-      digest: sha256:c791d0c334d4515d40041b2660d50a1b94b0179ef1d3c120bd350aebc9115e92
+      digest: sha256:2c56909601bee74abaa5398916f6be6d6f7b9a0f8472a37d1a7a9853d3f1cc69
       useDigest: false
       pullPolicy: "IfNotPresent"
     # -- TCP port for the clustermesh-apiserver health API.
@@ -4458,7 +4507,7 @@ authentication:
           override: ~
           repository: "docker.io/library/busybox"
           tag: "1.38.0"
-          digest: "sha256:fd8d9aa63ba2f0982b5304e1ee8d3b90a210bc1ffb5314d980eb6962f1a9715d"
+          digest: "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
           useDigest: false
           pullPolicy: "IfNotPresent"
         # SPIRE agent configuration
@@ -4472,8 +4521,8 @@ authentication:
             # @schema
             override: ~
             repository: "ghcr.io/spiffe/spire-agent"
-            tag: "1.15.2"
-            digest: "sha256:1d042e4040466686e0ee46f74981ff2167c86adfadca19b3835946f4d6047536"
+            tag: "1.15.5"
+            digest: "sha256:3652c732b0f0d36f4dd78394230a1b1cd0ddcc29548a46c67a996b1a78c14481"
             useDigest: false
             pullPolicy: "IfNotPresent"
           # -- SPIRE agent service account
@@ -4499,6 +4548,8 @@ authentication:
               effect: NoSchedule
             - key: node-role.kubernetes.io/control-plane
               effect: NoSchedule
+            - key: node-role.kubernetes.io/etcd
+              operator: Exists
             - key: node.cloudprovider.kubernetes.io/uninitialized
               effect: NoSchedule
               value: "true"
@@ -4527,8 +4578,8 @@ authentication:
             # @schema
             override: ~
             repository: "ghcr.io/spiffe/spire-server"
-            tag: "1.15.2"
-            digest: "sha256:aa74ef1be86bc8e0684007d84a4d9859d294384d842c30425048d73429f3216e"
+            tag: "1.15.5"
+            digest: "sha256:584a9c5cc95b9457f5033e7e4488d603fffe5ec48a80c4dba14b05c5e1c2c384"
             useDigest: false
             pullPolicy: "IfNotPresent"
           # -- SPIRE server service account

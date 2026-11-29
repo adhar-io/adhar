@@ -6,10 +6,12 @@
 # serviceMonitorSelector, so this is picked up cluster-wide with no extra
 # release label; the resulting `job` label is the Service name "kargo-api".
 #
-# Best-effort: this chart version (kargo-1.10.5) does not declare a dedicated
-# named metrics port/Service. If the controllers run with metrics disabled
-# (metrics-bind-address=0), enable metrics in the Kargo chart values for this
-# endpoint to return data — the companion dashboard.yaml renders it once it does.
+# Best-effort: the chart (kargo-1.12.7) can render a metrics Service and
+# ServiceMonitor of its own for the controller and the management controller
+# (`controller.metrics.*`, `managementController.metrics.*`), which is also
+# where Kargo's promotion metrics (new in 1.12) are served. Both are off in
+# values.yaml, so this endpoint is the only one scraped — the companion
+# dashboard.yaml renders whatever it returns.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:

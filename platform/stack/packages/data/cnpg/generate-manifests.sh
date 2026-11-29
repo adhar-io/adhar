@@ -9,7 +9,7 @@ INSTALL_YAML="manifests/install.yaml"
 # forth — every flip restarts every CNPG database on the platform. Always
 # regenerate both from here; never hand-edit either copy.
 CONTROLLER_COPY="../../../../controllers/adharplatform/resources/cnpg/install.yaml"
-CHART_VERSION="0.29.0"  # CloudNativePG operator 1.30.0
+CHART_VERSION="0.29.2"  # CloudNativePG operator 1.30.2
 
 echo "# CLOUDNATIVE-PG INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/data/cnpg/generate-manifests.sh'" >>${INSTALL_YAML}

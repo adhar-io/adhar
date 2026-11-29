@@ -1,0 +1,22 @@
+# The namespace's leaf Queue carries the right TEAM label but another organisation's:
+# a team name alone does not make a Queue the team's.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: queue-binding-other-organisation
+spec:
+  crds:
+  - ../crds/queue.yaml
+  - ../crds/podgroup.yaml
+  - ../crds/job.yaml
+  - ../crds/cronjob.yaml
+  resources:
+  - apiVersion: scheduling.volcano.sh/v1beta1
+    kind: Queue
+    metadata:
+      name: acme-payments-dev
+      labels:
+        adhar.io/organisation: globex
+        adhar.io/team: payments
+        adhar.io/batch-queue: 'true'
+        adhar.io/tier: dev

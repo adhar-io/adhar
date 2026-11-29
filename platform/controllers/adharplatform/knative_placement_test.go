@@ -138,6 +138,11 @@ func TestKnativeNamespacesCarryThePlacementLabel(t *testing.T) {
 		}
 	}
 	for _, f := range stackPackageManifests(t) {
+		// A policy fixture is CLI input, never synced: the ApplicationSet does not
+		// recurse out of manifests/ (the namespace exclusions are proven on it).
+		if strings.Contains(f, string(filepath.Separator)+"policy-tests"+string(filepath.Separator)) {
+			continue
+		}
 		for _, doc := range yamlDocs(t, f) {
 			if doc["kind"] == "Namespace" && metaName(doc) == globals.AdharSystemNamespace {
 				t.Errorf("%s ships Namespace/%s; pruning that Application would delete the platform", rel(t, f), globals.AdharSystemNamespace)

@@ -1,0 +1,18 @@
+# allowExistingViolations, which the legacy rule inherited (Kyverno's default is true)
+# and CEL has no switch for: an UPDATE is refused only when it makes an object that
+# kept the rule break it. Expected results follow the legacy engine's own logic
+# (kyverno 1.19 pkg/engine/handlers/validation validateOldObject: the prior object is
+# matched and validated as a CREATE, and a rule failing on both is skipped); the 1.19
+# CLI cannot show it, since it hands a legacy policy no old resource either.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: volcano-classes-update
+policies:
+  - policy-under-test.yaml
+resources:
+  - resources.yaml
+results:
+  - { isValidatingPolicy: true, policy: adhar-batch-volcano-classes, kind: Pod, resources: [finish-an-old-pod], operation: UPDATE, result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-volcano-classes, kind: CronJob, resources: [suspend-an-old-schedule], operation: UPDATE, result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-volcano-classes, kind: CronJob, resources: [give-a-schedule-a-volcano-class, take-volcano-off-a-schedule], operation: UPDATE, result: fail }

@@ -1420,8 +1420,8 @@ data:
             },
             {
               "type": "timeseries",
-              "title": "TaskRun pod start latency",
-              "description": "Time from TaskRun creation to its pod being scheduled, by task: image pulls, node scale-up and CI volume binding show up here.",
+              "title": "TaskRun pod start latency (p95)",
+              "description": "Time from TaskRun creation to its pod being scheduled, by task (95th percentile): image pulls, node scale-up and CI volume binding show up here.",
               "datasource": {
                 "type": "prometheus",
                 "uid": "${datasource}"
@@ -1432,7 +1432,7 @@ data:
                     "type": "prometheus",
                     "uid": "${datasource}"
                   },
-                  "expr": "max by (task) (tekton_pipelines_controller_taskruns_pod_latency_milliseconds{job=\"adhar-system-controller\"}) / 1000",
+                  "expr": "(histogram_quantile(0.95, sum by (le, task) (rate(tekton_pipelines_controller_taskruns_pod_latency_milliseconds_bucket{job=\"adhar-system-controller\"}[$__rate_interval]))) >= 0) / 1000",
                   "legendFormat": "{{task}}",
                   "range": true,
                   "instant": false,
@@ -1630,7 +1630,7 @@ data:
             {
               "type": "timeseries",
               "title": "Controller work queue & reconcile",
-              "description": "Tekton controller work-queue depth and reconcile latency p99.",
+              "description": "Tekton controller work-queue depth and the time one reconcile takes (p99).",
               "datasource": {
                 "type": "prometheus",
                 "uid": "${datasource}"
@@ -1641,8 +1641,8 @@ data:
                     "type": "prometheus",
                     "uid": "${datasource}"
                   },
-                  "expr": "sum by (reconciler) (tekton_pipelines_controller_work_queue_depth{job=\"adhar-system-controller\"})",
-                  "legendFormat": "{{reconciler}} depth",
+                  "expr": "sum by (name) (kn_workqueue_depth{job=\"adhar-system-controller\"})",
+                  "legendFormat": "{{name}} depth",
                   "range": true,
                   "instant": false,
                   "editorMode": "code",
@@ -1653,7 +1653,7 @@ data:
                     "type": "prometheus",
                     "uid": "${datasource}"
                   },
-                  "expr": "(histogram_quantile(0.99, sum by (le) (rate(tekton_pipelines_controller_reconcile_latency_bucket{job=\"adhar-system-controller\"}[$__rate_interval]))) >= 0) / 1000",
+                  "expr": "(histogram_quantile(0.99, sum by (le) (rate(kn_workqueue_process_duration_seconds_bucket{job=\"adhar-system-controller\"}[$__rate_interval]))) >= 0)",
                   "legendFormat": "reconcile p99 (s)",
                   "range": true,
                   "instant": false,
@@ -1798,7 +1798,7 @@ data:
                     "type": "prometheus",
                     "uid": "${datasource}"
                   },
-                  "expr": "sum(rate(controller_reconcile_count{job=\"tekton-triggers-controller\"}[$__rate_interval]))",
+                  "expr": "sum(rate(kn_workqueue_adds_total{job=\"tekton-triggers-controller\"}[$__rate_interval]))",
                   "legendFormat": "reconciles/s",
                   "range": true,
                   "instant": false,

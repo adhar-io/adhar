@@ -3,6 +3,7 @@ package adharplatform
 import (
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -44,22 +45,88 @@ func TestHarborDatabaseSurvivesALoadedNode(t *testing.T) {
 	}
 }
 
-// The local budget must give a container with no CPU request a floor, not only
-// cap the ones that have one: a request-less container gets 2 CPU shares
-// against 51 for a capped one, and those were the pods that crash-looped on a
-// busy local node (2026-11-22).
-func TestTheLocalBudgetFloorsMissingCPURequests(t *testing.T) {
-	policy := readStackFile(t, "security/kyverno/local-budget/cpu-request-cap.yaml")
-	if !strings.Contains(policy, "name: floor-missing-container-cpu-requests") {
-		t.Fatal("adhar-local-budget no longer floors containers that have no CPU request")
+// The local budget must NOT floor containers that have no CPU request
+// (2026-11-22): the node of a 4-vCPU runner or laptop already sits within 15m
+// of its allocatable CPU, so a floor across ~70 containers leaves pods
+// unschedulable. Starved pods get an explicit request in their own package.
+//
+// The policy is a CEL MutatingPolicy (Kyverno 1.20): the containers it touches
+// are the ones its `overTheCap` variable selects, and the only patch it makes
+// is a JSON Patch `replace` of those containers' requests.cpu — a `replace` of
+// a path that does not exist fails, so it cannot give a container a request it
+// did not have. policy-tests/cpu-request-cap proves the behaviour.
+func TestTheLocalBudgetAddsNoCPURequests(t *testing.T) {
+	policy := localBudgetMutatingPolicy(t, "security/kyverno/local-budget/cpu-request-cap.yaml")
+	selector := ""
+	for _, v := range anySlice(dig(policy, "spec", "variables")) {
+		if vm, _ := v.(map[string]any); vm["name"] == "overTheCap" {
+			selector = compactCEL(toString(vm["expression"]))
+		}
 	}
-	floor := policy[strings.Index(policy, "name: floor-missing-container-cpu-requests"):]
-	if !strings.Contains(floor, "operator: Equals") || !strings.Contains(floor, `value: ""`) {
-		t.Error("the floor rule must match only containers whose CPU request is empty")
+	if !strings.Contains(selector, `object.spec.containers[i].?resources.?requests[?"cpu"].hasValue() &&`) {
+		t.Error("the CPU cap must select only containers whose CPU request is SET; selecting the others sets a request on containers that have none, and on a 4-vCPU node that leaves pods unschedulable")
 	}
-	if !regexp.MustCompile(`cpu: 25m`).MatchString(floor) {
-		t.Error("the floor rule must set a small (25m) request; a larger one stops a 4-vCPU machine scheduling the platform")
+	if !strings.Contains(selector, `.isGreaterThan(quantity("20m"))`) {
+		t.Error("the local budget no longer caps CPU requests at 20m; at 50m the local profile reserves more CPU than a 4-vCPU runner has")
 	}
+	mutations := anySlice(dig(policy, "spec", "mutations"))
+	if len(mutations) == 0 {
+		t.Fatal("cpu-request-cap.yaml has no mutations")
+	}
+	for i, m := range mutations {
+		mm, _ := m.(map[string]any)
+		expr := compactCEL(toString(dig(mm, "jsonPatch", "expression")))
+		if mm["patchType"] != "JSONPatch" || !strings.HasPrefix(expr, "variables.overTheCap.map(") {
+			t.Errorf("mutation %d must be a JSON Patch over the overTheCap containers only; anything else can reach a container with no request", i)
+		}
+		if !strings.Contains(expr, `op: "replace"`) || strings.Contains(expr, `op: "add"`) {
+			t.Errorf("mutation %d must only `replace` an existing CPU request; an `add` gives a container a request it did not have", i)
+		}
+		if !strings.Contains(expr, `path: "/spec/containers/" + string(i) + "/resources/requests/cpu", value: "20m"`) {
+			t.Errorf("mutation %d must set exactly the CPU request to 20m", i)
+		}
+	}
+	// The E2E suites' ballast and synthetic gangs are sized by their exact
+	// requests; capping them broke the Volcano scenarios' arithmetic. A
+	// matchCondition, because the CEL engine also matches an objectSelector
+	// against the (empty) old object of a CREATE, which satisfies DoesNotExist.
+	exempt := false
+	for _, c := range anySlice(dig(policy, "spec", "matchConditions")) {
+		cm, _ := c.(map[string]any)
+		if compactCEL(toString(cm["expression"])) == `!("adhar.io/e2e" in object.metadata.?labels.orValue({}))` {
+			exempt = true
+		}
+	}
+	if !exempt {
+		t.Error("the CPU cap must exempt pods labelled adhar.io/e2e (ballast, synthetic gangs) with a matchCondition")
+	}
+}
+
+// localBudgetMutatingPolicy reads the one Kyverno policy in a stack file and
+// fails unless it is a CEL MutatingPolicy: Kyverno 1.20 removed the engine that
+// ran kyverno.io ClusterPolicies, so a policy left in that shape is accepted by
+// the API server and enforces nothing.
+func localBudgetMutatingPolicy(t *testing.T, rel string) map[string]any {
+	t.Helper()
+	docs := yamlDocs(t, filepath.Join(stackPackagesDir(t), filepath.FromSlash(rel)))
+	if len(docs) != 1 {
+		t.Fatalf("%s: want one policy, got %d documents", rel, len(docs))
+	}
+	if docs[0]["apiVersion"] != "policies.kyverno.io/v1" || docs[0]["kind"] != "MutatingPolicy" {
+		t.Fatalf("%s: %v/%v is not a policies.kyverno.io/v1 MutatingPolicy; Kyverno 1.20 does not run it", rel, docs[0]["apiVersion"], docs[0]["kind"])
+	}
+	return docs[0]
+}
+
+func anySlice(v any) []any {
+	s, _ := v.([]any)
+	return s
+}
+
+// compactCEL collapses the whitespace a folded YAML scalar leaves in a CEL
+// expression, so a guard can match on its text.
+func compactCEL(expr string) string {
+	return strings.Join(strings.Fields(expr), " ")
 }
 
 // The kpack nudge must not restart kpack faster than a ClusterBuilder
@@ -94,58 +161,72 @@ func TestTheKpackNudgeLetsAReconcileFinish(t *testing.T) {
 // would make a slow pod die sooner; patching a probe a container lacks would
 // create a probe with no handler and the pod would be rejected; and a cloud
 // node is sized for the probes its packages ship.
+//
+// The policy is a CEL MutatingPolicy (Kyverno 1.20); each mutation is one of
+// the legacy rule's foreach entries: it selects the containers whose probe
+// exists (periodSeconds > 0) and whose value is below a floor, and sets exactly
+// that value on exactly those containers. It must stay ApplyConfiguration with
+// no `variables`, and keep its Pod-controller variant: Kyverno rewrites
+// object.spec to the pod template only inside matchConditions and
+// ApplyConfiguration expressions. policy-tests/probe-budget proves the result.
 func TestTheLocalBudgetRelaxesProbesOnlyUpward(t *testing.T) {
-	path := filepath.Join(stackPackagesDir(t), "security", "kyverno", "local-budget", "probe-budget.yaml")
-	docs := yamlDocs(t, path)
-	if len(docs) != 1 {
-		t.Fatalf("probe-budget.yaml: want one ClusterPolicy, got %d documents", len(docs))
+	policy := localBudgetMutatingPolicy(t, "security/kyverno/local-budget/probe-budget.yaml")
+	if dig(policy, "spec", "variables") != nil {
+		t.Error("probe-budget.yaml declares variables; Kyverno does not rewrite them for the Pod-controller variant, which would then read a Deployment as if it were a Pod")
 	}
-	rules, _ := dig(docs[0], "spec", "rules").([]any)
-	entries := 0
-	for _, r := range rules {
-		rule, _ := r.(map[string]any)
-		foreach, _ := dig(rule, "mutate", "foreach").([]any)
-		for _, f := range foreach {
-			fe, _ := f.(map[string]any)
-			entries++
-			conds, _ := dig(fe, "preconditions", "all").([]any)
-			var probe, field string
-			var floor int
-			guarded := false
-			for _, c := range conds {
-				cond, _ := c.(map[string]any)
-				key, _ := cond["key"].(string)
-				m := regexp.MustCompile(`element\.(\w+Probe)\.(\w+)`).FindStringSubmatch(key)
-				if m == nil {
-					continue
-				}
-				if m[2] == "periodSeconds" && cond["operator"] == "GreaterThan" {
-					guarded = true
-					continue
-				}
-				if cond["operator"] != "LessThan" {
-					t.Errorf("%s.%s: precondition operator %v; only LessThan keeps the rule from lowering a value", m[1], m[2], cond["operator"])
-				}
-				probe, field = m[1], m[2]
-				floor, _ = cond["value"].(int)
-			}
-			if !guarded {
-				t.Errorf("a probe rule does not check the probe exists (periodSeconds > 0); it would add a probe with no handler")
-			}
-			ctrs, _ := dig(fe, "patchStrategicMerge", "spec", "containers").([]any)
-			if len(ctrs) != 1 {
-				t.Errorf("%s.%s: patch must name exactly one container", probe, field)
-				continue
-			}
-			ctr, _ := ctrs[0].(map[string]any)
-			set, _ := dig(ctr, probe, field).(int)
-			if probe == "" || set != floor || floor == 0 {
-				t.Errorf("%s.%s: patch sets %d but the floor checked is %d; a rule must set exactly the floor it tests", probe, field, set, floor)
+	if c, ok := dig(policy, "spec", "autogen", "podControllers", "controllers").([]any); ok && len(c) == 0 {
+		t.Error("probe-budget.yaml turns the Pod-controller variant off; the legacy policy raised the probes of Deployment, StatefulSet, DaemonSet, Job and CronJob templates too")
+	}
+	guard := regexp.MustCompile(`c\.\?(\w+Probe)\.\?periodSeconds\.orValue\(0\) > 0 &&`)
+	compare := regexp.MustCompile(`c\.\?(\w+Probe)\.\?(\w+)\.orValue\((\d+)\) (<=|>=|<|>|==|!=) (\d+)`)
+	set := regexp.MustCompile(`\.map\(c, Object\.spec\.containers\{name: c\.name, (\w+Probe): Object\.spec\.containers\.(\w+Probe)\{(\w+): (\d+)\}\}\)`)
+	covered := map[string]bool{}
+	for i, m := range anySlice(dig(policy, "spec", "mutations")) {
+		mm, _ := m.(map[string]any)
+		expr := compactCEL(toString(dig(mm, "applyConfiguration", "expression")))
+		if mm["patchType"] != "ApplyConfiguration" || !strings.HasPrefix(expr, "Object{spec: Object.spec{?containers:") {
+			t.Errorf("mutation %d is not an ApplyConfiguration of spec.containers; only that shape reaches the Pod controllers' templates", i)
+			continue
+		}
+		g := guard.FindStringSubmatch(expr)
+		if g == nil {
+			t.Errorf("mutation %d does not check the probe exists (periodSeconds > 0); it would add a probe with no handler", i)
+			continue
+		}
+		var cmp []string
+		for _, c := range compare.FindAllStringSubmatch(expr, -1) {
+			if c[2] != "periodSeconds" {
+				cmp = append(cmp, c...)
+				break
 			}
 		}
+		if cmp == nil {
+			t.Errorf("mutation %d compares no probe value against a floor", i)
+			continue
+		}
+		probe, field, op := cmp[1], cmp[2], cmp[4]
+		floor, _ := strconv.Atoi(cmp[5])
+		if op != "<" {
+			t.Errorf("%s.%s: compared with %q; only < keeps the mutation from lowering a value", probe, field, op)
+		}
+		if g[1] != probe {
+			t.Errorf("%s.%s: the existence check reads %s; it must check the probe it patches", probe, field, g[1])
+		}
+		st := set.FindStringSubmatch(expr)
+		if st == nil {
+			t.Errorf("%s.%s: the patch must name exactly one container per selected container and set one probe field", probe, field)
+			continue
+		}
+		value, _ := strconv.Atoi(st[4])
+		if st[1] != probe || st[2] != probe || st[3] != field || value != floor || floor == 0 {
+			t.Errorf("%s.%s: patch sets %s.%s to %d but the floor checked is %d; a mutation must set exactly the floor it tests", probe, field, st[1], st[3], value, floor)
+		}
+		covered[probe+"."+field] = true
 	}
-	if entries < 5 {
-		t.Errorf("probe-budget.yaml has %d probe rules; want liveness timeout+threshold, readiness timeout, startup timeout+threshold", entries)
+	for _, want := range []string{"livenessProbe.timeoutSeconds", "livenessProbe.failureThreshold", "readinessProbe.timeoutSeconds", "startupProbe.timeoutSeconds", "startupProbe.failureThreshold"} {
+		if !covered[want] {
+			t.Errorf("probe-budget.yaml no longer raises %s", want)
+		}
 	}
 	if !strings.Contains(readStackRootFile(t, "adhar-appset-production.yaml"), "name: \"adhar-local-budget\"\n            enabled: \"false\"") {
 		t.Error("adhar-local-budget must stay disabled in the production profile; the probe budget is for a single local node")

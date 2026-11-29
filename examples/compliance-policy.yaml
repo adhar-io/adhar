@@ -6,6 +6,10 @@
 # in audit, read policy-reporter, then promote. Note that Kyverno here admits
 # `adhar-system` (every package installs there), so an enforcing rule without a
 # namespace scope can block the platform's own pods.
+#
+# The control plane composes each predefined policy as a Kyverno CEL
+# ValidatingPolicy (policies.kyverno.io/v1; validationActions [Audit] or [Deny]),
+# named `<displayName>-<policy>` (metadata.name when displayName is unset).
 apiVersion: platform.adhar.io/v1alpha1
 kind: CompliancePolicy
 metadata:

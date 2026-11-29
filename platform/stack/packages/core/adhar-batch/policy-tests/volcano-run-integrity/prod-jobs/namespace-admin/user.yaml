@@ -1,0 +1,9 @@
+# A user a RoleBinding in the prod namespace binds to the ClusterRole cluster-admin:
+# the legacy engine counted a RoleBinding to a ClusterRole in the request's namespace.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: prod-admin
+userInfo:
+  username: "oidc:prod-admin@example.com"
+  groups: [system:authenticated]

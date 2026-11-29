@@ -1,0 +1,12 @@
+# Which validation refused each `fail` row (hack/policy-test.sh): a CEL policy
+# reports one result per resource, so the opening words of its message are what
+# say which former rule fired.
+adhar-reserved-serviceaccount-workloads:
+  shop/shop-cart-resilience-abc12-x7k2p: Pod shop-cart-resilience-abc12-x7k2p runs as adhar-resilience-gate, which the platform
+  shop/borrowed-gate: Pod borrowed-gate runs as adhar-resilience-gate, which the platform
+  shop/gameday-checkout-fault-1234567890: Pod gameday-checkout-fault-1234567890 runs as adhar-gameday, which only the
+  shop/shop-cart-resilience-abc12: Job shop-cart-resilience-abc12 runs as adhar-resilience-gate, which only Kargo's
+  shop/promote-cart-test-1a2b3c: Job promote-cart-test-1a2b3c runs as adhar-release, which only a
+  shop/gameday-by-hand: Job gameday-by-hand runs as adhar-gameday, which only the
+  shop-test/gate-forever: Deployment/gate-forever runs as a reserved platform identity (adhar-resilience-gate,
+  shop/release-nightly: CronJob release-nightly runs as a reserved platform identity

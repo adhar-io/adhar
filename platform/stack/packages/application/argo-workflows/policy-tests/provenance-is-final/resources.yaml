@@ -1,0 +1,44 @@
+# UPDATE requests for policy adhar-workflow-provenance-is-final (policies.yaml 4b). Each is the run
+# policy-under-test.yaml reads as its old object (shop-dev/running) after an update.
+#
+# The workflow controller's own update: the record is untouched.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: running
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "oidc:alice@example.com"}
+  labels: {adhar.io/submitter: oidc-alice-example.com, workflows.argoproj.io/phase: Running}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+---
+# The submitter names a colleague, to approve the run themselves.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: renamed
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "oidc:bob@example.com"}
+  labels: {adhar.io/submitter: oidc-alice-example.com}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+---
+# ...or changes only the label the console's "My runs" reads.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: relabelled
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "oidc:alice@example.com"}
+  labels: {adhar.io/submitter: oidc-bob-example.com}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+---
+# ...or removes the record altogether.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: unrecorded
+  namespace: shop-dev
+spec:
+  workflowTemplateRef: {name: nightly-report}

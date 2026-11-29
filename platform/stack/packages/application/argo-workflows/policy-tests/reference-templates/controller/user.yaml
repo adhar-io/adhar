@@ -1,0 +1,12 @@
+# The workflow controller (upstream ServiceAccount `argo`): it rewrites every
+# Workflow it runs, because a Workflow has no status subresource.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: reference-templates-controller
+userInfo:
+  username: system:serviceaccount:adhar-system:argo
+  groups:
+    - system:serviceaccounts
+    - system:serviceaccounts:adhar-system
+    - system:authenticated

@@ -1,0 +1,9 @@
+# A cluster admin's one-off Job in prod is not what this policy is about: kubeadm's admin.conf
+# user, in the group the kubeadm:cluster-admins ClusterRoleBinding binds to cluster-admin.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: cluster-admin
+userInfo:
+  username: "kubernetes-admin"
+  groups: [kubeadm:cluster-admins, system:authenticated]

@@ -1,0 +1,17 @@
+# require-namespace-plane-label (CEL ValidatingPolicy since the Kyverno 1.20
+# migration): the five planes the platform stamps pass, a namespace with no
+# plane or one nobody defined fails, and Kubernetes' own namespaces are out of
+# scope (`skip`: the exclusion is a matchCondition). Rows carry no `rule`: a CEL
+# policy has no named rules.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: namespace-plane
+policies:
+  - ../../manifests/namespace-governance.yaml
+resources:
+  - resources.yaml
+results:
+  - { policy: require-namespace-plane-label, kind: Namespace, resources: [plane-control, plane-data, plane-workload, plane-ci, plane-preview], result: pass }
+  - { policy: require-namespace-plane-label, kind: Namespace, resources: [no-labels-at-all, other-labels-only, unknown-plane, empty-plane, two-planes-in-one-value, kube-system-tools], result: fail }
+  - { policy: require-namespace-plane-label, kind: Namespace, resources: [kube-system, cilium-secrets], result: skip }

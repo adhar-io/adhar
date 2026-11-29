@@ -140,7 +140,7 @@ spec:
       serviceAccountName: airbyte-admin
       containers:
       - name: airbyte-connector-builder-server
-        image: airbyte/connector-builder-server:2.0.1
+        image: airbyte/connector-builder-server:2.0.0
         imagePullPolicy: IfNotPresent
         env:
         - name: AIRBYTE_VERSION

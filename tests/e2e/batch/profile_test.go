@@ -16,7 +16,7 @@ func readLocalAppSet(t *testing.T) []byte {
 	return raw
 }
 
-func TestBatchLocalProfileRunsTheChainWithoutKafkaKargoAlloyOrVolcano(t *testing.T) {
+func TestBatchLocalProfileRunsTheChainWithoutKafkaAlloyOrVolcano(t *testing.T) {
 	problems, err := LocalProfileProblems(readLocalAppSet(t))
 	if err != nil {
 		t.Fatal(err)
@@ -38,10 +38,10 @@ func TestBatchLocalProfileCheckSeesAFlippedFlag(t *testing.T) {
 		return []byte(raw[:j] + `enabled: "` + to + `"` + raw[j+len(`enabled: "`+from+`"`):])
 	}
 	for name, appset := range map[string][]byte{
-		"alloy":       flip("alloy", "false", "true"),
-		"kargo":       flip("kargo", "false", "true"),
-		"adhar-batch": flip("adhar-batch", "true", "false"),
-		"cnpg":        flip("cnpg", "true", "false"),
+		"alloy":          flip("alloy", "false", "true"),
+		"kafka-operator": flip("kafka-operator", "false", "true"),
+		"adhar-batch":    flip("adhar-batch", "true", "false"),
+		"cnpg":           flip("cnpg", "true", "false"),
 	} {
 		problems, err := LocalProfileProblems(appset)
 		if err != nil || len(problems) != 1 || !strings.HasPrefix(problems[0], name+" ") {

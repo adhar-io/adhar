@@ -1,0 +1,10 @@
+# A team member: `admin` in the team's dev environment (Environment composition).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: reserved-serviceaccounts-people
+userInfo:
+  username: oidc:alice@example.com
+  groups:
+    - oidc:ws-team-acme.payments
+    - system:authenticated

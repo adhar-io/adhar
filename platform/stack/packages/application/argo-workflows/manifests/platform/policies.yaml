@@ -1,32 +1,50 @@
 # Admission policies that make the engine's invariants true on the cluster rather
-# than in this repository (docs/design/0026 §5.8; W0 ships #1 and #2, later phases
-# append theirs to this file).
+# than in this repository (docs/design/0026 §5.8; W0 ships #1 and #2, W1 adds #3,
+# 4b (#4's record is final), #5 and the S-1 policy at the end; later phases
+# append theirs to this file). #4, the one mutating policy, is provenance.yaml.
 #
-# Both are admission-only (`background: false`): a background scan writes a
-# PolicyReport per matched object, and the API server already stores ~1,200 of
-# them (TestArgoPoliciesAddNoPolicyReports).
+# CEL ValidatingPolicies (policies.kyverno.io/v1) since the Kyverno 1.20
+# migration: 1.20 deleted the legacy kyverno.io engine, so a ClusterPolicy there
+# enforces nothing. Each keeps its name, so Argo CD prunes the old ClusterPolicy
+# and creates its successor in the same sync, and its legacy rules are named in
+# a comment above the validation that carries each one. Legacy rule shape ->
+# CEL, as used throughout:
+#   match kinds / operations    matchConstraints.resourceRules (a kind named with
+#                               no API group matched any group's: apiGroups "*")
+#   exclude subjects            a matchCondition on request.userInfo.username
+#   preconditions               a matchCondition, or the guard of a validation
+#   deny: {}                    the validation `false`
+#   failureAction: Enforce      validationActions: [Deny]  (Audit: [Audit])
+#   several rules               several validations, each guarded to what its
+#                               rule matched; matchConstraints is their union
 #
-# Both Enforce in adhar-system, an exception to "validation policies stay Audit in
+# All are admission-only (`evaluation.background.enabled: false`; a CEL policy
+# defaults to true): a background scan writes a PolicyReport per matched object,
+# and the API server already stores ~1,200 of them
+# (TestArgoPoliciesAddNoPolicyReports).
+#
+# #1 and #2 Enforce in adhar-system, an exception to "validation policies stay Audit in
 # the platform namespace" (security/kyverno). The exception is safe because each
-# rule matches only kinds and names no platform package writes except through
+# check matches only kinds and names no platform package writes except through
 # Argo CD — and Argo CD's application controller is excluded by identity. Proven
 # allow AND deny by `make policy-test` (../../policy-tests/).
 #
-# Three details every write-guard rule below needs, each one a way the guard would
+# Three details every write guard below needs, each one a way the guard would
 # otherwise be silently open or would wedge the cluster:
-#   allowExistingViolations: false
-#       Kyverno's default (true) SKIPS an UPDATE whose old object already "violates"
-#       the rule — and for a rule that refuses every non-Argo-CD write, every
-#       existing object does. Left at the default, these rules would refuse a
-#       create and let every later edit through. (The kyverno CLI never takes that
-#       path for a rule that has preconditions, so `make policy-test` cannot show
-#       the difference; TestOnlyOneWorkflowControllerCanExist holds the setting.)
-#   the deletionTimestamp precondition
+#   every UPDATE is checked
+#       The legacy guards set allowExistingViolations: false: Kyverno's default
+#       SKIPPED an UPDATE whose old object already "violated" the rule, and for
+#       a rule that refuses every non-Argo-CD write every existing object does.
+#       A CEL policy has no such switch and never skips an update for its old
+#       object, so every edit is checked as the create was. (The one Enforce
+#       check that kept the legacy default, #1's Litmus images, reads the old
+#       object itself to keep it.)
+#   the deletionTimestamp test
 #       Once Argo CD deletes one of these objects (the package is switched off),
 #       the garbage collector removes its foreground-deletion finalizer with an
 #       UPDATE. Refusing that would leave the object Terminating forever.
 #   failurePolicy
-#       Ignore on both (2026-11-14). The design asked #1 Fail, #2 Ignore, but this
+#       Ignore on all (2026-11-14). The design asked #1 Fail, #2 Ignore, but this
 #       platform's Kyverno ran with forceFailurePolicyIgnore, so #1 was always
 #       registered Ignore: while Kyverno is down these writes go through (FM-5).
 #       User decision DEC-4 turned that flag off and kept every policy's behaviour
@@ -47,16 +65,37 @@
 # controller reconciling the same Workflows (CONFLICTS.md). Game days use the
 # platform's engine instead: Litmus injects faults, it never brings an Argo.
 #
-# The images are refused on Pods AND, by a rule of their own, on the workloads
-# that create Pods, so the chaos infrastructure's Deployment is refused when it is
-# applied rather than leaving a ReplicaSet that fails to create pods forever.
-# Kyverno would normally generate the workload rule itself, but it generates
-# nothing for a policy any of whose rules matches by `names` — the two write
-# guards below do — so the workload rule is written out.
-# The pod rule rides the fail-open (Ignore) webhook every pod policy on this
+# The images are refused on Pods AND on the workloads that create Pods, so the
+# chaos infrastructure's Deployment is refused when it is applied rather than
+# leaving a ReplicaSet that fails to create pods forever. The workload check is
+# written out (the legacy policy could not have Kyverno generate it, because two
+# of its rules matched by name); this policy matches more than Pods, so Kyverno
+# generates no controller variant of it either, and `autogen` says so.
+#
+# The four former rules are four validations of ONE policy, each guarded to the
+# kind (and name) its rule matched; matchConstraints is the union of their
+# matches, each resourceRule with that rule's operations, and the CRDs by
+# resourceNames:
+#   images     Pods: spec.containers and spec.initContainers;
+#   workloads  Deployment, StatefulSet, DaemonSet, Job, CronJob of ANY API group
+#              (the legacy kinds named no group): the pod template's containers
+#              and init containers, and a CronJob's job template's containers.
+#              A list the kind does not have is skipped, as a foreach over an
+#              absent list was;
+#   controller Deployment/workflow-controller and
+#              ConfigMap/workflow-controller-configmap: only Argo CD writes them;
+#   crds       the eight argoproj.io workflow CRDs, CREATE, UPDATE and DELETE.
+# A litmus pattern `*litmuschaos/argoexec*` was a wildcard Equals; it is
+# `contains` here. The Argo CD exemption was an `exclude` subject; it is the
+# username the API server gives that ServiceAccount. The deletionTimestamp
+# precondition stays: once Argo CD deletes one of these objects, the garbage
+# collector's finalizer removal (an UPDATE) must go through. A DELETE carries no
+# object, so it never passes by that test, exactly as the precondition read an
+# absent object as "not being deleted".
+# The pod check rides the fail-open (Ignore) webhook every pod policy on this
 # platform uses, so it adds no new failure mode.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: adhar-argo-single-controller
   labels:
@@ -77,154 +116,107 @@ metadata:
       cluster, and any write to the controller Deployment, its ConfigMap or the
       eight argoproj.io workflow CRDs that does not come from Argo CD.
 spec:
-  background: false
   failurePolicy: Ignore
-  rules:
-    - name: refuse-litmus-chaos-infrastructure-images
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              operations: [CREATE, UPDATE]
-      validate:
-        failureAction: Enforce
-        # The message is the RULE's: Kyverno refuses a policy whose rule-level
-        # message reads `element`, which exists only inside the foreach.
-        message: >-
-          This {{ request.object.kind }} runs a LitmusChaos chaos-infrastructure
-          image (workflow-controller, argoexec, subscriber or event tracker), which
-          brings its own Argo Workflows. This platform runs exactly one Argo
-          Workflows (application/argo-workflows); game days use it, and Litmus is
-          the fault engine only. Do not connect a ChaosCenter infrastructure.
-        foreach:
-          - list: request.object.spec.containers
-            deny:
-              conditions:
-                any:
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmuschaos/workflow-controller*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmuschaos/argoexec*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmusportal-subscriber*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmusportal-event-tracker*"}
-          # A foreach over an absent list is a no-op, so pods without init
-          # containers pass through this entry untouched.
-          - list: request.object.spec.initContainers
-            deny:
-              conditions:
-                any:
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmuschaos/workflow-controller*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmuschaos/argoexec*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmusportal-subscriber*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmusportal-event-tracker*"}
-    - name: refuse-litmus-chaos-infrastructure-workloads
-      match:
-        any:
-          - resources:
-              kinds: [Deployment, StatefulSet, DaemonSet, Job, CronJob]
-              operations: [CREATE, UPDATE]
-      validate:
-        failureAction: Enforce
-        message: >-
-          This {{ request.object.kind }} runs a LitmusChaos chaos-infrastructure
-          image (workflow-controller, argoexec, subscriber or event tracker), which
-          brings its own Argo Workflows. This platform runs exactly one Argo
-          Workflows (application/argo-workflows); game days use it, and Litmus is
-          the fault engine only. Do not connect a ChaosCenter infrastructure.
-        # A list the kind does not have (a Deployment has no jobTemplate) is skipped.
-        foreach:
-          - list: request.object.spec.template.spec.containers
-            deny:
-              conditions:
-                any:
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmuschaos/workflow-controller*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmuschaos/argoexec*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmusportal-subscriber*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmusportal-event-tracker*"}
-          - list: request.object.spec.template.spec.initContainers
-            deny:
-              conditions:
-                any:
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmuschaos/workflow-controller*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmuschaos/argoexec*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmusportal-subscriber*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmusportal-event-tracker*"}
-          - list: request.object.spec.jobTemplate.spec.template.spec.containers
-            deny:
-              conditions:
-                any:
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmuschaos/workflow-controller*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmuschaos/argoexec*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmusportal-subscriber*"}
-                  - {key: "{{ element.image }}", operator: Equals, value: "*litmusportal-event-tracker*"}
-    - name: only-argocd-writes-the-controller
-      match:
-        any:
-          - resources:
-              kinds: [Deployment]
-              names: [workflow-controller]
-              operations: [CREATE, UPDATE]
-          - resources:
-              kinds: [ConfigMap]
-              names: [workflow-controller-configmap]
-              operations: [CREATE, UPDATE]
-      exclude:
-        any:
-          - subjects:
-              - kind: ServiceAccount
-                name: argocd-application-controller
-                namespace: adhar-system
-      preconditions:
-        all:
-          - key: "{{ request.object.metadata.deletionTimestamp || '' }}"
-            operator: Equals
-            value: ""
-      validate:
-        failureAction: Enforce
-        allowExistingViolations: false
-        message: >-
-          {{ request.object.kind }}/{{ request.object.metadata.name }} belongs to the
-          platform's Argo Workflows and is written only by Argo CD
-          (application/argo-workflows in the packages repository). A second
-          workflow controller, or an edit to this one, would run every Workflow on
-          the cluster twice or differently. To restart the controller delete its
-          pod; to change its configuration change the package in Git.
-        deny: {}
-    - name: only-argocd-writes-the-workflow-crds
-      match:
-        any:
-          - resources:
-              kinds: [CustomResourceDefinition]
-              names:
-                - clusterworkflowtemplates.argoproj.io
-                - cronworkflows.argoproj.io
-                - workflowartifactgctasks.argoproj.io
-                - workfloweventbindings.argoproj.io
-                - workflows.argoproj.io
-                - workflowtaskresults.argoproj.io
-                - workflowtasksets.argoproj.io
-                - workflowtemplates.argoproj.io
-              operations: [CREATE, UPDATE, DELETE]
-      exclude:
-        any:
-          - subjects:
-              - kind: ServiceAccount
-                name: argocd-application-controller
-                namespace: adhar-system
-      preconditions:
-        all:
-          - key: "{{ request.object.metadata.deletionTimestamp || '' }}"
-            operator: Equals
-            value: ""
-      validate:
-        failureAction: Enforce
-        allowExistingViolations: false
-        message: >-
-          The argoproj.io workflow CRDs are owned by the platform's argo-workflows
-          package and written only by Argo CD. Replacing them (for example with a
-          chaos infrastructure's Argo v3 schemas) or deleting them (which deletes
-          every team's templates, schedules and runs) is refused. Purging the
-          engine is a documented runbook: switch the package off first, which
-          removes this policy.
-        deny: {}
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [pods, deployments, statefulsets, daemonsets, jobs, cronjobs]
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+        resourceNames: [workflow-controller-configmap]
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [customresourcedefinitions]
+        resourceNames:
+          - clusterworkflowtemplates.argoproj.io
+          - cronworkflows.argoproj.io
+          - workfloweventbindings.argoproj.io
+          - workflowartifactgctasks.argoproj.io
+          - workflows.argoproj.io
+          - workflowtaskresults.argoproj.io
+          - workflowtasksets.argoproj.io
+          - workflowtemplates.argoproj.io
+  variables:
+    - name: litmus
+      expression: >-
+        ['litmuschaos/workflow-controller', 'litmuschaos/argoexec',
+        'litmusportal-subscriber', 'litmusportal-event-tracker']
+    - name: kind
+      expression: request.kind.kind
+    # Whether the object runs a Litmus image, in the lists the legacy foreach
+    # entries named for its kind.
+    - name: runsLitmus
+      expression: >-
+        request.operation != 'DELETE'
+        && (variables.kind == 'Pod'
+          ? object.spec.?containers.orValue([]) + object.spec.?initContainers.orValue([])
+          : variables.kind in ['Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob']
+          ? object.spec.?template.?spec.?containers.orValue([])
+            + object.spec.?template.?spec.?initContainers.orValue([])
+            + object.spec.?jobTemplate.?spec.?template.?spec.?containers.orValue([])
+          : []).exists(c, variables.litmus.exists(p, c.?image.orValue('').contains(p)))
+    # The same of the object before an UPDATE. The legacy image rules kept
+    # Kyverno's default allowExistingViolations (true): an UPDATE to an object
+    # that ALREADY ran a Litmus image was let through, and only an update that
+    # introduces one was refused. A CEL policy has no such switch, so the image
+    # check reads the old object itself.
+    - name: ranLitmus
+      expression: >-
+        request.operation == 'UPDATE'
+        && (variables.kind == 'Pod'
+          ? oldObject.spec.?containers.orValue([]) + oldObject.spec.?initContainers.orValue([])
+          : variables.kind in ['Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob']
+          ? oldObject.spec.?template.?spec.?containers.orValue([])
+            + oldObject.spec.?template.?spec.?initContainers.orValue([])
+            + oldObject.spec.?jobTemplate.?spec.?template.?spec.?containers.orValue([])
+          : []).exists(c, variables.litmus.exists(p, c.?image.orValue('').contains(p)))
+    - name: fromArgoCD
+      expression: request.userInfo.username == 'system:serviceaccount:adhar-system:argocd-application-controller'
+    - name: beingDeleted
+      expression: request.operation != 'DELETE' && has(object.metadata.deletionTimestamp)
+  validations:
+    # images + workloads
+    - expression: "!variables.runsLitmus || variables.ranLitmus"
+      messageExpression: >-
+        'This ' + object.kind + ' runs a LitmusChaos chaos-infrastructure
+        image (workflow-controller, argoexec, subscriber or event tracker), which
+        brings its own Argo Workflows. This platform runs exactly one Argo
+        Workflows (application/argo-workflows); game days use it, and Litmus is
+        the fault engine only. Do not connect a ChaosCenter infrastructure.'
+    # controller
+    - expression: >-
+        !((variables.kind == 'Deployment' && object.metadata.name == 'workflow-controller')
+          || (variables.kind == 'ConfigMap' && object.metadata.name == 'workflow-controller-configmap'))
+        || variables.fromArgoCD || variables.beingDeleted
+      messageExpression: >-
+        object.kind + '/' + object.metadata.name + ' belongs to the
+        platform\'s Argo Workflows and is written only by Argo CD
+        (application/argo-workflows in the packages repository). A second
+        workflow controller, or an edit to this one, would run every Workflow on
+        the cluster twice or differently. To restart the controller delete its
+        pod; to change its configuration change the package in Git.'
+    # crds
+    - expression: >-
+        variables.kind != 'CustomResourceDefinition' || variables.fromArgoCD || variables.beingDeleted
+      message: >-
+        The argoproj.io workflow CRDs are owned by the platform's argo-workflows
+        package and written only by Argo CD. Replacing them (for example with a
+        chaos infrastructure's Argo v3 schemas) or deleting them (which deletes
+        every team's templates, schedules and runs) is refused. Purging the
+        engine is a documented runbook: switch the package off first, which
+        removes this policy.
 ---
 # 2 — The platform step catalogue is platform-owned (F-12, T8).
 #
@@ -233,10 +225,15 @@ spec:
 # platform developer could rewrite the steps every team's workflows call. A
 # ClusterWorkflowTemplate comes from Git through Argo CD or not at all.
 #
+# The legacy rule's `exclude` (Argo CD's application controller) and its
+# deletionTimestamp precondition are the two matchConditions: a request either
+# fails to match (skip, as before) or is refused. A DELETE carries no object, so
+# it is never "being deleted", as the precondition read an absent object.
+#
 # failurePolicy Ignore (declared): a Kyverno outage here fails open (FM-5); the
 # catalogue is also restored by Argo CD's self-heal on its next comparison.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: adhar-cwt-platform-only
   labels:
@@ -255,32 +252,640 @@ metadata:
       created, changed and deleted only by Argo CD from the packages repository;
       anyone else's write is refused.
 spec:
-  background: false
   failurePolicy: Ignore
-  rules:
-    - name: clusterworkflowtemplates-from-argocd-only
-      match:
-        any:
-          - resources:
-              kinds: [argoproj.io/v1alpha1/ClusterWorkflowTemplate]
-              operations: [CREATE, UPDATE, DELETE]
-      exclude:
-        any:
-          - subjects:
-              - kind: ServiceAccount
-                name: argocd-application-controller
-                namespace: adhar-system
-      preconditions:
-        all:
-          - key: "{{ request.object.metadata.deletionTimestamp || '' }}"
-            operator: Equals
-            value: ""
-      validate:
-        failureAction: Enforce
-        allowExistingViolations: false
-        message: >-
-          ClusterWorkflowTemplate {{ request.name }} is part of the platform's step
-          catalogue, which only Argo CD writes (application/argo-workflows in the
-          packages repository). Propose the change there, or keep your step in a
-          WorkflowTemplate in your own namespace.
-        deny: {}
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [clusterworkflowtemplates]
+  matchConditions:
+    - name: not-argocd
+      expression: request.userInfo.username != 'system:serviceaccount:adhar-system:argocd-application-controller'
+    - name: not-being-deleted
+      expression: request.operation == 'DELETE' || !has(object.metadata.deletionTimestamp)
+  validations:
+    - expression: "false"
+      messageExpression: >-
+        'ClusterWorkflowTemplate ' + request.name + ' is part of the platform\'s step
+        catalogue, which only Argo CD writes (application/argo-workflows in the
+        packages repository). Propose the change there, or keep your step in a
+        WorkflowTemplate in your own namespace.'
+---
+# 3 — Workflows never run as a reserved platform identity (INV-3, F-4, F-14; W1).
+#
+# Argo places no restriction on which ServiceAccount in a namespace a workflow
+# names, and Kubernetes `admin` and `edit` already let a team run pods as any
+# ServiceAccount in its namespace. Three in a project's namespaces are the
+# PLATFORM's, not the team's: adhar-resilience-gate (may start jobs in
+# adhar-system — the S-1 escalation), adhar-release (submits Kargo Promotions)
+# and adhar-gameday (injects faults, G1). A workflow, template or schedule that
+# would run as one of them is refused in every workload namespace.
+#
+# The rule reads the whole spec, not a list of fields: a ServiceAccount can be
+# named at the workflow, executor, template and inline-template level, inside a
+# CronWorkflow's workflowSpec, and inside a podSpecPatch string, where it appears
+# escaped (`serviceAccountName\":\"…`) — the pattern allows any run of non-word
+# characters between the key and the name, so all of those match. The key is
+# matched without regard to case and with or without `Name`: Argo applies a
+# podSpecPatch AFTER it has set the pod's identity and decodes the result with
+# encoding/json, which matches keys case-insensitively, so
+# `{"serviceaccountname": …}` replaces the identity, and so does the deprecated
+# alias (`{"serviceAccountName": null, "serviceAccount": …}`), which the API
+# server copies into serviceAccountName when that is empty (v4.1.6
+# workflow/controller/workflowpod.go, setupServiceAccount before
+# ApplyPodSpecPatch). A podSpecPatch can still spell the key with JSON or YAML
+# escapes, or receive it from a parameter at run time; a regex cannot see
+# those, and the S-1 policy's Pod rules are the backstop for them. An identity
+# that is a template expression (`serviceAccountName: "{{inputs.parameters.sa}}"`)
+# is refused too: Argo substitutes parameters into a template's fields, so the
+# submitter would choose the identity at run time and no admission rule could
+# see it. (`{{` is spelled \x7b\x7b, as it was when a brace read as a Kyverno
+# variable.) The spec is serialised with json.marshal, which writes exactly what
+# the legacy rule's to_string did (sorted keys, the same escapes), so the two
+# patterns see the same text.
+#
+# Exempt (matchConditions: an exempt request is not evaluated, as `exclude` was):
+#   * the workflow controller (`argo`), which rewrites every Workflow it runs (a
+#     Workflow has no status subresource) and creates cron runs from
+#     CronWorkflows this rule already admitted;
+#   * Crossplane writing a WorkflowTemplate — the GameDay composition (G1) is the
+#     one sanctioned writer of templates that run as adhar-gameday.
+# Argo CD is NOT exempt: a team's GitOps-synced templates are held to the same rule.
+# An UPDATE is checked like a CREATE (the legacy rule set allowExistingViolations:
+# false; a CEL policy never skips an update because the old object violated).
+#
+# failurePolicy Ignore, not the design's Fail: user decision DEC-4 lets exactly
+# three batch policies fail closed (TestEveryKyvernoPolicyStatesItsFailurePolicy).
+# While Kyverno is down a reserved identity can be named; the S-1 policy below
+# reports the resulting pods once Kyverno is back.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-workflow-reserved-serviceaccounts
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Workflows never run as reserved platform identities (INV-3)
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Workflow, WorkflowTemplate, CronWorkflow
+    policies.kyverno.io/description: >-
+      In workload namespaces, refuses a Workflow, WorkflowTemplate or
+      CronWorkflow that would run as adhar-resilience-gate, adhar-release or
+      adhar-gameday, or whose ServiceAccount is a template expression.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [workflows, workflowtemplates, cronworkflows]
+    namespaceSelector:
+      matchLabels:
+        adhar.io/plane: workload
+  matchConditions:
+    - name: not-the-workflow-controller
+      expression: request.userInfo.username != 'system:serviceaccount:adhar-system:argo'
+    - name: not-crossplane-writing-a-template
+      expression: >-
+        !(request.kind.kind == 'WorkflowTemplate'
+          && request.userInfo.username == 'system:serviceaccount:adhar-system:crossplane')
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    - name: spec
+      expression: json.marshal(object.?spec.orValue(null))
+  validations:
+    - expression: >-
+        !variables.spec.matches(r'(?i)serviceAccount(Name)?\W*(adhar-resilience-gate|adhar-release|adhar-gameday)([^a-z0-9_-]|$)')
+        && !variables.spec.matches(r'(?i)serviceAccount(Name)?\W*\x7b\x7b')
+      messageExpression: >-
+        object.kind + '/' + object.metadata.name + ' would run as a
+        reserved platform identity. Workflows run as adhar-workflow (the default)
+        or a ServiceAccount your team owns, named literally;
+        adhar-resilience-gate, adhar-release and adhar-gameday belong to the
+        platform\'s promotion gate, releases and game days (docs/WORKFLOWS.md#identity).'
+---
+# 4b — The record of who submitted a run is final (T16, T17; W1).
+#
+# #4 (provenance.yaml) stamps adhar.io/submitted-by and adhar.io/submitter on
+# CREATE. That stamp is worth nothing if the submitter can rewrite it a second
+# later: `edit` on workflows includes `patch`, so a person could start a run,
+# set the annotation to a colleague and then approve their own run
+# (forbidSelfApproval reads it). The workflow controller never changes either
+# key, so nobody may — except the console's argo-server identity, which is
+# trusted to name the person it acts for here as it is on CREATE (a provenance
+# patch after a memoized resubmit, design §4.4). In every namespace, like #4.
+#
+# A missing key reads as "" on both sides, as the legacy `|| ''` did, so
+# removing the record is a change and adding none is not. The console's
+# exemption (an `exclude` subject before) is a matchCondition.
+#
+# The old object is read through the variable `old` and nowhere else: the
+# kyverno CLI cannot give a CEL policy an UPDATE whose old object differs from
+# the new one, so policy-tests/provenance-is-final runs a copy of this policy in
+# which that ONE expression is the run as provenance stamped it on CREATE
+# (TestProvenanceIsFinalFixtureIsThisPolicy holds the copy to this file).
+# failurePolicy Ignore, as #4.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-workflow-provenance-is-final
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: The submitter of a workflow is not rewritten
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Workflow
+    policies.kyverno.io/description: >-
+      Refuses an update that changes a Workflow's adhar.io/submitted-by
+      annotation or adhar.io/submitter label, which provenance stamps when the
+      Workflow is created, unless the console's argo-server identity makes it.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [UPDATE]
+        resources: [workflows]
+  matchConditions:
+    - name: not-the-console-argo-identity
+      expression: request.userInfo.username != 'system:serviceaccount:adhar-system:adhar-console-argo'
+  variables:
+    - name: old
+      expression: oldObject
+  validations:
+    - expression: >-
+        object.metadata.?annotations[?'adhar.io/submitted-by'].orValue('')
+          == variables.old.metadata.?annotations[?'adhar.io/submitted-by'].orValue('')
+        && object.metadata.?labels[?'adhar.io/submitter'].orValue('')
+          == variables.old.metadata.?labels[?'adhar.io/submitter'].orValue('')
+      messageExpression: >-
+        'Workflow ' + object.metadata.name + ' records who submitted it
+        (adhar.io/submitted-by, adhar.io/submitter) when it is created; that
+        record is not changed afterwards.'
+---
+# 5 — In team namespaces a workflow starts a SAVED template (INV-2, D-7; Audit in
+# W1, Enforce in W3).
+#
+# A Workflow created in a workload namespace names a WorkflowTemplate (or a
+# ClusterWorkflowTemplate) and sets only what a run form sets: arguments, the
+# entrypoint, pod and workflow metadata, priority, and the stop/suspend
+# switches. Everything else — the steps, images, identity, volumes — comes from
+# the template, which is reviewed in Git (or is a dev-tier draft, W2). A
+# CronWorkflow's workflowSpec is held to the same shape, and no workflow,
+# template or schedule asks for more than a day (activeDeadlineSeconds; the
+# controller's default is 6 h).
+#
+# Audit until W3: the console and the CLI submit only this shape, and reports
+# from a soak show what else is out there before it is refused (then
+# `validationActions: [Deny]`).
+#
+# The three former rules are three checks of ONE validation (variables.failures:
+# every failing check is reported, as each failing rule was), each guarded to the
+# kinds and operations its rule matched (Workflow on CREATE; CronWorkflow on CREATE and
+# UPDATE; the deadline on all three kinds, except for the workflow controller,
+# which rewrites every Workflow it runs). A legacy behaviour written out:
+#   * the deadline was `to_number(x || 0) || 0`: an integer or a numeric string
+#     counts, anything else (a template expression, a boolean) is 0.
+#     variables.numeric is that for every string Argo can run (it needs an
+#     integer); a string only ParseFloat reads beyond that (a hex float, more
+#     than 300 digits, an exponent of 300 or more) counts as 0 here.
+# One legacy behaviour is deliberately NOT carried: the field-name check was
+# AnyNotIn, which reads a field name holding `*` or `?` as a wildcard that
+# matches the allowed names (the S-1 policy's comment names the defect), so a
+# spec key `*` was admitted as if it were `arguments`. Here a field name is
+# allowed only when it IS an allowed name.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-workflows-reference-templates
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Workflows in team namespaces start saved templates
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Workflow, CronWorkflow, WorkflowTemplate
+    policies.kyverno.io/description: >-
+      In workload namespaces a Workflow (and a CronWorkflow's workflowSpec) must
+      reference a WorkflowTemplate and set only run-form fields, and no
+      workflow, template or schedule may ask for a deadline over 24 hours.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [workflows, workflowtemplates, cronworkflows]
+    namespaceSelector:
+      matchLabels:
+        adhar.io/plane: workload
+  variables:
+    - name: kind
+      expression: request.kind.kind
+    - name: update
+      expression: request.operation == 'UPDATE'
+    - name: runForm
+      expression: >-
+        ['workflowTemplateRef', 'arguments', 'entrypoint', 'podMetadata',
+        'workflowMetadata', 'priority', 'shutdown', 'suspend']
+    # A spec that starts a saved template: it names one, and sets nothing else.
+    - name: savedTemplate
+      expression: >-
+        object.?spec.?workflowTemplateRef.?name.orValue('') != ''
+        && object.?spec.orValue({}).all(k, k in variables.runForm)
+    - name: cronSavedTemplate
+      expression: >-
+        object.?spec.?workflowSpec.?workflowTemplateRef.?name.orValue('') != ''
+        && object.?spec.?workflowSpec.orValue({}).all(k, k in variables.runForm)
+    # to_number(x || 0) || 0, for the values a deadline takes.
+    - name: numeric
+      # The strings strconv.ParseFloat (to_number, and CEL's double()) reads,
+      # bounded so double() never fails: digits with Go's `_` separators, a
+      # fraction, an exponent up to 299, inf, infinity and nan.
+      expression: >-
+        r'^([+-]?([0-9](_?[0-9]){0,299}([.]([0-9](_?[0-9])*)?)?|[.][0-9](_?[0-9])*|([0-9](_?[0-9]){0,8}([.]([0-9](_?[0-9])*)?)?|[.][0-9](_?[0-9])*)[eE]([+]?(0(_?0)*_?)?([0-9](_?[0-9])?|[12](_?[0-9]){2})|-(0(_?0)*_?)?[0-9](_?[0-9]){0,2})|(?i:inf|infinity))|(?i:nan))$'
+    - name: deadline
+      expression: >-
+        [object.?spec.?activeDeadlineSeconds.orValue(0), object.?spec.?workflowSpec.?activeDeadlineSeconds.orValue(0)]
+        .exists(x, type(x) == int ? x > 86400 : type(x) == uint ? x > 86400u : type(x) == double ? x > 86400.0
+          : type(x) == string && x.matches(variables.numeric) && double(x) > 86400.0)
+    # The message of each former rule that fails, in the rules' order. A
+    # ValidatingPolicy stops at its first failing validation and reports only
+    # that one, while the legacy policy reported each failing rule: a Workflow
+    # with no template AND a two-day deadline was two findings. This is an Audit
+    # soak whose reports decide what W3 refuses, so a hidden second finding would
+    # be a finding nobody counts; the three checks are one validation whose
+    # message names every failure.
+    - name: failures
+      expression: >-
+        (variables.kind != 'Workflow' || variables.update || variables.savedTemplate ? [] :
+        ['Workflow ' + object.metadata.name + ' does not start a saved
+        template. In team namespaces a Workflow sets workflowTemplateRef and
+        only arguments, entrypoint, podMetadata, workflowMetadata, priority,
+        shutdown and suspend; put everything else in a WorkflowTemplate
+        (docs/WORKFLOWS.md). This will be refused from W3.'])
+        + (variables.kind != 'CronWorkflow' || variables.cronSavedTemplate ? [] :
+        ['CronWorkflow ' + object.metadata.name + ' does not start a saved
+        template. Its workflowSpec sets workflowTemplateRef and only arguments,
+        entrypoint, podMetadata, workflowMetadata, priority, shutdown and
+        suspend (docs/WORKFLOWS.md). This will be refused from W3.'])
+        + (request.userInfo.username == 'system:serviceaccount:adhar-system:argo' || !variables.deadline ? [] :
+        [object.kind + '/' + object.metadata.name + ' asks for an
+        activeDeadlineSeconds over 86400. A workflow in a team namespace runs
+        for at most a day; split longer work into scheduled runs.'])
+  validations:
+    # workflows-start-a-saved-template (Workflow, CREATE)
+    # cronworkflows-start-a-saved-template (CronWorkflow, CREATE and UPDATE)
+    # deadlines-are-bounded (all three kinds, not the workflow controller)
+    - expression: variables.failures.size() == 0
+      messageExpression: variables.failures.join(' ')
+---
+# S-1 — Reserved identities run only from their sanctioned creators
+# (docs/design/0026 §11.2; Audit in W1, Enforce in W3 after a soak — it guards
+# the promotion gate).
+#
+# Policy #3 closes the Argo path to a reserved ServiceAccount. This closes the
+# rest: a team admin may create any Pod or Job in its namespace, as any
+# ServiceAccount there, and adhar-resilience-gate may create Jobs in
+# adhar-system with ANY pod template — so every team admin was one Job away from
+# every adhar-system identity. In workload namespaces:
+#   adhar-resilience-gate  Jobs created by Kargo (the verification Job of the
+#                          test environment's AnalysisTemplate), and their Pods;
+#   adhar-release          Jobs created by provider-kubernetes (the Release
+#                          composition's promotion Job), and their Pods;
+#   adhar-gameday          Pods the workflow controller creates for a Workflow;
+#   any other workload     never (Deployments, StatefulSets, DaemonSets,
+#                          ReplicaSets, CronJobs).
+# A Pod is accepted from the job controller only when a Job owns it, so the Job
+# rules are the real gate. And in adhar-system, a Job started by any
+# adhar-resilience-gate account must be the resilience runner exactly as its
+# CronJob defines it (application/adhar-scorecards resilience-runner.yaml): its
+# ServiceAccount, one container, its image and its command, its environment
+# variable names (plus the three the gate adds), its container fields, its
+# volumes, and no host namespace or privilege
+# (TestTheGateStartsOnlyTheResilienceRunner holds the two files together).
+#
+# The eight former rules are eight validations of one policy, each guarded to
+# what its rule matched. The kinds named no API group, so they match any group's
+# (a Volcano Job is a Job here, as it was). Seven applied in namespaces labelled
+# adhar.io/plane: workload and the last in adhar-system alone, which one
+# namespaceSelector cannot say: a matchCondition admits exactly those two scopes
+# and each validation reads the namespace's labels (namespaceObject);
+# matchConstraints is the union of the kinds and operations. A precondition is the guard, so a request it excluded passes.
+# The gate's username was a wildcard (`system:serviceaccount:*:adhar-resilience-gate`);
+# it is the same pattern as a regex.
+#
+# Kyverno generates no Pod-controller variant of this policy (it matches more
+# than Pods), and `autogen` says so: a derived rule would refuse the gate's own
+# Job for not coming from the job controller.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-reserved-serviceaccount-workloads
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Reserved identities run only from their sanctioned creators (S-1)
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Pod, Job, Deployment, StatefulSet, DaemonSet, ReplicaSet, CronJob
+    policies.kyverno.io/description: >-
+      In workload namespaces, Pods and workloads may run as
+      adhar-resilience-gate, adhar-release or adhar-gameday only when the
+      platform component that owns that identity created them; in adhar-system,
+      a Job started by the resilience gate must be the resilience runner.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [pods, jobs]
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets, replicasets, cronjobs]
+  # The union of the two scopes: a workload namespace, or the gate starting a
+  # Job in adhar-system. Nothing else is evaluated (or reported), as before.
+  matchConditions:
+    - name: workload-namespace-or-the-gate-in-adhar-system
+      expression: >-
+        (namespaceObject != null
+          && namespaceObject.metadata.?labels[?'adhar.io/plane'].orValue('') == 'workload')
+        || (request.namespace == 'adhar-system' && request.kind.kind == 'Job'
+          && request.userInfo.username.matches('^system:serviceaccount:.*:adhar-resilience-gate$'))
+  variables:
+    - name: kind
+      expression: request.kind.kind
+    - name: user
+      expression: request.userInfo.username
+    - name: workload
+      expression: >-
+        namespaceObject != null
+        && namespaceObject.metadata.?labels[?'adhar.io/plane'].orValue('') == 'workload'
+    - name: reserved
+      expression: "['adhar-resilience-gate', 'adhar-release', 'adhar-gameday']"
+    - name: podIdentity
+      expression: object.spec.?serviceAccountName.orValue('')
+    - name: templateIdentity
+      expression: object.spec.?template.?spec.?serviceAccountName.orValue('')
+    - name: owners
+      expression: >-
+        object.metadata.?ownerReferences.orValue([]).filter(o, o.?kind.hasValue()).map(o, o.kind)
+    # the-gate-starts-only-the-resilience-runner: the runner Job's pod spec and
+    # its one container (an empty one when it has none).
+    - name: pod
+      expression: object.spec.?template.?spec.orValue({})
+    - name: runner
+      expression: >-
+        variables.pod.?containers.orValue([]).size() > 0 ? variables.pod.containers[0] : {}
+  validations:
+    # gate-and-release-pods-come-from-their-jobs
+    - expression: >-
+        !(variables.workload && variables.kind == 'Pod'
+          && variables.podIdentity in ['adhar-resilience-gate', 'adhar-release'])
+        || (variables.user == 'system:serviceaccount:kube-system:job-controller'
+          && variables.owners.exists(k, k == 'Job'))
+      messageExpression: >-
+        'Pod ' + object.metadata.name + ' runs as ' + variables.podIdentity + ',
+        which the platform reserves for its promotion gate and releases. Only
+        the Jobs the platform creates may run as it.'
+    # gameday-pods-come-from-workflows
+    - expression: >-
+        !(variables.workload && variables.kind == 'Pod' && variables.podIdentity == 'adhar-gameday')
+        || (variables.user == 'system:serviceaccount:adhar-system:argo'
+          && variables.owners.exists(k, k == 'Workflow'))
+      messageExpression: >-
+        'Pod ' + object.metadata.name + ' runs as adhar-gameday, which only
+        the workflow controller may use, for a game day\'s own Workflow.'
+    # the-resilience-gate-job-comes-from-kargo
+    - expression: >-
+        !(variables.workload && variables.kind == 'Job' && variables.templateIdentity == 'adhar-resilience-gate')
+        || variables.user == 'system:serviceaccount:adhar-system:kargo-controller'
+      messageExpression: >-
+        'Job ' + object.metadata.name + ' runs as adhar-resilience-gate, which
+        only Kargo\'s verification of the test environment may use.'
+    # the-release-job-comes-from-the-release-composition
+    - expression: >-
+        !(variables.workload && variables.kind == 'Job' && variables.templateIdentity == 'adhar-release')
+        || variables.user == 'system:serviceaccount:adhar-system:provider-kubernetes'
+      messageExpression: >-
+        'Job ' + object.metadata.name + ' runs as adhar-release, which only a
+        Release\'s promotion Job (composed by the control plane) may use.'
+    # no-job-runs-as-the-gameday-identity
+    - expression: >-
+        !(variables.workload && variables.kind == 'Job') || variables.templateIdentity != 'adhar-gameday'
+      messageExpression: >-
+        'Job ' + object.metadata.name + ' runs as adhar-gameday, which only
+        the workflow controller may use, for a game day\'s own Workflow.'
+    # no-other-workload-runs-a-reserved-identity
+    - expression: >-
+        !(variables.workload && variables.kind in ['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet'])
+        || !(variables.templateIdentity in variables.reserved)
+      messageExpression: >-
+        object.kind + '/' + object.metadata.name + ' runs as a
+        reserved platform identity (adhar-resilience-gate, adhar-release or
+        adhar-gameday); give it a ServiceAccount of your own.'
+    # no-cronjob-runs-a-reserved-identity
+    - expression: >-
+        !(variables.workload && variables.kind == 'CronJob')
+        || !(object.spec.?jobTemplate.?spec.?template.?spec.?serviceAccountName.orValue('') in variables.reserved)
+      messageExpression: >-
+        'CronJob ' + object.metadata.name + ' runs as a reserved platform
+        identity (adhar-resilience-gate, adhar-release or adhar-gameday); give it
+        a ServiceAccount of your own.'
+    # the-gate-starts-only-the-resilience-runner
+    #
+    # The runner's identity, image and command are not enough: each of these
+    # runs code of the gate's choosing inside it. An environment variable beyond
+    # the runner's own and the three the gate adds (bash imports
+    # BASH_FUNC_<name>%% as a function, so one can replace `kubectl` in run.sh,
+    # and it sources BASH_ENV); a container field the CronJob does not set
+    # (envFrom, a lifecycle hook, an exec probe, workingDir); a volume other than
+    # the runner's two ConfigMaps and scratch space (a hostPath, another
+    # ConfigMap at /scripts); a host namespace or a privileged container. Every
+    # list is compared for exact membership, never as a wildcard pattern.
+    - expression: >-
+        !(variables.kind == 'Job' && object.metadata.namespace == 'adhar-system'
+          && variables.user.matches('^system:serviceaccount:.*:adhar-resilience-gate$'))
+        || (variables.pod.?serviceAccountName.orValue('') == 'adhar-resilience-runner'
+          && variables.pod.?containers.orValue([]).size() == 1
+          && variables.pod.?initContainers.orValue([]).size() == 0
+          && variables.runner.?image.orValue('') == 'alpine/k8s:1.31.1'
+          && variables.runner.?command.orValue([]).join(' ') == 'bash /scripts/run.sh'
+          && variables.runner.?args.orValue([]).size() == 0
+          && variables.runner.?env.orValue([]).all(e, !e.?name.hasValue()
+            || e.name in ['HOME', 'KUBECACHEDIR', 'VERIFY_APP', 'VERIFY_NAMESPACE', 'VERIFY_ENVIRONMENT'])
+          && variables.runner.all(k, k in ['name', 'image', 'imagePullPolicy', 'command', 'env', 'securityContext', 'resources', 'volumeMounts', 'terminationMessagePath', 'terminationMessagePolicy'])
+          && variables.pod.?volumes.orValue([]).all(v, has(v.configMap) || has(v.emptyDir))
+          && variables.pod.?volumes.orValue([]).all(v, !v.?configMap.?name.hasValue()
+            || v.configMap.name in ['adhar-resilience-script', 'adhar-scorecard-config'])
+          && !variables.pod.?hostPID.orValue(false)
+          && !variables.pod.?hostNetwork.orValue(false)
+          && !variables.pod.?hostIPC.orValue(false)
+          && !variables.runner.?securityContext.?privileged.orValue(false))
+      messageExpression: >-
+        'Job ' + object.metadata.name + ' was started by a resilience gate but
+        is not the resilience runner as its CronJob defines it
+        (application/adhar-scorecards resilience-runner.yaml): a gate may start
+        that runner and nothing else in adhar-system.'
+---
+# 7 — Drafts live only in dev, and only for a week (D-7, §4.5; W2).
+#
+# A draft is the one workflow definition that bypasses Git: the console's
+# designer applies it as the user (POST /api/workflows/drafts/:ns/test-run,
+# named <name>-draft-<user-slug>) so a team can test-run a template before it
+# is reviewed. That is acceptable in a dev tier and nowhere else — in test and
+# prod a definition comes from Git (INV-2) — and only while someone is working
+# on it, so a draft:
+#   * is a WorkflowTemplate labelled adhar.io/workflow-draft: "true" (any other
+#     value is refused: a draft spelled "yes" would look like a draft to a
+#     person and to nothing that cleans drafts up);
+#   * lives in a namespace labelled adhar.io/tier: dev (an Environment's dev
+#     namespace, or a Project home, whose tier defaults to dev);
+#   * carries adhar.io/draft-expires, an RFC 3339 time at most seven days
+#     ahead (five minutes of clock skew allowed). Every save re-applies the
+#     draft with a fresh expiry, so a draft expires a week after its LAST save.
+# The DeletingPolicy adhar-workflow-draft-expiry (cleanup.yaml) deletes it once
+# that time has passed; the console holds no delete privilege for it.
+#
+# The annotation, not a label: an RFC 3339 time has colons, which a label
+# value may not hold. (§6.4 of the design calls both labels; §4.7 is right.)
+#
+# The three former rules are three validations. Drafts are matched by the
+# label's PRESENCE (objectSelector Exists), so a misspelt value is refused, not
+# ignored. An objectSelector also matches an UPDATE whose OLD object carried the
+# label; the legacy selector read only the new one, so a matchCondition keeps
+# that (removing the label from a template is not a draft write). The tier is
+# read from the namespace (namespaceObject): "not dev" includes a namespace with
+# no tier at all (adhar-system), as NotIn did. The expiry is compared with the
+# clock truncated to the second, as time_now_utc() formatted it. An UPDATE is
+# checked like a CREATE (the legacy rules set allowExistingViolations: false),
+# and an object being deleted is not checked (the garbage collector's finalizer
+# removal must go through).
+#
+# No identity is exempt: nothing on the platform writes drafts but people, and
+# a draft from Argo CD would be a definition in Git pretending not to be.
+# failurePolicy Ignore (DEC-4): while Kyverno is down a draft can be created
+# outside dev or without an expiry; the cleanup policy still deletes one with no
+# usable expiry a week after it was created.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-workflow-drafts-dev-only
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Workflow drafts live only in dev, for at most a week
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: WorkflowTemplate
+    policies.kyverno.io/description: >-
+      A WorkflowTemplate labelled adhar.io/workflow-draft is a draft from the
+      console's designer. It is admitted only with the value "true", only in a
+      namespace labelled adhar.io/tier: dev, and only with an
+      adhar.io/draft-expires time at most seven days ahead.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [workflowtemplates]
+    objectSelector:
+      matchExpressions:
+        - {key: adhar.io/workflow-draft, operator: Exists}
+  matchConditions:
+    - name: the-new-object-is-a-draft
+      expression: "'adhar.io/workflow-draft' in object.metadata.?labels.orValue({})"
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    - name: expires
+      expression: object.metadata.?annotations[?'adhar.io/draft-expires'].orValue('')
+    # Missing or not an RFC 3339 time. Tested first, and ANDed in the
+    # comparison, so timestamp() never sees a value it cannot parse.
+    - name: readable
+      expression: >-
+        variables.expires.matches(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$')
+  validations:
+    # drafts-only-in-dev
+    - expression: >-
+        namespaceObject != null
+        && namespaceObject.metadata.?labels[?'adhar.io/tier'].orValue('') == 'dev'
+      messageExpression: >-
+        'WorkflowTemplate ' + object.metadata.name + ' is a draft
+        (adhar.io/workflow-draft), and drafts are test-run only in a dev
+        namespace (adhar.io/tier: dev). Here a template comes from Git: publish
+        it from the designer, which opens a pull request (docs/WORKFLOWS.md#drafts).'
+    # drafts-are-labelled-true
+    - expression: object.metadata.labels['adhar.io/workflow-draft'] == 'true'
+      messageExpression: >-
+        'WorkflowTemplate ' + object.metadata.name + ' sets
+        adhar.io/workflow-draft to something other than "true". Mark a draft
+        with "true", or remove the label from a template that is not one.'
+    # drafts-expire-within-a-week
+    - expression: >-
+        variables.readable
+        && !(timestamp(variables.expires) > time.truncate(time.now(), duration('1s')) + duration('168h5m'))
+      messageExpression: >-
+        'Draft WorkflowTemplate ' + object.metadata.name + ' must carry
+        adhar.io/draft-expires, an RFC 3339 time (2026-11-25T10:00:00Z) at most
+        seven days from now; the platform deletes the draft when it passes.
+        Saving the draft again sets a fresh one.'

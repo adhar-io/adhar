@@ -1,21 +1,38 @@
 ---
-# Repository — a Gitea repository, the Harbor project its images are pushed to,
-# and (optionally) its Nexus hosted repositories.
+# Repository — a Gitea repository, the CI webhook that builds it, the Harbor
+# project its images are pushed to, and (optionally) its Nexus hosted
+# repositories.
 #
 # These are one request because on this platform they are one thing. A team given
-# only the git repo finds out about the other two the first time CI pushes, which
-# is both the worst moment and the least obvious error: kpack reports
-# `UNAUTHORIZED` for a Harbor project that does not exist, and npm publish
-# reports a 404.
+# only the git repo finds out about the rest the first time CI pushes, which is
+# both the worst moment and the least obvious error: no build starts at all when
+# the organisation has no app-ci webhook, kpack reports `UNAUTHORIZED` for a
+# Harbor project that does not exist, and npm publish reports a 404.
 #
-# All three are created through their HTTP APIs in one Job, because none of them
-# has a CRD to compose. Every call is idempotent — the "already exists" status of
-# each API is treated as success — so this converges on re-apply and on systems
-# that were set up by hand.
+# Every Application composes one of these for its source repository (the
+# `repository` step of compositions/apps/*), so what an application needs is
+# provisioned whether it was scaffolded by the console, deployed by the CLI or
+# written by hand.
 #
-# Harbor is HTTPS-only adhar-controlplane (internalTLS), so curl needs its CA; the Secret
-# is mounted `optional` and the Job fails loudly if the CA is not there yet,
-# which the backoff turns into a retry rather than a wrong answer.
+# All of it is created through HTTP APIs in one Job, because none of the three
+# systems has a CRD to compose. Every call first ASKS whether the thing exists
+# and creates only what is missing, so this converges on re-apply, adopts
+# systems that were set up by hand, and never touches an existing repository's
+# content. Deleting a Repository deletes nothing in Gitea, Harbor or Nexus: a
+# repository holds code and images, and an XR going away is not a decision to
+# destroy them.
+#
+# The Job runs in adhar-system whatever namespace the Repository is in (an
+# Object: a namespaced XR composes directly only into its own namespace),
+# because that is where the credentials it uses live — gitea-credential,
+# harbor-core, harbor-core-internal-tls, nexus-credentials. Composed directly
+# beside a Repository in a team namespace, it could never start.
+#
+# It is named by a hash of the declaration and never TTL-deleted (the provider
+# would only recreate it and run it again): an unchanged declaration runs once,
+# a changed one runs once more. The Repository is Ready when the Job for its
+# CURRENT declaration has succeeded — a Job has no Ready condition, so
+# function-auto-ready alone would hold the Repository unready for ever.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -42,15 +59,23 @@ spec:
             {{- $name := $xr.metadata.name -}}
             {{- $ns := $xr.metadata.namespace -}}
             {{- $p := dig "spec" "parameters" dict $xr -}}
-            {{- $org := dig "organisation" "adhar" $p -}}
+            {{- $pc := dig "spec" "providerConfigRef" "name" "kubernetes-provider" $xr -}}
+            {{- $repo := toString (dig "name" $name $p) -}}
+            {{- $org := toString (dig "organisation" "adhar" $p) -}}
             {{- $desc := dig "description" "" $p -}}
             {{- $private := dig "private" false $p -}}
             {{- $branch := dig "defaultBranch" "main" $p -}}
             {{- $autoInit := dig "autoInit" true $p -}}
+            {{- $gitOn := dig "git" "enabled" true $p -}}
+            {{- $hookOn := and $gitOn (dig "ci" "webhook" true $p) -}}
             {{- $container := dig "container" dict $p -}}
             {{- $containerOn := dig "enabled" true $container -}}
             {{- $containerPublic := dig "public" false $container -}}
-            {{- $quotaGB := dig "quotaGB" 10 $container -}}
+            {{- $harborProject := toString (dig "project" $org $container) -}}
+            {{- $imageName := toString (dig "image" $repo $container) -}}
+            {{- $quotaGB := int (dig "quotaGB" 10 $container) -}}
+            {{- /* Harbor's "unlimited" is -1 bytes, not -1 GiB. */ -}}
+            {{- $quota := ternary -1 (mul $quotaGB 1073741824) (lt $quotaGB 0) -}}
             {{- $packages := dig "packages" dict $p -}}
             {{- $packagesOn := dig "enabled" false $packages -}}
             {{- $formats := dig "formats" (list "npm") $packages -}}
@@ -58,117 +83,197 @@ spec:
             {{- $harbor := "https://harbor-core.adhar-system.svc.cluster.local/api/v2.0" -}}
             {{- $nexus := "http://nexus.adhar-system.svc.cluster.local:8081" -}}
             {{- $registry := "harbor-core.adhar-system.svc.cluster.local" -}}
+            {{- /* The paved-road CI's EventListener (adhar-supply-chain 70-app-ci.yaml).
+                   Its own PostSync hook registers the hook on the `adhar` organisation
+                   only; a repository in any other organisation would push into silence. */ -}}
+            {{- $ciListener := "http://el-app-ci.adhar-system.svc.cluster.local:8080" -}}
             {{- $labels := dict
                   "platform.adhar.io/repository" $name
-                  "adhar.io/organisation" (dig "organisationLabel" "adhar" $p)
-                  "adhar.io/team" (dig "team" "platform" $p)
+                  "adhar.io/organisation" (toString (dig "organisationLabel" "adhar" $p))
+                  "adhar.io/team" (toString (dig "team" "platform" $p))
                   "adhar.io/plane" "workload" -}}
+            {{- if dig "project" "" $p }}{{ $_ := set $labels "adhar.io/project" (toString (dig "project" "" $p)) }}{{ end -}}
+            {{- $decl := dict "namespace" $ns "name" $name "repo" $repo "org" $org "description" $desc "private" $private "branch" $branch "autoInit" $autoInit "git" $gitOn "hook" $hookOn "container" $containerOn "public" $containerPublic "harborProject" $harborProject "quota" $quota "packages" $packagesOn "formats" $formats "deliveryGrant" true -}}
+            {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
+            {{- $job := printf "%s-%s" (printf "repo-%s-%s" $ns $name | trunc 53 | trimSuffix "-") $hash -}}
+            {{- $res := printf "repository-job-%s" $hash -}}
+            {{- $obsJob := dig "resources" $res "resource" "status" "atProvider" "manifest" "status" (dict) .observed -}}
+            {{- $done := gt (int (default 0 (get $obsJob "succeeded"))) 0 -}}
+            {{- $failed := gt (int (default 0 (get $obsJob "failed"))) 0 -}}
+            {{- $what := list -}}
+            {{- if $gitOn }}{{ $what = append $what (printf "Gitea %s/%s" $org $repo) }}{{ end -}}
+            {{- if $hookOn }}{{ $what = append $what (printf "app-ci webhook on %s" $org) }}{{ end -}}
+            {{- if $containerOn }}{{ $what = append $what (printf "Harbor project %s" $harborProject) }}{{ end -}}
+            {{- if $packagesOn }}{{ $what = append $what (printf "Nexus %s" (join "," $formats)) }}{{ end -}}
             ---
-            apiVersion: batch/v1
-            kind: Job
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
             metadata:
-              name: {{ $name }}-repository
-              namespace: {{ $ns }}
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: repository-job
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $res }}
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $done | quote }}
               labels:
                 {{- range $k, $v := $labels }}
                 {{ $k }}: {{ $v | quote }}
                 {{- end }}
-                {{- if dig "project" "" $p }}
-                adhar.io/project: {{ dig "project" "" $p | quote }}
-                {{- end }}
             spec:
-              backoffLimit: 10
-              ttlSecondsAfterFinished: 900
-              template:
-                spec:
-                  restartPolicy: OnFailure
-                  volumes:
-                    - name: harbor-ca
-                      secret:
-                        secretName: harbor-core-internal-tls
-                        optional: true
-                        items: [{key: ca.crt, path: harbor-ca.crt}]
-                  containers:
-                    - name: provision
-                      image: curlimages/curl:8.10.1
-                      volumeMounts:
-                        - name: harbor-ca
-                          mountPath: /var/harbor-ca
-                          readOnly: true
-                      env:
-                        - name: GITEA_USER
-                          valueFrom: { secretKeyRef: { name: gitea-credential, key: username } }
-                        - name: GITEA_PASSWORD
-                          valueFrom: { secretKeyRef: { name: gitea-credential, key: password } }
-                        - name: HARBOR_PASSWORD
-                          valueFrom: { secretKeyRef: { name: harbor-core, key: HARBOR_ADMIN_PASSWORD, optional: true } }
-                        - name: NEXUS_USER
-                          valueFrom: { secretKeyRef: { name: nexus-credentials, key: username, optional: true } }
-                        - name: NEXUS_PASSWORD
-                          valueFrom: { secretKeyRef: { name: nexus-credentials, key: password, optional: true } }
-                        # Payloads as environment variables, never spliced into
-                        # the shell string: an apostrophe in a description is an
-                        # unterminated quote.
-                        - name: ORG_PAYLOAD
-                          value: {{ dict "username" $org "full_name" $org "visibility" "private" | toJson | quote }}
-                        - name: REPO_PAYLOAD
-                          value: {{ dict "name" $name "description" $desc "private" $private "auto_init" $autoInit "default_branch" $branch | toJson | quote }}
-                        - name: HARBOR_PAYLOAD
-                          value: {{ dict "project_name" $org "public" $containerPublic "storage_limit" (mul $quotaGB 1073741824) | toJson | quote }}
-                      command: ["/bin/sh", "-c"]
-                      args:
-                        - |
-                          set -e
-                          API="http://{{ $giteaHost }}/api/v1"
-                          GAUTH="-u $GITEA_USER:$GITEA_PASSWORD -H Content-Type:application/json"
+              providerConfigRef: {name: {{ quote $pc }}, kind: ClusterProviderConfig}
+              forProvider:
+                manifest:
+                  apiVersion: batch/v1
+                  kind: Job
+                  metadata:
+                    name: {{ quote $job }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  spec:
+                    backoffLimit: 20
+                    template:
+                      metadata:
+                        labels:
+                          platform.adhar.io/repository: {{ quote $name }}
+                      spec:
+                        restartPolicy: OnFailure
+                        enableServiceLinks: false
+                        volumes:
+                          - name: harbor-ca
+                            secret:
+                              secretName: harbor-core-internal-tls
+                              optional: true
+                              items: [{key: ca.crt, path: harbor-ca.crt}]
+                        containers:
+                          - name: provision
+                            image: curlimages/curl:8.10.1
+                            volumeMounts:
+                              - name: harbor-ca
+                                mountPath: /var/harbor-ca
+                                readOnly: true
+                            env:
+                              - name: GITEA_USER
+                                valueFrom: { secretKeyRef: { name: gitea-credential, key: username } }
+                              - name: GITEA_PASSWORD
+                                valueFrom: { secretKeyRef: { name: gitea-credential, key: password } }
+                              - name: HARBOR_PASSWORD
+                                valueFrom: { secretKeyRef: { name: harbor-core, key: HARBOR_ADMIN_PASSWORD, optional: true } }
+                              - name: NEXUS_USER
+                                valueFrom: { secretKeyRef: { name: nexus-credentials, key: username, optional: true } }
+                              - name: NEXUS_PASSWORD
+                                valueFrom: { secretKeyRef: { name: nexus-credentials, key: password, optional: true } }
+                              # Names and payloads as environment variables, never
+                              # spliced into the shell string: an apostrophe in a
+                              # description is an unterminated quote.
+                              - {name: ORG, value: {{ quote $org }}}
+                              - {name: REPO, value: {{ quote $repo }}}
+                              - {name: HARBOR_PROJECT, value: {{ quote $harborProject }}}
+                              - {name: CI_LISTENER, value: {{ quote $ciListener }}}
+                              - name: ORG_PAYLOAD
+                                value: {{ dict "username" $org "full_name" $org "visibility" "private" | toJson | quote }}
+                              - name: REPO_PAYLOAD
+                                value: {{ dict "name" $repo "description" $desc "private" $private "auto_init" $autoInit "default_branch" $branch | toJson | quote }}
+                              - name: HOOK_PAYLOAD
+                                value: {{ dict "type" "gitea" "active" true "events" (list "push" "pull_request") "config" (dict "url" $ciListener "content_type" "json") | toJson | quote }}
+                              - name: HARBOR_PAYLOAD
+                                value: {{ dict "project_name" $harborProject "public" $containerPublic "storage_limit" $quota | toJson | quote }}
+                            command: ["/bin/sh", "-c"]
+                            args:
+                              - |
+                                set -e
+                                API="http://{{ $giteaHost }}/api/v1"
+                                GAUTH="-u $GITEA_USER:$GITEA_PASSWORD -H Content-Type:application/json"
+                                status() { curl -s -o /tmp/out -w "%{http_code}" "$@"; }
+                                {{- if $gitOn }}
 
-                          # ── Gitea: the organisation, then the repository ──
-                          code=$(curl -s -o /tmp/out -w "%{http_code}" $GAUTH -X POST "$API/orgs" -d "$ORG_PAYLOAD")
-                          echo "gitea org -> $code"
-                          case "$code" in 201|422|409) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
-                          code=$(curl -s -o /tmp/out -w "%{http_code}" $GAUTH -X POST "$API/orgs/{{ $org }}/repos" -d "$REPO_PAYLOAD")
-                          echo "gitea repo -> $code"
-                          case "$code" in 201|409) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
+                                # ── Gitea: the organisation, then the repository — each only if absent ──
+                                code=$(status $GAUTH "$API/orgs/$ORG")
+                                if [ "$code" = 200 ]; then echo "gitea org $ORG exists"
+                                elif [ "$code" = 404 ]; then
+                                  code=$(status $GAUTH -X POST "$API/orgs" -d "$ORG_PAYLOAD")
+                                  echo "gitea org $ORG created -> $code"
+                                  case "$code" in 201|409|422) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
+                                else cat /tmp/out; echo; echo "gitea org lookup -> $code"; exit 1; fi
 
-                          {{- if $containerOn }}
-                          # ── Harbor: the project images are pushed to ──
-                          CA=/var/harbor-ca/harbor-ca.crt
-                          if [ -s "$CA" ] && [ -n "${HARBOR_PASSWORD:-}" ]; then
-                            HAUTH="--cacert $CA -u admin:$HARBOR_PASSWORD -H Content-Type:application/json"
-                            code=$(curl -s -o /tmp/out -w "%{http_code}" $HAUTH -X POST "{{ $harbor }}/projects" -d "$HARBOR_PAYLOAD")
-                            echo "harbor project -> $code"
-                            case "$code" in 201|409) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
-                          else
-                            # Not fatal: the repository is usable without it, and
-                            # the next reconcile retries. Silence here would be
-                            # worse than a late image push failure.
-                            echo "harbor CA or admin credential not available yet; skipping the project (will retry)"
-                            exit 1
-                          fi
-                          {{- end }}
+                                code=$(status $GAUTH "$API/repos/$ORG/$REPO")
+                                if [ "$code" = 200 ]; then echo "gitea repo $ORG/$REPO exists; content left untouched"
+                                elif [ "$code" = 404 ]; then
+                                  code=$(status $GAUTH -X POST "$API/orgs/$ORG/repos" -d "$REPO_PAYLOAD")
+                                  echo "gitea repo $ORG/$REPO created -> $code"
+                                  case "$code" in 201|409) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
+                                else cat /tmp/out; echo; echo "gitea repo lookup -> $code"; exit 1; fi
 
-                          {{- if $packagesOn }}
-                          # ── Nexus: one hosted repository per declared format ──
-                          if [ -n "${NEXUS_USER:-}" ]; then
-                            NAUTH="-u $NEXUS_USER:$NEXUS_PASSWORD -H Content-Type:application/json"
-                            {{- range $fmt := $formats }}
-                            BODY='{"name":"{{ $name }}-{{ $fmt }}","online":true,"storage":{"blobStoreName":"default","strictContentTypeValidation":true,"writePolicy":"ALLOW"}}'
-                            code=$(curl -s -o /tmp/out -w "%{http_code}" $NAUTH -X POST \
-                              "{{ $nexus }}/service/rest/v1/repositories/{{ $fmt }}/hosted" -d "$BODY")
-                            echo "nexus {{ $fmt }} -> $code"
-                            case "$code" in 201|400) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
-                            {{- end }}
-                          else
-                            echo "nexus credentials not available yet; skipping package repositories (will retry)"
-                            exit 1
-                          fi
-                          {{- end }}
-                          echo "repository {{ $org }}/{{ $name }} ready"
-                      resources:
-                        requests: { cpu: 10m, memory: 32Mi }
-                        limits: { memory: 64Mi }
+                                # ── Gitea: grant the organisation's delivery team THIS repository ──
+                                # The team (and its bot, which Kargo pushes promotions
+                                # with) holds no repositories by default, so the
+                                # platform's own GitOps repositories are never in reach.
+                                # Missing team = the Organisation is still being set
+                                # up: retry rather than leave Kargo unable to push.
+                                status $GAUTH "$API/orgs/$ORG/teams/search?q=delivery&limit=50" >/dev/null
+                                # A team serialises as {"id":N,"name":…,"description":…}; the organisation
+                                # nested in it as {"id":N,"name":…,"full_name":…}, so anchoring
+                                # on "description" picks the team even in an org named delivery.
+                                TEAM_ID=$(sed -n 's/.*"id":\([0-9][0-9]*\),"name":"delivery","description".*/\1/p' /tmp/out | head -n1)
+                                if [ -z "$TEAM_ID" ]; then echo "gitea team $ORG/delivery not there yet (its Organisation sets it up; will retry)"; exit 1; fi
+                                code=$(status $GAUTH -X PUT "$API/teams/$TEAM_ID/repos/$ORG/$REPO")
+                                case "$code" in 204|200) echo "gitea team $ORG/delivery may write $REPO" ;; *) cat /tmp/out; echo; echo "gitea team repo grant -> $code"; exit 1 ;; esac
+                                {{- end }}
+                                {{- if $hookOn }}
+
+                                # ── Gitea: the organisation webhook that starts app-ci on push ──
+                                code=$(status $GAUTH "$API/orgs/$ORG/hooks?limit=50")
+                                [ "$code" = 200 ] || { cat /tmp/out; echo; echo "gitea hooks lookup -> $code"; exit 1; }
+                                if grep -q "$CI_LISTENER" /tmp/out; then echo "app-ci webhook on $ORG exists"
+                                else
+                                  code=$(status $GAUTH -X POST "$API/orgs/$ORG/hooks" -d "$HOOK_PAYLOAD")
+                                  echo "app-ci webhook on $ORG created -> $code"
+                                  case "$code" in 201) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
+                                fi
+                                {{- end }}
+                                {{- if $containerOn }}
+
+                                # ── Harbor: the project images are pushed to ──
+                                CA=/var/harbor-ca/harbor-ca.crt
+                                if [ -s "$CA" ] && [ -n "${HARBOR_PASSWORD:-}" ]; then
+                                  HAUTH="--cacert $CA -u admin:$HARBOR_PASSWORD -H Content-Type:application/json"
+                                  code=$(status $HAUTH -I "{{ $harbor }}/projects?project_name=$HARBOR_PROJECT")
+                                  if [ "$code" = 200 ]; then echo "harbor project $HARBOR_PROJECT exists"
+                                  else
+                                    code=$(status $HAUTH -X POST "{{ $harbor }}/projects" -d "$HARBOR_PAYLOAD")
+                                    echo "harbor project $HARBOR_PROJECT created -> $code"
+                                    case "$code" in 201|409) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
+                                  fi
+                                else
+                                  # A retry, not a skip: a repository whose first image
+                                  # push fails is worse than one that becomes Ready late.
+                                  echo "harbor CA or admin credential not available yet (will retry)"
+                                  exit 1
+                                fi
+                                {{- end }}
+                                {{- if $packagesOn }}
+
+                                # ── Nexus: one hosted repository per declared format ──
+                                if [ -n "${NEXUS_USER:-}" ]; then
+                                  NAUTH="-u $NEXUS_USER:$NEXUS_PASSWORD -H Content-Type:application/json"
+                                  {{- range $fmt := $formats }}
+                                  if [ "$(status $NAUTH "{{ $nexus }}/service/rest/v1/repositories/$REPO-{{ $fmt }}")" = 200 ]; then
+                                    echo "nexus $REPO-{{ $fmt }} exists"
+                                  else
+                                    BODY='{"name":"'"$REPO"'-{{ $fmt }}","online":true,"storage":{"blobStoreName":"default","strictContentTypeValidation":true,"writePolicy":"ALLOW"}}'
+                                    code=$(status $NAUTH -X POST "{{ $nexus }}/service/rest/v1/repositories/{{ $fmt }}/hosted" -d "$BODY")
+                                    echo "nexus $REPO-{{ $fmt }} created -> $code"
+                                    case "$code" in 201|400) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
+                                  fi
+                                  {{- end }}
+                                else
+                                  echo "nexus credentials not available yet (will retry)"
+                                  exit 1
+                                fi
+                                {{- end }}
+                                echo "repository $ORG/$REPO ready"
+                            resources:
+                              requests: { cpu: 10m, memory: 32Mi }
+                              limits: { memory: 64Mi }
             ---
             apiVersion: v1
             kind: Secret
@@ -177,13 +282,18 @@ spec:
               namespace: {{ $ns }}
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: repository-conn
+                # A Secret has no Ready condition; without this it would hold the
+                # Repository unready for ever.
+                gotemplating.fn.crossplane.io/ready: "True"
               labels:
                 platform.adhar.io/repository: {{ $name }}
             stringData:
-              cloneURL: "http://{{ $giteaHost }}/{{ $org }}/{{ $name }}.git"
+              {{- if $gitOn }}
+              cloneURL: "http://{{ $giteaHost }}/{{ $org }}/{{ $repo }}.git"
               defaultBranch: {{ $branch | quote }}
+              {{- end }}
               {{- if $containerOn }}
-              imageRepository: "{{ $registry }}/{{ $org }}/{{ $name }}"
+              imageRepository: "{{ $registry }}/{{ $harborProject }}/{{ $imageName }}"
               {{- end }}
               # Credentials are the platform's CI identities, referenced rather
               # than copied: gitea-ci-creds for git, harbor-core for the registry.
@@ -192,17 +302,38 @@ spec:
             apiVersion: platform.adhar.io/v1alpha1
             kind: Repository
             status:
-              cloneURL: "http://{{ $giteaHost }}/{{ $org }}/{{ $name }}.git"
-              webURL: "http://{{ $giteaHost }}/{{ $org }}/{{ $name }}"
+              {{- if $gitOn }}
+              cloneURL: "http://{{ $giteaHost }}/{{ $org }}/{{ $repo }}.git"
+              webURL: "http://{{ $giteaHost }}/{{ $org }}/{{ $repo }}"
+              {{- end }}
               {{- if $containerOn }}
-              imageRepository: "{{ $registry }}/{{ $org }}/{{ $name }}"
+              imageRepository: "{{ $registry }}/{{ $harborProject }}/{{ $imageName }}"
               {{- end }}
               {{- if $packagesOn }}
               packageRepositories:
                 {{- range $fmt := $formats }}
-                - "{{ $nexus }}/repository/{{ $name }}-{{ $fmt }}/"
+                - "{{ $nexus }}/repository/{{ $repo }}-{{ $fmt }}/"
                 {{- end }}
               {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ClaimConditions
+            conditions:
+              - type: Provisioned
+                target: Composite
+                {{- if $done }}
+                status: "True"
+                reason: Provisioned
+                message: {{ quote (printf "present: %s" (join "; " $what)) }}
+                {{- else if $failed }}
+                status: "False"
+                reason: Retrying
+                message: {{ quote (printf "Job adhar-system/%s has failed attempts; read its logs" $job) }}
+                {{- else }}
+                status: "False"
+                reason: Provisioning
+                message: {{ quote (printf "Job adhar-system/%s is provisioning: %s" $job (join "; " $what)) }}
+                {{- end }}
     - step: ready
       functionRef:
         name: function-auto-ready

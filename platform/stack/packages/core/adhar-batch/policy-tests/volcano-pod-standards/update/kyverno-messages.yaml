@@ -1,0 +1,4 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the legacy rule's message.
+adhar-batch-volcano-pod-standards:
+  break-a-good-run: A Volcano batch run needs ttlSecondsAfterFinished and activeDeadlineSeconds on every task's pod (design 0025 INV-1).
+  break-a-good-schedule: A Volcano batch CronJob's runs may not claim volumes (spec.volumes) or mount a PersistentVolumeClaim

@@ -1,0 +1,43 @@
+# ai-workload-isolation when the passthrough lookup FAILS. This suite names no
+# `context:`, so the CLI has no cluster to list ConfigMaps from and
+# resource.List errors, which is what the admission controller sees when it
+# cannot reach the API server. An error anywhere in a MutatingPolicy discards
+# every one of its mutations, so the lookup must be made only by a pod that
+# needs it: a microVM pod that asks for a GPU. Every pod here asks for nothing
+# the ConfigMap could change and must come out exactly as the legacy policy
+# left it (patched.yaml), cpu-microvm with its kata-qemu RuntimeClass above
+# all. With the GPU test after the lookup instead of before it, cpu-microvm
+# and explicit-runc error and are admitted unmutated.
+# The microVM GPU pods are left out on purpose: for them the error is the
+# documented residual (manifests/ai-workload-isolation.yaml, header), and the
+# harness has no `error` result to assert it with.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: ai-workload-isolation-lookup-fails
+policies:
+  - ../../manifests/ai-workload-isolation.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: ai-workload-isolation
+    kind: Pod
+    resources:
+      - cpu-microvm
+      - explicit-runc
+      - gpu-mig
+      - gpu-mig-tolerated
+      - cpu-container
+      - gpu-slice
+      - gpu-noiso
+    patchedResources: patched.yaml
+    result: pass
+  - policy: ai-workload-isolation
+    kind: Pod
+    resources: [plain]
+    result: skip
+  - policy: ai-workload-isolation
+    kind: Deployment
+    resources: [model]
+    result: skip

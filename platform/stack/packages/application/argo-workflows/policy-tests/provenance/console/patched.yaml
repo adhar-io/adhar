@@ -1,0 +1,20 @@
+# The person the console named is kept; with nobody named, the account's own.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: forged
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "oidc:bob@example.com"}
+  labels: {adhar.io/submitter: oidc-bob-example.com}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: unnamed
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "system:serviceaccount:adhar-system:adhar-console-argo"}
+  labels: {adhar.io/submitter: system-serviceaccount-adhar-system-adhar-console-argo}
+spec:
+  workflowTemplateRef: {name: nightly-report}

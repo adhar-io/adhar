@@ -1,0 +1,9 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: developer-update
+userInfo:
+  username: oidc:dev@noreply.com
+  groups:
+  - oidc:platform-developer
+  - system:authenticated

@@ -1,0 +1,12 @@
+# The console's argo-server identity (design §4.4, service mode): it acts for a
+# person it has already authenticated and authorised.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: provenance-console
+userInfo:
+  username: system:serviceaccount:adhar-system:adhar-console-argo
+  groups:
+    - system:serviceaccounts
+    - system:serviceaccounts:adhar-system
+    - system:authenticated

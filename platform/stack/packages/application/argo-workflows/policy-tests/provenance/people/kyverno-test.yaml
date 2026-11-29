@@ -1,0 +1,13 @@
+# T17: a person cannot record someone else as a run's submitter.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: provenance-people}
+policies: [../../../manifests/platform/provenance.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-provenance
+  kind: Workflow
+  resources: [shop-dev/forged, shop-dev/unnamed]
+  patchedResources: patched.yaml
+  result: pass

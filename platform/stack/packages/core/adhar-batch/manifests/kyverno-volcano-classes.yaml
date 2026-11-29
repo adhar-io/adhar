@@ -7,48 +7,93 @@
 # Never class) is harmless, only unable to reclaim, and is an Audit finding of the pod
 # standards instead.
 #
-# Pods only, so this lives in manifests/ (the Pod kind is served everywhere); autogen
-# carries it to Jobs and CronJobs so a bad template is refused when it is written, not
-# when its first pod is. A Volcano Job's pods are created with the Job's schedulerName,
-# so the Pod rule covers them too.
+# Pods, Jobs and CronJobs only, so this lives in manifests/ (those kinds are served
+# everywhere); a bad template is refused when it is written, not when its first pod
+# is. A Volcano Job's pods are created with the Job's schedulerName, so the Pod half
+# covers them too.
+#
+# A CEL ValidatingPolicy since the Kyverno 1.20 migration (1.20 deleted the legacy
+# engine). The legacy rule was a Pod rule that autogen carried to Job and CronJob;
+# CEL autogen would carry it to every pod controller, so it is off and the three
+# kinds are matched here, read through `pod` as in kyverno-critical-prod-only.yaml.
+# The prior object is read through `old` only (policy-tests/volcano-classes/update,
+# generate-policies.sh).
 #
 # failurePolicy Ignore (DEC-4: only adhar-batch-queue-binding and
 # adhar-batch-run-integrity fail closed). During a Kyverno outage a pod could carry a
 # volcano class to kube-scheduler; the most it can then preempt is a pod below its
 # value, which on this platform is a native batch run (adhar-batch, -100).
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: adhar-batch-volcano-classes
   annotations:
     argocd.argoproj.io/sync-wave: "1"
-    pod-policies.kyverno.io/autogen-controllers: Job,CronJob
     policies.kyverno.io/title: "Batch: Volcano priority classes only for Volcano pods"
     policies.kyverno.io/category: Batch
     policies.kyverno.io/severity: high
-    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/subject: Pod, Job, CronJob
     policies.kyverno.io/description: >-
       The PriorityClasses adhar-batch-volcano and adhar-batch-volcano-critical may
       preempt, so only pods that name schedulerName volcano may use them;
       kube-scheduler never preempts for a batch pod.
 spec:
-  background: false
-  webhookConfiguration:
-    failurePolicy: Ignore
-  rules:
-    - name: a-volcano-class-is-for-volcano-pods
-      match:
-        any:
-          - resources:
-              kinds: ["Pod"]
-              operations: ["CREATE", "UPDATE"]
-      validate:
-        failureAction: Enforce
-        message: >-
-          The PriorityClasses adhar-batch-volcano and adhar-batch-volcano-critical are for
-          pods that name schedulerName volcano; kube-scheduler would preempt for this one
-          (design 0025 INV-5). Use adhar-batch or adhar-batch-critical.
-        pattern:
-          spec:
-            (priorityClassName): "adhar-batch-volcano | adhar-batch-volcano-critical"
-            schedulerName: volcano
+  evaluation:
+    background:
+      enabled: false
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["pods"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        resources: ["jobs", "cronjobs"]
+        operations: ["CREATE", "UPDATE"]
+  # The legacy conditional anchor `(priorityClassName)`: a pod that names no Volcano
+  # class is not this policy's (skipped, as it was), and the API server never sends
+  # it to Kyverno.
+  matchConditions:
+    - name: names-a-volcano-class
+      expression: >-
+        (object.kind == 'Pod' ? object.spec.?priorityClassName :
+         object.kind == 'Job' ? object.spec.?template.?spec.?priorityClassName :
+         object.spec.?jobTemplate.?spec.?template.?spec.?priorityClassName).orValue('')
+        in ['adhar-batch-volcano', 'adhar-batch-volcano-critical']
+  variables:
+    - name: pod
+      expression: >-
+        object.kind == 'Pod' ? object :
+        object.kind == 'Job' ? object.spec.?template.orValue({}) :
+        object.spec.?jobTemplate.?spec.?template.orValue({})
+    - name: old
+      expression: oldObject
+    # The prior object's pod, null on a CREATE (the API server hands a null
+    # oldObject, Kyverno's own evaluation an empty one).
+    - name: oldPod
+      expression: >-
+        variables.old == null || !has(variables.old.kind) ? dyn(null) :
+        variables.old.kind == 'Pod' ? dyn(variables.old) :
+        variables.old.kind == 'Job' ? dyn(variables.old.spec.?template.orValue({})) :
+        dyn(variables.old.spec.?jobTemplate.?spec.?template.orValue({}))
+  # Or the prior object already named a Volcano class without schedulerName volcano:
+  # the legacy rule's allowExistingViolations, which it did not state but inherited
+  # (Kyverno's default is true), so an UPDATE of a pod or run admitted while Kyverno
+  # was down (failurePolicy Ignore) still goes through, the Job controller's removal
+  # of its tracking finalizer included.
+  validations:
+    - expression: >-
+        variables.pod.?spec.?schedulerName.orValue('') == 'volcano' ||
+        (variables.oldPod != null &&
+         variables.oldPod.?spec.?priorityClassName.orValue('') in ['adhar-batch-volcano', 'adhar-batch-volcano-critical'] &&
+         variables.oldPod.?spec.?schedulerName.orValue('') != 'volcano')
+      message: >-
+        The PriorityClasses adhar-batch-volcano and adhar-batch-volcano-critical are for
+        pods that name schedulerName volcano; kube-scheduler would preempt for this one
+        (design 0025 INV-5). Use adhar-batch or adhar-batch-critical.

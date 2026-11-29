@@ -1,0 +1,391 @@
+# Each object in resources.yaml before its update. policy-under-test.yaml reads it
+# as `variables.old` in place of oldObject, which the kyverno CLI cannot set for a
+# CEL policy (it hands the object itself).
+oldObjects:
+  unchanged-good:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: unchanged-good
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  limits-introduced:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: limits-introduced
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  limits-kept:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: limits-kept
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  limits-fixed:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: limits-fixed
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  privileged-introduced:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: privileged-introduced
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  privileged-kept:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: privileged-kept
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: true
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  privileged-fixed:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: privileged-fixed
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: true
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  debug-privileged-introduced:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: debug-privileged-introduced
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  debug-privileged-kept:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: debug-privileged-kept
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      ephemeralContainers:
+      - name: debugger
+        image: busybox:1.36
+        securityContext:
+          privileged: true
+  debug-privileged-fixed:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: debug-privileged-fixed
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      ephemeralContainers:
+      - name: debugger
+        image: busybox:1.36
+        securityContext:
+          privileged: true
+  non-root-introduced:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: non-root-introduced
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  non-root-kept:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: non-root-kept
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: false
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  non-root-fixed:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: non-root-fixed
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: false
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  host-path-introduced:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: host-path-introduced
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+  host-path-kept:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: host-path-kept
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      - name: host
+        hostPath:
+          path: /var/run
+  host-path-fixed:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: host-path-fixed
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      - name: host
+        hostPath:
+          path: /var/run
+  memory-dropped-while-cpu-missing:
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: memory-dropped-while-cpu-missing
+      namespace: shop-dev
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: registry.example/app:1.0
+        resources:
+          limits:
+            memory: 256Mi
+        securityContext:
+          privileged: false
+          runAsNonRoot: true
+      volumes:
+      - name: tmp
+        emptyDir: {}

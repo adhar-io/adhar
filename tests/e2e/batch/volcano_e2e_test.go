@@ -502,6 +502,9 @@ func (v *volcanoSuite) crossTeam(t *testing.T) {
 	pod := Sentinel(gangName(v.e.cfg.Tag, "foreign-pod"), devNS, ClassVolcano, "")
 	pod.Spec.SchedulerName = VolcanoScheduler
 	pod.Annotations = map[string]string{annotationQueueName: leafB}
+	// Unstructured decoding refuses an object with no kind ("Object 'Kind' is
+	// missing"), and a typed Pod marshals its empty TypeMeta as nothing.
+	pod.APIVersion, pod.Kind = "v1", "Pod"
 	raw, err := json.Marshal(pod)
 	require.NoError(t, err)
 	podObj := &unstructured.Unstructured{}

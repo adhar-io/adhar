@@ -1,0 +1,16 @@
+# A user bound to cluster-admin in dev only is a person in prod.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: prod-jobs-other-namespace-admin
+policies:
+  - ../../../manifests/kyverno-run-integrity.yaml
+resources:
+  - ../resources.yaml
+variables: ../values.yaml
+context: ../cluster.yaml
+userinfo: user.yaml
+results:
+  - { isValidatingPolicy: true, policy: adhar-batch-prod-jobs-name-a-batchjob, kind: Job, resources: [one-off-in-prod, labelled-elsewhere-in-prod], result: fail }
+  - { isValidatingPolicy: true, policy: adhar-batch-prod-jobs-name-a-batchjob, kind: Job, resources: [run-in-prod], result: pass }
+  - { isValidatingPolicy: true, policy: adhar-batch-prod-jobs-name-a-batchjob, kind: Job, resources: [one-off-in-dev], result: skip }

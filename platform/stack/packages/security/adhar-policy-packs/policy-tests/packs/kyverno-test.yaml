@@ -1,0 +1,219 @@
+# The CIS and SOC2 packs against one corpus (resources.yaml): a compliant
+# workload, one pod per way of being wrong, the excluded namespaces, and each
+# pod controller Kyverno generates a variant for (Deployment, StatefulSet,
+# DaemonSet, ReplicaSet, Job, CronJob).
+#
+# Every row below is the verdict the LEGACY kyverno.io ClusterPolicy gave the same
+# resource under the 1.19 CLI, before the packs became CEL ValidatingPolicies
+# (the Kyverno 1.20 migration): the conversion changed no verdict. A `skip` is an
+# excluded namespace, or a batch run for the probe policy. Rows carry no `rule`:
+# a CEL policy has no named rules, and reports one verdict per resource.
+# soc2-audit-networkpolicy-presence reads the cluster and has its own suite
+# (../soc2-networkpolicy); plane-isolation has ../plane-isolation.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: packs
+policies:
+  - ../../manifests/cis.yaml
+  - ../../manifests/soc2.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - { policy: cis-disallow-privileged-containers, kind: Pod, resources: [good, good-pod-level, host-pid, host-ipc, host-network, hostpath-volume, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, no-security-context, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, in-default, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run], result: pass }
+  - { policy: cis-disallow-privileged-containers, kind: Pod, resources: [privileged-container, privileged-init, privileged-ephemeral, everything-wrong], result: fail }
+  - { policy: cis-disallow-privileged-containers, kind: Pod, resources: [everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: cis-disallow-privileged-containers, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: cis-disallow-privileged-containers, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: cis-disallow-privileged-containers, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: cis-disallow-privileged-containers, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: cis-disallow-privileged-containers, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: cis-disallow-privileged-containers, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: cis-disallow-privileged-containers, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: cis-disallow-privileged-containers, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: cis-disallow-privileged-containers, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: cis-disallow-privileged-containers, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: cis-disallow-privileged-containers, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: cis-disallow-privileged-containers, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: cis-disallow-privileged-containers, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-namespaces, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, hostpath-volume, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, no-security-context, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, in-default, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run], result: pass }
+  - { policy: cis-disallow-host-namespaces, kind: Pod, resources: [host-pid, host-ipc, host-network, everything-wrong], result: fail }
+  - { policy: cis-disallow-host-namespaces, kind: Pod, resources: [everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: cis-disallow-host-namespaces, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: cis-disallow-host-namespaces, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-namespaces, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: cis-disallow-host-namespaces, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: cis-disallow-host-namespaces, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-namespaces, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: cis-disallow-host-namespaces, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-namespaces, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: cis-disallow-host-namespaces, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-namespaces, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: cis-disallow-host-namespaces, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-namespaces, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: cis-disallow-host-namespaces, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-path, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, host-pid, host-ipc, host-network, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, no-security-context, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, in-default, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run], result: pass }
+  - { policy: cis-disallow-host-path, kind: Pod, resources: [hostpath-volume, everything-wrong], result: fail }
+  - { policy: cis-disallow-host-path, kind: Pod, resources: [everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: cis-disallow-host-path, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: cis-disallow-host-path, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-path, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: cis-disallow-host-path, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: cis-disallow-host-path, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-path, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: cis-disallow-host-path, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-path, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: cis-disallow-host-path, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-path, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: cis-disallow-host-path, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: cis-disallow-host-path, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: cis-disallow-host-path, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: cis-require-run-as-nonroot, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, host-pid, host-ipc, host-network, hostpath-volume, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, in-default, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run], result: pass }
+  - { policy: cis-require-run-as-nonroot, kind: Pod, resources: [root-nowhere-said, root-init-unsaid, no-security-context, everything-wrong], result: fail }
+  - { policy: cis-require-run-as-nonroot, kind: Pod, resources: [everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: cis-require-run-as-nonroot, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: cis-require-run-as-nonroot, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: cis-require-run-as-nonroot, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: cis-require-run-as-nonroot, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: cis-require-run-as-nonroot, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: cis-require-run-as-nonroot, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: cis-require-run-as-nonroot, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: cis-require-run-as-nonroot, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: cis-require-run-as-nonroot, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: cis-require-run-as-nonroot, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: cis-require-run-as-nonroot, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: cis-require-run-as-nonroot, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: cis-require-run-as-nonroot, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: cis-disallow-privilege-escalation, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, host-pid, host-ipc, host-network, hostpath-volume, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, in-default, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run], result: pass }
+  - { policy: cis-disallow-privilege-escalation, kind: Pod, resources: [escalation-unset, escalation-true, escalation-init-unset, no-security-context, everything-wrong], result: fail }
+  - { policy: cis-disallow-privilege-escalation, kind: Pod, resources: [everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: cis-disallow-privilege-escalation, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: cis-disallow-privilege-escalation, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: cis-disallow-privilege-escalation, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: cis-disallow-privilege-escalation, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: cis-disallow-privilege-escalation, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: cis-disallow-privilege-escalation, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: cis-disallow-privilege-escalation, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: cis-disallow-privilege-escalation, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: cis-disallow-privilege-escalation, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: cis-disallow-privilege-escalation, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: cis-disallow-privilege-escalation, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: cis-disallow-privilege-escalation, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: cis-disallow-privilege-escalation, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: cis-require-drop-all-capabilities, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, host-pid, host-ipc, host-network, hostpath-volume, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, in-default, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run], result: pass }
+  - { policy: cis-require-drop-all-capabilities, kind: Pod, resources: [no-security-context, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, everything-wrong], result: fail }
+  - { policy: cis-require-drop-all-capabilities, kind: Pod, resources: [everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: cis-require-drop-all-capabilities, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: cis-require-drop-all-capabilities, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: cis-require-drop-all-capabilities, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: cis-require-drop-all-capabilities, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: cis-require-drop-all-capabilities, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: cis-require-drop-all-capabilities, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: cis-require-drop-all-capabilities, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: cis-require-drop-all-capabilities, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: cis-require-drop-all-capabilities, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: cis-require-drop-all-capabilities, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: cis-require-drop-all-capabilities, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: cis-require-drop-all-capabilities, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: cis-require-drop-all-capabilities, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: cis-require-resource-requests-limits, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, host-pid, host-ipc, host-network, hostpath-volume, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, no-security-context, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-numeric, resources-init-none, in-default, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run], result: pass }
+  - { policy: cis-require-resource-requests-limits, kind: Pod, resources: [resources-none, resources-no-cpu-limit, resources-second-container, everything-wrong], result: fail }
+  - { policy: cis-require-resource-requests-limits, kind: Pod, resources: [everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: cis-require-resource-requests-limits, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: cis-require-resource-requests-limits, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: cis-require-resource-requests-limits, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: cis-require-resource-requests-limits, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: cis-require-resource-requests-limits, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: cis-require-resource-requests-limits, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: cis-require-resource-requests-limits, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: cis-require-resource-requests-limits, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: cis-require-resource-requests-limits, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: cis-require-resource-requests-limits, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: cis-require-resource-requests-limits, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: cis-require-resource-requests-limits, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: cis-require-resource-requests-limits, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: cis-disallow-default-namespace, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, host-pid, host-ipc, host-network, hostpath-volume, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, no-security-context, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run, everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage, everything-wrong], result: pass }
+  - { policy: cis-disallow-default-namespace, kind: Pod, resources: [in-default], result: fail }
+  - { policy: cis-disallow-default-namespace, kind: Deployment, resources: [deployment-good, deployment-everything-wrong, deployment-everything-wrong-in-adhar-system, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: cis-disallow-default-namespace, kind: Deployment, resources: [deployment-in-default], result: fail }
+  - { policy: cis-disallow-default-namespace, kind: StatefulSet, resources: [statefulset-good, statefulset-everything-wrong], result: pass }
+  - { policy: cis-disallow-default-namespace, kind: DaemonSet, resources: [daemonset-good, daemonset-everything-wrong], result: pass }
+  - { policy: cis-disallow-default-namespace, kind: Job, resources: [job-good, job-everything-wrong, job-batch-label-on-template, job-batch-label-on-job-only, volcano-job-no-owner], result: pass }
+  - { policy: cis-disallow-default-namespace, kind: CronJob, resources: [cronjob-good, cronjob-everything-wrong], result: pass }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, host-pid, host-ipc, host-network, hostpath-volume, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, in-default, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run], result: pass }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: Pod, resources: [no-security-context, seccomp-unset, seccomp-unconfined, everything-wrong], result: fail }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: Pod, resources: [everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: cis-restrict-seccomp-runtimedefault, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: soc2-require-pinned-images, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, host-pid, host-ipc, host-network, hostpath-volume, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, no-security-context, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, in-default, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-digest, image-port-no-tag, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run], result: pass }
+  - { policy: soc2-require-pinned-images, kind: Pod, resources: [image-latest, image-untagged, image-second-latest, everything-wrong], result: fail }
+  - { policy: soc2-require-pinned-images, kind: Pod, resources: [everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: soc2-require-pinned-images, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: soc2-require-pinned-images, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: soc2-require-pinned-images, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: soc2-require-pinned-images, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: soc2-require-pinned-images, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: soc2-require-pinned-images, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: soc2-require-pinned-images, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: soc2-require-pinned-images, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: soc2-require-pinned-images, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: soc2-require-pinned-images, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: soc2-require-pinned-images, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: soc2-require-pinned-images, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: soc2-require-pinned-images, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: soc2-require-workload-labels, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner], result: pass }
+  - { policy: soc2-require-workload-labels, kind: Deployment, resources: [deployment-everything-wrong, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: fail }
+  - { policy: soc2-require-workload-labels, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: soc2-require-workload-labels, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: soc2-require-workload-labels, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: soc2-require-workload-labels, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: soc2-require-workload-labels, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: soc2-require-workload-labels, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: soc2-require-workload-labels, kind: Job, resources: [job-everything-wrong, volcano-job-no-owner], result: fail }
+  - { policy: soc2-require-workload-labels, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: soc2-require-workload-labels, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: soc2-restrict-image-registries, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, host-pid, host-ipc, host-network, hostpath-volume, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, no-security-context, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, in-default, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-harbor-in-cluster, registry-gitea, probes-none, probes-liveness-only, probes-second-container, probes-batch-run], result: pass }
+  - { policy: soc2-restrict-image-registries, kind: Pod, resources: [registry-foreign, registry-bare-name, registry-harbor-lookalike, everything-wrong], result: fail }
+  - { policy: soc2-restrict-image-registries, kind: Pod, resources: [everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: soc2-restrict-image-registries, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: soc2-restrict-image-registries, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: soc2-restrict-image-registries, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: soc2-restrict-image-registries, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: soc2-restrict-image-registries, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: soc2-restrict-image-registries, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: soc2-restrict-image-registries, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: soc2-restrict-image-registries, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: soc2-restrict-image-registries, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: soc2-restrict-image-registries, kind: Job, resources: [job-good, job-batch-label-on-template, job-batch-label-on-job-only], result: pass }
+  - { policy: soc2-restrict-image-registries, kind: Job, resources: [job-everything-wrong], result: fail }
+  - { policy: soc2-restrict-image-registries, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: soc2-restrict-image-registries, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }
+  - { policy: soc2-require-pod-probes, kind: Pod, resources: [good, good-pod-level, privileged-container, privileged-init, privileged-ephemeral, host-pid, host-ipc, host-network, hostpath-volume, root-nowhere-said, root-init-unsaid, root-pod-false-containers-true, root-pod-true-container-false, escalation-unset, escalation-true, escalation-init-unset, no-security-context, caps-drop-missing, caps-drop-some, caps-ephemeral-missing, resources-none, resources-no-cpu-limit, resources-second-container, resources-numeric, resources-init-none, in-default, seccomp-unset, seccomp-unconfined, seccomp-pod-unconfined-containers-set, image-latest, image-untagged, image-digest, image-port-no-tag, image-second-latest, image-init-latest, registry-foreign, registry-bare-name, registry-harbor-in-cluster, registry-harbor-lookalike, registry-gitea], result: pass }
+  - { policy: soc2-require-pod-probes, kind: Pod, resources: [probes-none, probes-liveness-only, probes-second-container, everything-wrong], result: fail }
+  - { policy: soc2-require-pod-probes, kind: Pod, resources: [probes-batch-run, everything-wrong-in-kube-system, everything-wrong-in-adhar-system, everything-wrong-in-crossplane-system, everything-wrong-in-local-path-storage], result: skip }
+  - { policy: soc2-require-pod-probes, kind: Deployment, resources: [deployment-good, deployment-in-default, deployment-team-owner, deployment-owner-no-name, deployment-name-no-owner, deployment-empty-owner, deployment-labels-on-template-only], result: pass }
+  - { policy: soc2-require-pod-probes, kind: Deployment, resources: [deployment-everything-wrong], result: fail }
+  - { policy: soc2-require-pod-probes, kind: Deployment, resources: [deployment-everything-wrong-in-adhar-system], result: skip }
+  - { policy: soc2-require-pod-probes, kind: StatefulSet, resources: [statefulset-good], result: pass }
+  - { policy: soc2-require-pod-probes, kind: StatefulSet, resources: [statefulset-everything-wrong], result: fail }
+  - { policy: soc2-require-pod-probes, kind: DaemonSet, resources: [daemonset-good], result: pass }
+  - { policy: soc2-require-pod-probes, kind: DaemonSet, resources: [daemonset-everything-wrong], result: fail }
+  - { policy: soc2-require-pod-probes, kind: ReplicaSet, resources: [replicaset-good], result: pass }
+  - { policy: soc2-require-pod-probes, kind: ReplicaSet, resources: [replicaset-everything-wrong], result: fail }
+  - { policy: soc2-require-pod-probes, kind: Job, resources: [job-good], result: pass }
+  - { policy: soc2-require-pod-probes, kind: Job, resources: [job-everything-wrong, job-batch-label-on-job-only], result: fail }
+  - { policy: soc2-require-pod-probes, kind: Job, resources: [job-batch-label-on-template], result: skip }
+  - { policy: soc2-require-pod-probes, kind: CronJob, resources: [cronjob-good], result: pass }
+  - { policy: soc2-require-pod-probes, kind: CronJob, resources: [cronjob-everything-wrong], result: fail }

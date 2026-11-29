@@ -95,29 +95,42 @@ func TestBatchPriorityClassesNeverPreempt(t *testing.T) {
 
 	// Every preempting batch class is held to schedulerName: volcano, Enforced.
 	sort.Strings(preempting)
+	// A CEL ValidatingPolicy since the Kyverno 1.20 migration: Pods, Jobs and CronJobs
+	// matched directly (CEL autogen would reach every pod controller), the classes
+	// named in the matchCondition (the legacy conditional anchor) and schedulerName
+	// volcano required by the one validation, which Denies.
 	docs := yamlDocs(t, filepath.Join(stackPackagesDir(t), "core", "adhar-batch", "manifests", "kyverno-volcano-classes.yaml"))
-	if len(docs) != 1 || metaName(docs[0]) != "adhar-batch-volcano-classes" {
-		t.Fatalf("kyverno-volcano-classes.yaml must hold exactly ClusterPolicy adhar-batch-volcano-classes, got %d docs", len(docs))
+	if len(docs) != 1 || metaName(docs[0]) != "adhar-batch-volcano-classes" || docs[0]["kind"] != "ValidatingPolicy" {
+		t.Fatalf("kyverno-volcano-classes.yaml must hold exactly ValidatingPolicy adhar-batch-volcano-classes, got %d docs", len(docs))
 	}
-	rules, _ := dig(docs[0], "spec", "rules").([]any)
-	if len(rules) != 1 {
-		t.Fatalf("adhar-batch-volcano-classes has %d rules, want 1", len(rules))
+	policy := docs[0]
+	var kinds []string
+	for _, r := range toSlice(dig(policy, "spec", "matchConstraints", "resourceRules")) {
+		for _, res := range toSlice(r.(map[string]any)["resources"]) {
+			kinds = append(kinds, toString(res))
+		}
 	}
-	rule := rules[0].(map[string]any)
-	if kinds := dig(rule, "match", "any").([]any)[0].(map[string]any)["resources"].(map[string]any)["kinds"]; !reflectEqualStrings(kinds, []string{"Pod"}) {
-		t.Errorf("adhar-batch-volcano-classes matches %v; it must match Pods (autogen carries it to Jobs and CronJobs)", kinds)
+	sort.Strings(kinds)
+	if strings.Join(kinds, ",") != "cronjobs,jobs,pods" {
+		t.Errorf("adhar-batch-volcano-classes matches %v; it must match Pods, Jobs and CronJobs", kinds)
 	}
-	if dig(rule, "validate", "failureAction") != "Enforce" {
-		t.Errorf("adhar-batch-volcano-classes is %v; a preempting class on a kube-scheduler pod must be refused", dig(rule, "validate", "failureAction"))
+	if got := tqJSON(dig(policy, "spec", "validationActions")); got != `["Deny"]` {
+		t.Errorf("adhar-batch-volcano-classes's validationActions are %s; a preempting class on a kube-scheduler pod must be refused", got)
 	}
-	spec, _ := dig(rule, "validate", "pattern", "spec").(map[string]any)
-	if spec["schedulerName"] != "volcano" {
-		t.Errorf("adhar-batch-volcano-classes requires schedulerName %v, want volcano", spec["schedulerName"])
+	validations := toSlice(dig(policy, "spec", "validations"))
+	if len(validations) != 1 || !strings.Contains(toString(validations[0].(map[string]any)["expression"]), "schedulerName.orValue('') == 'volcano'") {
+		t.Errorf("adhar-batch-volcano-classes does not require schedulerName volcano: %v", validations)
 	}
-	anchored, _ := spec["(priorityClassName)"].(string)
+	conds := toSlice(dig(policy, "spec", "matchConditions"))
+	if len(conds) != 1 {
+		t.Fatalf("adhar-batch-volcano-classes has %d matchConditions, want the one naming the classes", len(conds))
+	}
+	m := regexp.MustCompile(`in \[([^\]]*)\]`).FindStringSubmatch(toString(conds[0].(map[string]any)["expression"]))
 	var named []string
-	for _, n := range strings.Split(anchored, "|") {
-		named = append(named, strings.TrimSpace(n))
+	if m != nil {
+		for _, n := range strings.Split(m[1], ",") {
+			named = append(named, strings.Trim(strings.TrimSpace(n), "'"))
+		}
 	}
 	sort.Strings(named)
 	if strings.Join(named, ",") != strings.Join(preempting, ",") {
@@ -338,15 +351,16 @@ func TestManualRunsAdmittedUncheckedRaiseAnAlert(t *testing.T) {
 	pkg := filepath.Join(stackRoot(t), "packages", "core", "adhar-batch", "manifests")
 	var policy string
 	for _, doc := range yamlDocs(t, filepath.Join(pkg, "kyverno-run-integrity.yaml")) {
-		// Only a policy with its own matchConditions gets a fine-grained webhook
-		// (Kyverno 1.19 Spec.CustomWebhookMatchConditions); a failurePolicy alone
-		// does not, and every policy states one since DEC-4.
-		if doc["kind"] == "ClusterPolicy" && len(toSlice(dig(doc, "spec", "webhookConfiguration", "matchConditions"))) > 0 {
+		// Only a policy whose matchConditions the API server can compile gets a
+		// fine-grained webhook (Kyverno 1.20 pkg/controllers/webhook/validating.go);
+		// a failurePolicy alone does not, and every policy states one since DEC-4.
+		if doc["kind"] == "ValidatingPolicy" && failClosedPolicies[toString(metaName(doc))] &&
+			len(toSlice(dig(doc, "spec", "matchConditions"))) > 0 {
 			policy, _ = metaName(doc).(string)
 		}
 	}
 	if policy == "" {
-		t.Fatal("kyverno-run-integrity.yaml ships no ClusterPolicy with its own webhook matchConditions")
+		t.Fatal("kyverno-run-integrity.yaml ships no fail-closed ValidatingPolicy with its own matchConditions")
 	}
 	matcher := regexp.MustCompile(`apiserver_admission_webhook_fail_open_count\{[^}]*name=~"([^"]+)"`)
 	var exprs []string
@@ -369,7 +383,8 @@ func TestManualRunsAdmittedUncheckedRaiseAnAlert(t *testing.T) {
 		t.Fatal("core/adhar-batch ships no alert on apiserver_admission_webhook_fail_open_count; a manual run admitted while Kyverno is down would leave no trace")
 	}
 	for _, failure := range []string{"ignore", "fail"} {
-		webhook := "validate.kyverno.svc-" + failure + "-finegrained-" + policy
+		// A CEL ValidatingPolicy's webhook (Kyverno pkg/config ValidatingPolicyWebhookName).
+		webhook := "vpol.validate.kyverno.svc-" + failure + "-finegrained-" + policy
 		seen := false
 		for _, expr := range exprs {
 			pattern := strings.ReplaceAll(matcher.FindStringSubmatch(expr)[1], `\\`, `\`)

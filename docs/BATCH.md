@@ -12,8 +12,9 @@ and switched on by the platform team when the production gate passes (see
 [Volcano](#volcano-queues-and-gangs-phase-2)). Jobs that run inside a long-running
 service on Quartz are built in the kit (see
 [In-service jobs on Quartz](#in-service-jobs-on-quartz)). Calendars,
-dependencies, backfill, deadlines, events and retention are Phase 3 (see
-[What is not here yet](#what-is-not-here-yet)).
+dependencies, backfill, deadlines, events and retention are Phase 3, built. The
+framework closed on 2026-11-22; what was deferred, and what reopens each item, is in
+[What is not here yet](#what-is-not-here-yet).
 
 ## The model in one paragraph
 
@@ -367,8 +368,8 @@ spec:
 - **The shape is the partitioned one.** One manager plus `workers` pods: a gang on
   Volcano, an Indexed `Job` without it, with the same quota check at compose time.
   `gridSize` does not apply and is refused.
-- **Every pod is told.** `ADHAR_BATCH_DISTRIBUTION=chunked` selects the kit's
-  remote-chunking beans, and `ADHAR_BATCH_CHUNKING_TIMEOUT` bounds a chunk's round
+- **Every pod is told.** `ADHAR_BATCH_DISTRIBUTION=chunked` is what will select the
+  kit's remote-chunking beans (not built yet, see below), and `ADHAR_BATCH_CHUNKING_TIMEOUT` bounds a chunk's round
   trip. Each `Queue`'s connection Secret reaches every pod with the prefixes
   `ADHAR_BATCH_CHUNKING_REQUESTS_` and `ADHAR_BATCH_CHUNKING_REPLIES_`, and the broker
   password arrives as `ADHAR_BATCH_CHUNKING_PASSWORD`. A chunked run never gets
@@ -391,9 +392,11 @@ spec:
 - **Restart is the kit's.** A chunk that was sent and never answered is reprocessed
   when the run restarts, from the manager's last commit. Writers must therefore be
   idempotent, as they already must be for a restart.
-- **Not built yet on the kit side.** The platform renders all of the above today; the
-  kit's remote-chunking beans (`adhar.batch.distribution=chunked`, KIT-4.1) come in a
-  later kit change. Until they land, keep jobs on `single` or `partitioned`.
+- **Not built on the kit side.** The platform renders all of the above today; the
+  kit's remote-chunking beans (`adhar.batch.distribution=chunked`, KIT-4.1) are
+  deferred. A run of a chunked job therefore ends at once: every pod exits 2
+  (`invalid`, reason `unsupported-distribution`) before a step runs, and none does
+  the work as a single run. Keep jobs on `single` or `partitioned`.
 - **One team per broker credential.** A `Queue` hands its consumers the broker's
   `admin` credential, as a `Bucket` hands out RustFS's root (R5, design §18 R16), so
   treat remote chunking as single-team until per-queue users exist.
@@ -408,7 +411,8 @@ receiver, not the client's default), `OPENLINEAGE_NAMESPACE`
 (`adhar/<organisation>/<team>[/<project>]/<environment>`) and, from
 `lineage.credentialsSecretRef`, `OPENLINEAGE_API_KEY`. `lineage.url` points them at
 another receiver. Lineage works in any mode and is advisory: a receiver that is down
-never fails a run.
+never fails a run. The kit does not emit lineage yet (KIT-4.2, deferred): a run
+with these variables logs one INFO line saying so and is otherwise unaffected.
 
 ## Run history beyond 90 days (Phase 4)
 
@@ -518,11 +522,17 @@ adhar:
   the calendar's time zone or the service does not start. A mounted calendar file is
   re-read every 5 minutes; a broken edit keeps the previous version (and is counted).
 - **Moving from `simple`:** your `adhar.batch.scheduler.jobs` cron schedules keep
-  working, converted to Quartz and checked slot by slot at start. A schedule in the hour
-  a clock change repeats (01:30 in New York or London) fails that check, because the two
-  schedulers resolve that hour differently: write it as a Quartz `cron` trigger instead.
+  working, converted to Quartz and checked slot by slot at start; a conversion that fires
+  at different times fails the start. A schedule in the hour a clock change repeats (01:30
+  in New York or London) starts with one warning instead, because there the two
+  schedulers only resolve that hour differently (Spring the earlier offset, Quartz the
+  later), and the warning says whether your own time zone is affected. To silence it,
+  move the schedule out of the hours a clock change repeats or skips (01:00-02:59 in New
+  York, London and Sydney; the warning names the times in your own zone) or write it as a
+  Quartz `cron` trigger.
   Each JobDetail records the service's name, so two services sharing one
   `scheduler-name` on one database refuse to start rather than fire each other's jobs.
+  That name is `spring.application.name`, and `engine: quartz` does not start without it.
 - **Seeing it:** the service writes its schedules to `ConfigMap <name>-batch-schedules`
   in its namespace. The Console shows them under **Develop → Batch → Jobs**, read-only,
   and `adhar batch schedules` lists them. The template's option **In-service batch jobs
@@ -533,12 +543,36 @@ adhar:
 
 ## What is not here yet
 
-| Phase | Adds |
-|---|---|
-| 2 | Built and disabled: Volcano's queues, gangs, `mode: partitioned`, `adhar batch queues`, the Console's Queues tab. Waiting for the production gate, the canary (A2.1–A2.10), the kit's remote partitioning and the partitioned template |
-| Q | Built (above): the kit engine, the `springboot-web-service` option (TPL-Q.1), the Console's read-only group and `adhar batch schedules`. Remaining: AQ.8 on a cluster |
-| 3 | Events on `adhar.batch`, calendars, `dependsOn`, backfill, SLA deadlines, DLQ replay, retention, smoke-run gate |
-| 4 | Platform side built: `mode: chunked`, lineage variables, batch node pools, the run-summary archive. Still to come: the kit's remote-chunking beans, Iceberg/Parquet I/O and the OpenLineage client. Deferred by decision, each waiting for a named trigger (design 0025 §15, Phase 4): Volcano `NamespaceQueue`/fair share, the Workload API and Kueue, JobFlow, Karmada placement |
+The batch framework was **closed at logical feature-completeness on 2026-11-22**
+(design 0025 §15.2). Phases 0–3, in-service scheduling on Quartz, batch node pools and
+the run-summary archive are built. The eight items below were deferred by decision;
+each is reopened by its condition, not by a date.
+
+| # | Deferred | Reopened when | Until then |
+|---|---|---|---|
+| CL-1 | Staged S3 writes (`S3ItemWriterBuilder.staged()`) | A job must write objects whose keys cannot be made idempotent, or a reader is shown consuming a half-written prefix | Idempotent object keys; the reader waits for `run.succeeded` or `dependsOn` |
+| CL-2 | Kafka, fixed-width and XML presets | A second team hand-writes the same reader or writer configuration | The Spring Batch classes, configured in the job |
+| CL-3 | `BatchRunLauncher` (starting a run from a Spring service) | A service must start a run from its own code and no schedule, `dependsOn`, workflow step or in-service trigger fits | `adhar batch run`, the Console, the `adhar-batch-steps/run` workflow step |
+| CL-4 | The notification bridge | A team needs a business notification at a run's end that neither the alerts nor a consumer of `adhar.batch` gives it | The application listens to `BatchRunEvent` itself, or consumes the topic |
+| CL-5 | The remote-chunking runtime (KIT-4.1) | A job is measured to be bound by processing or writing and cannot be split by key, so `mode: partitioned` does not fit | `mode: partitioned` |
+| CL-6 | Iceberg / Parquet I/O | A batch job must write a lakehouse table itself, and files in a `Bucket` loaded with Trino will not do | S3 readers and writers on the job's `bucket` |
+| CL-7 | OpenLineage emission (KIT-4.2) | `open-metadata` is enabled in a profile and a team asks for job-level lineage | Nothing is sent |
+| CL-8 | The chunked option of the batch templates | With CL-5 | `springboot-batch-partitioned` |
+
+Two of these have a field you can already set, and the job tells you what it does:
+
+- **`mode: chunked` is accepted and composed, and its runs do not execute.** The kit
+  refuses the run on every pod with exit 2, reason `unsupported-distribution`. The
+  job's `status.message`, `adhar batch describe` and the Console's job drawer say
+  "remote chunking needs a kit with KIT-4.1; this kit refuses the run with exit 2
+  unsupported-distribution".
+- **`lineage.enabled` sets the `OPENLINEAGE_*` variables and nothing reads them.** The
+  same three places say "lineage emission is not in the kit; no events are sent".
+
+Still waiting on a cluster, not on code: the live acceptance runs (design 0025 §15).
+The platform's own deferrals (Volcano `NamespaceQueue`/fair share, the Workload API
+and Kueue, JobFlow, Karmada placement) each wait for a named trigger (design 0025
+§15, Phase 4, DF-1 to DF-4).
 
 The `BatchJob` XRD accepts a field only in the phase whose composition renders it, so
 an older control plane rejects a definition it cannot honour instead of ignoring part

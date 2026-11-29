@@ -1,0 +1,43 @@
+# Bound to cluster-admin as a USER (break-glass): exempt.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scan-governance-cluster-admin-user
+policies:
+- ../../../kyverno/50-scan-governance.yaml
+resources:
+- ../resources.yaml
+variables: ../../values.yaml
+context: ../cluster.yaml
+userinfo: user.yaml
+results:
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-waivers
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy-global
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-waivers-global
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: PipelineRun
+  resources:
+  - review-approved
+  result: skip

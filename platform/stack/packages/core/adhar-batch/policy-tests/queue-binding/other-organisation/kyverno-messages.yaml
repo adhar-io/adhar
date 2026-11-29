@@ -1,0 +1,7 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): foreign-owner's message,
+# naming this Queue's labels.
+adhar-batch-queue-binding:
+  cron-own-queue: 'Queue acme-payments-dev is not team payments of organisation acme''s (it is labelled organisation ''globex'' team ''payments'', or does not exist): the Team''s BatchQueuesReady condition says why.'
+  own-queue: 'Queue acme-payments-dev is not team payments of organisation acme''s (it is labelled organisation ''globex'' team ''payments'', or does not exist): the Team''s BatchQueuesReady condition says why.'
+  podgroup-own-queue: 'Queue acme-payments-dev is not team payments of organisation acme''s (it is labelled organisation ''globex'' team ''payments'', or does not exist): the Team''s BatchQueuesReady condition says why.'
+  volcano-pod-own-queue: 'Queue acme-payments-dev is not team payments of organisation acme''s (it is labelled organisation ''globex'' team ''payments'', or does not exist): the Team''s BatchQueuesReady condition says why.'

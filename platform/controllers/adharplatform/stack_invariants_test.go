@@ -271,32 +271,74 @@ func TestEnabledElementsExistAndKyvernoResourcesFollowTheEngine(t *testing.T) {
 // restarts each). A probe timeout must leave room for a contended node.
 func TestNoProbeShipsAOneSecondTimeout(t *testing.T) {
 	root := filepath.Join(stackRoot(t), "packages")
-	probe := regexp.MustCompile(`\b(liveness|readiness|startup)Probe:`)
-	tight := regexp.MustCompile(`^\s*timeoutSeconds: 1$`)
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() || !(strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")) {
 			return err
 		}
-		b, rerr := os.ReadFile(path)
+		lines, rerr := oneSecondProbeLines(path)
 		if rerr != nil {
 			return rerr
 		}
-		lines := strings.Split(string(b), "\n")
-		last := -99
-		for i, l := range lines {
-			if probe.MatchString(l) {
-				last = i
-			}
-			if tight.MatchString(l) && i-last <= 14 {
-				rel, _ := filepath.Rel(root, path)
-				t.Errorf("%s:%d ships a probe with timeoutSeconds: 1 — it will kill healthy pods on a loaded node", rel, i+1)
-			}
+		rel, _ := filepath.Rel(root, path)
+		for _, n := range lines {
+			t.Errorf("%s:%d ships a probe with timeoutSeconds: 1 — it will kill healthy pods on a loaded node", rel, n)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The bootstrap manifests the controller embeds are held to the same rule:
+// they run on the same contended nodes, and Gitea is the one component whose
+// restart takes the whole GitOps phase down with it. Gitea's chart defaults
+// both of its probes to one second; it is raised in hack/gitea/values*.yaml.
+//
+// Argo CD's chart defaults most of its probes to one second too; they are
+// raised in hack/argocd/values*.yaml (2026-11-28). Nothing is exempt.
+func TestNoBootstrapProbeShipsAOneSecondTimeout(t *testing.T) {
+	root := "resources"
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || !(strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") || strings.HasSuffix(path, ".tmpl")) {
+			return err
+		}
+		lines, rerr := oneSecondProbeLines(path)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		for _, n := range lines {
+			t.Errorf("resources/%s:%d ships a probe with timeoutSeconds: 1 — raise it in the generator's values, not the rendered file", rel, n)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// oneSecondProbeLines returns the 1-based lines of path that set
+// timeoutSeconds: 1 within a probe block.
+func oneSecondProbeLines(path string) ([]int, error) {
+	probe := regexp.MustCompile(`\b(liveness|readiness|startup)Probe:`)
+	tight := regexp.MustCompile(`^\s*timeoutSeconds: 1$`)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []int
+	last := -99
+	for i, l := range strings.Split(string(b), "\n") {
+		if probe.MatchString(l) {
+			last = i
+		}
+		if tight.MatchString(l) && i-last <= 14 {
+			out = append(out, i+1)
+		}
+	}
+	return out, nil
 }
 
 // A package must not own an ExternalSecret whose source Secret is created by a
@@ -706,6 +748,12 @@ func TestEnabledPackagesDoNotShipDuplicateObjectNames(t *testing.T) {
 			}
 			pkg := parts[0] + "/" + parts[1]
 			if !enabled[pkg] {
+				return nil
+			}
+			// A policy fixture is CLI input, never synced (the ApplicationSet does
+			// not recurse out of manifests/); it names real workloads on purpose,
+			// because the exceptions it proves match them by name.
+			if strings.Contains(path, string(filepath.Separator)+"policy-tests"+string(filepath.Separator)) {
 				return nil
 			}
 			b, rerr := os.ReadFile(path)

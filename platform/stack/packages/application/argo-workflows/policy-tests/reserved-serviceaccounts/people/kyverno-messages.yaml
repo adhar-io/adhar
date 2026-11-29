@@ -1,0 +1,16 @@
+# Which validation refused each `fail` row (hack/policy-test.sh): a CEL policy
+# reports one result per resource, so the opening words of its message are what
+# say which former rule fired.
+adhar-workflow-reserved-serviceaccounts:
+  shop-dev/gate-serviceaccount: Workflow/gate-serviceaccount would run as a reserved platform identity.
+  shop-dev/executor-serviceaccount: Workflow/executor-serviceaccount would run as a reserved platform identity.
+  shop-dev/templated-deprecated-alias: Workflow/templated-deprecated-alias would run as a reserved platform identity.
+  shop-dev/template-level: WorkflowTemplate/template-level would run as a reserved platform identity.
+  shop-dev/inline-task: WorkflowTemplate/inline-task would run as a reserved platform identity.
+  shop-dev/pod-spec-patch: WorkflowTemplate/pod-spec-patch would run as a reserved platform identity.
+  shop-dev/pod-spec-patch-yaml: WorkflowTemplate/pod-spec-patch-yaml would run as a reserved platform identity.
+  shop-dev/pod-spec-patch-lowercase: WorkflowTemplate/pod-spec-patch-lowercase would run as a reserved platform identity.
+  shop-dev/pod-spec-patch-deprecated-alias: WorkflowTemplate/pod-spec-patch-deprecated-alias would run as a reserved platform identity.
+  shop-dev/templated-serviceaccount: WorkflowTemplate/templated-serviceaccount would run as a reserved platform identity.
+  shop-dev/gameday-checkout: WorkflowTemplate/gameday-checkout would run as a reserved platform identity.
+  shop-dev/cron-gate: CronWorkflow/cron-gate would run as a reserved platform identity.

@@ -3,7 +3,7 @@
 # app-ci attaches the full Trivy image report to every image it scans as a
 # cosign `vuln` attestation, signed with the platform key, AFTER approved
 # waivers were applied (a waived finding sits under
-# Results[].ExperimentalModifiedFindings, not under Vulnerabilities). This rule
+# Results[].ExperimentalModifiedFindings, not under Vulnerabilities). This policy
 # reports a workload whose image:
 #
 #   - has no such attestation (built before scan governance, or elsewhere),
@@ -15,8 +15,17 @@
 # (40-verify-images.yaml, unchanged), and the signature already means the scan
 # gate passed or a reviewer approved it. This is the drift report on top —
 # PolicyReports, which the Console and policy-reporter already surface.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# CEL (Kyverno 1.20): this was a kyverno.io/v1 ClusterPolicy `verifyImages`
+# rule with attestation `conditions`; 1.20 removed that engine, so it is now an
+# ImageValidatingPolicy of the SAME name. The legacy conditions read the
+# attestation's PREDICATE (JMESPath `metadata.scanFinishedOn`,
+# `scanner.result.Results[].Vulnerabilities[?Severity == 'CRITICAL'][]`);
+# extractPayload returns the whole in-toto statement, so the same fields sit
+# under `.predicate`. The three validations run in order and the first one that
+# fails is the finding, as the legacy rule reported its first failing condition.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
 metadata:
   name: verify-scan-attestation
   annotations:
@@ -29,51 +38,81 @@ metadata:
       attestation is missing, older than 7 days, or lists an unwaived CRITICAL
       vulnerability. Audit only; admission is decided by the signature policy.
 spec:
-  validationFailureAction: Audit
-  background: false
-  webhookTimeoutSeconds: 30
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: false
+  webhookConfiguration:
+    timeoutSeconds: 30
   failurePolicy: Ignore
-  rules:
-    - name: fresh-scan-without-unwaived-critical
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-      exclude:
-        # Same reasoning as verify-supply-chain-images: platform-namespace
-        # admission is not coupled to Harbor availability.
-        any:
-          - resources:
-              namespaces: [adhar-system]
-      verifyImages:
-        - imageReferences:
-            - "harbor-core.adhar-system.svc.cluster.local/library/*"
-            - "harbor.*/library/*"
-          # Report only: never rewrite the image, never demand the signature
-          # here (40-verify-images.yaml owns that).
-          mutateDigest: false
-          verifyDigest: false
-          required: false
-          attestations:
-            - type: https://cosign.sigstore.dev/attestation/vuln/v1
-              attestors:
-                - count: 1
-                  entries:
-                    - keys:
-                        secret:
-                          name: cosign-key
-                          namespace: adhar-system
-                        rekor:
-                          ignoreTlog: true
-                        ctlog:
-                          ignoreSCT: true
-              conditions:
-                - all:
-                    - key: "{{ time_since('', '{{ metadata.scanFinishedOn }}', '') }}"
-                      operator: LessThanOrEquals
-                      value: "168h"
-                      message: the image's vulnerability scan is older than 7 days; rebuild it to refresh the report
-                    - key: "{{ scanner.result.Results[].Vulnerabilities[?Severity == 'CRITICAL'][] | length(@) }}"
-                      operator: Equals
-                      value: 0
-                      message: the image carries CRITICAL vulnerabilities that no approved waiver covers
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        # The subresource too: `kubectl debug` adds an ephemeral container
+        # through it, and the legacy Pod rule saw that (Kyverno registered it
+        # beside every pods rule). A CEL policy matches only what it lists.
+        resources: ["pods", "pods/ephemeralcontainers"]
+    # Same reasoning as verify-supply-chain-images: platform-namespace
+    # admission is not coupled to Harbor availability.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [adhar-system]
+  # An UPDATE that leaves every image as it was is not verified again — the
+  # legacy verifyImages rule skipped an unchanged image it had already verified
+  # (the kyverno.io/verify-images annotation), so labelling, scaling or
+  # restarting a workload never depended on the registry being reachable.
+  # (Any changed image re-verifies them all; the legacy rule re-verified only
+  # the changed one.)
+  matchConditions:
+    - name: images-changed-or-created
+      expression: >-
+        request.operation != "UPDATE" ||
+        object.spec.containers.map(c, c.image) != oldObject.spec.containers.map(c, c.image) ||
+        object.spec.?initContainers.orValue([]).map(c, c.image) !=
+          oldObject.spec.?initContainers.orValue([]).map(c, c.image) ||
+        object.spec.?ephemeralContainers.orValue([]).map(c, c.image) !=
+          oldObject.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+  matchImageReferences:
+    - glob: "harbor-core.adhar-system.svc.cluster.local/library/*"
+    - glob: "harbor.*/library/*"
+  attestors:
+    - name: platformKey
+      cosign:
+        key:
+          expression: >-
+            string(base64.decode(resource.Get("v1", "secrets", "adhar-system", "cosign-key").data["cosign.pub"]))
+        ctlog:
+          insecureIgnoreTlog: true
+          insecureIgnoreSCT: true
+  attestations:
+    - name: vuln
+      intoto:
+        type: https://cosign.sigstore.dev/attestation/vuln/v1
+  # Report only: never rewrite the image, never demand the signature here
+  # (40-verify-images.yaml owns that).
+  validationConfigurations:
+    mutateDigest: false
+    verifyDigest: false
+    required: false
+  validations:
+    - expression: >-
+        images.all(category, images[category].all(image,
+          verifyAttestationSignatures(image, attestations.vuln, [attestors.platformKey]) > 0))
+      message: >-
+        the image carries no vulnerability attestation signed with the platform
+        key (Secret adhar-system/cosign-key); rebuild it through the platform
+        pipeline to attach one
+    - expression: >-
+        images.all(category, images[category].all(image,
+          time.now() - timestamp(string(extractPayload(image, attestations.vuln).predicate.metadata.scanFinishedOn)) <= duration("168h")))
+      message: the image's vulnerability scan is older than 7 days; rebuild it to refresh the report
+    - expression: >-
+        images.all(category, images[category].all(image,
+          extractPayload(image, attestations.vuln).predicate.scanner.result.?Results.orValue([])
+            .map(r, r.?Vulnerabilities.orValue([]).filter(v, v.?Severity.orValue("") == "CRITICAL"))
+            .flatten().size() == 0))
+      message: the image carries CRITICAL vulnerabilities that no approved waiver covers

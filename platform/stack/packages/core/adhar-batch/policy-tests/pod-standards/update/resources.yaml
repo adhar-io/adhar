@@ -1,0 +1,130 @@
+# UPDATEs of the runs in old-objects.yaml, by name (the existing-violation rule).
+# Stopping a run admitted while the policy audited, which breaks a standard: allowed.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: suspend-an-old-run, namespace: dev, labels: { adhar.io/workload: batch } }
+spec:
+  suspend: true
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      priorityClassName: adhar-batch
+      restartPolicy: Never
+      containers:
+        - { name: batch, image: "docker.io/library/busybox:1.36", resources: { requests: { memory: 1Gi }, limits: { memory: 1Gi } } }
+---
+# A run that complied and stops complying: refused.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: break-a-good-run, namespace: dev, labels: { adhar.io/workload: batch } }
+spec:
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      priorityClassName: adhar-batch
+      restartPolicy: Never
+      containers:
+        - { name: batch, image: "docker.io/library/busybox:1.36", resources: { requests: { memory: 1Gi }, limits: { memory: 1Gi } } }
+---
+# An old violation of one standard does not cover a new violation of another.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: break-another-standard, namespace: dev, labels: { adhar.io/workload: batch } }
+spec:
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      priorityClassName: adhar-batch
+      restartPolicy: Never
+      containers:
+        - { name: batch, image: "docker.io/library/busybox:1.36", resources: { requests: { memory: 512Mi }, limits: { memory: 1Gi } } }
+---
+# A Job that was no batch run and becomes one is held like a new one.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: label-a-bad-job, namespace: dev, labels: { adhar.io/workload: batch } }
+spec:
+  template:
+    spec:
+      priorityClassName: adhar-batch
+      restartPolicy: Never
+      containers:
+        - { name: batch, image: "docker.io/library/busybox:1.36", resources: { requests: { memory: 1Gi }, limits: { memory: 1Gi } } }
+---
+# Fixing a bad run.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: fix-a-bad-run, namespace: dev, labels: { adhar.io/workload: batch } }
+spec:
+  activeDeadlineSeconds: 3600
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      priorityClassName: adhar-batch
+      restartPolicy: Never
+      containers:
+        - { name: batch, image: "docker.io/library/busybox:1.36", resources: { requests: { memory: 1Gi }, limits: { memory: 1Gi } } }
+---
+# Suspending an old schedule that breaks a standard: allowed; breaking a good one: refused.
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: suspend-an-old-schedule, namespace: dev }
+spec:
+  schedule: "0 1 * * *"
+  suspend: true
+  jobTemplate:
+    metadata: { labels: { adhar.io/workload: batch } }
+    spec:
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          priorityClassName: adhar-batch
+          restartPolicy: Never
+          containers:
+            - { name: batch, image: "docker.io/library/busybox:1.36", resources: { requests: { memory: 1Gi }, limits: { memory: 1Gi } } }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: break-a-good-schedule, namespace: dev }
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    metadata: { labels: { adhar.io/workload: batch } }
+    spec:
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 600
+      template:
+        spec:
+          priorityClassName: adhar-batch
+          restartPolicy: Never
+          volumes: [ { name: data, persistentVolumeClaim: { claimName: data } } ]
+          containers:
+            - { name: batch, image: "docker.io/library/busybox:1.36", resources: { requests: { memory: 1Gi }, limits: { memory: 1Gi } } }
+---
+# Overcommitted before and after (allowed), and overcommitted before with the TTL now
+# dropped too (refused for the TTL, which it had).
+apiVersion: batch/v1
+kind: Job
+metadata: { name: suspend-an-overcommitted-run, namespace: dev, labels: { adhar.io/workload: batch } }
+spec:
+  suspend: true
+  activeDeadlineSeconds: 3600
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      priorityClassName: adhar-batch
+      restartPolicy: Never
+      containers:
+        - { name: batch, image: "docker.io/library/busybox:1.36", resources: { requests: { memory: 512Mi }, limits: { memory: 1Gi } } }
+---
+apiVersion: batch/v1
+kind: Job
+metadata: { name: drop-the-ttl-of-an-overcommitted-run, namespace: dev, labels: { adhar.io/workload: batch } }
+spec:
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      priorityClassName: adhar-batch
+      restartPolicy: Never
+      containers:
+        - { name: batch, image: "docker.io/library/busybox:1.36", resources: { requests: { memory: 512Mi }, limits: { memory: 1Gi } } }

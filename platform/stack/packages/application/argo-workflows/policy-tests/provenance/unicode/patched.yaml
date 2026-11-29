@@ -1,0 +1,21 @@
+# What the legacy policy stamped (kyverno 1.19 CLI): the annotation keeps the
+# identity as given; the label lower-cases İ to i and the Kelvin sign to k.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: forged
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "oidc:İrem.Kaya@Example.com"}
+  labels: {adhar.io/submitter: oidc-irem.kaya-example.com}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: unnamed
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "oidc:İrem.Kaya@Example.com"}
+  labels: {adhar.io/submitter: oidc-irem.kaya-example.com}
+spec:
+  workflowTemplateRef: {name: nightly-report}

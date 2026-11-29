@@ -1,0 +1,14 @@
+# A Volcano Job and a pod naming the namespace's leaf, which does not exist.
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: orgless-run, namespace: orgless-dev }
+spec:
+  queue: "--dev"
+  tasks: [ { name: batch, replicas: 1, template: { spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] } } } ]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: orgless-pod, namespace: orgless-dev, annotations: { scheduling.volcano.sh/queue-name: "--dev" } }
+spec:
+  schedulerName: volcano
+  containers: [ { name: batch, image: busybox } ]

@@ -1,0 +1,13 @@
+# The cluster the policy's node lookup reads: one batch pool node, one general worker.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: node-pool-with-a-pool
+spec:
+  resources:
+    - apiVersion: v1
+      kind: Node
+      metadata: { name: batch-1, labels: { adhar.io/node-pool: batch } }
+    - apiVersion: v1
+      kind: Node
+      metadata: { name: worker-1, labels: { adhar.io/node-pool: general } }

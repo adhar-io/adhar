@@ -1,0 +1,9 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh), word for word what the
+# legacy ClusterPolicy said under the 1.19 CLI.
+adhar-batch-hold-only:
+  change-the-image: 'A BatchJob changes through Git; an operator may set or remove only the adhar.io/batch-hold annotation. This update also changes ["its spec"].'
+  hold-and-change-the-image: 'A BatchJob changes through Git; an operator may set or remove only the adhar.io/batch-hold annotation. This update also changes ["its spec"].'
+  change-a-label: 'A BatchJob changes through Git; an operator may set or remove only the adhar.io/batch-hold annotation. This update also changes ["its labels"].'
+  change-another-annotation: 'A BatchJob changes through Git; an operator may set or remove only the adhar.io/batch-hold annotation. This update also changes ["its annotations"].'
+  drop-the-labels: 'A BatchJob changes through Git; an operator may set or remove only the adhar.io/batch-hold annotation. This update also changes ["its labels"].'
+  drop-another-annotation: 'A BatchJob changes through Git; an operator may set or remove only the adhar.io/batch-hold annotation. This update also changes ["its annotations"].'

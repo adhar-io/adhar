@@ -1,6 +1,6 @@
 # Low-Level Design — Cilium as CNI, kube-proxy replacement, and Gateway API
 
-Detailed design for [ADR-0002](../adr/0002-cilium-cni-and-gateway.md). This is the authoritative as-built description of the platform network layer: one component (Cilium 1.20.0) supplies the CNI data path, the kube-proxy replacement, north-south routing through the Cilium Gateway API, and flow observability via Hubble. It maps the real embedded manifests, the Helm value decisions baked into them, the two `AdharPlatform` reconcilers that install them, the node-port pinning that makes Kind's static host mapping survive reconciliation, and the per-package `HTTPRoute` seam.
+Detailed design for [ADR-0002](../adr/0002-cilium-cni-and-gateway.md). This is the authoritative as-built description of the platform network layer: one component (Cilium 1.20.5) supplies the CNI data path, the kube-proxy replacement, north-south routing through the Cilium Gateway API, and flow observability via Hubble. It maps the real embedded manifests, the Helm value decisions baked into them, the two `AdharPlatform` reconcilers that install them, the node-port pinning that makes Kind's static host mapping survive reconciliation, and the per-package `HTTPRoute` seam.
 
 ## 0. Context recap
 
@@ -19,11 +19,14 @@ The conventional stack composes CNI + kube-proxy + an Ingress controller + a flo
 The embedded install manifest is generated, not hand-written. [`hack/cilium/generate-manifests.sh`](../../hack/cilium/generate-manifests.sh) Helm-templates the upstream chart into the embedded file:
 
 ```bash
-CILIUM_VERSION="1.20.0"; CILIUM_NAMESPACE="adhar-system"
+CILIUM_VERSION="1.20.5"; CILIUM_NAMESPACE="adhar-system"; KUBE_VERSION="1.37.0"
 helm template cilium cilium/cilium --namespace $CILIUM_NAMESPACE \
-  --version "$CILIUM_VERSION" --include-crds -f hack/cilium/values.yaml \
+  --version "$CILIUM_VERSION" --kube-version "$KUBE_VERSION" --include-crds \
+  -f hack/cilium/values.yaml --set tls.ca.cert=… --set tls.ca.key=… \
   > platform/controllers/adharplatform/resources/cilium/install.yaml
 ```
+
+Three things in that command are load-bearing, and each was once missing: it must run under **Helm 4** (the script refuses anything else — Helm 3 coalesces a null the opposite way and renders empty settings from the same values), `--kube-version` pins what the chart branches on (AppArmor as a field, `hostUsers`), and the existing `cilium-ca` is fed back in because Helm would otherwise mint a new CA and split every Cluster Mesh. See [`hack/cilium/README.md`](../../hack/cilium/README.md).
 
 The result is the ~108 KB [`resources/cilium/install.yaml`](../../platform/controllers/adharplatform/resources/cilium/install.yaml) (Cilium CRDs + agent DaemonSet + operator + Hubble + Envoy). The decisive [`values.yaml`](../../hack/cilium/values.yaml) settings that realise ADR-0002:
 
@@ -140,6 +143,8 @@ var cloudPrivateNIC = map[v1alpha1.EnvironmentProvider]string{
 }
 ```
 
+> **As built (found 2026-11-28): this pin has never been applied.** The replacement is anchored on the unquoted text `routing-mode: tunnel`, and the chart has rendered `routing-mode: "tunnel"` in every embedded manifest from Cilium 1.17.4 to 1.20.5, so nothing matches — every live-verified cloud cluster runs Cilium's own device detection, and the "Pinned Cilium network device" log line is not evidence of a pin. It is left dormant on purpose until someone decides it on a live cluster: making it match adds `direct-routing-device` and a second `devices` key to `cilium-config` on every cloud cluster's next upgrade. `TestCiliumCloudDevicePinDoesNotActivateSilently` fails if a chart or Helm bump (or an edit to the anchor) would switch it on.
+
 ## 6. The routing seam — per-package `HTTPRoute`
 
 Packages attach to the shared Gateway rather than owning a controller. 45 `HTTPRoute`s across `platform/stack/packages/**` follow one shape (e.g. [adhar-console](../../platform/stack/packages/core/adhar-console/manifests/httproute.yaml)):
@@ -164,7 +169,7 @@ TLS terminates at the Gateway (`adhar-cert`); backends serve plain HTTP. Routes 
 - **Ordering** — Gateway API CRDs precede Cilium (agent needs them at startup); the Gateway follows Cilium (needs the controller running to be programmed and to generate the Service); the CNPG operator (HA only) slots after the Gateway and before Gitea.
 - **Idempotency** — every apply is SSA with `FieldManager="adhar"`; a partially-failed pass adopts existing objects. `gatewayNodePortsPinned` short-circuits the patch when ports already match.
 - **Cold-start convergence** — Gateway programming is eventually-consistent: `ReconcileGateway` leaves `Status.Gateway.Available` unset until the Service is pinned, and the outer loop requeues (the whole foundation is re-driven while HTTPRoutes wait for the Gateway to become `Programmed`).
-- **Cloud NIC race** — without the `cloudPrivateNIC` pin, Cilium picks the wrong device before the CCM initialises node IPs, and pod traffic blackholes; the pin makes the choice deterministic.
+- **Cloud NIC race** — the `cloudPrivateNIC` pin was written for the case where Cilium picks the wrong device before the CCM initialises node IPs and pod traffic blackholes. It has never matched the rendered manifest (see §5), so today the choice is Cilium's own detection on every provider.
 
 ## 8. Testing
 
@@ -178,7 +183,7 @@ TLS terminates at the Gateway (`adhar-cert`); backends serve plain HTTP. Routes 
 
 | Path | Responsibility |
 |---|---|
-| [`hack/cilium/generate-manifests.sh`](../../hack/cilium/generate-manifests.sh) | Helm-templates Cilium 1.20.0 → embedded install.yaml |
+| [`hack/cilium/generate-manifests.sh`](../../hack/cilium/generate-manifests.sh) | Helm-templates Cilium 1.20.5 → embedded install.yaml |
 | [`hack/cilium/values.yaml`](../../hack/cilium/values.yaml) | kube-proxy replacement, Gateway API, IPAM, Hubble, NodePort range |
 | [`resources/cilium/install.yaml`](../../platform/controllers/adharplatform/resources/cilium/install.yaml) | Embedded generated Cilium manifest (CRDs + agent + operator + Hubble + Envoy) |
 | [`resources/cilium/post-install.yaml`](../../platform/controllers/adharplatform/resources/cilium/post-install.yaml) | Hubble UI access note |

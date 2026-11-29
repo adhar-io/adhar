@@ -177,5 +177,13 @@ cron:
     requests: {cpu: 50m, memory: 768Mi}
 
 connector-builder-server:
+  # Chart 1.9.3 runs every Airbyte image at its appVersion, 2.0.1, but upstream
+  # never published connector-builder-server:2.0.1 (only 2.0.1-alpha-* builds):
+  # the pod sat in ImagePullBackOff and held the airbyte app Degraded with its
+  # sync retrying for a day (DigitalOcean, 2026-11-28). 2.0.0 is the newest
+  # release of this image. Drop the pin when a chart's appVersion has one.
+  # TestPinnedStackImagesExist (ADHAR_NET_TESTS=1) checks every pinned image.
+  image:
+    tag: "2.0.0"
   resources:
     requests: {cpu: 20m, memory: 448Mi}

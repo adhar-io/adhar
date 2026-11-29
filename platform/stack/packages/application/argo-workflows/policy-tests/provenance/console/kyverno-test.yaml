@@ -1,0 +1,14 @@
+# Only the console's argo-server identity may name the person it acts for, and
+# the overwrite rule leaves it alone.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: provenance-console}
+policies: [../../../manifests/platform/provenance.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-provenance
+  kind: Workflow
+  resources: [shop-dev/forged, shop-dev/unnamed]
+  patchedResources: patched.yaml
+  result: pass

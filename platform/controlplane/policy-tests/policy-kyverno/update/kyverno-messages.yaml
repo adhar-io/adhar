@@ -1,0 +1,8 @@
+# Which validation of baseline-require-limits refuses each failing update. The
+# legacy policy's two rules were skipped independently: a pod whose CPU limit was
+# already missing (cpu rule skipped) and whose update drops the memory limit is
+# refused by the MEMORY rule, so the CPU validation's existing-violation clause
+# must not hide the memory one.
+baseline-require-limits:
+  limits-introduced: CPU limits are required for all containers
+  memory-dropped-while-cpu-missing: Memory limits are required for all containers

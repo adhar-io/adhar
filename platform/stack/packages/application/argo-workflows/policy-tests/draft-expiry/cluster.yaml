@@ -1,0 +1,25 @@
+# What the kyverno CLI needs to evaluate a DeletingPolicy offline: the kind's
+# REST mapping (workflowtemplate-crd.yaml) and the namespace each fixture lives in.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: draft-expiry
+spec:
+  crds:
+    - workflowtemplate-crd.yaml
+  resources:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: shop-dev
+        labels: {adhar.io/plane: workload, adhar.io/project: shop, adhar.io/tier: dev}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: shop-prod
+        labels: {adhar.io/plane: workload, adhar.io/project: shop, adhar.io/tier: prod}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: adhar-system
+        labels: {kubernetes.io/metadata.name: adhar-system}

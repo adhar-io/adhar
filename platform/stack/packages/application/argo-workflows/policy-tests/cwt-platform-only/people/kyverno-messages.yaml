@@ -1,0 +1,5 @@
+# Which validation refused each `fail` row (hack/policy-test.sh): a CEL policy
+# reports one result per resource, so the opening words of its message are what
+# say which former rule fired.
+adhar-cwt-platform-only:
+  adhar-steps: ClusterWorkflowTemplate adhar-steps is part of the platform's step

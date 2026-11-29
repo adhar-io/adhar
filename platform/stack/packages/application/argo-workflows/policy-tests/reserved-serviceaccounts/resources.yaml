@@ -1,0 +1,186 @@
+# Admission requests for policy adhar-workflow-reserved-serviceaccounts
+# (manifests/platform/policies.yaml #3). Every way a workflow can name the
+# ServiceAccount its pods run as, with a reserved one and with a team's own.
+#
+# Starting a saved template, as the console and the CLI do: no identity named.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: uses-template, namespace: shop-dev}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+  arguments:
+    parameters: [{name: day, value: monday}]
+---
+# A ServiceAccount the team owns.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: own-serviceaccount, namespace: shop-dev}
+spec:
+  serviceAccountName: payments-bot
+  workflowTemplateRef: {name: nightly-report}
+---
+# Acceptance 4 (W1): a Workflow naming adhar-resilience-gate.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: gate-serviceaccount, namespace: shop-dev}
+spec:
+  serviceAccountName: adhar-resilience-gate
+  workflowTemplateRef: {name: nightly-report}
+---
+# The executor's identity (Argo's init/wait containers).
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: executor-serviceaccount, namespace: shop-dev}
+spec:
+  executor: {serviceAccountName: adhar-release}
+  workflowTemplateRef: {name: nightly-report}
+---
+# One template of a WorkflowTemplate.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: template-level, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      serviceAccountName: adhar-gameday
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# An inline template inside a DAG task: no fixed field list reaches it.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: inline-task, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: escalate
+            inline:
+              serviceAccountName: adhar-resilience-gate
+              container: {image: docker.io/library/busybox:1.36}
+---
+# A podSpecPatch is a STRING: the identity inside it appears escaped.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: pod-spec-patch, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      podSpecPatch: '{"serviceAccountName":"adhar-resilience-gate"}'
+      container: {image: docker.io/library/busybox:1.36}
+---
+# ...and in its YAML form.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: pod-spec-patch-yaml, namespace: shop-dev}
+spec:
+  entrypoint: main
+  podSpecPatch: |
+    serviceAccountName: adhar-release
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# Argo decodes the patched pod spec with encoding/json, which matches keys
+# without regard to case: this key replaces the identity Argo set.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: pod-spec-patch-lowercase, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      podSpecPatch: '{"serviceaccountname":"adhar-release"}'
+      container: {image: docker.io/library/busybox:1.36}
+---
+# The deprecated alias: with serviceAccountName cleared, the API server takes
+# the pod's identity from serviceAccount.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: pod-spec-patch-deprecated-alias, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      podSpecPatch: '{"serviceAccountName":null,"serviceAccount":"adhar-resilience-gate"}'
+      container: {image: docker.io/library/busybox:1.36}
+---
+# A run-time identity through the deprecated alias.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: templated-deprecated-alias, namespace: shop-dev}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+  podSpecPatch: |
+    serviceAccount: "{{workflow.parameters.sa}}"
+---
+# A team's own identity through the deprecated alias is the team's business.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: pod-spec-patch-own-alias, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      podSpecPatch: '{"serviceAccount":"payments-bot"}'
+      container: {image: docker.io/library/busybox:1.36}
+---
+# An identity chosen at run time: Argo substitutes the parameter into the field.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: templated-serviceaccount, namespace: shop-dev}
+spec:
+  entrypoint: main
+  arguments:
+    parameters: [{name: sa, value: payments-bot}]
+  templates:
+    - name: main
+      serviceAccountName: "{{workflow.parameters.sa}}"
+      container: {image: docker.io/library/busybox:1.36}
+---
+# A team account whose name merely STARTS like a reserved one.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: release-bot, namespace: shop-dev}
+spec:
+  entrypoint: main
+  serviceAccountName: adhar-release-bot
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36}
+---
+# A schedule whose workflowSpec names the gate.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: cron-gate, namespace: shop-dev}
+spec:
+  schedules: ["0 3 * * *"]
+  workflowSpec:
+    serviceAccountName: adhar-resilience-gate
+    workflowTemplateRef: {name: nightly-report}
+---
+# What the GameDay composition (G1) renders: a template that runs as adhar-gameday.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: gameday-checkout
+  namespace: shop-dev
+  labels: {adhar.io/gameday-plan: checkout}
+spec:
+  serviceAccountName: adhar-gameday
+  entrypoint: main
+  templates:
+    - name: main
+      suspend: {}
+---
+# The platform namespace is not a workload namespace: platform tasks name their
+# own accounts there (which hold nothing a team can reach).
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: platform-run, namespace: adhar-system}
+spec:
+  serviceAccountName: adhar-resilience-gate
+  workflowTemplateRef: {name: rotate-credentials}

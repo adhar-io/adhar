@@ -1,0 +1,9 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: system-masters
+userInfo:
+  username: kubernetes-admin
+  groups:
+  - system:masters
+  - system:authenticated

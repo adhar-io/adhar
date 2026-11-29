@@ -1,0 +1,9 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the message of the legacy
+# ClusterPolicy's first failing rule under the 1.19 CLI.
+adhar-batch-queue-binding:
+  annotated-kube-scheduler-pod: 'scheduling.k8s.io/group-name is for pods Volcano schedules (schedulerName volcano); Volcano''s scheduler cache makes any pod that carries it a reclaim and preempt victim, so a pod on default-scheduler may not (design 0025 A2.7). Leaf of this namespace: acme-payments-dev.'
+  replicaset-pod-team-b-queue: Namespace shop-dev runs batch on queue acme-payments-dev (its team's leaf for its tier); the pod's scheduling.volcano.sh/queue-name is not that queue.
+  single-team-b-queue: Namespace shop-dev runs batch on queue acme-payments-dev (its team's leaf for its tier); this Job's pod template names scheduling.volcano.sh/queue-name acme-ledger-dev, not that queue.
+  volcano-job-pod-team-b-queue: Namespace shop-dev runs batch on queue acme-payments-dev (its team's leaf for its tier); the pod's scheduling.volcano.sh/queue-name is not that queue.
+  volcano-pod-not-preemptable: 'volcano.sh/preemptable ["FALSE"] would keep this run out of Volcano''s reclaim and preempt, so the queue whose share it holds could never take it back (design 0025 A2.4): Volcano runs stay preemptable. Leaf of this namespace: acme-payments-dev.'
+  volcano-pod-team-b-queue: Namespace shop-dev runs batch on queue acme-payments-dev (its team's leaf for its tier); the pod's scheduling.volcano.sh/queue-name is not that queue.

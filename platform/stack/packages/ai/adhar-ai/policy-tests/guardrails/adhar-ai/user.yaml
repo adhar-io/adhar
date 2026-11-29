@@ -1,0 +1,11 @@
+# The agent's own ServiceAccount.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: adhar-ai
+userInfo:
+  username: system:serviceaccount:adhar-system:adhar-ai
+  groups:
+    - system:serviceaccounts
+    - system:serviceaccounts:adhar-system
+    - system:authenticated

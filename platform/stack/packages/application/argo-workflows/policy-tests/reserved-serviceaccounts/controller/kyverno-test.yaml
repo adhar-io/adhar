@@ -1,0 +1,15 @@
+# The controller's own writes are not admission decisions about identity: what
+# it runs was admitted when a person or Argo CD wrote it.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: reserved-serviceaccounts-controller}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-reserved-serviceaccounts
+  kind: Workflow
+  resources: [shop-dev/gate-serviceaccount]
+  operation: UPDATE
+  result: skip

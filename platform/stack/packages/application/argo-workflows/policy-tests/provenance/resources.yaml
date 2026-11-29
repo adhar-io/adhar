@@ -1,0 +1,19 @@
+# Admission requests for policy adhar-workflow-provenance (manifests/platform/policies.yaml #4).
+#
+# A run whose client tried to name someone else as its submitter.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: forged
+  namespace: shop-dev
+  annotations: {adhar.io/submitted-by: "oidc:bob@example.com"}
+  labels: {adhar.io/submitter: someone-else}
+spec:
+  workflowTemplateRef: {name: nightly-report}
+---
+# A run that names nobody.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: unnamed, namespace: shop-dev}
+spec:
+  workflowTemplateRef: {name: nightly-report}

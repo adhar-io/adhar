@@ -99,7 +99,7 @@ func TestLocalProductionAppSetParity(t *testing.T) {
 	// The only exceptions: packages that exist BECAUSE the local cluster is a
 	// single small node, and would be wrong anywhere else.
 	localOnly := map[string]bool{
-		// Caps CPU requests at 50m so the platform schedules on one 4-vCPU
+		// Caps CPU requests at 20m so the platform schedules on one 4-vCPU
 		// Kind node; on a cloud cluster requests drive the autoscaler.
 		"adhar-local-budget": true,
 	}

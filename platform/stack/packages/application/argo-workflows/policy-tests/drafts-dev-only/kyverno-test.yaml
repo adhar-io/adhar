@@ -1,0 +1,42 @@
+# D-7 (W2): a designer draft is a WorkflowTemplate labelled
+# adhar.io/workflow-draft: "true", only in a dev-tier namespace, with an RFC 3339
+# adhar.io/draft-expires at most a week ahead.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: drafts-dev-only}
+policies: [../../manifests/platform/policies.yaml]
+resources: [resources.yaml]
+variables: values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-drafts-dev-only
+  kind: WorkflowTemplate
+  resources: [shop-test/release-check-draft-bob, shop-prod/release-check-draft-carol, adhar-system/platform-draft, shop-dev/yes-draft-alice,
+    shop-dev/forever-draft-alice, shop-dev/garbled-draft-alice, shop-dev/zoneless-draft-alice, shop-dev/longlived-draft-alice]
+  result: fail
+- policy: adhar-workflow-drafts-dev-only
+  kind: WorkflowTemplate
+  resources: [shop-dev/release-check-draft-alice, shop-dev/offset-draft-alice, shop-dev/stale-draft-alice]
+  result: pass
+- policy: adhar-workflow-drafts-dev-only
+  kind: WorkflowTemplate
+  resources: [shop-test/nightly-report]
+  result: skip
+# An UPDATE is checked as the create was (the legacy rules set
+# allowExistingViolations: false) ...
+- policy: adhar-workflow-drafts-dev-only
+  kind: WorkflowTemplate
+  resources: [shop-prod/release-check-draft-carol, shop-dev/yes-draft-alice, shop-dev/longlived-draft-alice]
+  operation: UPDATE
+  result: fail
+- policy: adhar-workflow-drafts-dev-only
+  kind: WorkflowTemplate
+  resources: [shop-dev/release-check-draft-alice]
+  operation: UPDATE
+  result: pass
+# ... except one the API server is deleting.
+- policy: adhar-workflow-drafts-dev-only
+  kind: WorkflowTemplate
+  resources: [shop-prod/deleting-draft-carol]
+  operation: UPDATE
+  result: skip

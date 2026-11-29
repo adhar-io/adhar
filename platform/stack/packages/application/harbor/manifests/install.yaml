@@ -16,7 +16,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 type: Opaque
 data:
   secretKey: "bm90LWEtc2VjdXJlLWtleQ=="
@@ -27,6 +27,7 @@ data:
   POSTGRESQL_PASSWORD: "Y2hhbmdlaXQ="
   REGISTRY_CREDENTIAL_PASSWORD: "aGFyYm9yX3JlZ2lzdHJ5X3Bhc3N3b3Jk"
   CSRF_KEY: "b3dhdnJrNm9VWUdkOVpPTm96bmpRVXhmY01VR0NQdzE="
+
 ---
 # Source: harbor/templates/database/database-secret.yaml
 apiVersion: v1
@@ -43,7 +44,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 type: Opaque
 data:
   POSTGRES_PASSWORD: "Y2hhbmdlaXQ="
@@ -63,11 +64,12 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 type: Opaque
 data:
   HARBOR_ADMIN_PASSWORD: "SGFyYm9yMTIzNDU="
   HARBOR_DATABASE_PASSWORD: "Y2hhbmdlaXQ="
+
 ---
 # Source: harbor/templates/jobservice/jobservice-secrets.yaml
 apiVersion: v1
@@ -84,11 +86,12 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 type: Opaque
 data:
   JOBSERVICE_SECRET: "bHN1UGdGNUw2RXdCZmVkOQ=="
   REGISTRY_CREDENTIAL_PASSWORD: "aGFyYm9yX3JlZ2lzdHJ5X3Bhc3N3b3Jk"
+
 ---
 # Source: harbor/templates/registry/registry-secret.yaml
 apiVersion: v1
@@ -105,11 +108,12 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 type: Opaque
 data:
   REGISTRY_HTTP_SECRET: "dURaMEVlUkZYRTZ2WkFQUg=="
   REGISTRY_REDIS_PASSWORD: ""
+
 ---
 # Source: harbor/templates/registry/registry-secret.yaml
 apiVersion: v1
@@ -126,10 +130,11 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 type: Opaque
 data:
   REGISTRY_HTPASSWD: "aGFyYm9yX3JlZ2lzdHJ5X3VzZXI6JDJhJDEwJGF1bXBCWkM2djhUYy94cTZRTnY2U095a0d1OTZ5b2kzdm9EQjFlQldnUjJVUXU4QXBWaUl1"
+
 ---
 # Source: harbor/templates/registry/registryctl-secret.yaml
 apiVersion: v1
@@ -146,9 +151,10 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 type: Opaque
 data:
+
 ---
 # Source: harbor/templates/trivy/trivy-secret.yaml
 apiVersion: v1
@@ -165,11 +171,12 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 type: Opaque
 data:
   redisURL: cmVkaXM6Ly9oYXJib3ItcmVkaXM6NjM3OS81P2lkbGVfdGltZW91dF9zZWNvbmRzPTMw
   gitHubToken: ""
+
 ---
 # Source: harbor/templates/core/core-cm.yaml
 apiVersion: v1
@@ -186,7 +193,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 data:
   app.conf: |+
     appname = Harbor
@@ -232,6 +239,7 @@ data:
   METRIC_NAMESPACE: harbor
   METRIC_SUBSYSTEM: core
   QUOTA_UPDATE_PROVIDER: "db"
+
 ---
 # Source: harbor/templates/exporter/exporter-cm-env.yaml
 apiVersion: v1
@@ -248,7 +256,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 data:
   HTTP_PROXY: ""
   HTTPS_PROXY: ""
@@ -274,6 +282,7 @@ data:
   HARBOR_DATABASE_SSLMODE: "disable"
   HARBOR_DATABASE_MAX_IDLE_CONNS: "100"
   HARBOR_DATABASE_MAX_OPEN_CONNS: "900"
+
 ---
 # Source: harbor/templates/jobservice/jobservice-cm-env.yaml
 apiVersion: v1
@@ -290,7 +299,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 data:
   CORE_URL: "https://harbor-core:443"
   TOKEN_SERVICE_URL: "https://harbor-core:443/service/token"
@@ -308,6 +317,7 @@ data:
   NO_PROXY: "harbor-core,harbor-jobservice,harbor-database,harbor-registry,harbor-portal,harbor-trivy,harbor-exporter,127.0.0.1,localhost,.local,.internal"
   METRIC_NAMESPACE: harbor
   METRIC_SUBSYSTEM: jobservice
+
 ---
 # Source: harbor/templates/jobservice/jobservice-cm.yaml
 apiVersion: v1
@@ -324,7 +334,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 data:
   config.yml: |+
     #Server listening port
@@ -362,6 +372,7 @@ data:
       max_update_hours: 24
       # the max time for execution in running state without new task created
       max_dangling_hours: 168
+
 ---
 # Source: harbor/templates/nginx/configmap-http.yaml
 apiVersion: v1
@@ -378,7 +389,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 data:
   nginx.conf: |+
     worker_processes auto;
@@ -499,6 +510,7 @@ data:
         }
       }
     }
+
 ---
 # Source: harbor/templates/portal/configmap.yaml
 apiVersion: v1
@@ -515,7 +527,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 data:
   nginx.conf: |+
     worker_processes auto;
@@ -560,6 +572,7 @@ data:
             }
         }
     }
+
 ---
 # Source: harbor/templates/registry/registry-cm.yaml
 apiVersion: v1
@@ -576,7 +589,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 data:
   config.yml: |+
     version: 0.1
@@ -644,6 +657,7 @@ data:
       key: "/etc/harbor/ssl/registry/tls.key"
     log_level: info
     registry_config: "/etc/registry/config.yml"
+
 ---
 # Source: harbor/templates/registry/registryctl-cm.yaml
 apiVersion: v1
@@ -660,8 +674,9 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 data:
+
 ---
 # Source: harbor/templates/jobservice/jobservice-pvc.yaml
 kind: PersistentVolumeClaim
@@ -680,7 +695,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: jobservice
     app.kubernetes.io/component: jobservice
 spec:
@@ -689,6 +704,7 @@ spec:
   resources:
     requests:
       storage: 1Gi
+
 ---
 # Source: harbor/templates/registry/registry-pvc.yaml
 kind: PersistentVolumeClaim
@@ -707,7 +723,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: registry
     app.kubernetes.io/component: registry
 spec:
@@ -716,6 +732,7 @@ spec:
   resources:
     requests:
       storage: 100Gi
+
 ---
 # Source: harbor/templates/core/core-svc.yaml
 apiVersion: v1
@@ -732,7 +749,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 spec:
   clusterIP: 10.96.222.222
   ports:
@@ -745,6 +762,7 @@ spec:
     release: harbor
     app: "harbor"
     component: core
+
 ---
 # Source: harbor/templates/database/database-svc.yaml
 apiVersion: v1
@@ -761,7 +779,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 spec:
   ports:
     - port: 5432
@@ -785,7 +803,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 spec:
   ports:
     - name: https-metrics
@@ -794,6 +812,8 @@ spec:
     release: harbor
     app: "harbor"
     component: exporter
+
+
 ---
 # Source: harbor/templates/jobservice/jobservice-svc.yaml
 apiVersion: v1
@@ -810,7 +830,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 spec:
   ports:
     - name: https-jobservice
@@ -822,6 +842,7 @@ spec:
     release: harbor
     app: "harbor"
     component: jobservice
+
 ---
 # Source: harbor/templates/nginx/service.yaml
 apiVersion: v1
@@ -838,7 +859,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 spec:
   type: ClusterIP
   ports:
@@ -849,6 +870,7 @@ spec:
     release: harbor
     app: "harbor"
     component: nginx
+
 ---
 # Source: harbor/templates/portal/service.yaml
 apiVersion: v1
@@ -865,7 +887,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 spec:
   ports:
     - port: 443
@@ -874,6 +896,7 @@ spec:
     release: harbor
     app: "harbor"
     component: portal
+
 ---
 # Source: harbor/templates/redis/service.yaml
 apiVersion: v1
@@ -890,7 +913,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 spec:
   ports:
     - port: 6379
@@ -914,7 +937,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 spec:
   ports:
     - name: https-registry
@@ -928,6 +951,7 @@ spec:
     release: harbor
     app: "harbor"
     component: registry
+
 ---
 # Source: harbor/templates/trivy/trivy-svc.yaml
 apiVersion: v1
@@ -944,7 +968,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
 spec:
   ports:
     - name: https-trivy
@@ -954,6 +978,8 @@ spec:
     release: harbor
     app: "harbor"
     component: trivy
+
+
 ---
 # Source: harbor/templates/core/core-dpl.yaml
 apiVersion: apps/v1
@@ -970,7 +996,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: core
     app.kubernetes.io/component: core
 spec:
@@ -992,13 +1018,13 @@ spec:
         app.kubernetes.io/name: harbor
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: harbor
-        app.kubernetes.io/version: "2.15.2"
+        app.kubernetes.io/version: "2.15.4"
         component: core
         app.kubernetes.io/component: core
       annotations:
-        checksum/configmap: fda90d4aecd08cbce5ec880210434f6d66e36dc8fcf8c032b6d58f9006369c49
-        checksum/secret: 1c2ad6e251990ffef6ba901ebbe286d21ef379e5e5eae75673d6fd2ff731d497
-        checksum/secret-jobservice: 080755150cc9d33c16a61cf1c7962de5cca303f96a61c6100f047bba27cead23
+        checksum/configmap: 6b0db63053bd970ac0be82e68bb7b049b288844e7b7e5339a1ba2bbcedb63786
+        checksum/secret: 3b74d24eaefcdcc31aa7f0b1b3a8b6bf25efadb5613003227bb70ebcf3c56e51
+        checksum/secret-jobservice: 4e0c9a200680220766e6a76f0fc3f5a048903561a332da6723eef46ae18ae224
     spec:
       securityContext:
         runAsUser: 10000
@@ -1007,7 +1033,7 @@ spec:
       terminationGracePeriodSeconds: 120
       containers:
       - name: core
-        image: docker.io/goharbor/harbor-core:v2.15.2
+        image: docker.io/goharbor/harbor-core:v2.15.4
         imagePullPolicy: IfNotPresent
         startupProbe:
           httpGet:
@@ -1019,29 +1045,6 @@ spec:
           timeoutSeconds: 5
           failureThreshold: 360
           successThreshold: 1
-        # 60s of tolerance after startup, not 20.
-        #
-        # harbor-core is the registry's front door: EVERY buildpack build and
-        # every image scan on the platform goes through it. At
-        # failureThreshold 2 on a 10s period, two consecutive misses mark it
-        # unready — which empties the Service endpoints — and restart it.
-        #
-        # On 2026-10-13 a worker's kubelet stopped posting node status, and that
-        # was enough to make core flap between 1/1 and 0/1 for half an hour. The
-        # visible damage was nowhere near Harbor: every buildpack build died at
-        # the ANALYZING phase with `connect: connection refused` to the core
-        # Service, and every trivy scan with `unable to find the specified
-        # image`. Reading those at face value sends you looking for a broken
-        # pipeline or a missing tag.
-        #
-        # The platform already learned this exact lesson on Harbor's DATABASE,
-        # whose upstream probe budget let kubelet kill a healthy database 29
-        # times. Same shape, same fix. The startupProbe above keeps its
-        # failureThreshold of 360, so a genuinely slow first boot is unaffected;
-        # this only stops a brief stall from being read as death.
-        #
-        # Restarting a slow-but-healthy core makes it worse, not better: the
-        # restart costs more availability than the stall it was reacting to.
         livenessProbe:
           httpGet:
             path: /api/v2.0/ping
@@ -1132,6 +1135,7 @@ spec:
           secretName: harbor-core-internal-tls
       - name: psc
         emptyDir: {}
+
 ---
 # Source: harbor/templates/exporter/exporter-dpl.yaml
 apiVersion: apps/v1
@@ -1148,7 +1152,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: exporter
     app.kubernetes.io/component: exporter
 spec:
@@ -1170,12 +1174,12 @@ spec:
         app.kubernetes.io/name: harbor
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: harbor
-        app.kubernetes.io/version: "2.15.2"
+        app.kubernetes.io/version: "2.15.4"
         component: exporter
         app.kubernetes.io/component: exporter
       annotations:
-        checksum/configmap: a676baf8a1fee61face57a340b87476f5b7a238d8cb4c585250e728ccb7a80d0
-        checksum/secret: 44af94124579039ca652de22984fee07219b970cd02329172a7880a6ba69d726
+        checksum/configmap: 493f5383fc93f3afcdd7645c72cf914e5ce09998285182cc8d5efdbc9cebbc72
+        checksum/secret: c2088a41f15509089bae83b3f01a7f47d911e7d5c73182285aae57119ce0fc26
     spec:
       securityContext:
         runAsUser: 10000
@@ -1183,7 +1187,7 @@ spec:
       automountServiceAccountToken: false
       containers:
       - name: exporter
-        image: docker.io/goharbor/harbor-exporter:v2.15.2
+        image: docker.io/goharbor/harbor-exporter:v2.15.4
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -1233,6 +1237,8 @@ spec:
       - name: core-internal-certs
         secret:
           secretName: harbor-core-internal-tls
+
+
 ---
 # Source: harbor/templates/jobservice/jobservice-dpl.yaml
 apiVersion: apps/v1
@@ -1249,7 +1255,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: jobservice
     app.kubernetes.io/component: jobservice
 spec:
@@ -1274,14 +1280,14 @@ spec:
         app.kubernetes.io/name: harbor
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: harbor
-        app.kubernetes.io/version: "2.15.2"
+        app.kubernetes.io/version: "2.15.4"
         component: jobservice
         app.kubernetes.io/component: jobservice
       annotations:
-        checksum/configmap: dade1f578a7352bb07677163b7aac3cd87611381a6e8294d0178c8f60a8435b3
-        checksum/configmap-env: c9d2cc2efa0305302f6798a53c0afd2d81308f47872db6c57eb8ed8c4ee838c5
-        checksum/secret: 080755150cc9d33c16a61cf1c7962de5cca303f96a61c6100f047bba27cead23
-        checksum/secret-core: 88b1fd5aa8e5e2df96910f74f3fcdc1e0f23b1fc54e222e3536c0a394e08be5d
+        checksum/configmap: 566873af8a1b8aed7c2f429aa28cba045ab2d67f2f25003efd0f8923507cb229
+        checksum/configmap-env: 1a2fc87691a738337fb9c55148632eeb43999dc7522cdb0950899175968b23c1
+        checksum/secret: 4e0c9a200680220766e6a76f0fc3f5a048903561a332da6723eef46ae18ae224
+        checksum/secret-core: 3b74d24eaefcdcc31aa7f0b1b3a8b6bf25efadb5613003227bb70ebcf3c56e51
     spec:
       securityContext:
         runAsUser: 10000
@@ -1290,7 +1296,7 @@ spec:
       terminationGracePeriodSeconds: 120
       containers:
       - name: jobservice
-        image: docker.io/goharbor/harbor-jobservice:v2.15.2
+        image: docker.io/goharbor/harbor-jobservice:v2.15.4
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -1361,6 +1367,7 @@ spec:
       - name: jobservice-internal-certs
         secret:
           secretName: harbor-jobservice-internal-tls
+
 ---
 # Source: harbor/templates/nginx/deployment.yaml
 apiVersion: apps/v1
@@ -1377,7 +1384,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: nginx
     app.kubernetes.io/component: nginx
 spec:
@@ -1399,11 +1406,11 @@ spec:
         app.kubernetes.io/name: harbor
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: harbor
-        app.kubernetes.io/version: "2.15.2"
+        app.kubernetes.io/version: "2.15.4"
         component: nginx
         app.kubernetes.io/component: nginx
       annotations:
-        checksum/configmap: a5d20bd16a9cd057f8d849ca7b7fdc2f8f5d432960dbd794db9d7e879d0cac5d
+        checksum/configmap: 9eb679371740144a37f115185c6adb956ce050a0e9b821889c8e5f97dd9c2deb
     spec:
       securityContext:
         runAsUser: 10000
@@ -1411,7 +1418,7 @@ spec:
       automountServiceAccountToken: false
       containers:
       - name: nginx
-        image: "docker.io/goharbor/nginx-photon:v2.15.2"
+        image: "docker.io/goharbor/nginx-photon:v2.15.4"
         imagePullPolicy: "IfNotPresent"
         livenessProbe:
           httpGet:
@@ -1452,6 +1459,7 @@ spec:
       - name: config
         configMap:
           name: harbor-nginx
+
 ---
 # Source: harbor/templates/portal/deployment.yaml
 apiVersion: apps/v1
@@ -1468,7 +1476,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: portal
     app.kubernetes.io/component: portal
 spec:
@@ -1490,11 +1498,11 @@ spec:
         app.kubernetes.io/name: harbor
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: harbor
-        app.kubernetes.io/version: "2.15.2"
+        app.kubernetes.io/version: "2.15.4"
         component: portal
         app.kubernetes.io/component: portal
       annotations:
-        checksum/configmap: 11f2dade7dad15de7c9f059962882bc54c6f4fc0b7244b0612cd9e399f2b85ac
+        checksum/configmap: 5135b9a6f76750d0378c7fa4bce26b37a077a7a284bb9ac5410a5af3bebbadb8
     spec:
       securityContext:
         runAsUser: 10000
@@ -1502,7 +1510,7 @@ spec:
       automountServiceAccountToken: false
       containers:
       - name: portal
-        image: docker.io/goharbor/harbor-portal:v2.15.2
+        image: docker.io/goharbor/harbor-portal:v2.15.4
         imagePullPolicy: IfNotPresent
         securityContext: 
           allowPrivilegeEscalation: false
@@ -1548,6 +1556,7 @@ spec:
       - name: portal-internal-certs
         secret:
           secretName: harbor-portal-internal-tls
+
 ---
 # Source: harbor/templates/registry/registry-dpl.yaml
 apiVersion: apps/v1
@@ -1564,7 +1573,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: registry
     app.kubernetes.io/component: registry
 spec:
@@ -1589,14 +1598,14 @@ spec:
         app.kubernetes.io/name: harbor
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: harbor
-        app.kubernetes.io/version: "2.15.2"
+        app.kubernetes.io/version: "2.15.4"
         component: registry
         app.kubernetes.io/component: registry
       annotations:
-        checksum/configmap: 59e18927d3595f9a28b7325f5ae54c155919ec64531df00b08bf08dbccd9e219
-        checksum/secret: 44093572722ae628e75aba61353edbe83a2efc1f1b7be6e96b9b63646b83887d
-        checksum/secret-jobservice: 080755150cc9d33c16a61cf1c7962de5cca303f96a61c6100f047bba27cead23
-        checksum/secret-core: 6daa4bf88acef750449bbc84916e8c0e26034c9b37ab6273b075512593ce9b05
+        checksum/configmap: e29677396160a6cc605cade9e3e2a9ca80ca7870a6b53f2ae33f9185c20bb631
+        checksum/secret: 839dd1a399359f1972171f1f3ef4156be7863047d0c09b8f1e55029b0d6d2749
+        checksum/secret-jobservice: 4e0c9a200680220766e6a76f0fc3f5a048903561a332da6723eef46ae18ae224
+        checksum/secret-core: 3b74d24eaefcdcc31aa7f0b1b3a8b6bf25efadb5613003227bb70ebcf3c56e51
     spec:
       securityContext:
         runAsUser: 10000
@@ -1606,7 +1615,7 @@ spec:
       terminationGracePeriodSeconds: 120
       containers:
       - name: registry
-        image: docker.io/goharbor/registry-photon:v2.15.2
+        image: docker.io/goharbor/registry-photon:v2.15.4
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -1665,7 +1674,7 @@ spec:
         - name: registry-internal-certs
           mountPath: /etc/harbor/ssl/registry
       - name: registryctl
-        image: docker.io/goharbor/harbor-registryctl:v2.15.2
+        image: docker.io/goharbor/harbor-registryctl:v2.15.4
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -1753,6 +1762,7 @@ spec:
       - name: registry-internal-certs
         secret:
           secretName: harbor-registry-internal-tls
+
 ---
 # Source: harbor/templates/database/database-ss.yaml
 apiVersion: apps/v1
@@ -1769,7 +1779,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: database
     app.kubernetes.io/component: database
 spec:
@@ -1791,16 +1801,12 @@ spec:
         app.kubernetes.io/name: harbor
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: harbor
-        app.kubernetes.io/version: "2.15.2"
+        app.kubernetes.io/version: "2.15.4"
         component: database
         app.kubernetes.io/component: database
       annotations:
-        checksum/secret: 3f9503b45555a05ea7503f8a4c24da6eeca14ca5a5e21a41538266488a0a7466
+        checksum/secret: 7e59a27b0357086cfeaf1e39f0898f39d7428cd964e8f3f2c683ff776a48cfa0
     spec:
-      # Node-bound: its volume pins it to one node (node-local default StorageClass);
-      # see data/cnpg/manifests/priorityclass.yaml. Also set in values.yaml — the
-      # generator cannot be re-run blindly (it re-mints harbor-token-ca and resets probes).
-      priorityClassName: adhar-node-bound
       securityContext:
         runAsUser: 999
         fsGroup: 999
@@ -1812,7 +1818,7 @@ spec:
       # use this init container to correct the permission
       # as "fsGroup" applied before the init container running, the container has enough permission to execute the command
       - name: "data-permissions-ensurer"
-        image: docker.io/goharbor/harbor-db:v2.15.2
+        image: docker.io/goharbor/harbor-db:v2.15.4
         imagePullPolicy: IfNotPresent
         securityContext: 
           allowPrivilegeEscalation: false
@@ -1831,7 +1837,7 @@ spec:
             subPath: 
       containers:
       - name: database
-        image: docker.io/goharbor/harbor-db:v2.15.2
+        image: docker.io/goharbor/harbor-db:v2.15.4
         imagePullPolicy: IfNotPresent
         securityContext: 
           allowPrivilegeEscalation: false
@@ -1883,6 +1889,7 @@ spec:
         emptyDir:
           medium: Memory
           sizeLimit: 512Mi
+      priorityClassName: adhar-node-bound
   volumeClaimTemplates:
   - apiVersion: v1
     kind: PersistentVolumeClaim
@@ -1915,7 +1922,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: redis
     app.kubernetes.io/component: redis
 spec:
@@ -1937,14 +1944,10 @@ spec:
         app.kubernetes.io/name: harbor
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: harbor
-        app.kubernetes.io/version: "2.15.2"
+        app.kubernetes.io/version: "2.15.4"
         component: redis
         app.kubernetes.io/component: redis
     spec:
-      # Node-bound: its volume pins it to one node (node-local default StorageClass);
-      # see data/cnpg/manifests/priorityclass.yaml. Also set in values.yaml — the
-      # generator cannot be re-run blindly (it re-mints harbor-token-ca and resets probes).
-      priorityClassName: adhar-node-bound
       securityContext:
         runAsUser: 999
         fsGroup: 999
@@ -1952,7 +1955,7 @@ spec:
       terminationGracePeriodSeconds: 120
       containers:
       - name: redis
-        image: docker.io/goharbor/valkey-photon:v2.15.2
+        image: docker.io/goharbor/valkey-photon:v2.15.4
         imagePullPolicy: IfNotPresent
         securityContext: 
           allowPrivilegeEscalation: false
@@ -1983,6 +1986,7 @@ spec:
         - name: data
           mountPath: /var/lib/redis
           subPath: 
+      priorityClassName: adhar-node-bound
   volumeClaimTemplates:
   - apiVersion: v1
     kind: PersistentVolumeClaim
@@ -2015,7 +2019,7 @@ metadata:
     app.kubernetes.io/name: harbor
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: harbor
-    app.kubernetes.io/version: "2.15.2"
+    app.kubernetes.io/version: "2.15.4"
     component: trivy
     app.kubernetes.io/component: trivy
 spec:
@@ -2037,23 +2041,19 @@ spec:
         app.kubernetes.io/name: harbor
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: harbor
-        app.kubernetes.io/version: "2.15.2"
+        app.kubernetes.io/version: "2.15.4"
         component: trivy
         app.kubernetes.io/component: trivy
       annotations:
-        checksum/secret: 930510ccb4b0d1cee9172dff6c2978013670d1e911d90d6d9ab0b8546a9bf401
+        checksum/secret: d6ebf47ce9ea0da6a3fbdad786ee1a420f2970273d4f7250aaf6864cd3227570
     spec:
-      # Node-bound: its volume pins it to one node (node-local default StorageClass);
-      # see data/cnpg/manifests/priorityclass.yaml. Also set in values.yaml — the
-      # generator cannot be re-run blindly (it re-mints harbor-token-ca and resets probes).
-      priorityClassName: adhar-node-bound
       securityContext:
         runAsUser: 10000
         fsGroup: 10000
       automountServiceAccountToken: false
       containers:
         - name: trivy
-          image: docker.io/goharbor/trivy-adapter-photon:v2.15.2
+          image: docker.io/goharbor/trivy-adapter-photon:v2.15.4
           imagePullPolicy: IfNotPresent
           securityContext: 
             allowPrivilegeEscalation: false
@@ -2170,6 +2170,7 @@ spec:
       - name: trivy-internal-certs
         secret:
           secretName: harbor-trivy-internal-tls
+      priorityClassName: adhar-node-bound
   volumeClaimTemplates:
   - apiVersion: v1
     kind: PersistentVolumeClaim

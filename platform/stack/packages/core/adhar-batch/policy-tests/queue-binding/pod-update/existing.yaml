@@ -1,0 +1,169 @@
+# Updates of objects that already broke a rule (admitted before the policy, or by a
+# controller it excludes), and of objects that kept it: old-objects.yaml holds each as
+# it was. Namespace shop-dev, whose leaf is acme-payments-dev.
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: vcjob-wrong-to-wrong-queue, namespace: shop-dev }
+spec:
+  queue: acme-payments-test
+  tasks: [ { name: batch, replicas: 1, template: { spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] } } } ]
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: vcjob-right-to-wrong-queue, namespace: shop-dev }
+spec:
+  queue: acme-ledger-dev
+  tasks: [ { name: batch, replicas: 1, template: { spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] } } } ]
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: CronJob
+metadata: { name: vccron-wrong-to-wrong-queue, namespace: shop-dev }
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      queue: acme-payments-test
+      tasks: [ { name: batch, replicas: 1, template: { spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] } } } ]
+---
+apiVersion: scheduling.volcano.sh/v1beta1
+kind: PodGroup
+metadata: { name: podgroup-wrong-to-wrong-queue, namespace: shop-dev }
+spec: { minMember: 1, queue: acme-ledger-dev }
+---
+# A pod on another team's queue loses the annotation (it would land on `default`).
+apiVersion: v1
+kind: Pod
+metadata: { name: pod-wrong-queue-removed, namespace: shop-dev }
+spec:
+  schedulerName: volcano
+  containers: [ { name: batch, image: busybox } ]
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: CronJob
+metadata: { name: vccron-right-to-wrong-queue, namespace: shop-dev }
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      queue: acme-ledger-dev
+      tasks: [ { name: batch, replicas: 1, template: { spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] } } } ]
+---
+# A pod that named no queue is put on another team's.
+apiVersion: v1
+kind: Pod
+metadata: { name: pod-unset-to-wrong-queue, namespace: shop-dev, annotations: { scheduling.volcano.sh/queue-name: acme-ledger-dev } }
+spec:
+  schedulerName: volcano
+  containers: [ { name: batch, image: busybox } ]
+---
+# A kube-scheduler pod naming a PodGroup gets a label.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: group-name-pod-relabelled
+  namespace: shop-dev
+  labels: { example.io/note: added }
+  annotations: { scheduling.k8s.io/group-name: some-group }
+spec:
+  containers: [ { name: batch, image: busybox } ]
+---
+# A kube-scheduler pod is annotated with a PodGroup.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: group-name-added-to-a-pod
+  namespace: shop-dev
+  annotations: { scheduling.k8s.io/group-name: some-group }
+spec:
+  containers: [ { name: batch, image: busybox } ]
+---
+# A single run on Volcano whose template names another team's queue is suspended.
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: cron-wrong-template-queue-suspended, namespace: shop-dev }
+spec:
+  schedule: "0 1 * * *"
+  suspend: true
+  jobTemplate:
+    spec:
+      template:
+        metadata: { annotations: { scheduling.volcano.sh/queue-name: acme-ledger-dev } }
+        spec: { schedulerName: volcano, restartPolicy: Never, containers: [ { name: batch, image: busybox } ] }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: cron-right-to-wrong-template-queue, namespace: shop-dev }
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata: { annotations: { scheduling.volcano.sh/queue-name: acme-ledger-dev } }
+        spec: { schedulerName: volcano, restartPolicy: Never, containers: [ { name: batch, image: busybox } ] }
+---
+# A CronJob whose kube-scheduler template names a PodGroup is suspended, and one gains it.
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: cron-group-name-template-suspended, namespace: shop-dev }
+spec:
+  schedule: "0 1 * * *"
+  suspend: true
+  jobTemplate:
+    spec:
+      template:
+        metadata: { annotations: { scheduling.k8s.io/group-name: some-group } }
+        spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: cron-group-name-template-added, namespace: shop-dev }
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata: { annotations: { scheduling.k8s.io/group-name: some-group } }
+        spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] }
+---
+# A Volcano Job that opted out of reclaim gets a label; another opts out.
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: vcjob-not-preemptable-relabelled, namespace: shop-dev, labels: { volcano.sh/preemptable: "false", example.io/note: added } }
+spec:
+  queue: acme-payments-dev
+  tasks: [ { name: batch, replicas: 1, template: { spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] } } } ]
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: vcjob-made-not-preemptable, namespace: shop-dev, annotations: { volcano.sh/preemptable: "no" } }
+spec:
+  queue: acme-payments-dev
+  tasks: [ { name: batch, replicas: 1, template: { spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] } } } ]
+---
+# A Volcano Job and CronJob on the ssh plugin get a label; another Job adds svc.
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: vcjob-ssh-relabelled, namespace: shop-dev, labels: { example.io/note: added } }
+spec:
+  queue: acme-payments-dev
+  plugins: { ssh: [], env: [] }
+  tasks: [ { name: batch, replicas: 1, template: { spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] } } } ]
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: CronJob
+metadata: { name: vccron-ssh-relabelled, namespace: shop-dev, labels: { example.io/note: added } }
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      queue: acme-payments-dev
+      plugins: { ssh: [] }
+      tasks: [ { name: batch, replicas: 1, template: { spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] } } } ]
+---
+apiVersion: batch.volcano.sh/v1alpha1
+kind: Job
+metadata: { name: vcjob-svc-added, namespace: shop-dev }
+spec:
+  queue: acme-payments-dev
+  plugins: { svc: [], env: [] }
+  tasks: [ { name: batch, replicas: 1, template: { spec: { restartPolicy: Never, containers: [ { name: batch, image: busybox } ] } } } ]

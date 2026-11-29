@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -148,8 +149,9 @@ func TestBatchRunBuilderOnlyWritesEnvTheRunIntegrityPolicyLetsAClientSet(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile("env\\[\\?!contains\\(`(\\[[^`]*\\])`, name\\)\\]").FindSubmatch(policy)
-	if m == nil {
+	// The CEL policy's clientSettableEnv variable (the legacy JMESPath filter's list).
+	m := regexp.MustCompile(`- name: clientSettableEnv\n\s+expression: '(\[[^']*\])'`).FindSubmatch(policy)
+	if m == nil || !strings.Contains(string(policy), "!(e.?name.orValue('') in variables.clientSettableEnv)") {
 		t.Fatal("kyverno-run-integrity.yaml no longer filters container env by a client-settable list; re-pin this test")
 	}
 	var settable []string

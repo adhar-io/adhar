@@ -1,0 +1,17 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): the message the legacy
+# ClusterPolicy refused it with under the 1.19 CLI, without that engine's rule/path suffix.
+adhar-batch-volcano-pod-standards:
+  claims-a-volume: A Volcano batch run may not claim volumes (spec.volumes) or mount a PersistentVolumeClaim; a node-local volume pins a preemptible pod to one node.
+  mounts-a-pvc: A Volcano batch run may not claim volumes (spec.volumes) or mount a PersistentVolumeClaim; a node-local volume pins a preemptible pod to one node.
+  native-class: A Volcano batch run needs the PriorityClass adhar-batch-volcano or adhar-batch-volcano-critical, and restartPolicy Never on every task (Volcano's policies restart the gang).
+  no-task-deadline: A Volcano batch run needs ttlSecondsAfterFinished and activeDeadlineSeconds on every task's pod (design 0025 INV-1).
+  no-tasks: A Volcano batch run needs ttlSecondsAfterFinished and activeDeadlineSeconds on every task's pod (design 0025 INV-1).
+  no-ttl: A Volcano batch run needs ttlSecondsAfterFinished and activeDeadlineSeconds on every task's pod (design 0025 INV-1).
+  overcommits-memory: A Volcano batch run's memory request must equal its limit in every task; a run overcommitted on memory is the one the kernel kills.
+  restarts-in-place: A Volcano batch run needs the PriorityClass adhar-batch-volcano or adhar-batch-volcano-critical, and restartPolicy Never on every task (Volcano's policies restart the gang).
+  schedule-bad: A Volcano batch CronJob's job template needs ttlSecondsAfterFinished and activeDeadlineSeconds on every task's pod (design 0025 INV-1), or every run it starts is refused.
+  schedule-mounts-a-pvc: A Volcano batch CronJob's runs may not claim volumes (spec.volumes) or mount a PersistentVolumeClaim; a node-local volume pins a preemptible pod to one node.
+  schedule-no-job-spec: A Volcano batch CronJob's job template needs ttlSecondsAfterFinished and activeDeadlineSeconds on every task's pod (design 0025 INV-1), or every run it starts is refused.
+  schedule-no-task-deadline: A Volcano batch CronJob's job template needs ttlSecondsAfterFinished and activeDeadlineSeconds on every task's pod (design 0025 INV-1), or every run it starts is refused.
+  service-priority: A Volcano batch run needs the PriorityClass adhar-batch-volcano or adhar-batch-volcano-critical, and restartPolicy Never on every task (Volcano's policies restart the gang).
+  task-service-priority: A Volcano batch run needs the PriorityClass adhar-batch-volcano or adhar-batch-volcano-critical, and restartPolicy Never on every task (Volcano's policies restart the gang).

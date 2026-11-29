@@ -1,0 +1,52 @@
+# A developer CREATING: every governed ConfigMap is refused, wherever it lives,
+# and so is a PipelineRun created already approved or rejected in adhar-system.
+# Anything else is not the guard's business. Attribution only stamps UPDATEs.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scan-governance-developer
+policies:
+- ../../../kyverno/50-scan-governance.yaml
+- ../../../kyverno/51-scan-review-attribution.yaml
+resources:
+- ../resources.yaml
+variables: ../../values.yaml
+context: ../cluster.yaml
+userinfo: user.yaml
+results:
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - scan-policy
+  - scan-waivers
+  - scan-policy-global
+  - scan-waivers-global
+  result: fail
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: ConfigMap
+  resources:
+  - app-settings
+  result: skip
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: PipelineRun
+  resources:
+  - review-approved
+  - review-rejected
+  result: fail
+- policy: scan-governance
+  isValidatingPolicy: true
+  kind: PipelineRun
+  resources:
+  - review-pending
+  - run-unannotated
+  - approved-elsewhere
+  result: skip
+- policy: scan-review-attribution
+  isMutatingPolicy: true
+  kind: PipelineRun
+  resources:
+  - review-approved
+  result: skip

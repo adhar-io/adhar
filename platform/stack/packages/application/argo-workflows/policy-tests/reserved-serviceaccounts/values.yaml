@@ -1,0 +1,15 @@
+# The namespaces the fixtures land in: a team's dev environment (a workload
+# namespace, as every Environment and Project namespace is) and the platform's.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: reserved-serviceaccounts
+namespaceSelector:
+  - name: shop-dev
+    labels:
+      adhar.io/plane: workload
+      adhar.io/project: shop
+      adhar.io/tier: dev
+  - name: adhar-system
+    labels:
+      kubernetes.io/metadata.name: adhar-system

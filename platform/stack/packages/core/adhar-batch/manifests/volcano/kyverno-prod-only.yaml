@@ -11,8 +11,16 @@
 # Volcano is not installed (see kyverno-queue.yaml). failurePolicy Ignore, like its
 # native half (DEC-4: only adhar-batch-queue-binding and adhar-batch-run-integrity,
 # native and Volcano, fail closed).
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# A CEL ValidatingPolicy since the Kyverno 1.20 migration (1.20 deleted the legacy
+# engine): the four legacy rules (two for the Job and PodGroup, two for the CronJob's
+# job template) are two validations with their messages, in their order. The legacy
+# critical-priority patterns REQUIRED spec.tasks and every task's template.spec (a
+# Volcano Job without them was refused with the priority message); that is kept,
+# though Volcano itself refuses such a Job. The prior object is read through `old`
+# only (policy-tests/volcano-prod-only/update, generate-policies.sh).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: adhar-batch-volcano-prod-only
   annotations:
@@ -26,78 +34,56 @@ metadata:
       adhar.io/environment prod may not carry adhar.io/scale-up "true" or name the
       PriorityClass adhar-batch-volcano-critical.
 spec:
-  background: false
-  webhookConfiguration:
-    failurePolicy: Ignore
-  rules:
-    - name: volcano-scale-up-only-in-prod
-      match:
-        any:
-          - resources:
-              kinds: ["batch.volcano.sh/v1alpha1/Job", "scheduling.volcano.sh/v1beta1/PodGroup"]
-              operations: ["CREATE", "UPDATE"]
-      exclude: &prod
-        any:
-          - resources:
-              namespaceSelector:
-                matchLabels:
-                  adhar.io/environment: prod
-      validate:
-        failureAction: Enforce
-        message: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test gang never buys a node.
-        pattern:
-          metadata:
-            =(labels):
-              =(adhar.io/scale-up): "!true"
-    - name: volcano-cronjob-scale-up-only-in-prod
-      match:
-        any:
-          - resources:
-              kinds: ["batch.volcano.sh/v1alpha1/CronJob"]
-              operations: ["CREATE", "UPDATE"]
-      exclude: *prod
-      validate:
-        failureAction: Enforce
-        message: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test gang never buys a node.
-        pattern:
-          spec:
-            jobTemplate:
-              =(metadata):
-                =(labels):
-                  =(adhar.io/scale-up): "!true"
-    - name: volcano-critical-priority-only-in-prod
-      match:
-        any:
-          - resources:
-              kinds: ["batch.volcano.sh/v1alpha1/Job"]
-              operations: ["CREATE", "UPDATE"]
-      exclude: *prod
-      validate:
-        failureAction: Enforce
-        message: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.
-        pattern:
-          spec:
-            =(priorityClassName): "!adhar-batch-critical & !adhar-batch-volcano-critical"
-            tasks:
-              - template:
-                  spec:
-                    =(priorityClassName): "!adhar-batch-critical & !adhar-batch-volcano-critical"
-    - name: volcano-cronjob-critical-priority-only-in-prod
-      match:
-        any:
-          - resources:
-              kinds: ["batch.volcano.sh/v1alpha1/CronJob"]
-              operations: ["CREATE", "UPDATE"]
-      exclude: *prod
-      validate:
-        failureAction: Enforce
-        message: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.
-        pattern:
-          spec:
-            jobTemplate:
-              spec:
-                =(priorityClassName): "!adhar-batch-critical & !adhar-batch-volcano-critical"
-                tasks:
-                  - template:
-                      spec:
-                        =(priorityClassName): "!adhar-batch-critical & !adhar-batch-volcano-critical"
+  evaluation:
+    background:
+      enabled: false
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  matchConstraints:
+    # The legacy `exclude` of namespaces labelled adhar.io/environment: prod. NotIn
+    # also matches a namespace with no such label, as that exclude did.
+    namespaceSelector:
+      matchExpressions:
+        - key: adhar.io/environment
+          operator: NotIn
+          values: [prod]
+    resourceRules:
+      - apiGroups: ["batch.volcano.sh"]
+        apiVersions: ["v1alpha1"]
+        resources: ["jobs", "cronjobs"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["scheduling.volcano.sh"]
+        apiVersions: ["v1beta1"]
+        resources: ["podgroups"]
+        operations: ["CREATE", "UPDATE"]
+  variables:
+    - name: critical
+      expression: "['adhar-batch-critical', 'adhar-batch-volcano-critical']"
+    - name: old
+      expression: oldObject
+    # Which rules the object, and the prior one, break: 'scale-up' (the label, on the
+    # Job or PodGroup itself or on a CronJob's job template) and 'critical' (a
+    # critical class on the Volcano Job the object is or schedules, or that Job
+    # missing its tasks or a task's template.spec, as the legacy patterns required).
+    # Nothing for the prior object of a CREATE (the API server hands a null
+    # oldObject, Kyverno's own evaluation an empty one).
+    - name: broken
+      expression: >-
+        [object, variables.old].map(x, x == null || !has(x.kind) ? [] :
+        cel.bind(job, x.kind == 'CronJob' ? x.spec.?jobTemplate.?spec.orValue(null) :
+          x.kind == 'Job' ? x.?spec.orValue(null) : null,
+        ((x.kind == 'CronJob' ? x.spec.?jobTemplate.?metadata.?labels[?'adhar.io/scale-up'] :
+          x.metadata.?labels[?'adhar.io/scale-up']).orValue('') == 'true' ? ['scale-up'] : []) +
+        (x.kind == 'PodGroup' ||
+         (job != null && !(job.?priorityClassName.orValue('') in variables.critical) &&
+          has(job.tasks) && job.tasks.all(t, t.?template.?spec.hasValue() &&
+            !(t.template.spec.?priorityClassName.orValue('') in variables.critical))) ? [] : ['critical'])))
+  # Each fails only when the object breaks it and the prior object did not: the
+  # legacy rules' allowExistingViolations, which they did not state but inherited
+  # (Kyverno's default is true), so an UPDATE of a run admitted while Kyverno was down
+  # (failurePolicy Ignore), or of a PodGroup Volcano rebuilds, still goes through.
+  validations:
+    - expression: "!('scale-up' in variables.broken[0]) || 'scale-up' in variables.broken[1]"
+      message: The label adhar.io/scale-up is for prod environment namespaces only; a dev or test gang never buys a node.
+    - expression: "!('critical' in variables.broken[0]) || 'critical' in variables.broken[1]"
+      message: The PriorityClasses adhar-batch-volcano-critical and adhar-batch-critical are for prod environment namespaces only.

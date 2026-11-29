@@ -1,0 +1,18 @@
+# What the cluster holds when the policy looks up the passthrough resource.
+# NO adhar-gpu-passthrough: gpu-operator is not installed.
+# gpu-operator-config shares the label and must not be read.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: cluster
+spec:
+  resources:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: gpu-operator-config
+      namespace: adhar-system
+      labels:
+        app.kubernetes.io/name: gpu-operator
+    data:
+      resource: nvidia.com/NOT-THIS-ONE

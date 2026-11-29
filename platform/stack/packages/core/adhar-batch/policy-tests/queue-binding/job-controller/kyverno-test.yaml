@@ -6,53 +6,29 @@
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata: {name: queue-binding-job-controller}
-policies: [../policy-under-test.yaml]
+policies: [../../../manifests/volcano/kyverno-queue.yaml]
 resources: [../resources.yaml, ../resources-batch.yaml]
-variables: values.yaml
+variables: ../values.yaml
+clusterResources: [../cluster.yaml]
 userinfo: user.yaml
 results:
-- policy: adhar-batch-queue-binding
-  rule: a-volcano-pod-names-its-team-queue
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
   kind: Pod
-  resources: [job-pod-team-b-queue]
-  result: skip
-- policy: adhar-batch-queue-binding
-  rule: a-volcano-pod-names-its-team-queue
-  kind: Pod
-  resources: [replicaset-pod-team-b-queue, volcano-job-pod-team-b-queue, volcano-pod-team-b-queue]
+  resources: [replicaset-pod-team-b-queue, volcano-job-pod-team-b-queue, volcano-pod-team-b-queue, annotated-kube-scheduler-pod, volcano-pod-not-preemptable]
   result: fail
-- policy: adhar-batch-queue-binding
-  rule: a-group-name-pod-is-scheduled-by-volcano
-  kind: Pod
-  resources: [job-pod-group-name-kube-scheduler]
-  result: skip
-- policy: adhar-batch-queue-binding
-  rule: a-group-name-pod-is-scheduled-by-volcano
-  kind: Pod
-  resources: [annotated-kube-scheduler-pod]
-  result: fail
-- policy: adhar-batch-queue-binding
-  rule: the-team-queue-belongs-to-the-team
-  kind: Pod
-  resources: [job-pod-team-b-queue]
-  result: skip
-- policy: adhar-batch-queue-binding
-  rule: a-volcano-run-stays-preemptable
-  kind: Pod
-  resources: [job-pod-not-preemptable]
-  result: skip
-- policy: adhar-batch-queue-binding
-  rule: a-volcano-run-stays-preemptable
-  kind: Pod
-  resources: [volcano-pod-not-preemptable]
-  result: fail
-- policy: adhar-batch-queue-binding
-  rule: a-volcano-scheduled-job-names-its-team-queue
-  kind: Job
-  resources: [job-made-by-cron-team-b-queue]
-  result: skip
-- policy: adhar-batch-queue-binding
-  rule: a-volcano-scheduled-job-names-its-team-queue
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
   kind: Job
   resources: [single-team-b-queue]
   result: fail
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: Pod
+  resources: [job-pod-team-b-queue, job-pod-group-name-kube-scheduler, job-pod-not-preemptable]
+  result: skip
+- isValidatingPolicy: true
+  policy: adhar-batch-queue-binding
+  kind: Job
+  resources: [job-made-by-cron-team-b-queue]
+  result: skip
