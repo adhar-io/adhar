@@ -1,0 +1,31 @@
+# Read access for Kyverno's reports controller to what these packs scan in the
+# background.
+#
+# cis-disallow-default-namespace, soc2-require-workload-labels and
+# control-plane-no-apps match `apiGroups: ["*"]` — the faithful CEL form of the
+# legacy kind-only match (`kinds: [Deployment]` matched any group's Deployment:
+# apps, Argo Rollouts, Volcano). Kyverno 1.20 marks a background-scanning policy
+# Ready only after a SubjectAccessReview per matched group/resource succeeds, and
+# that review is for group "*": the `view` role the chart binds to the reports
+# controller names apps and batch explicitly, which does not satisfy it. Without
+# this role all three policies sit at RBACPermissionsGranted=False, ready=false —
+# Degraded in Argo CD — while admission works (seen on a live 1.20 admission
+# controller, 2026-11-29). An RBAC rule may say "*" for the group; that is what
+# answers a "*" review.
+#
+# Read-only, these resource names only. Wave -1: Kyverno evaluates the
+# permissions when it reconciles a policy, so the role must exist before the
+# policies do. Guard: TestEveryBackgroundPolicyIsReadableByTheReportsController.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar:kyverno:policy-packs-reports
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+    app.kubernetes.io/part-of: adhar
+rules:
+  - apiGroups: ["*"]
+    resources: ["deployments", "statefulsets", "daemonsets", "jobs", "cronjobs", "rollouts"]
+    verbs: ["get", "list", "watch"]

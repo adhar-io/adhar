@@ -1,0 +1,25 @@
+# Kyverno's reports controller reads the Volcano Jobs and CronJobs that
+# adhar-batch-volcano-pod-standards scans in the background.
+#
+# Kyverno 1.20 marks a background-scanning policy Ready only once the reports
+# controller may get/list/watch everything it matches, and it checks that when it
+# reconciles the POLICY — a role that arrives later does not make it Ready (seen on
+# a live 1.20 admission controller, 2026-11-29: the policy stayed
+# RBACPermissionsGranted=False until it was touched). adhar-batch's
+# `adhar-batch-view` grants the same reads through `view`, but it belongs to the
+# adhar-batch Application, which Argo CD may sync after this one. This role is in
+# THIS Application, at wave 0, before the policies' wave 1.
+# Guard: TestEveryBackgroundPolicyIsReadableByTheReportsController.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-batch-kyverno-volcano-reports
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+    app.kubernetes.io/part-of: adhar
+rules:
+  - apiGroups: ["batch.volcano.sh"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch"]
