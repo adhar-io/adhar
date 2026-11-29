@@ -179,6 +179,13 @@ rules:
   - apiGroups: ["external-secrets.io"]
     resources: ["externalsecrets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Each Organisation composes its own store, tenant-<org>, which serves its own
+  # scoped delivery and object-store credentials to its own namespaces only
+  # (2026-11-29). Without this grant the store's Object failed with
+  # `clustersecretstores ... is forbidden` and the Organisation never went Ready.
+  - apiGroups: ["external-secrets.io"]
+    resources: ["clustersecretstores"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # An application OBSERVES its project (managementPolicies: [Observe]) to learn
   # where the environments live; read-only on the XR kinds it looks up.
   - apiGroups: ["platform.adhar.io"]
@@ -189,6 +196,13 @@ rules:
     # (2026-10-17). Observe policy never applies the result, so this grants no
     # power to change an XR.
     verbs: ["get", "list", "watch", "patch"]
+  # The vcluster Cluster composition REGISTERS its data plane by composing a
+  # DataPlane (the controller's own CRD, cluster-scoped) through an Object; without
+  # this the Object is forbidden and no vcluster ever becomes a data plane.
+  # Found by TestProviderKubernetesMayComposeEveryObjectKind (2026-11-29).
+  - apiGroups: ["platform.adhar.io"]
+    resources: ["dataplanes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["agentgateway.dev"]
     resources: ["agentgatewaypolicies"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

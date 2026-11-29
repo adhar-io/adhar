@@ -104,7 +104,10 @@ spec:
                       adhar.io/environment: {{ dig "environment" "dev" $p | quote }}
                       adhar.io/plane: workload
                   spec:
-                    backoffLimit: 6
+                    # Runs ONCE per declaration (no TTL), so it must outlast a store
+                    # that is still starting: 6 gave up after ~6 minutes on a fresh
+                    # cluster and left argo-artifacts unready for good (2026-11-29).
+                    backoffLimit: 20
                     template:
                       spec:
                         restartPolicy: OnFailure
