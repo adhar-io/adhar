@@ -1,5 +1,27 @@
 crds:
   enabled: true
+
+# The Kyverno 1.20 legacy-policy gate (chart 3.10.0), left ON and stated so nobody
+# "fixes" it by acknowledging. 1.20 deleted the kyverno.io engine: a ClusterPolicy,
+# Policy, (Cluster)CleanupPolicy or kyverno.io/v2 PolicyException still on a
+# cluster enforces NOTHING, silently. The platform ships none
+# (TestNoLegacyKyvernoPolicyShips), so on a fresh cluster the check passes
+# (`kyverno check-legacy-policies` exits 0 with no CRDs, and with the CRDs but no
+# objects). Its value is on a cluster being MIGRATED: the render-time `lookup` never
+# runs here (`helm template`), but the hook Job does — Argo CD maps
+# `helm.sh/hook: pre-install,pre-upgrade` to a PreSync hook — so the engine stays
+# on 1.19, which runs the CEL policies too, until Argo CD has pruned every legacy
+# ClusterPolicy the policy packages replaced and Crossplane has garbage-collected
+# the ones CompliancePolicy used to compose. The kyverno Application then fails
+# its sync and retries (retry limit -1, 20 s cap) instead of moving to an engine
+# that would leave those policies inert. A team's own legacy policy holds it the
+# same way; migrate it (or delete it) rather than setting
+# acknowledgeLegacyPoliciesNotEnforced, which only accepts the loss of
+# enforcement. Guard: TestKyvernoLegacyPolicyGateStaysOn.
+upgrade:
+  acknowledgeLegacyPoliciesNotEnforced: false
+  legacyPolicyCheck:
+    enabled: true
 # Each policy's OWN failurePolicy decides (user decision DEC-4, 2026-11-14). This
 # flag used to force every policy webhook to Ignore: on a single-node local cluster
 # the admission controller gets probe-killed under load, and with Fail webhooks

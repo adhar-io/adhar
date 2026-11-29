@@ -400,9 +400,10 @@ ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -
 GOLANGCI_LINT_VERSION ?= latest
 HELM_VERSION ?= v4.2.4
 # The kyverno CLI `make policy-test` runs: the version of the admission controller
-# the platform deploys (platform/stack/packages/security/kyverno, chart 3.9.0), so
-# a fixture proves what the cluster will actually admit.
-KYVERNO_VERSION ?= v1.19.0
+# the platform deploys (platform/stack/packages/security/kyverno, chart 3.10.0), so
+# a fixture proves what the cluster will actually admit. 1.20 runs ONLY the
+# policies.kyverno.io (CEL) types: its CLI refuses a legacy ClusterPolicy outright.
+KYVERNO_VERSION ?= v1.20.0
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.

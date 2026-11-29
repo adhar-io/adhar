@@ -20,8 +20,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LOCALBIN="${LOCALBIN:-${ROOT}/bin}"
-# The admission controller the platform deploys (security/kyverno, chart 3.9.0).
-KYVERNO_VERSION="${KYVERNO_VERSION:-v1.19.0}"
+# The admission controller the platform deploys (security/kyverno, chart 3.10.0).
+KYVERNO_VERSION="${KYVERNO_VERSION:-v1.20.0}"
 KYVERNO="${KYVERNO:-${LOCALBIN}/kyverno}"
 
 install_kyverno() {

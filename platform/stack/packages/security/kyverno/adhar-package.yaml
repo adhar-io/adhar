@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: kyverno
 category: security
-version: "3.9.0"
+version: "3.10.0"
 description: 'Kyverno policy engine: admission validation, mutation and generation, with PolicyReports for every result.'
 maintainer:
   name: Adhar Platform Team
