@@ -317,6 +317,11 @@ func (r *Reconciler) scaleDown(ctx context.Context, spec *clusterSpec, nodeName 
 	}
 	if err := remover.RemoveWorkerNode(ctx, clusterID, nodeName); err != nil {
 		r.publishScale(ctx, events.TypeNodeRemoved, clusterID, "", nodeName, 0, err)
+		// The drain finished but the machine is still here: give it back rather
+		// than leave a cordoned node no later tick will ever choose again.
+		if rerr := r.liftAutoscalerCordon(ctx, nodeName); rerr != nil {
+			return fmt.Errorf("%w; and returning %s to service failed: %v", err, nodeName, rerr)
+		}
 		return err
 	}
 	r.publishScale(ctx, events.TypeNodeRemoved, clusterID, "", nodeName, 0, nil)
@@ -366,19 +371,10 @@ func (r *Reconciler) drainOrRestore(ctx context.Context, nodeName string) error 
 		return err
 	}
 	// The reconcile context may be what ended the drain, so the uncordon gets
-	// its own short deadline.
-	uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	node := &corev1.Node{}
-	if gerr := r.Get(uctx, types.NamespacedName{Name: nodeName}, node); gerr != nil {
-		return fmt.Errorf("%w; and the node could not be read to uncordon it: %v", err, gerr)
-	}
-	if node.Spec.Unschedulable {
-		patched := node.DeepCopy()
-		patched.Spec.Unschedulable = false
-		if perr := r.Patch(uctx, patched, client.MergeFrom(node)); perr != nil {
-			return fmt.Errorf("%w; and uncordoning %s failed: %v", err, nodeName, perr)
-		}
+	// its own short deadline (inside liftAutoscalerCordon), and it clears the
+	// cordon mark this drain added.
+	if lerr := r.liftAutoscalerCordon(ctx, nodeName); lerr != nil {
+		return fmt.Errorf("%w; and uncordoning %s failed: %v", err, nodeName, lerr)
 	}
 	log.FromContext(ctx).Info("drain did not finish; node returned to service", "node", nodeName, "error", err.Error())
 	return err
@@ -398,6 +394,13 @@ func (r *Reconciler) drainNode(ctx context.Context, nodeName string) (cordonedHe
 	if !node.Spec.Unschedulable {
 		patched := node.DeepCopy()
 		patched.Spec.Unschedulable = true
+		// The mark says THIS autoscaler cordoned the node, and when, so a cordon
+		// that outlives its scale-down (a failed removal, a controller restarted
+		// mid-drain) is lifted later — and an operator's cordon, unmarked, never is.
+		if patched.Annotations == nil {
+			patched.Annotations = map[string]string{}
+		}
+		patched.Annotations[autoscalerCordonAnnotation] = r.Now().UTC().Format(time.RFC3339)
 		if err := r.Patch(ctx, patched, client.MergeFrom(node)); err != nil {
 			return false, fmt.Errorf("cordoning node %s: %w", nodeName, err)
 		}
@@ -514,4 +517,64 @@ func marshalOrNil(v any) json.RawMessage {
 		return nil
 	}
 	return b
+}
+
+// autoscalerCordonAnnotation marks a cordon THIS autoscaler added, with when.
+const autoscalerCordonAnnotation = "adhar.io/autoscaler-cordoned-at"
+
+// staleCordonAfter is how long an autoscaler cordon may outlive its scale-down
+// before a later tick lifts it: a drain is bounded by drainTimeout, removal by
+// the provider's own timeouts, so a mark older than this belongs to a
+// scale-down that is no longer running.
+func (r *Reconciler) staleCordonAfter() time.Duration {
+	return r.drainTimeout() + 25*time.Minute
+}
+
+// liftAutoscalerCordon uncordons a node this autoscaler cordoned and clears the
+// mark. A node without the mark — an operator's cordon — is left alone.
+func (r *Reconciler) liftAutoscalerCordon(ctx context.Context, nodeName string) error {
+	uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	node := &corev1.Node{}
+	if err := r.Get(uctx, types.NamespacedName{Name: nodeName}, node); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if _, marked := node.Annotations[autoscalerCordonAnnotation]; !marked {
+		return nil
+	}
+	patched := node.DeepCopy()
+	patched.Spec.Unschedulable = false
+	delete(patched.Annotations, autoscalerCordonAnnotation)
+	if err := r.Patch(uctx, patched, client.MergeFrom(node)); err != nil {
+		return err
+	}
+	log.FromContext(ctx).Info("autoscaler cordon lifted; node returned to service", "node", nodeName)
+	return nil
+}
+
+// liftStaleCordons returns to service every node still carrying an autoscaler
+// cordon older than staleCordonAfter. It runs every tick, before any gate.
+func (r *Reconciler) liftStaleCordons(ctx context.Context) error {
+	nodes := &corev1.NodeList{}
+	if err := r.List(ctx, nodes); err != nil {
+		return err
+	}
+	now := r.Now()
+	for _, n := range nodes.Items {
+		at, marked := n.Annotations[autoscalerCordonAnnotation]
+		if !marked || !n.Spec.Unschedulable || n.DeletionTimestamp != nil {
+			continue
+		}
+		when, err := time.Parse(time.RFC3339, at)
+		if err == nil && now.Sub(when) < r.staleCordonAfter() {
+			continue
+		}
+		if err := r.liftAutoscalerCordon(ctx, n.Name); err != nil {
+			return fmt.Errorf("lifting stale autoscaler cordon on %s: %w", n.Name, err)
+		}
+	}
+	return nil
 }

@@ -175,7 +175,7 @@ func (r *Reconciler) dueIn(now time.Time) time.Duration {
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;patch;update;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=pods/eviction,verbs=create
-// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims;persistentvolumes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=storage.k8s.io,resources=csinodes,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets;configmaps,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
@@ -260,6 +260,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 	// lifted.
 	if err := r.clearStartupTaints(ctx); err != nil {
 		logger.Error(err, "clearing CSI startup taints")
+	}
+	// A cordon this autoscaler added that outlived its scale-down (a failed
+	// removal, a restart mid-drain) would strand the node forever: a cordoned
+	// node is never a candidate again. See liftStaleCordons.
+	if err := r.liftStaleCordons(ctx); err != nil {
+		logger.Error(err, "lifting stale autoscaler cordons")
 	}
 
 	// Also before the autoscaling gate: Headlamp sign-in needs the API server
@@ -465,6 +471,10 @@ func (r *Reconciler) snapshot(ctx context.Context, platform *v1alpha1.AdharPlatf
 	if err != nil {
 		return nil, err
 	}
+	nodeLocal, err := r.nodeLocalVolumes(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	// A missing cluster spec is not fatal for the read-only half of the tick:
 	// status still reports utilization, and the action (which needs it) fails
@@ -500,6 +510,7 @@ func (r *Reconciler) snapshot(ctx context.Context, platform *v1alpha1.AdharPlatf
 			Nodes:             nodes.Items,
 			Pods:              pods.Items,
 			RWOClaims:         rwo,
+			NodeLocalVolumes:  nodeLocal,
 			VolumesPerNode:    r.volumesPerNode(ctx),
 			NodeCPUUsageMilli: usage,
 			Gangs:             gangs,
@@ -576,6 +587,40 @@ func (r *Reconciler) volumesPerNode(ctx context.Context) int {
 		}
 	}
 	return best
+}
+
+// nodeLocalVolumes maps each node to one Bound PersistentVolume pinned to it by
+// a required node affinity on the hostname — a node-local volume (local-path /
+// adhar-local), whose data is that machine's disk. See Snapshot.NodeLocalVolumes.
+func (r *Reconciler) nodeLocalVolumes(ctx context.Context) (map[string]string, error) {
+	pvs := &corev1.PersistentVolumeList{}
+	if err := r.List(ctx, pvs); err != nil {
+		return nil, err
+	}
+	return NodeLocalVolumesOf(pvs.Items), nil
+}
+
+// NodeLocalVolumesOf is nodeLocalVolumes over a PV list (pure, for tests).
+func NodeLocalVolumesOf(pvs []corev1.PersistentVolume) map[string]string {
+	out := map[string]string{}
+	for _, pv := range pvs {
+		if pv.Status.Phase != corev1.VolumeBound || pv.Spec.ClaimRef == nil || pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
+			continue
+		}
+		claim := pv.Spec.ClaimRef.Namespace + "/" + pv.Spec.ClaimRef.Name
+		for _, term := range pv.Spec.NodeAffinity.Required.NodeSelectorTerms {
+			for _, e := range term.MatchExpressions {
+				if e.Key == corev1.LabelHostname && e.Operator == corev1.NodeSelectorOpIn {
+					for _, node := range e.Values {
+						if _, seen := out[node]; !seen {
+							out[node] = claim
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 // readWriteOnceClaims indexes the PVCs whose access mode ties them to one

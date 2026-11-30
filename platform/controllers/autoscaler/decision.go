@@ -231,6 +231,16 @@ type Snapshot struct {
 	// follow the pod to another node without an orderly detach we do not
 	// control here.
 	RWOClaims map[string]bool
+	// NodeLocalVolumes maps a node to one "<namespace>/<claim>" of a Bound
+	// PersistentVolume pinned to it by node affinity (adhar-local, the default
+	// class: the data lives on that machine's disk). Such a node is never
+	// retired, WHEREVER its pod is at the moment: on 2026-11-29 the DigitalOcean
+	// autoscaler chose workers-3 while Harbor's database pod was not on it (it was
+	// restarting), cordoned it, and the node was never removed or uncordoned —
+	// Harbor's database, Redis and Trivy, whose volumes live only there, stayed
+	// Pending for 30 hours and every build failed. Removing it would have
+	// destroyed the data outright.
+	NodeLocalVolumes map[string]string
 	// VolumesPerNode is the CSI attach limit a single worker advertises
 	// (CSINode.spec.drivers[].allocatable.count) — 7 on DigitalOcean. It is how
 	// many pending volume-limited pods one new worker can actually absorb, so
@@ -485,7 +495,7 @@ func decide(s Snapshot) Decision {
 		d.Reason = "cluster idle but every worker joined too recently to retire"
 		return d
 	}
-	candidate, why := scaleDownCandidate(drainable, s.Pods, s.RWOClaims)
+	candidate, why := scaleDownCandidate(drainable, s.Pods, s.RWOClaims, s.NodeLocalVolumes)
 	if candidate == "" {
 		d.Reason = "cluster idle but no worker is safe to drain: " + why
 		return d
@@ -843,7 +853,7 @@ func fitsAnyWorkerShape(p corev1.Pod, workers []corev1.Node) bool {
 
 // scaleDownCandidate picks the emptiest worker that is safe to drain, or ""
 // plus the reason nothing qualified.
-func scaleDownCandidate(workers []corev1.Node, pods []corev1.Pod, rwoClaims map[string]bool) (string, string) {
+func scaleDownCandidate(workers []corev1.Node, pods []corev1.Pod, rwoClaims map[string]bool, nodeLocal map[string]string) (string, string) {
 	byNode := map[string][]corev1.Pod{}
 	for _, p := range pods {
 		if p.Spec.NodeName == "" || isTerminated(p) {
@@ -890,6 +900,12 @@ func scaleDownCandidate(workers []corev1.Node, pods []corev1.Pod, rwoClaims map[
 
 	blocked := ""
 	for _, c := range ranked {
+		if claim := nodeLocal[c.name]; claim != "" {
+			if blocked == "" {
+				blocked = c.name + ": holds node-local volume of " + claim + " (its data lives on this machine)"
+			}
+			continue
+		}
 		if why := unsafeToDrain(byNode[c.name], rwoClaims); why != "" {
 			if blocked == "" {
 				blocked = c.name + ": " + why
