@@ -278,7 +278,7 @@ spec:
                               - { name: TOKEN_URL, value: "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/token" }
                               - { name: TEMPORAL_ADDRESS, value: "temporal-frontend.adhar-system.svc.cluster.local:7233" }
                               - { name: TEMPORAL_TLS_SERVER_NAME, value: "temporal-frontend.adhar-system.svc" }
-                              - { name: TEMPORAL_TLS_CA_PATH, value: /etc/temporal/ca/ca.crt }
+                              - { name: TEMPORAL_TLS_SERVER_CA_CERT_PATH, value: /etc/temporal/ca/ca.crt }
                             command: [sh, -c]
                             args:
                               - |
@@ -889,7 +889,7 @@ spec:
                               - { name: TOKEN_URL, value: "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/token" }
                               - { name: TEMPORAL_ADDRESS, value: "temporal-frontend.adhar-system.svc.cluster.local:7233" }
                               - { name: TEMPORAL_TLS_SERVER_NAME, value: "temporal-frontend.adhar-system.svc" }
-                              - { name: TEMPORAL_TLS_CA_PATH, value: /etc/temporal/ca/ca.crt }
+                              - { name: TEMPORAL_TLS_SERVER_CA_CERT_PATH, value: /etc/temporal/ca/ca.crt }
                             command: [sh, -c]
                             args:
                               - |

@@ -1649,8 +1649,8 @@ them can be reversed later; each names where a reversal would land.
 | V-4 | (a) s3store on RustFS: write, archived read, archived-visibility `=` query, path-style; (b) a RustFS user and policy limited to `temporal-archive`; (c) a namespace accepts the `s3://` archival URI while the cluster-level provider is configured but archival is disabled (UNVERIFIED; if not, the no-scoped-user outcome is permanent for namespaces created then) | T0 — **VERIFIED 2026-12-02**: (a), (b), (c) all hold; archival ON (§13.3.1) |
 | V-5 | A bearer on the frontend HTTP API `/api/v1` reaches the ClaimMapper (`service/frontend/http_api_server.go`) and is authorised | T0 — **VERIFIED 2026-12-02** (§13.3.1) |
 | V-6 | CPU and memory at 128 versus 512 history shards on the CNPG cluster, idle and under T0-11 | T0 — **MEASURED 2026-12-02: 128 kept** (§13.3.1) |
-| V-7 | Events per step, from real histories (§7.8) | T1 |
-| V-8 | Interpreter RSS and CPU per namespace, including informer start-up and CEL | T1 |
+| V-7 | Events per step, from real histories (§7.8) | T1 — **MEASURED 2026-12-03**: 6.7–11 events per activity including workflow tasks (estimate of ~6 was low); `Validate` now uses 9 (§13.3.2) |
+| V-8 | Interpreter RSS and CPU per namespace, including informer start-up and CEL | T1 — **MEASURED 2026-12-03**: idle 1m CPU / 43 MiB working set; 3 runs × 10 parallel steps 11m avg, peak 55 MiB — 20m/48Mi requests and 128Mi limit hold (§13.3.2) |
 | V-9 | Keycloak FGAP v2 can limit the provisioner to client `temporal` (roles, composites) and clients prefixed `temporal-w-` | T0 — **REFUTED 2026-12-02** (§13.3.1; design change for T1) |
 | V-13 | The server hot-reloads rotated TLS files | T0 — **REFUTED by default, VERIFIED with `global.tls.refreshInterval`** (§13.3.1; values changed) |
 | V-14 | The CLI accepts namespace names with `.adhar`; the deprecate flag name; `search-attribute create` idempotent for the same type | T0 — **VERIFIED 2026-12-02**, three findings (§13.3.1) |
@@ -1660,12 +1660,12 @@ them can be reversed later; each names where a reversal would land.
 | V-20 | protobuf 4.35.1 runtime with Temporal's gencode (else `temporal-shaded`) | T4 |
 | V-21 | Spring binding names of `deployment-properties.*` | T4 |
 | V-22 | The Java `isContinueAsNewSuggested` name; MDC population by the SDK | T4 |
-| V-23 | `approximate_backlog_count` exists in 1.32 with a `task_queue` label | T1 |
+| V-23 | `approximate_backlog_count` exists in 1.32 with a `task_queue` label | T1 — **DEFERRED** (not run; KEDA keeps `minReplicaCount: 1` until it is) |
 | V-24 | The generator's rendered-config assertions (§5.1 step 4) pass, and fail when a key is moved (mutation) | T0 — **VERIFIED 2026-12-02** (§13.3.1) |
 | V-26 | Whether the console's Keycloak access token ever reaches browser JavaScript (informational now: T-22) | T2 |
 | V-27 | Release years of temporal-operator v0.22.0 (31 Oct) and temporal-worker-controller v1.15.0 (24 Nov) | info |
-| V-28 | The KEDA Prometheus trigger of §6.3 scales an interpreter 0 → 1 on a new `DurableRun`, a firing timer and a backlog, and never to 0 with a task in flight | T1 |
-| V-29 | Whether Kyverno can emit P5/P6 as native `ValidatingAdmissionPolicy` on this cluster | T1 |
+| V-28 | The KEDA Prometheus trigger of §6.3 scales an interpreter 0 → 1 on a new `DurableRun`, a firing timer and a backlog, and never to 0 with a task in flight | T1 — **DEFERRED** (no KEDA on the T1 Kind cluster; `minReplicaCount: 1` ships) |
+| V-29 | Whether Kyverno can emit P5/P6 as native `ValidatingAdmissionPolicy` on this cluster | T1 — **DEFERRED** (P5 verified live through the Kyverno webhook, §13.3.2) |
 | V-30 | `frontend.enablePrincipalPropagation` stamps the expected `sub` on events (read back through `GetWorkflowExecutionHistory`) | T0 — **VERIFIED 2026-12-02** (`principal {type: jwt, name: <sub>}`) (§13.3.1) |
 | V-31 | A CLI token (`adhar-cli`, with the `adhar-console` audience) is accepted by the BFF and exchanged | T2 |
 
@@ -1735,6 +1735,31 @@ instead of role mappings on a service-account user, which removes user-managemen
 from the path entirely. Because a ConfigMap writer in `adhar-system` could then
 request roles, T1 must admit those ConfigMaps only from Crossplane (a P6-style
 fail-closed policy).
+
+#### 13.3.2 T1 evidence (2026-12-03)
+
+Throw-away Kind cluster `temporal-t1` (T0's approach: the package's real manifests, Secrets ESO would mint made by hand, Kyverno 1.20 from the repo chart, the REAL `keycloak-config.yaml` job and its temporal tenancy reconciler). The TemporalNamespace and DurableWorker compositions were rendered with `crossplane render` and their output applied as `provider-kubernetes`. The interpreter ran from a locally built platform image. Scripts and logs are in the lane scratchpad (`lanes2/T1/e2e/part*.log`). The cluster was deleted afterwards.
+
+- **Admission and RBAC.** A `DurableRun` naming another actor was refused by P5. Creating one in another project's namespace was RBAC-forbidden. `spec` is immutable (CRD rule). A person cannot write `status`. A tenancy request ConfigMap written by the cluster admin was refused by the fail-closed request policy, while `provider-kubernetes` was admitted.
+- **The interpreter, end to end.** The definition had a container step with outputs, an HTTP step from the tenant namespace, a 3-way fan-out (the parallel branch), an approval, a signal and a 20 s timer, then a step reading the first step's output, and `onExit`. It was started through a `DurableRun`, which settled `Done/Succeeded`.
+  - Approval by a group the frozen run does not name: Refused.
+  - Approval by `org-acme-admin`: Accepted. A second approval of the same node: Refused.
+  - Signals with a payload failing the declared schema, or undeclared: Refused. A valid signal: Accepted, and the run moved on.
+  - Self-approval under `forbidSelfApproval`: Refused.
+  - Cancel while waiting for approval: `Cancelled`, and `onExit` ran.
+  - Saga cancel: the compensation ran, then `onExit`.
+  - Interpreter pod killed mid-step: ONE Job (user attempt 0) was adopted, and the run Succeeded.
+  - Cancel mid-step: the step's Job was deleted.
+- **Temporal authorisation.** Checked with real tokens (people's exchanged tokens, both interpreters', a `DurableWorker`'s) on `List`, `Start`, `PollWorkflowTaskQueue` and `RespondActivityTaskCompletedById`:
+  - People read their own project's namespaces only and can never write.
+  - Each interpreter writes only its own `<ns>` and `<ns>.adhar`.
+  - The team worker writes `<ns>` and is refused all four calls in `<ns>.adhar` (T-5).
+  - The org admin reads both projects.
+- **Three defects found and fixed:**
+  - The provisioner set `TEMPORAL_TLS_CA_PATH`, which CLI 1.10 ignores; it reads `TEMPORAL_TLS_SERVER_CA_CERT_PATH` (guard `TestTemporalCLIJobsUseEnvTheCLIReads`).
+  - The output-wrapper init container copied the ~250 MB platform binary and was OOM-killed. There is now a separate ~12 MB `adhar-step` binary in the image.
+  - The interpreter's token cache compared against Go's monotonic clock. After a host suspend it served an expired token ("Request unauthorized" for minutes). This is very likely T0's unexplained 6-minute soak failure (V-1). Tokens are now replaced a minute before their own `exp` on the wall clock (`TestInterpreterTokensFollowTheWallClock`).
+- **V-7:** 6.7–11 events per activity (rc-2: 86 events, 10 activities). **V-8:** see the table. Provisioner Jobs completed (both Temporal namespaces and the search attributes) after up to 3 in-pod restarts on a freshly started server; the cause was not investigated.
 
 **Footprint for Q-6 (local).** Idle, one CNPG instance, on Kind: the whole engine
 uses about **0.1 CPU and 0.5 GiB** (0.4 CPU in the minutes after activity); at a
