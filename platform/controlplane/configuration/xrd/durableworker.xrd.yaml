@@ -1,0 +1,115 @@
+# DurableWorker — a team's code-first Temporal worker (or client), declared beside
+# the application that runs it (docs/design/0029 §6.5, D-21, D-32).
+#
+# A team commits this to its app repository (deploy/base/durableworker.yaml),
+# promoted with the app. It takes NO namespace parameter: it acts on the
+# namespace it lives in, which must already be wired for Temporal by its
+# Project (label adhar.io/temporal-namespace, set only through the Project
+# composition). It gets its OWN Keycloak client `temporal-w-<ns>-<name>` holding
+# `<ns>:write` and nothing else — never `<ns>.adhar`, the interpreter's
+# namespace (D-36), and never a credential from the organisation's store
+# (INV-T6). The worker name `interpreter` is reserved.
+#
+# `workflowTypes`, `signals` and `updates` are the catalogue the console and the
+# canvas offer ("Code workflow" nodes); Temporal has no API to list them, so they
+# are declared here and published on status.catalog.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: durableworkers.platform.adhar.io
+spec:
+  group: platform.adhar.io
+  scope: Namespaced
+  names:
+    kind: DurableWorker
+    plural: durableworkers
+    shortNames: [dw]
+  defaultCompositionRef:
+    name: durableworker-local
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: APPLICATION
+          type: string
+          jsonPath: .spec.parameters.application
+        - name: QUEUE
+          type: string
+          jsonPath: .status.catalog.taskQueue
+        - name: READY
+          type: string
+          jsonPath: .status.conditions[?(@.type=='Ready')].status
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [parameters]
+              properties:
+                parameters:
+                  type: object
+                  required: [application]
+                  properties:
+                    application:
+                      type: string
+                      description: The application (adhar.io/application) whose pods run this worker.
+                    mode:
+                      type: string
+                      enum: [worker, client]
+                      default: worker
+                      description: >-
+                        client = the app only starts, signals and queries workflows
+                        (Temporal has no narrower role than write for that, so the
+                        credential is the same).
+                    taskQueue:
+                      type: string
+                      description: Defaults to the application.
+                    workflowTypes:
+                      type: array
+                      items:
+                        type: object
+                        required: [name]
+                        properties:
+                          name: { type: string }
+                          description: { type: string }
+                          input:
+                            type: object
+                            x-kubernetes-preserve-unknown-fields: true
+                          signals:
+                            type: array
+                            items:
+                              type: object
+                              required: [name]
+                              properties:
+                                name: { type: string }
+                                schema:
+                                  type: object
+                                  x-kubernetes-preserve-unknown-fields: true
+                          updates:
+                            type: array
+                            items:
+                              type: object
+                              required: [name]
+                              properties:
+                                name: { type: string }
+                                schema:
+                                  type: object
+                                  x-kubernetes-preserve-unknown-fields: true
+                    schemas:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    versioning:
+                      type: string
+                      enum: [autoUpgrade]
+                      default: autoUpgrade
+            status:
+              type: object
+              properties:
+                catalog:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                credentialSecret: { type: string }
+                ready: { type: boolean }
+                message: { type: string }

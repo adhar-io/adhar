@@ -1,0 +1,15 @@
+# adhar-tenant-route-hostnames on a host whose first label is an environment
+# (see resources.yaml).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-route-hostnames-env-host
+policies:
+  - policy-under-test.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - { policy: adhar-tenant-route-hostnames, kind: HTTPRoute, resources: [collided-hijack-keycloak, collided-nested, collided-from-dev, dev-suffix-on-test-host], result: fail }
+  - { policy: adhar-tenant-route-hostnames, kind: HTTPRoute, resources: [collided-own-test, env-subspace-test, dev-own], result: pass }
+  - { policy: adhar-tenant-route-hostnames, kind: HTTPRoute, resources: [platform-keycloak], result: skip }

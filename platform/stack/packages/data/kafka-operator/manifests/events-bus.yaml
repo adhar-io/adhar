@@ -163,10 +163,20 @@ metadata:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
   replicas: 1
-  # The PLAIN internal listener. The bridge is reachable only inside the
-  # cluster and only over the Service below, and the TLS listener would need
-  # the cluster CA mounted here for no gain on that path.
-  bootstrapServers: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9092
+  # The `scram` listener, as KafkaUser adhar-events-bridge (manifests/users.yaml):
+  # it may write and read the event topics above and nothing else, so a request
+  # that reaches the bridge cannot reach a tenant's topic through it. SASL over
+  # plain TCP rather than the `tls` listener: the path never leaves the cluster
+  # network, and TLS would need the cluster CA mounted here for no gain.
+  bootstrapServers: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094
+  authentication:
+    type: scram-sha-512
+    username: adhar-events-bridge
+    # Written by the User Operator from the KafkaUser of the same name; the
+    # bridge starts once it exists.
+    passwordSecret:
+      secretName: adhar-events-bridge
+      password: password
   http:
     port: 8080
     # NO `cors` BLOCK. An empty allow-list is not "deny everything" — Strimzi
@@ -284,3 +294,37 @@ spec:
       path: /metrics
       interval: 30s
       scrapeTimeout: 10s
+---
+# Who may reach the bridge (2026-12-02). The bridge has no authentication of its
+# own: anything that can open a connection to it publishes as the platform and
+# reads the whole platform history (every organisation's tenancy and batch
+# events). Its publishers all run in adhar-system (the manager, the Console, the
+# workflow interpreter), and its readers come through the API server's service
+# proxy (`adhar events`, the Console's history views), which is RBAC-gated on
+# `services/proxy`. So the bridge admits adhar-system's pods and the API server,
+# and no tenant pod.
+#
+# A CiliumNetworkPolicy, the house pattern (data/valkey/manifests/networkpolicy.yaml):
+# `kube-apiserver` is the proxy's source; `host` and `remote-node` cover the
+# kubelet's probes and an API server that runs on the host network of another
+# node. Guard: TestTheEventBridgeAdmitsOnlyThePlatform.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: adhar-events-bridge-platform-only
+  namespace: adhar-system
+  labels:
+    adhar.io/component: events
+  annotations:
+    argocd.argoproj.io/sync-wave: "8"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels:
+      strimzi.io/kind: KafkaBridge
+      strimzi.io/cluster: adhar-events
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: adhar-system
+    - fromEntities: [kube-apiserver, host, remote-node]

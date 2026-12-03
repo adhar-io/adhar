@@ -1,0 +1,109 @@
+# Requests as the console gateway / CLI would create them (spec.actor copied from
+# SelfSubjectReview), and forgeries of them. The CRDs arrive in T1-2; the CLI
+# matches these by kind.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRun
+metadata: {name: run-by-alice, namespace: shop-dev}
+spec:
+  actor: {username: "oidc:alice@example.com", groups: ["oidc:ws-team-acme.shop", "system:authenticated"]}
+  definition: {name: release-check, specHash: "sha256:0f"}
+---
+# Same set, other order: still the caller.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableApproval
+metadata: {name: approval-by-alice, namespace: shop-prod}
+spec:
+  actor: {username: "oidc:alice@example.com", groups: ["system:authenticated", "oidc:ws-team-acme.shop"]}
+  run: {workflowId: release-check-1, runId: r1}
+  node: approve-prod
+  decision: approve
+---
+# Forged actor: approving as someone else.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableApproval
+metadata: {name: approval-as-bob, namespace: shop-prod}
+spec:
+  actor: {username: "oidc:bob@example.com", groups: ["oidc:ws-team-acme.shop", "system:authenticated"]}
+  run: {workflowId: release-check-1, runId: r1}
+  node: approve-prod
+  decision: approve
+---
+# Forged groups: claiming an approver group the caller is not in.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableApproval
+metadata: {name: approval-extra-group, namespace: shop-prod}
+spec:
+  actor: {username: "oidc:alice@example.com", groups: ["oidc:ws-team-acme.shop", "system:authenticated", "oidc:org-acme-admin"]}
+  run: {workflowId: release-check-1, runId: r1}
+  node: approve-prod
+  decision: approve
+---
+# Dropping a group is a forgery too (the set must be equal).
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRun
+metadata: {name: run-fewer-groups, namespace: shop-dev}
+spec:
+  actor: {username: "oidc:alice@example.com", groups: ["oidc:ws-team-acme.shop"]}
+  definition: {name: release-check, specHash: "sha256:0f"}
+---
+# No actor at all.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRunAction
+metadata: {name: action-no-actor, namespace: shop-dev}
+spec:
+  run: {scope: canvas, workflowId: w1, runId: r1}
+  action: cancel
+---
+# A cancel in prod is not destructive: the team may.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRunAction
+metadata: {name: prod-cancel-by-alice, namespace: shop-prod}
+spec:
+  actor: {username: "oidc:alice@example.com", groups: ["oidc:ws-team-acme.shop", "system:authenticated"]}
+  run: {scope: canvas, workflowId: w1, runId: r1}
+  action: cancel
+---
+# Terminate / reset in prod: platform staff or the org's admins only.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRunAction
+metadata: {name: prod-terminate-by-alice, namespace: shop-prod}
+spec:
+  actor: {username: "oidc:alice@example.com", groups: ["oidc:ws-team-acme.shop", "system:authenticated"]}
+  run: {scope: canvas, workflowId: w1, runId: r1}
+  action: terminate
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRunAction
+metadata: {name: prod-reset-by-alice, namespace: shop-prod}
+spec:
+  actor: {username: "oidc:alice@example.com", groups: ["oidc:ws-team-acme.shop", "system:authenticated"]}
+  run: {scope: canvas, workflowId: w1, runId: r1}
+  action: reset
+  reset: {to: last-completed}
+---
+# Terminate in dev: the team may.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRunAction
+metadata: {name: dev-terminate-by-alice, namespace: shop-dev}
+spec:
+  actor: {username: "oidc:alice@example.com", groups: ["oidc:ws-team-acme.shop", "system:authenticated"]}
+  run: {scope: canvas, workflowId: w1, runId: r1}
+  action: terminate
+---
+# As the org admin (staff dir).
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRunAction
+metadata: {name: prod-terminate-by-carol, namespace: shop-prod}
+spec:
+  actor: {username: "oidc:carol@example.com", groups: ["oidc:org-acme-admin", "system:authenticated"]}
+  run: {scope: canvas, workflowId: w1, runId: r1}
+  action: terminate
+---
+# An org admin of ANOTHER organisation is not this one's.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRunAction
+metadata: {name: prod-terminate-by-other-org-admin, namespace: shop-prod}
+spec:
+  actor: {username: "oidc:carol@example.com", groups: ["oidc:org-acme-admin", "system:authenticated"]}
+  run: {scope: canvas, workflowId: w1, runId: r1}
+  action: terminate

@@ -1,0 +1,6 @@
+adhar-durableworkflow-drafts-dev-only:
+  shop-test/release-check-draft-bob: DurableWorkflow release-check-draft-bob is a draft
+  shop-dev/yes-draft-alice: DurableWorkflow yes-draft-alice sets adhar.io/workflow-draft to
+  shop-dev/release-check-alice: Draft DurableWorkflow release-check-alice must be named
+  shop-dev/forever-draft-alice: Draft DurableWorkflow forever-draft-alice must carry
+  shop-dev/longlived-draft-alice: Draft DurableWorkflow longlived-draft-alice must carry

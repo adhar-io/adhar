@@ -6,7 +6,31 @@
 deploymentMode: SingleBinary
 
 loki:
-  auth_enabled: false
+  # One tenant per organisation (design 0030 D5/§6). Every client names its
+  # tenant: Alloy per stream (loki.process "tenant"), Faro and falcosidekick
+  # `adhar`, the observability MCP server and the console the caller's
+  # organisation, Grafana's staff datasource every tenant. A request without
+  # X-Scope-OrgID is refused (`401 no org id`), so a NEW client must name one:
+  # TestLokiAuthFlipsWhenEveryClientNamesATenant lists every file that talks to
+  # Loki. History from before the flip stays in the legacy tenant `fake`
+  # (staff read it as `adhar|fake|…`) until the 30-day retention ages it out.
+  auth_enabled: true
+  # Staff read across organisations with `adhar|fake|<orgs…>` (the
+  # reconciler-written Grafana datasource, the console).
+  querier:
+    multi_tenant_queries_enabled: true
+  # The chart ships timeoutSeconds: 1 (TestNoProbeShipsAOneSecondTimeout). It
+  # was a hand-edit in manifests/install.yaml until 2026-12-02, which the
+  # regeneration for design 0030 reverted.
+  readinessProbe:
+    httpGet:
+      path: /ready
+      port: http-metrics
+    periodSeconds: 10
+    initialDelaySeconds: 15
+    successThreshold: 1
+    failureThreshold: 3
+    timeoutSeconds: 5
   commonConfig:
     replication_factor: 1
   # Chunks and index live in the platform MinIO (bucket `loki`, provisioned by

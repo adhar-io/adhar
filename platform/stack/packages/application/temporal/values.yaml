@@ -1,0 +1,387 @@
+# Chart values for temporalio/temporal 1.8.0 — the ONLY place a chart knob
+# changes (docs/design/0029-temporal-durable-workflows.md §5.2). Rendered by
+# generate-manifests.sh, which then post-renders what the chart cannot express
+# and ASSERTS the rendered server config (§5.1 step 4): a key the chart ignores
+# fails the generator rather than shipping silently.
+#
+# Every path below was read from the chart's values.yaml and templates at the
+# temporal-1.8.0 tag (2026-12-02). Traps the chart sets for a guess:
+#   * per-service `additionalEnv` REPLACES server.additionalEnv, it does not merge
+#     (server-deployment.yaml: `default $.Values.server.additionalEnv
+#     $serviceValues.additionalEnv`) — so the services that need the archive
+#     credential repeat the tracing env through the anchor below;
+#   * `server.archival` / `server.namespaceDefaults` sit beside `server.config`,
+#     not inside it (server-configmap.yaml);
+#   * the schema Job reads its volumes from `admintools.additional*`, not from
+#     `server.additional*`, so the database CA is mounted in both.
+
+server:
+  image:
+    repository: temporalio/server
+    tag: 1.32.2
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  metrics:
+    # The package ships its own ServiceMonitor with the namespace relabelling
+    # (manifests/platform/metrics.yaml); the chart's would scrape without it.
+    annotations:
+      enabled: false
+    serviceMonitor:
+      enabled: false
+  securityContext:
+    fsGroup: 1000
+    runAsUser: 1000
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  # The CNPG cluster's CA (CNPG publishes it as `<cluster>-ca`, which ALSO holds
+  # the CA's private key — so only `ca.crt` is projected into the pod).
+  additionalVolumes:
+    - name: db-ca
+      secret:
+        secretName: temporal-db-ca
+        items:
+          - key: ca.crt
+            path: ca.crt
+  additionalVolumeMounts:
+    - name: db-ca
+      mountPath: /etc/temporal/db-ca
+      readOnly: true
+  # Tracing: the chart has no `otel:` slot, the server reads the standard OTEL_*
+  # environment. Non-archival services get exactly this list.
+  additionalEnv: &tracingEnv
+    - name: OTEL_TRACES_EXPORTER
+      value: otlp
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: http://alloy.adhar-system.svc.cluster.local:4317
+    - name: OTEL_EXPORTER_OTLP_TRACES_INSECURE
+      value: "true"
+  tls:
+    internode:
+      enabled: true
+      secretName: temporal-internode-tls
+      requireClientAuth: true
+      serverName: temporal-internode.adhar-system.svc
+    frontend:
+      enabled: true
+      secretName: temporal-frontend-tls
+      requireClientAuth: false
+      serverName: temporal-frontend.adhar-system.svc
+  config:
+    logLevel: info
+    # T0 V-13 (2026-12-02): the server does NOT re-read rotated certificate files
+    # by default — after cert-manager rotated temporal-frontend-tls and the kubelet
+    # updated the mounted files, both 7233 and 7243 kept serving the old
+    # certificate. RootTLS.refreshInterval (common/config/config.go@v1.32.2) turns
+    # the reload on; deep-merged into the block `server.tls` generates.
+    tls:
+      refreshInterval: 1m
+    persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      # IMMUTABLE after the first install (chart values.yaml:186-187). 128 was
+      # measured against 512 in T0 V-6 (design §13.3); the generator refuses a
+      # render whose value differs from SHARDS in generate-manifests.sh.
+      numHistoryShards: 128
+      datastores:
+        default:
+          sql:
+            pluginName: postgres12_pgx
+            databaseName: temporal
+            connectAddr: temporal-db-rw.adhar-system.svc.cluster.local:5432
+            connectProtocol: tcp
+            user: temporal
+            existingSecret: temporal-db-credentials
+            secretKey: password
+            createDatabase: false
+            manageSchema: true
+            maxConns: 20
+            maxIdleConns: 20
+            maxConnLifetime: 1h
+            tls:
+              enabled: true
+              caFile: /etc/temporal/db-ca/ca.crt
+              enableHostVerification: true
+              serverName: temporal-db-rw.adhar-system.svc.cluster.local
+        visibility:
+          sql:
+            pluginName: postgres12_pgx
+            databaseName: temporal_visibility
+            connectAddr: temporal-db-rw.adhar-system.svc.cluster.local:5432
+            connectProtocol: tcp
+            user: temporal
+            existingSecret: temporal-db-credentials
+            secretKey: password
+            createDatabase: false
+            manageSchema: true
+            maxConns: 10
+            maxIdleConns: 10
+            maxConnLifetime: 1h
+            tls:
+              enabled: true
+              caFile: /etc/temporal/db-ca/ca.crt
+              enableHostVerification: true
+              serverName: temporal-db-rw.adhar-system.svc.cluster.local
+    # Namespaces come ONLY from the TemporalNamespace composition (T1).
+    namespaces:
+      create: false
+    # D-10. iss is never checked by the default claim mapper, so the JWKS URI is
+    # the only trust anchor: the in-cluster realm and nothing else.
+    authorization:
+      jwtKeyProvider:
+        keySourceURIs:
+          - http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/certs
+        refreshInterval: 1m
+      permissionsClaimName: permissions
+      permissionsRegex: '^(?P<namespace>temporal-system|[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.adhar)?):(?P<role>read|write|admin)$'
+      authorizer: default
+      claimMapper: default
+      audience: temporal
+  # D-24 / §5.9, decided by T0 V-4: s3store on RustFS, history and visibility,
+  # with archived reads. The credential is a RustFS user scoped to the bucket
+  # (manifests/platform/archive.yaml), never RustFS root, and only in the four
+  # services that touch the bucket: history and worker write, frontend reads, and
+  # BOTH frontends validate the URIs on every namespace create/update. Matching
+  # and the web UI never get it.
+  archival:
+    history:
+      state: enabled
+      enableRead: true
+      provider:
+        s3store:
+          region: us-east-1
+          endpoint: http://rustfs.adhar-system.svc.cluster.local:9000
+          s3ForcePathStyle: true
+    visibility:
+      state: enabled
+      enableRead: true
+      provider:
+        s3store:
+          region: us-east-1
+          endpoint: http://rustfs.adhar-system.svc.cluster.local:9000
+          s3ForcePathStyle: true
+  # Every namespace is created with the URI (it cannot change afterwards, F-10);
+  # the TemporalNamespace composition switches it on per tier.
+  namespaceDefaults:
+    archival:
+      history:
+        state: disabled
+        URI: s3://temporal-archive
+      visibility:
+        state: disabled
+        URI: s3://temporal-archive
+  dynamicConfig:
+    # F-1 (CVE-2026-87858): MUST stay empty (also the default).
+    callback.allowedAddresses:
+      - value: []
+    # D-13 (default false, pinned).
+    system.enableCrossNamespaceCommands:
+      - value: false
+    frontend.exposeAuthorizerErrors:
+      - value: false
+    # F-6 / D-25: history events carry the authenticated principal.
+    frontend.enablePrincipalPropagation:
+      - value: true
+    limit.blobSize.error:
+      - value: 2097152
+    limit.historyCount.error:
+      - value: 51200
+    # 1.33 flips the default (R-8).
+    system.visibilityAllowList:
+      - value: true
+  frontend:
+    readinessProbe: &rpcReadiness
+      tcpSocket:
+        port: rpc
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    livenessProbe: &rpcLiveness
+      initialDelaySeconds: 150
+      tcpSocket:
+        port: rpc
+      periodSeconds: 10
+      timeoutSeconds: 10
+      failureThreshold: 3
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 768Mi }
+    additionalEnv: &archiveEnv
+      - name: OTEL_TRACES_EXPORTER
+        value: otlp
+      - name: OTEL_EXPORTER_OTLP_ENDPOINT
+        value: http://alloy.adhar-system.svc.cluster.local:4317
+      - name: OTEL_EXPORTER_OTLP_TRACES_INSECURE
+        value: "true"
+      - name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef: { name: temporal-archive-s3, key: accessKey }
+      - name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef: { name: temporal-archive-s3, key: secretKey }
+      - name: AWS_REGION
+        value: us-east-1
+  internal-frontend:
+    enabled: true
+    readinessProbe: *rpcReadiness
+    livenessProbe: *rpcLiveness
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 512Mi }
+    # T0 V-14 (2026-12-02): UpdateNamespace — which the operator API's
+    # AddSearchAttributes calls through the internal-frontend — validates the
+    # archival URIs with an S3 HeadBucket. Without the credential it falls back to
+    # the EC2 metadata endpoint and every search-attribute create fails.
+    additionalEnv: *archiveEnv
+  history:
+    readinessProbe: *rpcReadiness
+    livenessProbe: *rpcLiveness
+    resources:
+      requests: { cpu: 150m, memory: 384Mi }
+      limits: { memory: 1Gi }
+    additionalEnv: *archiveEnv
+  matching:
+    readinessProbe: *rpcReadiness
+    livenessProbe: *rpcLiveness
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 768Mi }
+  worker:
+    # The chart gives the worker no probe at all (it serves no rpc port): probe
+    # its membership port instead.
+    readinessProbe:
+      tcpSocket:
+        port: membership
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    livenessProbe:
+      initialDelaySeconds: 150
+      tcpSocket:
+        port: membership
+      periodSeconds: 10
+      timeoutSeconds: 10
+      failureThreshold: 3
+    resources:
+      requests: { cpu: 50m, memory: 192Mi }
+      limits: { memory: 512Mi }
+    additionalEnv: *archiveEnv
+
+# D-13: no admin-tools Deployment. The `admintools.image` and the volumes below
+# are still read by the schema Job (server-job.yaml).
+admintools:
+  enabled: false
+  image:
+    repository: temporalio/admin-tools
+    tag: "1.32.2"
+    pullPolicy: IfNotPresent
+  additionalVolumes:
+    - name: db-ca
+      secret:
+        secretName: temporal-db-ca
+        items:
+          - key: ca.crt
+            path: ca.crt
+  additionalVolumeMounts:
+    - name: db-ca
+      mountPath: /etc/temporal/db-ca
+      readOnly: true
+
+schema:
+  # Argo CD, not Helm: the generator turns the Job into a Sync hook (wave -2).
+  useHelmHooks: false
+  backoffLimit: 20
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+  securityContext:
+    runAsUser: 1000
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+
+web:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: temporalio/ui
+    tag: 2.58.1
+    pullPolicy: IfNotPresent
+  readinessProbe:
+    initialDelaySeconds: 10
+    httpGet:
+      path: /healthz
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 256Mi }
+  # The UI reaches the frontend over TLS with only the CA (the frontend does not
+  # ask for client certificates). Not `web.tls`: the chart then also points
+  # TEMPORAL_TLS_CERT/KEY at files a CA-only Secret does not have.
+  additionalVolumes:
+    - name: frontend-ca
+      secret:
+        secretName: temporal-frontend-ca
+        items:
+          - key: ca.crt
+            path: ca.crt
+    # The platform's self-signed edge certificate, when it has one
+    # (manifests/platform/ui-edge-ca.yaml.tmpl), for OIDC discovery.
+    - name: edge-ca
+      configMap:
+        name: temporal-ui-edge-ca
+        optional: true
+  additionalVolumeMounts:
+    - name: frontend-ca
+      mountPath: /etc/temporal/frontend-ca
+      readOnly: true
+    - name: edge-ca
+      mountPath: /etc/adhar/edge-ca
+      readOnly: true
+  # §5.6. Hostnames are the platform's default host; stageStack rewrites them.
+  additionalEnv:
+    # Go reads every PEM file in each directory: the image's roots PLUS the edge
+    # certificate — verification stays on.
+    - name: SSL_CERT_DIR
+      value: /etc/ssl/certs:/etc/adhar/edge-ca
+    - name: TEMPORAL_TLS_CA
+      value: /etc/temporal/frontend-ca/ca.crt
+    - name: TEMPORAL_TLS_SERVER_NAME
+      value: temporal-frontend.adhar-system.svc
+    - name: TEMPORAL_TLS_ENABLE_HOST_VERIFICATION
+      value: "true"
+    - name: TEMPORAL_AUTH_ENABLED
+      value: "true"
+    - name: TEMPORAL_AUTH_TYPE
+      value: oidc
+    - name: TEMPORAL_AUTH_PROVIDER_URL
+      value: https://keycloak.adhar.localtest.me:8443/realms/adhar
+    - name: TEMPORAL_AUTH_ISSUER_URL
+      value: https://keycloak.adhar.localtest.me:8443/realms/adhar
+    - name: TEMPORAL_AUTH_CLIENT_ID
+      value: temporal-ui
+    - name: TEMPORAL_AUTH_CLIENT_SECRET
+      valueFrom:
+        secretKeyRef: { name: temporal-ui-oidc, key: clientSecret }
+    - name: TEMPORAL_AUTH_CALLBACK_URL
+      value: https://temporal.adhar.localtest.me:8443/auth/sso/callback
+    - name: TEMPORAL_AUTH_SCOPES
+      value: openid,profile,email,temporal
+    - name: TEMPORAL_AUTH_REDIRECT_TO_PROVIDER
+      value: "true"
+    - name: TEMPORAL_DISABLE_WRITE_ACTIONS
+      value: "true"
+    - name: TEMPORAL_CODEC_ENDPOINT
+      value: ""
+  # The image's user is NAMED (`temporal`, uid 1000): runAsNonRoot alone cannot
+  # verify a named user and the kubelet refuses to start the container
+  # (CreateContainerConfigError, seen in T0 on Kind), so the uid is stated.
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault

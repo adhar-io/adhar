@@ -1,0 +1,169 @@
+# mimir-tenant-router: one Mimir tenant per organisation (design 0030 D3).
+#
+# A remote-write request carries ONE X-Scope-OrgID, but Alloy's scrape and the
+# OpenTelemetry Engine's OTLP metrics mix every organisation's series in one
+# batch. This proxy (cortex-tenant, Apache-2.0) reads each series'
+# `adhar_organisation` label, removes it, groups the request by it and pushes
+# each group to the distributor with that organisation as the tenant. A series
+# without the label is the platform's (`adhar`).
+#
+# Who sets the label decides the tenant, so only the platform does: Alloy stamps
+# it from the NAMESPACE label adhar.io/organisation on every target (the default
+# too, so a scraped metric's own label is renamed exported_*), and the
+# OpenTelemetry Engine deletes whatever an OTLP sender wrote before
+# k8s_attributes sets it from the sending pod's namespace. The header a client
+# sends is ignored (prefix_prefer_source: false); the router always sets its own.
+#
+# Every Mimir push goes through it: mimir-gateway's `location = /api/v1/push`
+# proxies here (generate-manifests.sh rewrites the chart's nginx config), so
+# HUB_MIMIR_URL, Tempo's metrics-generator and any other writer keep their URL.
+# Metadata-only requests are dropped (metadata: false): they carry no series, so
+# no organisation, and sending them to one tenant would show every
+# organisation's metric names to it.
+#
+# Pinned by digest (the v2.1.0 image index, amd64 + arm64). The project is
+# stable and lightly maintained; it is ~1k lines of Go on fasthttp, and the
+# design keeps it replaceable — the contract is "series labelled
+# adhar_organisation in, X-Scope-OrgID out".
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mimir-tenant-router
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: mimir-tenant-router
+    app.kubernetes.io/part-of: mimir
+data:
+  cortex-tenant.yml: |
+    listen: 0.0.0.0:8080
+    listen_metrics_address: 0.0.0.0:9090
+    # The distributor directly (never the gateway, whose push path is this
+    # router): the per-tenant header is set here.
+    target: http://mimir-distributor-headless.adhar-system.svc.cluster.local:8080/api/v1/push
+    log_level: warn
+    log_response_errors: true
+    timeout: 30s
+    idle_timeout: 60s
+    timeout_shutdown: 10s
+    concurrency: 64
+    max_conns_per_host: 64
+    metadata: false
+    metrics_include_tenant: true
+    tenant:
+      label: adhar_organisation
+      label_remove: true
+      header: X-Scope-OrgID
+      default: adhar
+      accept_all: false
+      prefix: ""
+      prefix_prefer_source: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mimir-tenant-router
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: mimir-tenant-router
+    app.kubernetes.io/part-of: mimir
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mimir-tenant-router
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mimir-tenant-router
+        app.kubernetes.io/part-of: mimir
+    spec:
+      # One namespace for every package (ADR-0011): no <SERVICE>_PORT variables.
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: router
+          image: ghcr.io/blind-oracle/cortex-tenant:v2.1.0@sha256:ed7746bc3a1c4427e78c639aff59d520a485b7246d4e0d0a13391878e6d2e6f7
+          args: ["-config", "/etc/cortex-tenant/cortex-tenant.yml"]
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: http-metrics
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /alive
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /alive
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/cortex-tenant
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: mimir-tenant-router
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mimir-tenant-router
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: mimir-tenant-router
+    app.kubernetes.io/part-of: mimir
+spec:
+  selector:
+    app.kubernetes.io/name: mimir-tenant-router
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: http-metrics
+      port: 9090
+      targetPort: http-metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: mimir-tenant-router
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  labels:
+    app.kubernetes.io/name: mimir-tenant-router
+    app.kubernetes.io/part-of: mimir
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mimir-tenant-router
+  endpoints:
+    - port: http-metrics
+      interval: 60s
+      scrapeTimeout: 30s

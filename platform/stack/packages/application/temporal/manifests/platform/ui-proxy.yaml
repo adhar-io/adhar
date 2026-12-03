@@ -1,0 +1,165 @@
+# The native UI is for PLATFORM STAFF only (docs/design/0029 §5.6, D-12): it
+# lists every namespace (temporal-system:read is cluster-wide, F-3). This
+# oauth2-proxy is the gate — the three platform groups pass, tenants and
+# self-registered realm users are refused — and it INJECTS NOTHING: no user
+# headers, no token, no Authorization upstream. The UI then signs the staff member
+# in with its own OIDC client (TEMPORAL_AUTH_REDIRECT_TO_PROVIDER: click-free
+# behind the Keycloak session) and calls the frontend with THAT person's token,
+# which carries temporal-system:read and nothing more, so a mutating call is
+# refused by the server whatever the UI does (and the UI server itself answers
+# writes with 405 under TEMPORAL_DISABLE_WRITE_ACTIONS — T0 V-3).
+#
+# hack/gen-sso.sh shape (volcano/manifests/sso.yaml), with two deliberate
+# differences: the client is `temporal-ui` (`temporal` is the bearer-only client
+# that holds the permissions roles), and nothing is passed upstream.
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: temporal-ui-oauth2-proxy
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal-ui-oauth2-proxy, app.kubernetes.io/part-of: temporal}
+  annotations: {argocd.argoproj.io/sync-wave: "5"}
+spec:
+  refreshPolicy: CreatedOnce
+  refreshInterval: 30s
+  secretStoreRef: {name: keycloak, kind: ClusterSecretStore}
+  target:
+    name: temporal-ui-oauth2-proxy
+    template:
+      engineVersion: v2
+      data:
+        OAUTH2_PROXY_CLIENT_SECRET: "{{ .TEMPORAL_UI_CLIENT_SECRET }}"
+        OAUTH2_PROXY_COOKIE_SECRET: "{{ .COOKIE_SECRET }}"
+  data:
+    - secretKey: TEMPORAL_UI_CLIENT_SECRET
+      remoteRef: {key: keycloak-clients, property: TEMPORAL_UI_CLIENT_SECRET}
+    # The platform-wide cookie secret; NOT a shared session — the cookie name
+    # below is this app's own.
+    - secretKey: COOKIE_SECRET
+      remoteRef: {key: adhar-sso-cookie, property: COOKIE_SECRET}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal-ui-oauth2-proxy
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "5"}
+  labels: {app.kubernetes.io/name: temporal-ui-oauth2-proxy, app.kubernetes.io/part-of: temporal}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: temporal-ui-oauth2-proxy
+  template:
+    metadata:
+      labels:
+        app: temporal-ui-oauth2-proxy
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: oauth2-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.7.1
+          args:
+            - --http-address=0.0.0.0:4180
+            - --provider=oidc
+            - --oidc-issuer-url=https://keycloak.adhar.localtest.me:8443/realms/adhar
+            - --ssl-insecure-skip-verify=true
+            - --client-id=temporal-ui
+            - --redirect-url=https://temporal.adhar.localtest.me:8443/oauth2/callback
+            - --upstream=http://temporal-web.adhar-system.svc.cluster.local:8080
+            # Platform staff only (Q-3: platform-developer is NOT staff here).
+            - --allowed-group=platform-admin
+            - --allowed-group=platform-engineer
+            - --allowed-group=platform-viewer
+            - --email-domain=*
+            - --scope=openid profile email groups
+            - --cookie-secure=true
+            # This app's own session cookie and no --cookie-domain
+            # (TestEveryOAuth2ProxyKeepsItsOwnSessionCookie).
+            - --cookie-name=_adhar_sso_temporal
+            - --whitelist-domain=.adhar.localtest.me:8443
+            - --skip-provider-button=true
+            - --reverse-proxy=true
+            # Injects nothing (D-12): the UI authenticates the person itself.
+            - --pass-user-headers=false
+            - --pass-access-token=false
+            - --pass-authorization-header=false
+            - --set-authorization-header=false
+          envFrom:
+            - secretRef:
+                name: temporal-ui-oauth2-proxy
+          ports:
+            - name: http
+              containerPort: 4180
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: 4180
+            initialDelaySeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 5
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: 4180
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal-ui-oauth2-proxy
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "5"}
+  labels: {app.kubernetes.io/name: temporal-ui-oauth2-proxy, app.kubernetes.io/part-of: temporal}
+spec:
+  selector:
+    app: temporal-ui-oauth2-proxy
+  ports:
+    - name: http
+      port: 4180
+      targetPort: 4180
+---
+# temporal.<host> → the gate. The FRONTEND is deliberately not routed: clients
+# reach it in-cluster (§5.7), never through the Gateway.
+# Wave 6: after the proxy Service it names (TestNoHTTPRouteRoutesToALaterWaveThanItself).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: temporal
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: web}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  parentRefs:
+    - name: adhar-gateway
+      namespace: adhar-system
+  hostnames:
+    - temporal.adhar.localtest.me
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: temporal-ui-oauth2-proxy
+          port: 4180

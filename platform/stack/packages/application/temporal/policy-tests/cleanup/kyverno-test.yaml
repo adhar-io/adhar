@@ -1,0 +1,40 @@
+# P4: expired drafts in dev and requests settled more than a week ago are
+# deleted; unsettled requests and draft-labelled definitions outside dev are kept.
+# `pass` = deleted, `fail` = kept.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: durable-cleanup}
+policies: [../../manifests/platform/cleanup.yaml]
+resources: [resources.yaml]
+clusterResources: [cluster.yaml]
+results:
+  - policy: adhar-durableworkflow-draft-expiry
+    rule: adhar-durableworkflow-draft-expiry
+    kind: DurableWorkflow
+    resources: [shop-dev/expired-draft-alice]
+    result: pass
+  - policy: adhar-durableworkflow-draft-expiry
+    rule: adhar-durableworkflow-draft-expiry
+    kind: DurableWorkflow
+    resources: [shop-dev/busy-draft-alice, shop-prod/expired-draft-in-prod]
+    result: fail
+  - policy: adhar-durable-request-expiry
+    rule: adhar-durable-request-expiry
+    kind: DurableRun
+    resources: [shop-dev/settled-long-ago]
+    result: pass
+  - policy: adhar-durable-request-expiry
+    rule: adhar-durable-request-expiry
+    kind: DurableApproval
+    resources: [shop-prod/refused-long-ago]
+    result: pass
+  - policy: adhar-durable-request-expiry
+    rule: adhar-durable-request-expiry
+    kind: DurableRunAction
+    resources: [shop-dev/settled-yesterday-forever]
+    result: fail
+  - policy: adhar-durable-request-expiry
+    rule: adhar-durable-request-expiry
+    kind: DurableRun
+    resources: [shop-dev/pending-for-months]
+    result: fail

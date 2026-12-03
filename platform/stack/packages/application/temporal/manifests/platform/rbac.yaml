@@ -1,0 +1,89 @@
+# Who may do what with the workflows.adhar.io kinds (docs/design/0029 §6.6, D-35).
+#
+# Kubernetes RBAC is the whole of "who may start, approve or act": people never
+# hold Temporal write (INV-T2), so creating a request object IS the action.
+#
+#   adhar-durable-view      → view (and so edit and admin): read all four kinds.
+#   adhar-durable-edit      → edit and admin: manage definitions (P1 still limits
+#                             test and prod to Git) and CREATE/DELETE the three
+#                             request kinds. Never update: their spec is immutable
+#                             and their status is the interpreter's.
+#   adhar-durable-approver  NOT aggregated: bound per namespace by the
+#                             TemporalNamespace composition to the environment's
+#                             approverGroups (prod: org-<org>-admin when none are
+#                             named, Q-12) — create approvals and read what they
+#                             are about, nothing else.
+#
+# No role here grants a */status verb: only the interpreter's Role (composed per
+# namespace) writes status, so a person cannot mark their own request Accepted.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-durable-view
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: rbac
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+rules:
+  - apiGroups: [workflows.adhar.io]
+    resources: [durableworkflows, durableruns, durableapprovals, durablerunactions]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-durable-edit
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: rbac
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+rules:
+  - apiGroups: [workflows.adhar.io]
+    resources: [durableworkflows]
+    verbs: [create, update, patch, delete]
+  - apiGroups: [workflows.adhar.io]
+    resources: [durableruns, durableapprovals, durablerunactions]
+    verbs: [create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-durable-approver
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: rbac
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+rules:
+  - apiGroups: [workflows.adhar.io]
+    resources: [durableapprovals]
+    verbs: [create]
+  - apiGroups: [workflows.adhar.io]
+    resources: [durableruns, durableworkflows, durableapprovals]
+    verbs: [get, list, watch]
+---
+# The request janitor (P4, policies.yaml) is Kyverno's cleanup controller; this is
+# its permission to delete what P4 selects, in a file of its own because the
+# kyverno CLI refuses a policy file holding anything but policies.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-durable-cleanup
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: rbac
+    rbac.kyverno.io/aggregate-to-cleanup-controller: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+rules:
+  - apiGroups: [workflows.adhar.io]
+    resources: [durableworkflows, durableruns, durableapprovals, durablerunactions]
+    verbs: [get, list, watch, delete]

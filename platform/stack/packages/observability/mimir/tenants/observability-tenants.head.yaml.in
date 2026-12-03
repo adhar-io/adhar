@@ -1,0 +1,464 @@
+# observability-tenants: one Mimir rules loader per organisation, and the staff
+# Grafana datasources that read every tenant (design 0030 D7, D9, §4).
+#
+# Two containers in ONE single-replica pod (the loader also routes traces to
+# their Tempo tenant: tempo-tenant-router, design 0030 §10):
+#   tenants       tenants/reconcile.py (stdlib Python, embedded below by
+#                 generate-manifests.sh — edit the .py, never this copy): every
+#                 30 s it lists the organisations from the namespaces' labels
+#                 and writes
+#                   /shared/tenants.alloy           the loader module, and
+#                   ConfigMap grafana-datasources-tenants  (staff `mimir`/`loki`,
+#                                                   X-Scope-OrgID adhar|<legacy>|<orgs…>)
+#   rules-loader  Alloy, running ONLY rule loading (config below): the platform
+#                 tenant's loader for namespaces with no organisation, and the
+#                 imported module's loaders — per organisation, its own rules
+#                 into its own tenant with external_labels
+#                 {adhar_ruler_tenant, organisation} that override the rule's,
+#                 and the adhar-system rules labelled adhar.io/rules-tenants:
+#                 every evaluated against its own series.
+#
+# Why not Alloy's DaemonSet: one loader there put every organisation's rules in
+# ONE tenant, where a rule could query any organisation's series and label its
+# alert with any namespace (2026-12-02). Per-organisation loaders there would
+# cost N informers on every node, and a bad module would stop log and metric
+# shipping with them; here it stops only rule loading.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: observability-tenants
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-observability-tenants
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+rules:
+  # The organisations (namespace labels), and what mimir.rules.kubernetes watches.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["prometheusrules"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: adhar-observability-tenants
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: adhar-observability-tenants
+subjects:
+  - kind: ServiceAccount
+    name: observability-tenants
+    namespace: adhar-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: observability-tenants
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+rules:
+  # Only the ConfigMaps it owns the data of (shipped below, so no create).
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["grafana-datasources-tenants", "grafana-org-mapping"]
+    verbs: ["get", "patch"]
+  # A datasource is written only for a backend that is installed; Grafana orgs
+  # only when Grafana is.
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["mimir-gateway", "loki", "tempo", "prometheus-grafana"]
+    verbs: ["get"]
+  # Grafana reads its org mapping at start-up: a changed mapping restarts it
+  # (one pod-template annotation, like `kubectl rollout restart`).
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["prometheus-grafana"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: observability-tenants
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: observability-tenants
+subjects:
+  - kind: ServiceAccount
+    name: observability-tenants
+    namespace: adhar-system
+---
+# The staff datasources. Argo CD owns this object and its labels; the reconciler
+# owns `data` (server-side apply, field manager observability-tenants), so the two
+# never fight: nothing here declares data. The Grafana sidecar loads it like every
+# ConfigMap labelled grafana_datasource=1.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasources-tenants
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+    grafana_datasource: "1"
+---
+# Grafana's org mapping (GF_AUTH_GENERIC_OAUTH_ORG_MAPPING, read through
+# grafana.envFromConfigMaps in kube-prometheus/values.yaml). Argo CD owns the
+# object; the reconciler owns `data`, exactly as for the datasources above.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-org-mapping
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: observability-tenants-loader
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+data:
+  config.alloy: |
+    logging {
+      level  = "info"
+      format = "logfmt"
+    }
+
+    // HUB_CLUSTER_NAME (the alloy package's observability-hub ConfigMap,
+    // optional below) is the cluster every query is pinned to and names the
+    // Mimir rule namespaces this loader owns: adhar-<cluster>-{unowned,console,
+    // organisation,every}. No prefix is a prefix of another, because a loader
+    // deletes every group under its prefix that it does not declare.
+
+    // The platform organisation's tenant: rules in namespaces that belong to no
+    // organisation (adhar-system, kube-system, …). Only platform staff write
+    // rules there, so no labels are forced: the console files their alerts by
+    // `namespace` (a batch deadline alert names the team's).
+    mimir.rules.kubernetes "platform_unowned" {
+      address                = "http://mimir-gateway.adhar-system.svc.cluster.local:8080"
+      tenant_id              = "adhar"
+      mimir_namespace_prefix = string.format("adhar-%s-unowned", coalesce(sys.env("HUB_CLUSTER_NAME"), "management"))
+      sync_interval          = "1m"
+
+      rule_namespace_selector {
+        match_expression {
+          key      = "adhar.io/organisation"
+          operator = "DoesNotExist"
+        }
+        match_expression {
+          key      = "adhar.io/org"
+          operator = "DoesNotExist"
+        }
+      }
+      rule_selector {
+        match_labels = {
+          "adhar.io/rules-target" = "mimir",
+        }
+      }
+
+      extra_query_matchers {
+        matcher {
+          name       = "cluster"
+          match_type = "="
+          value      = coalesce(sys.env("HUB_CLUSTER_NAME"), "management")
+        }
+      }
+    }
+
+    // Every organisation's loaders, from the reconciler's module.
+    local.file "organisations" {
+      filename       = "/shared/tenants.alloy"
+      detector       = "poll"
+      poll_frequency = "15s"
+    }
+    import.string "organisations" {
+      content = local.file.organisations.content
+    }
+    organisations.organisations "all" {
+      address = "http://mimir-gateway.adhar-system.svc.cluster.local:8080"
+      cluster = coalesce(sys.env("HUB_CLUSTER_NAME"), "management")
+      tempo   = "http://tempo.adhar-system.svc.cluster.local:4318"
+    }
+
+    // ---------------------------------------------------------------------
+    // tempo-tenant-router (design 0030 §10). Tempo takes ONE tenant per push,
+    // and the DaemonSet's OpenTelemetry Engine (HUB_TEMPO_URL) and
+    // agentgateway mix every organisation's spans, so they push here. Each
+    // span's organisation is the resource attribute adhar.organisation, which
+    // the engine set from the sending pod's NAMESPACE after deleting whatever
+    // the sender claimed; only adhar-system can reach this receiver
+    // (tenancy-network.yaml), so the attribute is trusted as it arrives.
+    // ---------------------------------------------------------------------
+    otelcol.receiver.otlp "traces" {
+      grpc {
+        endpoint = "0.0.0.0:4317"
+      }
+      http {
+        endpoint = "0.0.0.0:4318"
+      }
+      output {
+        traces = array.concat([otelcol.processor.filter.platform_traces.input], organisations.organisations.all.traces)
+      }
+    }
+
+    // The platform organisation's spans and every span with no organisation
+    // (platform senders, hostNetwork). A span of an organisation the module
+    // does not list yet (created in the last ~45 s) is dropped, never filed
+    // under the platform.
+    otelcol.processor.filter "platform_traces" {
+      error_mode = "ignore"
+      traces {
+        span = ["resource.attributes[\"adhar.organisation\"] != nil and resource.attributes[\"adhar.organisation\"] != \"adhar\""]
+      }
+      output {
+        traces = [otelcol.exporter.otlphttp.platform_traces.input]
+      }
+    }
+
+    otelcol.exporter.otlphttp "platform_traces" {
+      client {
+        endpoint = "http://tempo.adhar-system.svc.cluster.local:4318"
+        headers  = { "X-Scope-OrgID" = "adhar" }
+        tls {
+          insecure = true
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: observability-tenants
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+spec:
+  replicas: 1
+  # Two loaders for the same tenants would delete each other's rule groups.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: observability-tenants
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: observability-tenants
+        app.kubernetes.io/part-of: mimir
+    spec:
+      serviceAccountName: observability-tenants
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 473
+        runAsGroup: 473
+        fsGroup: 473
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # The loader's import must exist before Alloy starts: Alloy exits on an
+        # import it cannot load (verified on v1.21.3).
+        - name: tenants-init
+          image: docker.io/library/python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+          command: ["python3", "/opt/tenants/reconcile.py", "--once"]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: GRAFANA_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: prometheus-grafana
+                  key: admin-user
+                  optional: true
+            - name: GRAFANA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: prometheus-grafana
+                  key: admin-password
+                  optional: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: script
+              mountPath: /opt/tenants
+              readOnly: true
+            - name: shared
+              mountPath: /shared
+      containers:
+        - name: tenants
+          image: docker.io/library/python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+          command: ["python3", "/opt/tenants/reconcile.py"]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: GRAFANA_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: prometheus-grafana
+                  key: admin-user
+                  optional: true
+            - name: GRAFANA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: prometheus-grafana
+                  key: admin-password
+                  optional: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: script
+              mountPath: /opt/tenants
+              readOnly: true
+            - name: shared
+              mountPath: /shared
+        - name: rules-loader
+          image: docker.io/grafana/alloy:v1.21.3
+          args:
+            - run
+            - /etc/loader/config.alloy
+            - --storage.path=/tmp/alloy
+            - --server.http.listen-addr=0.0.0.0:12345
+            - --stability.level=generally-available
+          envFrom:
+            - configMapRef:
+                name: observability-hub
+                optional: true
+          ports:
+            - name: http-metrics
+              containerPort: 12345
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http-metrics
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http-metrics
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: loader
+              mountPath: /etc/loader
+              readOnly: true
+            - name: shared
+              mountPath: /shared
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: script
+          configMap:
+            name: observability-tenants-script
+        - name: loader
+          configMap:
+            name: observability-tenants-loader
+        - name: shared
+          emptyDir:
+            sizeLimit: 4Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# The trace router's front door (design 0030 §10): HUB_TEMPO_URL on the hub,
+# agentgateway's tracing backend, and the tempo route's oauth2-proxy upstream
+# (data-plane spokes) all point here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempo-tenant-router
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+spec:
+  selector:
+    app.kubernetes.io/name: observability-tenants
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: observability-tenants-script
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: observability-tenants
+    app.kubernetes.io/part-of: mimir
+data:
+  reconcile.py: |

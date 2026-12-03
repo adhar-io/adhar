@@ -66,13 +66,113 @@ spec:
               no composed resources rather than quietly managing a namespace the
               platform must never delete.
             */ -}}
-            {{- $reserved := list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "kube-root-ca.crt" -}}
-            {{- if has $name $reserved -}}
+            {{- /*
+              The platform's own namespaces are reserved too (2026-12-01): `dev`,
+              `test` and `prod` are the platform project's environments (`adhar up`
+              creates them, Project/adhar adopts them), `local-path-storage` is
+              Kind's provisioner and `adhar-environments` the platform's Kargo
+              project. An organisation called `dev` would have relabelled the
+              platform's dev environment as its own and deleted it with itself.
+              Any `kube-` name is Kubernetes'.
+            */ -}}
+            {{- $reserved := list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "kube-root-ca.crt" "dev" "test" "prod" "local-path-storage" "adhar-environments" -}}
+            {{- if or (has $name $reserved) (hasPrefix "kube-" $name) -}}
             {{- fail (printf "organisation %q is a reserved namespace name; an organisation composes and OWNS its home namespace, so naming one after a system namespace would adopt it and delete it with the organisation" $name) -}}
+            {{- end -}}
+            {{- /*
+              Nor after a namespace someone else already holds (2026-12-01): a
+              project's or environment's namespace of another organisation
+              (labelled adhar.io/organisation), or an existing namespace with no
+              owner at all, which is not a tenant's to adopt. The console's fallback
+              path labels the organisation's namespace adhar.io/org, which counts as
+              this organisation's. The platform organisation may adopt an unlabelled
+              `adhar`. Read as a required resource (second pass).
+            */ -}}
+            {{- range (default (list) (getExtraResources . "homeNamespace")) -}}
+            {{-   $l := dig "resource" "metadata" "labels" (dict) . -}}
+            {{-   $owner := get $l "adhar.io/organisation" | default (get $l "adhar.io/org") | default (get $l "adhar.io/tenant") -}}
+            {{-   if and $owner (ne $owner $name) -}}
+            {{-     fail (printf "organisation %q cannot take namespace %q: it belongs to organisation %q" $name $name $owner) -}}
+            {{-   else if and (not $owner) (ne $name "adhar") -}}
+            {{-     fail (printf "organisation %q cannot take namespace %q: it already exists and is not an Adhar organisation's namespace; the organisation would adopt it and delete it with itself" $name $name) -}}
+            {{-   end -}}
             {{- end -}}
             {{- $adminGroup := printf "org-%s-admin" $name -}}
             {{- $memberGroup := printf "org-%s" $name -}}
             {{- $giteaHost := "gitea-http.adhar-system.svc.cluster.local:3000" -}}
+            {{- /*
+              What the cluster runs, read as required resources (below): the shared
+              Kafka (its bootstrap Service) and Dapr (its components CRD). Without
+              them the organisation gets no Kafka identity and no Dapr state store,
+              so a cluster without either composes the organisation it always did.
+            */ -}}
+            {{- $kafkaOn := gt (len (default (list) (getExtraResources . "kafkaBootstrap"))) 0 -}}
+            {{- $daprOn := gt (len (default (list) (getExtraResources . "daprComponentsCRD"))) 0 -}}
+            {{- /*
+              ── The organisation's Kafka identity (2026-12-02) ───────────────────
+              KafkaUser `org-<org>` on the shared adhar-kafka (SCRAM-SHA-512; the
+              password is minted by the setup Job into the organisation's own
+              credential Secret, which is also what the tenant reads it from). Its
+              ACLs reach:
+                • topics, consumer groups and transactional ids `<org>.` — every
+                  tenant Topic is named `<org>.<name>` (compositions/topic);
+                • the Dapr topics of the organisation's ENVIRONMENTS: Dapr prefixes a
+                  topic with the namespace and no separator (`orders` in shop-dev is
+                  `shop-devorders`), so each environment namespace is a topic
+                  prefix, and its consumer groups are `<namespace>.<app-id>`.
+              A namespace prefix has no separator, so it also matches a LONGER
+              namespace of someone else (`shop-dev` matches `shop-devices-prod`):
+              every other organisation's workload namespace that starts with one of
+              ours is DENIED by prefix — a deny wins over an allow in Kafka. Read on
+              every render, so a namespace created later is denied by the next one.
+              The event topics are `adhar.<domain>`, inside the platform
+              organisation's own prefix, and are denied literally to every
+              organisation (platform/events/taxonomy.go).
+            */ -}}
+            {{- $eventTopics := list "adhar.platform" "adhar.cluster" "adhar.tenancy" "adhar.delivery" "adhar.ai" "adhar.batch" -}}
+            {{- $ownEnvNS := list -}}
+            {{- $foreignNS := list -}}
+            {{- range (default (list) (getExtraResources . "workloadNamespaces")) -}}
+            {{-   $nsName := toString (dig "resource" "metadata" "name" "" .) -}}
+            {{-   $nsL := dig "resource" "metadata" "labels" (dict) . -}}
+            {{-   if eq (toString (get $nsL "adhar.io/organisation")) $name -}}
+            {{-     if hasKey $nsL "adhar.io/environment" }}{{ $ownEnvNS = append $ownEnvNS $nsName }}{{ end -}}
+            {{-   else if $nsName -}}
+            {{-     $foreignNS = append $foreignNS $nsName -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- $ownEnvNS = $ownEnvNS | uniq | sortAlpha -}}
+            {{- $denyNS := list -}}
+            {{- range $f := $foreignNS }}{{ range $o := $ownEnvNS }}{{ if and (ne $f $o) (hasPrefix $o $f) }}{{ $denyNS = append $denyNS $f }}{{ end }}{{ end }}{{ end -}}
+            {{- $denyNS = $denyNS | uniq | sortAlpha -}}
+            {{- $kafkaUser := printf "org-%s" $name -}}
+            {{- /* The organisation's Dapr state store (see "Dapr state" below). */ -}}
+            {{- $daprState := printf "dapr-state-%s" $name | trunc 52 | trimSuffix "-" -}}
+            ---
+            # The home namespace as it exists now, for the ownership check above;
+            # the shared Kafka and Dapr, and every workload namespace, for the
+            # organisation's Kafka identity and Dapr state store.
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              homeNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $name | quote }}
+              kafkaBootstrap:
+                apiVersion: v1
+                kind: Service
+                matchName: adhar-kafka-kafka-bootstrap
+                namespace: adhar-system
+              daprComponentsCRD:
+                apiVersion: apiextensions.k8s.io/v1
+                kind: CustomResourceDefinition
+                matchName: components.dapr.io
+              workloadNamespaces:
+                apiVersion: v1
+                kind: Namespace
+                matchLabels:
+                  adhar.io/plane: workload
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -190,6 +290,42 @@ spec:
                   roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view }
                   subjects:
                     - { apiGroup: rbac.authorization.k8s.io, kind: Group, name: {{ printf "oidc:%s" $memberGroup | quote }} }
+            {{- if ne $name "adhar" }}
+            ---
+            # A tenant's home namespace admits traffic from itself and from the
+            # platform plane (adhar-system: operators, Prometheus) only — the rule
+            # every Environment namespace already has (2026-12-02). Without it the
+            # home namespace was the one place of an organisation that ANY other
+            # tenant's pods could reach. Workloads are served from environment
+            # namespaces, so the Gateway needs no admission here. The platform's own
+            # organisation is left as it was: its home namespace predates this.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: home-netpol
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: networking.k8s.io/v1
+                  kind: NetworkPolicy
+                  metadata:
+                    name: {{ $name }}-default-deny
+                    namespace: {{ $name }}
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  spec:
+                    podSelector: {}
+                    policyTypes: [Ingress]
+                    ingress:
+                      - from:
+                          - namespaceSelector:
+                              matchLabels:
+                                kubernetes.io/metadata.name: {{ $name }}
+                          - namespaceSelector:
+                              matchLabels:
+                                kubernetes.io/metadata.name: adhar-system
+            {{- end }}
             {{- /*
               ── The organisation's OWN delivery credentials ──────────────────────
 
@@ -223,6 +359,13 @@ spec:
                   its own buckets and prefix and gets 403 on `<org>-corp.*`,
                   another organisation's prefix and the admin API.
 
+                • (2026-12-02) The password of KafkaUser `org-<org>` (below), and of
+                  the organisation's Dapr state store `dapr-state-<org>`. Both are
+                  minted here, once, and READ from here by what uses them: the
+                  KafkaUser names this Secret as its password source, the store's
+                  server takes it as requirepass, and the tenant's ExternalSecrets
+                  read the same keys through the organisation's store.
+
               One Job writes all of them into Secret `tenant-<org>-delivery` in
               adhar-system, and a store of this organisation's own serves that
               one Secret to this organisation's namespaces and to nothing else.
@@ -232,7 +375,7 @@ spec:
             {{- $robot := printf "kargo-%s" $name -}}
             {{- $credSA := printf "tenant-credentials-%s" $name | trunc 63 | trimSuffix "-" -}}
             {{- $storeSA := printf "eso-tenant-%s" $name | trunc 63 | trimSuffix "-" -}}
-            {{- $decl := dict "name" $name "gitea" $gitea "bot" $bot "robot" $robot "secret" $delivery "displayName" (dig "displayName" "" $p) "description" (dig "description" "" $p) "v" 3 -}}
+            {{- $decl := dict "name" $name "gitea" $gitea "bot" $bot "robot" $robot "secret" $delivery "displayName" (dig "displayName" "" $p) "description" (dig "description" "" $p) "v" 6 -}}
             {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
             {{- $job := printf "%s-%s" (printf "org-%s-setup" $name | trunc 53 | trimSuffix "-") $hash -}}
             {{- $res := printf "setup-job-%s" $hash -}}
@@ -243,7 +386,8 @@ spec:
                   (dict "Effect" "Allow" "Action" (list "s3:GetObject" "s3:PutObject" "s3:DeleteObject" "s3:GetObjectVersion" "s3:DeleteObjectVersion" "s3:AbortMultipartUpload" "s3:ListMultipartUploadParts") "Resource" (list (printf "arn:aws:s3:::%s.*/*" $name)))
                   (dict "Effect" "Allow" "Action" (list "s3:ListBucket") "Resource" (list "arn:aws:s3:::adhar-backups") "Condition" (dict "StringLike" (dict "s3:prefix" (list (printf "%s/*" $name) $name))))
                   (dict "Effect" "Allow" "Action" (list "s3:GetObject" "s3:PutObject" "s3:DeleteObject" "s3:AbortMultipartUpload" "s3:ListMultipartUploadParts") "Resource" (list (printf "arn:aws:s3:::adhar-backups/%s/*" $name)))) -}}
-            {{- $done := gt (int (default 0 (get $obsJob "succeeded"))) 0 }}
+            {{- $done := gt (int (default 0 (get $obsJob "succeeded"))) 0 -}}
+            {{- $failedRuns := int (default 0 (get $obsJob "failed")) }}
             ---
             # The setup Job's identity: it may create Secrets in adhar-system and
             # read or change only its own organisation's credential Secret.
@@ -427,15 +571,24 @@ spec:
                                 valueFrom: { secretKeyRef: { name: gitea-credential, key: password } }
                               - name: HARBOR_PASSWORD
                                 valueFrom: { secretKeyRef: { name: harbor-core, key: HARBOR_ADMIN_PASSWORD, optional: true } }
+                              # The shared broker's admin. Optional: a platform without
+                              # RabbitMQ (the local profile) gives organisations no
+                              # messaging identity, and its Queues have nothing to use.
+                              - name: RABBIT_ADMIN_PASSWORD
+                                valueFrom: { secretKeyRef: { name: rabbitmq, key: rabbitmq-password, optional: true } }
                               # Names and payloads as environment variables, never
                               # spliced into the shell string: a description with an
                               # apostrophe ("the platform's own…") is an
                               # unterminated quote.
                               - { name: ORG, value: {{ quote $name }} }
+                              # This Organisation OBJECT's identity, stamped on the
+                              # credential Secret (see "slug reuse" in the script).
+                              - { name: ORG_UID, value: {{ quote (toString (dig "metadata" "uid" "" $xr)) }} }
                               - { name: BOT, value: {{ quote $bot }} }
                               - { name: ROBOT, value: {{ quote $robot }} }
                               - { name: SECRET, value: {{ quote $delivery }} }
                               - { name: S3_USER, value: {{ quote $s3User }} }
+                              - { name: KAFKA_USER, value: {{ quote $kafkaUser }} }
                               - { name: ADMIN_GROUP, value: {{ quote $adminGroup }} }
                               - { name: MEMBER_GROUP, value: {{ quote $memberGroup }} }
                               - { name: GITEA_ON, value: {{ ternary "true" "false" $gitea | quote }} }
@@ -455,6 +608,23 @@ spec:
                                 old() { kubectl -n adhar-system get secret "$SECRET" -o "jsonpath={.data.$1}" 2>/dev/null | base64 -d 2>/dev/null || true; }
                                 GIT_USER=""; GIT_TOKEN=""; IMG_USER=""; IMG_PASS=""
 
+                                # ── slug reuse ──
+                                # Everything below ADOPTS what exists: the Gitea org and its
+                                # repositories, the Harbor project and its images, the RustFS
+                                # user (buckets <org>.*) and the RabbitMQ vhost. That is right for
+                                # this organisation re-running, and wrong for a NEW organisation
+                                # that took the slug of a deleted one: it would inherit the old
+                                # tenant's code, images, data and queues. The credential Secret
+                                # carries the uid of the Organisation it was made for; another
+                                # uid stops here, before anything is adopted. A Secret from before
+                                # this rule has no uid and is claimed by the first run.
+                                OWNER_UID=$(kubectl -n adhar-system get secret "$SECRET" -o 'jsonpath={.metadata.annotations.adhar\.io/organisation-uid}' 2>/dev/null || true)
+                                if [ -n "$OWNER_UID" ] && [ -n "$ORG_UID" ] && [ "$OWNER_UID" != "$ORG_UID" ]; then
+                                  echo "organisation $ORG was used before by a deleted Organisation (uid $OWNER_UID): its Gitea organisation, Harbor project, object-store user and vhost still hold that tenant's data."
+                                  echo "refusing to hand them to this one. A platform admin must remove them and Secret adhar-system/$SECRET (docs/ONBOARDING.md, 'Reusing an organisation name') before the name can be taken again."
+                                  exit 1
+                                fi
+
                                 if [ "$GITEA_ON" = true ]; then
                                   # ── Gitea: the organisation (only if absent) ──
                                   code=$(gadmin "$API/orgs/$ORG")
@@ -473,6 +643,17 @@ spec:
                                     case "$code" in 201) : ;; *) cat /tmp/out; echo; echo "gitea team create -> $code"; exit 1 ;; esac
                                     TEAM_ID=$(jq -r '.id' /tmp/out)
                                     echo "gitea team $ORG/delivery created"
+                                  fi
+
+                                  # ── the members team: every organisation member, NO repositories ──
+                                  # Keycloak group org-<org> maps onto it (keycloak gitea-team-map.yaml),
+                                  # which makes a member a member of the Gitea organisation — they can
+                                  # see it and its people — without reaching any team's code: teams are
+                                  # the isolation unit, and each Repository grants its owning team.
+                                  gadmin "$API/orgs/$ORG/teams/search?q=members&limit=50" >/dev/null
+                                  if [ -z "$(jq -r '.data[]? | select(.name=="members") | .id' /tmp/out | head -n1)" ]; then
+                                    code=$(gadmin -X POST "$API/orgs/$ORG/teams" -d '{"name":"members","description":"Every member of the organisation; holds no repositories","permission":"read","units":["repo.code","repo.issues","repo.pulls"],"units_map":{"repo.code":"read","repo.issues":"read","repo.pulls":"read"},"includes_all_repositories":false,"can_create_org_repo":false}')
+                                    case "$code" in 201|409|422) echo "gitea team $ORG/members ready" ;; *) cat /tmp/out; echo; echo "gitea members team create -> $code"; exit 1 ;; esac
                                   fi
 
                                   # ── the bot user and its token: reuse a token that still works ──
@@ -541,14 +722,50 @@ spec:
                                   fi
                                 fi
 
+                                # ── RabbitMQ: the organisation's virtual host and its own user ──
+                                # A vhost per organisation is RabbitMQ's tenancy boundary: a
+                                # user permitted on one vhost cannot see or touch queues in
+                                # another. Tenant Queues are declared in it with this user,
+                                # so the broker's admin never leaves adhar-system.
+                                MQ_USER=""; MQ_PASS=""
+                                if [ -n "${RABBIT_ADMIN_PASSWORD:-}" ]; then
+                                  RMQ="http://rabbitmq.adhar-system.svc.cluster.local:15672/api"
+                                  radmin() { status -u "admin:$RABBIT_ADMIN_PASSWORD" -H Content-Type:application/json "$@"; }
+                                  code=$(radmin "$RMQ/overview")
+                                  [ "$code" = 200 ] || { echo "RabbitMQ management API not ready ($code; will retry)"; exit 1; }
+                                  MQ_USER="org-$ORG"; MQ_PASS="$(old rabbitmqPassword)"
+                                  [ -n "$MQ_PASS" ] || MQ_PASS="$(rnd)"
+                                  code=$(radmin -X PUT "$RMQ/vhosts/$ORG" -d '{"description":"organisation '"$ORG"'"}')
+                                  case "$code" in 201|204) : ;; *) cat /tmp/out; echo; echo "rabbitmq vhost -> $code"; exit 1 ;; esac
+                                  code=$(radmin -X PUT "$RMQ/users/$MQ_USER" -d "$(jq -nc --arg p "$MQ_PASS" '{password:$p, tags:"management"}')")
+                                  case "$code" in 201|204) : ;; *) cat /tmp/out; echo; echo "rabbitmq user -> $code"; exit 1 ;; esac
+                                  code=$(radmin -X PUT "$RMQ/permissions/$ORG/$MQ_USER" -d '{"configure":".*","write":".*","read":".*"}')
+                                  case "$code" in 201|204) echo "rabbitmq vhost $ORG and user $MQ_USER ready" ;; *) cat /tmp/out; echo; echo "rabbitmq permissions -> $code"; exit 1 ;; esac
+                                else
+                                  echo "no RabbitMQ on this platform; the organisation gets no messaging identity"
+                                fi
+
+                                # ── Kafka and the Dapr state store: passwords minted once ──
+                                # Nothing to call: KafkaUser org-<org> takes its SCRAM password
+                                # from this Secret (the User Operator reads it), and the
+                                # organisation's dapr-state server takes its requirepass from
+                                # here. Reused on every re-run, because rotating either under
+                                # running clients locks them out.
+                                KAFKA_PASS="$(old kafkaPassword)"; [ -n "$KAFKA_PASS" ] || KAFKA_PASS="$(rnd)"
+                                DAPR_STATE_PASS="$(old daprStatePassword)"; [ -n "$DAPR_STATE_PASS" ] || DAPR_STATE_PASS="$(rnd)"
+
                                 # ── the one Secret this organisation's store may read ──
                                 kubectl -n adhar-system create secret generic "$SECRET" \
                                   --from-literal=gitUsername="$GIT_USER" --from-literal=gitPassword="$GIT_TOKEN" \
                                   --from-literal=imageUsername="$IMG_USER" --from-literal=imagePassword="$IMG_PASS" \
                                   --from-literal=s3AccessKey="$S3_USER" --from-literal=s3SecretKey="$(cat /work/s3-secret)" \
                                   --from-literal=s3Endpoint=http://rustfs.adhar-system.svc.cluster.local:9000 \
+                                  --from-literal=rabbitmqUsername="$MQ_USER" --from-literal=rabbitmqPassword="$MQ_PASS" \
+                                  --from-literal=rabbitmqVhost="$ORG" \
+                                  --from-literal=kafkaUsername="$KAFKA_USER" --from-literal=kafkaPassword="$KAFKA_PASS" \
+                                  --from-literal=daprStatePassword="$DAPR_STATE_PASS" \
                                   --dry-run=client -o json \
-                                  | jq --arg o "$ORG" '.metadata.labels = {"adhar.io/organisation": $o, "app.kubernetes.io/managed-by": "adhar-organisation"}' \
+                                  | jq --arg o "$ORG" --arg u "$ORG_UID" '.metadata.labels = {"adhar.io/organisation": $o, "app.kubernetes.io/managed-by": "adhar-organisation"} | .metadata.annotations = {"adhar.io/organisation-uid": $u}' \
                                   | kubectl apply -f - >/dev/null
                                 echo "organisation $ORG delivery credentials ready"
                             resources:
@@ -642,6 +859,293 @@ spec:
                           caProvider: { type: ConfigMap, name: kube-root-ca.crt, namespace: adhar-system, key: ca.crt }
                         auth:
                           serviceAccount: { name: {{ $storeSA }}, namespace: adhar-system }
+            {{- if $kafkaOn }}
+            ---
+            # The organisation's Kafka identity (see "The organisation's Kafka
+            # identity" above). The User Operator watches adhar-system only, so the
+            # KafkaUser lives there; its password comes from the organisation's
+            # credential Secret, and the User Operator's own Secret `org-<org>` (the
+            # same password) never leaves adhar-system.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: kafka-user
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: kafka.strimzi.io/v1
+                  kind: KafkaUser
+                  metadata:
+                    name: {{ $kafkaUser }}
+                    namespace: adhar-system
+                    labels:
+                      strimzi.io/cluster: adhar-kafka
+                      adhar.io/organisation: {{ $name | quote }}
+                  spec:
+                    authentication:
+                      type: scram-sha-512
+                      password:
+                        valueFrom:
+                          secretKeyRef: { name: {{ $delivery | quote }}, key: kafkaPassword }
+                    authorization:
+                      type: simple
+                      acls:
+                        - resource: { type: topic, name: {{ printf "%s." $name | quote }}, patternType: prefix }
+                          operations: [Read, Write, Create, Describe, DescribeConfigs]
+                        - resource: { type: group, name: {{ printf "%s." $name | quote }}, patternType: prefix }
+                          operations: [Read, Describe]
+                        - resource: { type: transactionalId, name: {{ printf "%s." $name | quote }}, patternType: prefix }
+                          operations: [Write, Describe]
+                        {{- range $ownEnvNS }}
+                        # Dapr pub/sub in environment {{ . }}: topics `{{ . }}<topic>`, groups `{{ . }}.<app-id>`.
+                        - resource: { type: topic, name: {{ . | quote }}, patternType: prefix }
+                          operations: [Read, Write, Create, Describe, DescribeConfigs]
+                        - resource: { type: group, name: {{ printf "%s." . | quote }}, patternType: prefix }
+                          operations: [Read, Describe]
+                        {{- end }}
+                        {{- range $denyNS }}
+                        # Another organisation's namespace that one of ours is a prefix of.
+                        - type: deny
+                          resource: { type: topic, name: {{ . | quote }}, patternType: prefix }
+                          operations: [All]
+                        {{- end }}
+                        {{- range $eventTopics }}
+                        - type: deny
+                          resource: { type: topic, name: {{ . | quote }}, patternType: literal }
+                          operations: [All]
+                        {{- end }}
+            {{- end }}
+            {{- if $daprOn }}
+            {{- /*
+              ── Dapr state (2026-12-02) ──────────────────────────────────────────
+              Every environment's statestore, lockstore, configstore and (without
+              Kafka) Redis-streams pub/sub used to live in ONE shared Valkey,
+              `dapr-state`, with no password, keyed apart only by tier database and
+              by the namespace prefix Dapr puts on SOME keys. Actor and workflow
+              state (`<app-id>||<type>||<id>||<key>`) and configuration keys carry no
+              namespace, so one organisation's app could read another's actors and
+              workflows in the same tier — and any pod admitted by the store's
+              NetworkPolicy could read all of it. A key prefix is not isolation when
+              the credential is shared, and Valkey's ACLs cannot confine a user to a
+              database.
+
+              So each organisation gets its OWN store: a standalone Valkey like the
+              shared one (append-only file, noeviction, 16 databases with the same
+              tier layout — 1/2/3 state, locks and streams for dev/test/prod, 9/10/11
+              their configuration), a password minted into the organisation's
+              credential Secret, and a NetworkPolicy that admits only the
+              organisation's namespaces. It lives in adhar-system, the platform's
+              plane, so it is not charged to the organisation's quota and no tenant
+              can exec into it. The Environment composition points each
+              environment's components here (compositions/env/local.yaml).
+            */}}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: dapr-state-config
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: {{ $daprState }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }}, app.kubernetes.io/name: {{ $daprState }}, app.kubernetes.io/part-of: dapr, app.kubernetes.io/component: state-store }
+                  data:
+                    # The shared store's settings (application/dapr/manifests/state-store.yaml);
+                    # the password arrives on the command line from the Secret.
+                    valkey.conf: |
+                      port 6379
+                      bind * -::*
+                      protected-mode no
+                      dir /data
+                      appendonly yes
+                      appendfsync everysec
+                      save ""
+                      maxmemory 160mb
+                      maxmemory-policy noeviction
+                      databases 16
+                      notify-keyspace-events K$gx
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: dapr-state-service
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: Service
+                  metadata:
+                    name: {{ $daprState }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }}, app.kubernetes.io/name: {{ $daprState }}, app.kubernetes.io/part-of: dapr, app.kubernetes.io/component: state-store }
+                  spec:
+                    selector: { app.kubernetes.io/name: {{ $daprState }} }
+                    ports:
+                      - { name: valkey, port: 6379, targetPort: valkey }
+                      - { name: metrics, port: 9121, targetPort: metrics }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: dapr-state-statefulset
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: apps/v1
+                  kind: StatefulSet
+                  metadata:
+                    name: {{ $daprState }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }}, app.kubernetes.io/name: {{ $daprState }}, app.kubernetes.io/part-of: dapr, app.kubernetes.io/component: state-store }
+                  spec:
+                    replicas: 1
+                    serviceName: {{ $daprState }}
+                    selector:
+                      matchLabels: { app.kubernetes.io/name: {{ $daprState }} }
+                    template:
+                      metadata:
+                        labels: { adhar.io/organisation: {{ $name | quote }}, app.kubernetes.io/name: {{ $daprState }}, app.kubernetes.io/part-of: dapr, app.kubernetes.io/component: state-store }
+                        annotations:
+                          # Valkey reads valkey.conf once, at start: bump with any change to it.
+                          adhar.io/config-revision: "1"
+                      spec:
+                        # The exporter reads REDIS_* variables as its own flags, and
+                        # adhar-system's Services would inject dozens of them.
+                        enableServiceLinks: false
+                        priorityClassName: adhar-node-bound
+                        securityContext:
+                          runAsNonRoot: true
+                          runAsUser: 999
+                          runAsGroup: 1000
+                          fsGroup: 1000
+                          seccompProfile: { type: RuntimeDefault }
+                        containers:
+                          - name: valkey
+                            image: docker.io/valkey/valkey:8.1.4-alpine
+                            # The password from the environment, never from the config
+                            # file (a ConfigMap) and never logged.
+                            command: ["/bin/sh", "-c", 'exec valkey-server /etc/valkey/valkey.conf --requirepass "$VALKEY_PASSWORD"']
+                            env:
+                              - name: VALKEY_PASSWORD
+                                valueFrom: { secretKeyRef: { name: {{ $delivery | quote }}, key: daprStatePassword } }
+                            ports:
+                              - { name: valkey, containerPort: 6379 }
+                            resources:
+                              requests: { cpu: 25m, memory: 64Mi }
+                              limits: { memory: 256Mi }
+                            readinessProbe:
+                              exec:
+                                command: ["/bin/sh", "-c", 'valkey-cli --no-auth-warning -a "$VALKEY_PASSWORD" ping | grep -q PONG']
+                              periodSeconds: 10
+                              timeoutSeconds: 5
+                            livenessProbe:
+                              tcpSocket: { port: valkey }
+                              initialDelaySeconds: 30
+                              periodSeconds: 20
+                              timeoutSeconds: 5
+                              failureThreshold: 6
+                            securityContext:
+                              allowPrivilegeEscalation: false
+                              readOnlyRootFilesystem: true
+                              capabilities: { drop: [ALL] }
+                            volumeMounts:
+                              - { name: data, mountPath: /data }
+                              - { name: config, mountPath: /etc/valkey, readOnly: true }
+                          - name: metrics
+                            image: docker.io/oliver006/redis_exporter:v1.62.0-alpine
+                            args: ["--redis.addr=redis://localhost:6379"]
+                            env:
+                              - name: REDIS_PASSWORD
+                                valueFrom: { secretKeyRef: { name: {{ $delivery | quote }}, key: daprStatePassword } }
+                            ports:
+                              - { name: metrics, containerPort: 9121 }
+                            resources:
+                              requests: { cpu: 5m, memory: 16Mi }
+                              limits: { memory: 64Mi }
+                            securityContext:
+                              allowPrivilegeEscalation: false
+                              readOnlyRootFilesystem: true
+                              capabilities: { drop: [ALL] }
+                        volumes:
+                          - name: config
+                            configMap: { name: {{ $daprState }} }
+                    volumeClaimTemplates:
+                      - metadata:
+                          name: data
+                        spec:
+                          accessModes: [ReadWriteOnce]
+                          resources:
+                            requests: { storage: 2Gi }
+            ---
+            # Only this organisation's namespaces reach the store (a tenant cannot
+            # label a Namespace), and Prometheus in adhar-system scrapes the exporter.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: dapr-state-netpol
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: networking.k8s.io/v1
+                  kind: NetworkPolicy
+                  metadata:
+                    name: {{ $daprState }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }}, app.kubernetes.io/part-of: dapr }
+                  spec:
+                    podSelector:
+                      matchLabels: { app.kubernetes.io/name: {{ $daprState }} }
+                    policyTypes: [Ingress]
+                    ingress:
+                      - from:
+                          - namespaceSelector:
+                              matchLabels: { adhar.io/organisation: {{ $name | quote }} }
+                        ports:
+                          - { port: 6379, protocol: TCP }
+                      - from:
+                          - namespaceSelector:
+                              matchLabels: { kubernetes.io/metadata.name: adhar-system }
+                        ports:
+                          - { port: 9121, protocol: TCP }
+            {{- end }}
+            ---
+            # What the Console waits on while it onboards an organisation: the
+            # composite's Ready (every composed object, the setup Job included) and
+            # this condition, which says in words where the setup stands. The Job
+            # retries on its own; a failure count that keeps rising is the cue to
+            # read its log (Gitea, Harbor, RabbitMQ or RustFS not answering yet).
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ClaimConditions
+            conditions:
+              - type: CredentialsReady
+                target: Composite
+                {{- if $done }}
+                status: "True"
+                reason: Provisioned
+                message: {{ printf "Gitea organisation %s%s, Harbor project %s, object-store user %s and the delivery credentials in Secret adhar-system/%s (served by store tenant-%s) are ready" $name (ternary " with its delivery team" "" $gitea) $name $s3User $delivery $name | quote }}
+                {{- else if gt $failedRuns 0 }}
+                status: "False"
+                reason: Retrying
+                message: {{ printf "setup Job adhar-system/%s has failed %d time(s) and keeps retrying; read its log" $job $failedRuns | quote }}
+                {{- else }}
+                status: "False"
+                reason: Provisioning
+                message: {{ printf "setup Job adhar-system/%s is creating the organisation's Gitea organisation, Harbor project and delivery credentials" $job | quote }}
+                {{- end }}
             ---
             apiVersion: platform.adhar.io/v1alpha1
             kind: Organisation
@@ -653,6 +1157,12 @@ spec:
               giteaOrganisation: {{ $name }}
               {{- end }}
               deliveryStore: {{ printf "tenant-%s" $name }}
+              {{- if $kafkaOn }}
+              kafkaUser: {{ $kafkaUser }}
+              {{- end }}
+              {{- if $daprOn }}
+              daprStateStore: {{ printf "%s.adhar-system.svc.cluster.local:6379" $daprState }}
+              {{- end }}
               phase: {{ ternary "Provisioned" "Provisioning" $done }}
     - step: ready
       functionRef:

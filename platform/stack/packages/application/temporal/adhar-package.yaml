@@ -1,0 +1,91 @@
+# Adhar marketplace contract for the temporal package.
+# Validated against platform/stack/packages/marketplace.schema.json
+# (run: hack/validate-packages.sh). See MARKETPLACE.md for the contract.
+#
+# Temporal, the platform's DURABLE workflow engine, beside Argo Workflows
+# (docs/design/0029-temporal-durable-workflows.md, ADR-0029). Disabled in both
+# profiles until T1 acceptance (D-30); local stays opt-in after that (Q-6).
+# `verification` below is written ONLY by `adhar stack verify --write` from live
+# Argo CD health (ADR-0014); T0's evidence is on a throw-away Kind cluster and is
+# recorded in the design (§13.3), not here.
+apiVersion: marketplace.adhar.io/v1alpha1
+kind: AdharPackage
+name: temporal
+category: application
+# The server version; generate-manifests.sh, this field and the install.yaml
+# header agree (TestTemporalIsPinnedToAPatchedRelease).
+version: "1.32.2"
+appVersion: "1.32.2"
+description: Temporal, the platform's durable workflow engine — human tasks, signals, timers and sagas that run from minutes to months, multi-tenant per project, beside Argo Workflows.
+maintainer:
+  name: Adhar Platform Team
+  url: https://github.com/adhar-io/adhar
+  firstParty: true
+license: MIT
+homepage: https://temporal.io
+adharCompatibility:
+  minVersion: "0.1.0"
+  notes: >-
+    Rendered from the temporalio/temporal Helm chart 1.8.0 (server 1.32.2, UI
+    2.58.1) by generate-manifests.sh; never below server 1.32.0 (CVE-2026-87858)
+    or UI 2.58.1 (CVE-2026-37236), and upgraded one minor at a time.
+    numHistoryShards (128) and the archival URI are fixed at the first install.
+dependencies:
+  # Persistence is a `Database` the control plane composes into a CNPG cluster.
+  - name: cnpg
+    category: data
+  - name: crossplane
+    category: infrastructure
+  - name: external-secrets
+    category: security
+  # The authoriser trusts only the in-cluster realm; the UI and the provisioner
+  # are Keycloak clients.
+  - name: keycloak
+    category: security
+  # The package's own CA and serving certificates.
+  - name: cert-manager
+    category: security
+  # P5 and P6 are fail-closed admission policies.
+  - name: kyverno
+    category: security
+  # Archival (s3store) and the database's barman backups.
+  - name: rustfs
+    category: data
+    optional: true
+  # Scale-to-zero interpreters in production (T1).
+  - name: keda
+    category: application
+    optional: true
+provenance:
+  sourceRepo: https://github.com/adhar-io/adhar
+  signed: true
+  cosignKeyless: true
+  scanned: true
+  scanner: trivy
+  sbom: https://github.com/adhar-io/adhar/releases
+planeAffinity: control-plane
+stability: beta
+resources:
+  cpu: "650m"
+  memory: "1.4Gi"
+  storage: "20Gi"
+  footprint: medium
+  # Measured idle on Kind (T0 V-6, 2026-12-02); off locally by default (Q-6).
+  localSafe: false
+  notes: >-
+    Requests: frontend 100m/256Mi, internal-frontend 50m/128Mi, history
+    150m/384Mi, matching 100m/256Mi, worker 50m/192Mi, web 20m/64Mi, SSO gate
+    10m/32Mi; plus two CNPG instances at 100m/256Mi with 10 Gi each. Idle use on
+    Kind was ~0.1 CPU and ~0.5 GiB for the whole engine with one database
+    instance (0.57 CPU / 0.77 GiB at a steady 40 activities/s); at 200
+    activities/s the history service (~1.7 CPU) and the database (~1.2 CPU)
+    dominate.
+keywords:
+  - workflows
+  - durable
+  - temporal
+  - approvals
+  - sagas
+  - orchestration
+verification:
+  status: unverified

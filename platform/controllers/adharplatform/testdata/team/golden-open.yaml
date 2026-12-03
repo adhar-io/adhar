@@ -180,6 +180,12 @@ spec:
 ---
 apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
 conditions:
+- message: Job adhar-system/team-acme-payments-gitea-21efc120 is creating Gitea team
+    acme/payments
+  reason: Creating
+  status: "False"
+  target: Composite
+  type: GiteaTeamReady
 - message: acme-payments-dev, acme-payments-test, acme-payments-prod under adhar-batch
   reason: QueuesOpen
   status: "True"

@@ -11,145 +11,81 @@ import (
 	"strings"
 	"testing"
 
+	"adhar-io/adhar/cmd/helpers"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // The one mistake this command must never make is provisioning something other
-// than a cache — the Database XRD also backs Postgres, MySQL and MongoDB,
-// and its engine default is postgresql. So engine handling is tested exhaustively.
+// than a cache, and since 2026-12-02 the request is a Cache XR — never a
+// Database, whose engine default is postgresql.
 
 func TestEngineNeverFallsThroughToADatabase(t *testing.T) {
 	t.Parallel()
-	for in, want := range map[string]string{
-		"":         engineValkey, // the XRD would default this to postgresql
-		"valkey":   engineValkey,
-		"VALKEY":   engineValkey,
-		" valkey ": engineValkey,
-		"redis":    engineRedis,
-		"Redis":    engineRedis,
-	} {
+	for _, in := range []string{"", "valkey", "VALKEY", " valkey "} {
 		got, err := normalizeEngine(in)
-		if err != nil {
-			t.Errorf("normalizeEngine(%q) errored: %v", in, err)
-			continue
-		}
-		if got != want {
-			t.Errorf("normalizeEngine(%q) = %q, want %q", in, got, want)
+		if err != nil || got != engineValkey {
+			t.Errorf("normalizeEngine(%q) = %q, %v; want valkey", in, got, err)
 		}
 	}
-
-	// A durable engine must be refused here, not quietly provisioned: `adhar cache
-	// create --engine postgresql` asking for a database would be a 10Gi volume
-	// nobody expected.
-	for _, in := range []string{"postgresql", "postgres", "mysql", "mongodb", "memcached", "valkeyy"} {
+	// Redis is a Database engine now (the Cache kind is Valkey), and a durable
+	// engine is refused outright — each pointing at the command that does it.
+	for _, in := range []string{"redis", "postgresql", "postgres", "mysql", "mongodb", "memcached", "valkeyy"} {
 		got, err := normalizeEngine(in)
 		if err == nil {
 			t.Errorf("normalizeEngine(%q) = %q, want an error", in, got)
 			continue
 		}
-		if in == "postgresql" && !strings.Contains(err.Error(), "adhar database") {
+		if (in == "postgresql" || in == "redis") && !strings.Contains(err.Error(), "adhar database") {
 			t.Errorf("refusing %q should point at the right command, got: %v", in, err)
 		}
 	}
 }
 
-func TestEngineVersionIsNeverThePostgresDefault(t *testing.T) {
-	t.Parallel()
-	// The XRD requires engineVersion and defaults it to "16" — a Postgres major.
-	// Leaving it unset stamps a nonsensical value on every cache.
-	for _, engine := range []string{engineValkey, engineRedis} {
-		if v := cacheEngineVersion(engine); v == "16" || v == "" {
-			t.Errorf("cacheEngineVersion(%q) = %q, which is the Postgres default", engine, v)
+func TestACacheRequestIsACacheThatNamesNoComposition(t *testing.T) {
+	cacheReplicas, cacheNodes, cacheMemory, cachePassword = 2, 1, "512Mi", true
+	defer func() { cacheReplicas, cacheNodes, cacheMemory, cachePassword = 0, 1, "", false }()
+	spec, err := cacheSpec(engineValkey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj := helpers.NewDefaultXR(xrKind, "sessions", "shop-dev", spec)
+	if obj.GetKind() != "Cache" || xrPlural != "caches" {
+		t.Errorf("the request is a %s (%s); it must be a Cache", obj.GetKind(), xrPlural)
+	}
+	if _, found, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "crossplane"); found {
+		t.Error("the request names a composition; a provider-derived selector matches nothing on a cloud platform")
+	}
+	p, _, _ := unstructured.NestedMap(obj.Object, "spec", "parameters")
+	if p["engine"] != "valkey" || p["replicas"] != int64(2) || p["maxMemory"] != "512Mi" || p["password"] != true {
+		t.Errorf("parameters %v do not carry the flags", p)
+	}
+	if _, ok := p["engineVersion"]; ok {
+		t.Error("engineVersion is a Database field; the Cache XRD has none")
+	}
+	for _, bad := range [][2]int{{-1, 1}, {6, 1}, {0, 0}, {0, 7}} {
+		cacheReplicas, cacheNodes = bad[0], bad[1]
+		if _, err := cacheSpec(engineValkey); err == nil {
+			t.Errorf("replicas=%d nodes=%d accepted; outside the XRD's bounds", bad[0], bad[1])
 		}
 	}
 }
 
-func TestCacheListOnlyClaimsCaches(t *testing.T) {
+func TestFlattenReadsTheCacheStatus(t *testing.T) {
 	t.Parallel()
-	// A Postgres Database in the same namespace must not appear as a
-	// cache, and `adhar cache delete` must not be able to drop it.
-	postgres := &unstructured.Unstructured{Object: map[string]interface{}{
-		"metadata": map[string]interface{}{"name": "orders-db"},
-		"spec": map[string]interface{}{
-			"parameters": map[string]interface{}{"engine": "postgresql", "engineVersion": "16"},
-		},
-	}}
-	if info, isCache := flatten(postgres); isCache {
-		t.Errorf("a postgresql database was reported as a cache: %+v", info)
-	}
-
-	valkey := &unstructured.Unstructured{Object: map[string]interface{}{
-		"metadata": map[string]interface{}{"name": "sessions"},
-		"spec": map[string]interface{}{
-			"parameters": map[string]interface{}{"engine": "valkey", "replicas": int64(2)},
-		},
-		"status": map[string]interface{}{
-			"endpoint": "sessions.adhar-system.svc.cluster.local",
-			"conditions": []interface{}{
-				map[string]interface{}{"type": "Ready", "status": "True"},
-			},
-		},
-	}}
-	info, isCache := flatten(valkey)
-	if !isCache {
-		t.Fatal("a valkey request was not recognised as a cache")
-	}
-	if !info.Ready || info.Replicas != 2 || info.Endpoint == "" {
-		t.Errorf("flatten lost detail: %+v", info)
-	}
-}
-
-func TestReplicasSurviveEveryJSONNumberShape(t *testing.T) {
-	t.Parallel()
-	// An XR read back from the apiserver carries int64; one decoded from JSON
-	// carries float64. Reading only one of them showed every cache as 0 replicas.
-	// A plain `int` is deliberately not tested: an unstructured object may not hold
-	// one, and apimachinery panics rather than accepting it.
-	for name, value := range map[string]interface{}{
-		"int64":   int64(3),
-		"float64": float64(3),
-	} {
+	for name, value := range map[string]interface{}{"int64": int64(3), "float64": float64(3)} {
 		obj := &unstructured.Unstructured{Object: map[string]interface{}{
-			"metadata": map[string]interface{}{"name": "c"},
-			"spec": map[string]interface{}{
-				"parameters": map[string]interface{}{"engine": "valkey", "replicas": value},
+			"metadata": map[string]interface{}{"name": "sessions"},
+			"spec":     map[string]interface{}{"parameters": map[string]interface{}{"engine": "valkey", "replicas": value}},
+			"status": map[string]interface{}{
+				"host": "sessions.shop-dev.svc.cluster.local", "port": value, "connectionSecret": "sessions-cache",
+				"conditions": []interface{}{map[string]interface{}{"type": "Ready", "status": "True"}},
 			},
 		}}
-		info, _ := flatten(obj)
-		if info.Replicas != 3 {
-			t.Errorf("replicas as %s read back as %d, want 3", name, info.Replicas)
+		info := flatten(obj)
+		if !info.Ready || info.Replicas != 3 || info.Endpoint != "sessions.shop-dev.svc.cluster.local:3" || info.SecretName != "sessions-cache" {
+			t.Errorf("numbers as %s: flatten lost detail: %+v", name, info)
 		}
-	}
-}
-
-func TestCompositionProviderIsPinnedNotInherited(t *testing.T) {
-	t.Parallel()
-	// There is no managed-cache composition, so a cache request must not inherit
-	// ADHAR_PROVIDER=gcp and fail with Crossplane's "no composition matched".
-	obj := &unstructured.Unstructured{Object: map[string]interface{}{
-		"spec": map[string]interface{}{
-			"crossplane": map[string]interface{}{
-				"compositionSelector": map[string]interface{}{
-					"matchLabels": map[string]interface{}{"provider": "gcp", "feature": "database"},
-				},
-			},
-		},
-	}}
-	if err := setCompositionProvider(obj, defaultProvider); err != nil {
-		t.Fatal(err)
-	}
-	got, _, _ := unstructured.NestedString(obj.Object, "spec", "crossplane", "compositionSelector", "matchLabels", "provider")
-	if got != "local" {
-		t.Errorf("provider = %q, want local", got)
-	}
-	// An empty override falls back to local rather than clearing the label, which
-	// would match every composition.
-	if err := setCompositionProvider(obj, ""); err != nil {
-		t.Fatal(err)
-	}
-	got, _, _ = unstructured.NestedString(obj.Object, "spec", "crossplane", "compositionSelector", "matchLabels", "provider")
-	if got != "local" {
-		t.Errorf("empty provider = %q, want local", got)
 	}
 }
 

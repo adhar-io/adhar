@@ -55,6 +55,15 @@ func paProvisionedDatasourceUIDs(t *testing.T) map[string]bool {
 			uids[d.UID] = true
 		}
 	}
+	// Loki and Mimir are written by the observability-tenants reconciler (design
+	// 0030 §4): their staff header lists every organisation, so it is not static.
+	reconciler, err := os.ReadFile(filepath.Join(stackRoot(t), "packages", "observability", "mimir", "tenants", "reconcile.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`"uid": "([a-z]+)"`).FindAllStringSubmatch(string(reconciler), -1) {
+		uids[m[1]] = true
+	}
 	values, err := os.ReadFile(filepath.Join(dir, "values.yaml"))
 	if err != nil {
 		t.Fatal(err)

@@ -1,0 +1,326 @@
+# Gitea team membership for TENANTS, from Keycloak groups (2026-12-02).
+#
+# Gitea's Keycloak auth source maps groups to Gitea teams at every sign-in
+# (`--group-team-map`, with removal on). gitea-oauth-config.yaml sets that map
+# once, for the platform's own groups only (platform-admin/-developer/-viewer ->
+# the `adhar` organisation). So a tenant's people had a Gitea organisation they
+# could not enter: the person who created `acme` was not an owner of Gitea org
+# `acme`, and could not push to the repositories onboarding had just created.
+#
+# This CronJob keeps the map complete, every five minutes, from the control
+# plane's own objects in adhar-system:
+#   * each Organisation with a Gitea organisation (not `adhar`, whose mapping is
+#     the platform's): `org-<org>-admin` -> Gitea team Owners of `<org>`, and
+#     the member group `org-<org>` -> its team `members`, which the Organisation
+#     creates holding NO repositories: a member is in the Gitea organisation
+#     (sees it and its people) without reaching any team's code;
+#   * each Team: `ws-team-<org>.<team>` -> Gitea team `<team>` of `<org>`, the
+#     team the Team composition creates and each Repository grants its repo to.
+# Membership of an organisation is not access to every team's code: teams are
+# the isolation unit, and each Repository grants exactly its owning team.
+# Gitea applies the map at the person's NEXT Gitea sign-in, adding them to the
+# teams their groups name and, because removal is on, taking them out of a
+# mapped team whose group they have left. A team the map does not name is never
+# touched, and a team that does not exist yet is skipped by Gitea, not an error.
+#
+# Identity: the gitea-oauth-config ServiceAccount, which already execs into the
+# Gitea pod to manage this auth source (`gitea admin auth update-oauth` is the
+# only interface Gitea offers; it has no auth-source API). A separate identity
+# would have been a SECOND holder of pods/exec in adhar-system; this Role adds
+# only `list` on the two kinds it reads. `update-oauth --group-team-map` changes
+# that one field and keeps the client id, secret and discovery URL (verified on
+# Gitea 1.27.3). The account stage below (2026-12-03) uses the Gitea admin
+# credential, injected as env from Secret gitea-credential and passed to curl on
+# stdin; nothing prints it.
+#
+# The Sync hook in gitea-oauth-config.yaml still writes the platform-only map
+# when the keycloak application syncs; the next run here restores the tenants'
+# entries. During that gap nobody loses anything: removal applies only to teams
+# the map names.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gitea-team-map
+  namespace: adhar-system
+rules:
+  - apiGroups: ["platform.adhar.io"]
+    resources: ["organisations", "teams"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gitea-team-map
+  namespace: adhar-system
+subjects:
+  - kind: ServiceAccount
+    name: gitea-oauth-config
+    namespace: adhar-system
+roleRef:
+  kind: Role
+  name: gitea-team-map
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gitea-team-map
+  namespace: adhar-system
+data:
+  sync.sh: |
+    #!/bin/bash
+    # No xtrace: nothing here is secret, but the habit is the guard.
+    set -e -o pipefail
+
+    # The platform's own mapping, exactly as gitea-oauth-config.yaml writes it.
+    PLATFORM_MAP='{"platform-admin":{"adhar":["Owners"]},"platform-developer":{"adhar":["developers"]},"platform-viewer":{"adhar":["viewers"]}}'
+
+    # >>> team-map (exercised by gitea_team_map_test.go; keep it self-contained)
+    # team_map <organisations.json> <teams.json>: the full group -> team map.
+    team_map() {
+      jq -cn --argjson base "${PLATFORM_MAP}" --slurpfile o "$1" --slurpfile t "$2" '
+        # Organisations that have a Gitea organisation, except the platform one.
+        # (`!= false`, not `// true`: jq `//` treats an explicit false as absent.)
+        ([$o[0].items[]?
+            | select(.spec.parameters.createGiteaOrganisation != false)
+            | (.spec.parameters.name // .metadata.name)
+            | select(test("^[a-z]([-a-z0-9]*[a-z0-9])?$"))]
+          | map(select(. != "adhar"))) as $orgs
+        | ([$o[0].items[]? | select(.spec.parameters.createGiteaOrganisation != false)
+            | (.spec.parameters.name // .metadata.name)] + ["adhar"]) as $giteaOrgs
+        | reduce $orgs[] as $org ($base;
+            .["org-\($org)-admin"] = {($org): ["Owners"]}
+            | .["org-\($org)"] = {($org): ["members"]})
+        | reduce ($t[0].items[]?
+                  | {org: (.spec.parameters.organisation // "adhar"), team: (.spec.parameters.name // .metadata.name)}
+                  | select(.team | test("^[a-z]([-a-z0-9]*[a-z0-9])?$"))
+                  | select((.team | ascii_downcase) as $n | ["owners", "delivery", "members"] | index($n) | not)
+                  | select(.org as $x | $giteaOrgs | index($x))) as $tm (.;
+            .["ws-team-\($tm.org).\($tm.team)"] = {($tm.org): [$tm.team]})'
+    }
+    # <<< team-map
+
+    kubectl -n adhar-system get organisations.platform.adhar.io -o json > /tmp/orgs.json
+    kubectl -n adhar-system get teams.platform.adhar.io -o json > /tmp/teams.json
+    MAP=$(team_map /tmp/orgs.json /tmp/teams.json)
+
+    POD=$(kubectl -n adhar-system get pods -l app=gitea --field-selector=status.phase=Running \
+      -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+    if [ -z "${POD}" ]; then echo "no running Gitea pod; nothing to update"; exit 0; fi
+    ID=$(kubectl -n adhar-system exec "${POD}" -- sh -c \
+      "gitea admin auth list 2>/dev/null | awk '\$2==\"keycloak\" {print \$1}'" || true)
+    if [ -z "${ID}" ]; then echo "Gitea has no keycloak auth source yet (gitea-oauth-config creates it)"; exit 0; fi
+
+    # The map is JSON of slugs and fixed words: no single quote can occur in it.
+    case "${MAP}" in *\'*) echo "refusing a map containing a quote"; exit 1 ;; esac
+    kubectl -n adhar-system exec "${POD}" -- sh -c \
+      "gitea admin auth update-oauth --id ${ID} --group-team-map '${MAP}' --group-team-map-removal" >/dev/null
+    echo "gitea group-team map: $(echo "${MAP}" | jq 'length') group(s), $(echo "${MAP}" | jq '[.[] | keys[]] | unique | length') organisation(s)"
+
+    # >>> accounts (exercised by gitea_accounts_test.go; keep it self-contained)
+    # Every Keycloak person has a Gitea account BEFORE their first Gitea sign-in.
+    # Without one the console refused every caller-scoped Gitea call ("You don't
+    # have a Gitea account yet — sign in to Gitea once"), because it acts in
+    # Gitea AS the person (Sudo) and Gitea creates OAuth accounts only at sign-in.
+    #
+    # An account is created through the admin API with source_id = the keycloak
+    # auth source and login_name = the person's Keycloak id (the token's `sub`):
+    # exactly what Gitea's OAuth callback looks up first (LoginSource +
+    # LoginName), so the first "Sign in with keycloak" lands in it — no
+    # ACCOUNT_LINKING prompt, no password, none is set. The username is the one
+    # auto-registration would pick (USERNAME=preferred_username, the email, cut
+    # to its local part as the console's normalizeGiteaUsername mirrors).
+    # Gitea admin follows platform-admin (`--admin-group`), and the teams the
+    # group-team map names follow the person's groups — added, and removed when
+    # they left the group, the same semantics as `--group-team-map-removal` at
+    # sign-in, applied now instead of at a sign-in that may never come.
+    #
+    # Never touched: a LOCAL account (gitea_admin, bots), an account of another
+    # source, a name or email already held by someone else (logged, skipped).
+    # Removals only from a directory naming at least one platform-admin, so a
+    # publish that went wrong cannot empty a team.
+    gitea_api() { # gitea_api METHOD PATH [JSON] -> HTTP code; body in /tmp/api.out
+      local cfg="user = \"${GITEA_ADMIN_USER}:${GITEA_ADMIN_PASSWORD}\""
+      if [ -n "${3:-}" ]; then
+        curl -sS -K- -o /tmp/api.out -w '%{http_code}' -X "$1" -H 'Content-Type: application/json' \
+          --data "$3" "${GITEA_API}$2" <<<"${cfg}" || echo 000
+      else
+        curl -sS -K- -o /tmp/api.out -w '%{http_code}' -X "$1" "${GITEA_API}$2" <<<"${cfg}" || echo 000
+      fi
+    }
+
+    gitea_users() { # every Gitea account, one JSON object per line, into $1
+      local page=1 n code
+      : > "$1"
+      while :; do
+        code=$(gitea_api GET "/admin/users?limit=50&page=${page}")
+        [ "${code}" = 200 ] || { echo "WARNING: listing Gitea accounts answered ${code}"; return 1; }
+        jq -c '.[]' /tmp/api.out >> "$1"
+        n=$(jq 'length' /tmp/api.out)
+        [ "${n}" -lt 50 ] && return 0
+        page=$((page + 1))
+      done
+    }
+
+    # plan_accounts <users.json> <gitea-users.jsonl> <source-id>: one action per person.
+    plan_accounts() {
+      jq -c --slurpfile g "$2" --argjson src "$3" '
+        ($g | map({key: (.email | ascii_downcase), value: .}) | from_entries) as $byMail
+        | ($g | map({key: (.login | ascii_downcase), value: .}) | from_entries) as $byLogin
+        | ($g | map(select(.source_id == $src) | {key: .login_name, value: .}) | from_entries) as $byId
+        | .[]
+        | select(type == "object" and (.id // "") != "" and ((.email // "") | test("@")))
+        | (.email | ascii_downcase) as $mail
+        | (($mail | split("@")[0]) | gsub("[\u0027`´]"; "") | gsub("[\\s~+]"; "-")) as $login
+        | ((.groups // []) | map(tostring | ltrimstr("/") | split("/") | last)) as $groups
+        | ($groups | index("platform-admin") != null) as $admin
+        | {id, mail: $mail, login: $login, admin: $admin, groups: $groups,
+           name: ([.firstName, .lastName] | map(select(. != null and . != "")) | join(" "))} as $p
+        | if $byId[$p.id] then
+            ($byId[$p.id]) as $u
+            | $p + {action: (if $u.is_admin != $admin then "set-admin" else "ok" end), login: $u.login}
+          elif $byMail[$mail] then $p + {action: "skip", why: "the email is held by \($byMail[$mail].login), an account not from Keycloak"}
+          elif ($login | test("^[A-Za-z0-9][A-Za-z0-9._-]*$") | not) then $p + {action: "skip", why: "\($login) is not a name Gitea accepts"}
+          elif $byLogin[$login | ascii_downcase] then $p + {action: "skip", why: "the name \($login) is taken"}
+          else $p + {action: "create"} end' "$1"
+    }
+
+    sync_accounts() { # sync_accounts <users.json> <source-id> <group-team map>
+      local dir="$1" src="$2" map="$3" made=0 changed=0 row login code
+      gitea_users /tmp/gusers.jsonl || return 0
+      plan_accounts "${dir}" /tmp/gusers.jsonl "${src}" > /tmp/plan.jsonl
+      while read -r row; do
+        login=$(jq -r '.login' <<<"${row}")
+        case "$(jq -r '.action' <<<"${row}")" in
+          create)
+            code=$(gitea_api POST /admin/users "$(jq -c --argjson src "${src}" '{username: .login, email: .mail, full_name: .name,
+              login_name: .id, source_id: $src, must_change_password: false, send_notify: false}' <<<"${row}")")
+            if [ "${code}" = 201 ]; then made=$((made + 1)); echo "account ${login}: created for $(jq -r .mail <<<"${row}")"
+            else echo "WARNING: creating account ${login} answered ${code}: $(head -c 200 /tmp/api.out)"; continue; fi
+            [ "$(jq -r .admin <<<"${row}")" = true ] || continue ;&
+          set-admin)
+            code=$(gitea_api PATCH "/admin/users/${login}" "$(jq -c --argjson src "${src}" '{admin: .admin, login_name: .id, source_id: $src}' <<<"${row}")")
+            [ "${code}" = 200 ] && { changed=$((changed + 1)); echo "account ${login}: admin=$(jq -r .admin <<<"${row}")"; } \
+              || echo "WARNING: setting admin on ${login} answered ${code}" ;;
+          skip) echo "account for $(jq -r .mail <<<"${row}"): skipped — $(jq -r .why <<<"${row}")" ;;
+        esac
+      done < /tmp/plan.jsonl
+      gitea_users /tmp/gusers.jsonl || return 0
+      sync_teams "${dir}" "${src}" "${map}"
+      echo "gitea accounts: ${made} created, ${changed} admin flag(s) changed"
+    }
+
+    # sync_teams: each team the map names holds exactly the Keycloak accounts
+    # whose groups map to it; local accounts and other sources are never removed.
+    sync_teams() {
+      local dir="$1" src="$2" map="$3" removals org team tid code login
+      removals=$(jq '[.[] | select((.groups // []) | map(tostring | ltrimstr("/") | split("/") | last) | index("platform-admin"))] | length > 0' "${dir}")
+      jq -r 'to_entries[] | .value | to_entries[] | .key as $o | .value[] | "\($o) \(.)"' <<<"${map}" | sort -u |
+      while read -r org team; do
+        code=$(gitea_api GET "/orgs/${org}/teams/search?q=${team}&limit=50")
+        [ "${code}" = 200 ] || continue
+        tid=$(jq -r --arg t "${team}" '.data[]? | select((.name | ascii_downcase) == ($t | ascii_downcase)) | .id' /tmp/api.out | head -1)
+        [ -n "${tid}" ] || continue
+        # Who should be in it: Keycloak accounts whose groups map here.
+        jq -r --arg o "${org}" --arg t "${team}" --argjson m "${map}" --slurpfile g /tmp/gusers.jsonl --argjson src "${src}" '
+          ($g | map(select(.source_id == $src) | {key: .login_name, value: .login}) | from_entries) as $loginOf
+          | .[] | select((.id // "") != "" and $loginOf[.id])
+          | select([(.groups // [])[] | tostring | ltrimstr("/") | split("/") | last | $m[.][$o]? // [] | .[]] | index($t))
+          | $loginOf[.id]' "${dir}" | sort -u > /tmp/want
+        code=$(gitea_api GET "/teams/${tid}/members?limit=50")
+        [ "${code}" = 200 ] || continue
+        jq -r '.[].login' /tmp/api.out | sort -u > /tmp/have
+        for login in $(comm -23 /tmp/want /tmp/have); do
+          code=$(gitea_api PUT "/teams/${tid}/members/${login}")
+          [ "${code}" = 204 ] && echo "team ${org}/${team}: added ${login}" || echo "WARNING: adding ${login} to ${org}/${team} answered ${code}"
+        done
+        [ "${removals}" = true ] || continue
+        for login in $(comm -13 /tmp/want /tmp/have); do
+          # Only an account that came from Keycloak leaves; gitea_admin and bots stay.
+          jq -e --arg l "${login}" --argjson src "${src}" 'select(.login == $l and .source_id == $src)' /tmp/gusers.jsonl >/dev/null || continue
+          code=$(gitea_api DELETE "/teams/${tid}/members/${login}")
+          [ "${code}" = 204 ] && echo "team ${org}/${team}: removed ${login} (left the group)" || echo "WARNING: removing ${login} from ${org}/${team} answered ${code}"
+        done
+      done
+    }
+    # <<< accounts
+
+    DIRECTORY=/var/keycloak-directory/users.json
+    if [ ! -s "${DIRECTORY}" ]; then
+      echo "keycloak-directory not published yet; Gitea accounts are created on a later run"
+    elif [ -z "${GITEA_ADMIN_USER:-}" ] || [ -z "${GITEA_ADMIN_PASSWORD:-}" ]; then
+      echo "WARNING: no Gitea admin credential mounted; Gitea accounts not provisioned"
+    else
+      sync_accounts "${DIRECTORY}" "${ID}" "${MAP}"
+    fi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: gitea-team-map
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: gitea-team-map
+    app.kubernetes.io/part-of: keycloak
+  annotations:
+    # After gitea-oauth-config (wave 30) has created the auth source.
+    argocd.argoproj.io/sync-wave: "31"
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  startingDeadlineSeconds: 120
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 240
+      ttlSecondsAfterFinished: 900
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: gitea-team-map
+        spec:
+          serviceAccountName: gitea-oauth-config
+          restartPolicy: Never
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: { type: RuntimeDefault }
+          volumes:
+            - name: script
+              configMap:
+                name: gitea-team-map
+            - name: tmp
+              emptyDir: {}
+            # Published by keycloak-config every five minutes; optional so the
+            # team map still updates before the first publish.
+            - name: keycloak-directory
+              configMap: { name: keycloak-directory, optional: true }
+          containers:
+            - name: sync
+              image: docker.io/alpine/k8s:1.31.0
+              command: ["/bin/bash", "/var/script/sync.sh"]
+              env:
+                - { name: HOME, value: /tmp }
+                - { name: GITEA_API, value: "http://gitea-http.adhar-system.svc.cluster.local:3000/api/v1" }
+                # The platform's Gitea admin, for the account stage. Injected by
+                # the kubelet: the ServiceAccount gains no Secret access, and the
+                # script hands it to curl on stdin, never on a command line.
+                - name: GITEA_ADMIN_USER
+                  valueFrom: { secretKeyRef: { name: gitea-credential, key: username, optional: true } }
+                - name: GITEA_ADMIN_PASSWORD
+                  valueFrom: { secretKeyRef: { name: gitea-credential, key: password, optional: true } }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              volumeMounts:
+                - { name: script, mountPath: /var/script, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+                - { name: keycloak-directory, mountPath: /var/keycloak-directory, readOnly: true }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }

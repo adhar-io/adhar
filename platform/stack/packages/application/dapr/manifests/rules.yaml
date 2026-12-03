@@ -99,19 +99,22 @@ spec:
             summary: "{{ $labels.namespace }}/{{ $labels.app_id }} dropped messages from {{ $labels.component }}/{{ $labels.topic }}"
             description: "Dapr discarded {{ $value | humanize }} delivered message(s) in 15 minutes: the app answered DROP, or the event could not be routed to any of its handlers. A drop is final — the broker does not redeliver it, and no dead-letter topic receives it."
         - alert: DaprStateStoreDown
-          expr: max(redis_up{job="dapr-state", namespace="adhar-system"}) == 0 or absent(redis_up{job="dapr-state", namespace="adhar-system"})
+          # Per store: the platform's dapr-state and each organisation's
+          # dapr-state-<org> (2026-12-02); the shared one must exist, an
+          # organisation's exists only once its Organisation composed it.
+          expr: max by (job) (redis_up{job=~"dapr-state(-.+)?", namespace="adhar-system"}) == 0 or absent(redis_up{job="dapr-state", namespace="adhar-system"})
           for: 5m
           labels: {severity: critical, source: dapr}
           annotations:
-            summary: "dapr-state is down"
-            description: "Every environment's statestore, lockstore and configstore — and pubsub where the cluster runs no Kafka — live in adhar-system/dapr-state. Sidecars that start now fail on those components, and actors, workflows and state calls fail in running ones. `kubectl -n adhar-system get pods dapr-state-0` (its volume is node-local: a lost node is a lost store)."
+            summary: "{{ with $labels.job }}{{ . }}{{ else }}dapr-state{{ end }} is down"
+            description: "dapr-state-<org> holds every environment of one organisation's statestore, lockstore and configstore — and pubsub where the cluster runs no Kafka; dapr-state holds adhar-system's own. Sidecars that start now fail on those components, and actors, workflows and state calls fail in running ones. `kubectl -n adhar-system get pods <job>-0` (its volume is node-local: a lost node is a lost store)."
         - alert: DaprStateStoreMemoryHigh
-          expr: max(redis_memory_used_bytes{job="dapr-state", namespace="adhar-system"} / (redis_memory_max_bytes{job="dapr-state", namespace="adhar-system"} > 0)) > 0.8
+          expr: max by (job) (redis_memory_used_bytes{job=~"dapr-state(-.+)?", namespace="adhar-system"} / (redis_memory_max_bytes{job=~"dapr-state(-.+)?", namespace="adhar-system"} > 0)) > 0.8
           for: 15m
           labels: {severity: warning, source: dapr}
           annotations:
-            summary: "dapr-state is at {{ $value | humanizePercentage }} of its maxmemory"
-            description: "The store runs noeviction: when it is full, every state write, lock and (Redis-streams) publish in every environment fails with OOM rather than losing data. Find the largest keys per database (`valkey-cli --bigkeys -n <db>`), then trim or raise maxmemory and the container limit together in manifests/state-store.yaml."
+            summary: "{{ $labels.job }} is at {{ $value | humanizePercentage }} of its maxmemory"
+            description: "The store runs noeviction: when it is full, every state write, lock and (Redis-streams) publish in the environments it serves fails with OOM rather than losing data. Find the largest keys per database (`valkey-cli --bigkeys -n <db>`, with the password from the organisation's tenant-<org>-delivery), then trim or raise maxmemory and the container limit together (the shared store: manifests/state-store.yaml; an organisation's: compositions/organisation/local.yaml)."
     - name: adhar.delivery.dapr.recording
       rules:
         # Per app, per namespace: what the console and the dashboards read

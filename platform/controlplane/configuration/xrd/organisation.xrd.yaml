@@ -30,9 +30,11 @@ spec:
         - name: Namespace
           type: string
           jsonPath: .status.namespace
+        # The composite's own Ready condition: `.status.ready` was never written
+        # by anything, so this column was always empty.
         - name: Ready
           type: string
-          jsonPath: .status.ready
+          jsonPath: .status.conditions[?(@.type=='Ready')].status
       schema:
         openAPIV3Schema:
           type: object
@@ -99,6 +101,20 @@ spec:
                     its Repositories register, and a pull-only Harbor robot) to its own
                     namespaces only. Kargo in every project of the organisation reads its
                     git and image credentials through it.
+                kafkaUser:
+                  type: string
+                  description: >-
+                    The organisation's identity on the shared Kafka (`org-<name>`, SCRAM-SHA-512),
+                    present when the cluster runs adhar-kafka. Its ACLs reach topics and consumer
+                    groups `<name>.` and its environments' Dapr topics only; its password is key
+                    `kafkaPassword` of the delivery store.
+                daprStateStore:
+                  type: string
+                  description: >-
+                    The organisation's own Dapr state store (`dapr-state-<name>`, host:port),
+                    present when the cluster runs Dapr. Every environment of the organisation
+                    keeps its state, locks, configuration and Redis-streams pub/sub there; its
+                    password is key `daprStatePassword` of the delivery store.
                 ready: {type: boolean}
                 phase: {type: string}
                 message: {type: string}

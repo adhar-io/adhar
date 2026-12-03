@@ -54,6 +54,8 @@ import (
 	"adhar-io/adhar/cmd/policy"
 	"adhar-io/adhar/cmd/project"
 	"adhar-io/adhar/cmd/push"
+	releasecmd "adhar-io/adhar/cmd/release"
+	"adhar-io/adhar/cmd/repo"
 	"adhar-io/adhar/cmd/restore"
 	"adhar-io/adhar/cmd/scale"
 	"adhar-io/adhar/cmd/secrets"
@@ -132,6 +134,8 @@ func init() {
 	db.DatabaseCmd.GroupID = GroupDevelop
 	bucket.BucketCmd.GroupID = GroupDevelop
 	cache.CacheCmd.GroupID = GroupDevelop
+	repo.RepoCmd.GroupID = GroupDevelop
+	releasecmd.ReleaseCmd.GroupID = GroupDevelop
 	ai.AICmd.GroupID = GroupDevelop
 	storage.StorageCmd.GroupID = GroupDevelop
 	env.EnvironmentCmd.GroupID = GroupDevelop
@@ -197,6 +201,8 @@ func init() {
 		dev.DevCmd,                  // Dev command: the inner loop — sync the working tree to a dev namespace
 		bucket.BucketCmd,            // Bucket command: self-service S3 object storage
 		cache.CacheCmd,              // Cache command: self-service Valkey/Redis in-memory cache
+		repo.RepoCmd,                // Repo command: a team's repository + CI webhook + image project
+		releasecmd.ReleaseCmd,       // Release command: promote a freight into an environment (Kargo)
 		ai.AICmd,                    // AI command: ask, investigate and act through the platform's AI data plane
 		cluster.ClusterCmd,          // Cluster command for cluster management
 		fleet.FleetCmd,              // Fleet command: operate every registered workload cluster as one

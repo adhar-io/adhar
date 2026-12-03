@@ -6,12 +6,11 @@
 # to "datasource not found".
 #
 # Prometheus (uid: prometheus, isDefault) is provisioned by the kube-prometheus
-# chart itself (values.yaml) with exemplarTraceIdDestinations → Tempo; the four
-# below complete the LGTM stack and add the cross-links:
-#   • Loki   → derivedFields extract the trace_id from logs and deep-link to Tempo
-#   • Tempo  → tracesToLogsV2 (→ Loki), tracesToMetrics (→ Prometheus), serviceMap
-#              + nodeGraph so a trace's service graph and its logs are one click away
-#   • Mimir  → long-term Prometheus-compatible metrics (exemplars → Tempo too)
+# chart itself (values.yaml) with exemplarTraceIdDestinations → Tempo. Loki,
+# Mimir and Tempo (uids loki/mimir/tempo) are written by the
+# observability-tenants reconciler (observability/mimir, design 0030), with the
+# cross-links: Loki's derivedFields → Tempo, Mimir's exemplars → Tempo, Tempo's
+# tracesToLogsV2 (→ Loki), tracesToMetrics + serviceMap (→ Mimir). Below:
 #   • Pyroscope → continuous profiling
 apiVersion: v1
 kind: ConfigMap
@@ -25,79 +24,19 @@ data:
   lgtm-datasources.yaml: |
     apiVersion: 1
     datasources:
-      # ---- Logs -------------------------------------------------------------
-      - name: Loki
-        uid: loki
-        type: loki
-        access: proxy
-        url: http://loki.adhar-system.svc.cluster.local:3100
-        jsonData:
-          # Pull the trace id out of a log line (logfmt/JSON `trace_id=...`) and
-          # render a "View trace" button that jumps to Tempo.
-          derivedFields:
-            - name: TraceID
-              matcherType: regex
-              matcherRegex: '(?:trace_id|traceID|traceId)"?[:=]"?(\w+)'
-              url: '$${__value.raw}'
-              datasourceUid: tempo
-              urlDisplayLabel: 'View trace'
-          maxLines: 2000
-      # ---- Traces -----------------------------------------------------------
-      - name: Tempo
-        uid: tempo
-        type: tempo
-        access: proxy
-        url: http://tempo.adhar-system.svc.cluster.local:3200
-        jsonData:
-          # Trace span → correlated logs in Loki (matched by pod/namespace + trace id).
-          tracesToLogsV2:
-            datasourceUid: loki
-            spanStartTimeShift: '-5m'
-            spanEndTimeShift: '5m'
-            tags:
-              - key: 'service.name'
-                value: 'service_name'
-              - key: 'k8s.namespace.name'
-                value: 'namespace'
-              - key: 'k8s.pod.name'
-                value: 'pod'
-            filterByTraceID: true
-            filterBySpanID: false
-          # Trace span → RED metrics in Prometheus.
-          # Span metrics and service graphs are remote-written by Tempo's
-          # metrics-generator to MIMIR (tempo/values.yaml), not to Prometheus:
-          # pointing these at prometheus gave an empty Service Graph and empty
-          # "Related metrics" on every span.
-          tracesToMetrics:
-            datasourceUid: mimir
-            spanStartTimeShift: '-5m'
-            spanEndTimeShift: '5m'
-            tags:
-              - key: 'service.name'
-                value: 'service'
-          serviceMap:
-            datasourceUid: mimir
-          nodeGraph:
-            enabled: true
-          lokiSearch:
-            datasourceUid: loki
-          streamingEnabled:
-            search: true
-      # ---- Long-term metrics (Mimir) ---------------------------------------
-      - name: Mimir
-        uid: mimir
-        type: prometheus
-        access: proxy
-        # mimir-distributed serves the Prometheus-compatible query API behind the
-        # gateway under /prometheus.
-        url: http://mimir-gateway.adhar-system.svc.cluster.local/prometheus
-        jsonData:
-          httpMethod: POST
-          prometheusType: Mimir
-          exemplarTraceIdDestinations:
-            - name: trace_id
-              datasourceUid: tempo
-          timeInterval: 30s
+      # ---- Logs (Loki) and long-term metrics (Mimir) -----------------------
+      # NOT here since design 0030 (2026-12-02): one tenant per organisation,
+      # so staff read them with a federated X-Scope-OrgID listing every tenant
+      # (`adhar|<legacy>|<orgs…>`), which changes whenever an organisation is
+      # created. The observability-tenants reconciler (observability/mimir)
+      # writes them, with the same uids `loki` and `mimir` and the same
+      # derivedFields / exemplar links, into ConfigMap
+      # grafana-datasources-tenants. Declaring them here too would bring back
+      # the "whichever file loads last wins" bug described above.
+      # ---- Traces (Tempo) -------------------------------------------------
+      # Also written by the observability-tenants reconciler since design 0030
+      # §10 (uid `tempo`, with tracesToLogsV2/tracesToMetrics/serviceMap): Tempo
+      # keeps one tenant per organisation and staff read them all.
       # ---- Continuous profiling (Pyroscope) --------------------------------
       - name: Pyroscope
         uid: pyroscope

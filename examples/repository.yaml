@@ -28,11 +28,12 @@ spec:
   parameters:
     displayName: Payments API
     description: Payment capture and settlement service
-    # The Gitea organisation that owns it, and the Harbor project name. One
-    # organisation per platform is the tenancy model, so this is nearly always
-    # the default.
+    # The Gitea organisation that owns it, and the default Harbor project. In a
+    # tenant namespace it is the namespace's organisation and may be omitted;
+    # naming a different one is refused.
     organisation: acme
-    private: false
+    # Private is the default: every signed-in Gitea user can read a public repo.
+    private: true
     defaultBranch: main
     # A repository with no commits has no default branch, which Argo CD reports
     # as `unknown revision` rather than as an empty repository.

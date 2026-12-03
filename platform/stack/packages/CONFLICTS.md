@@ -189,3 +189,14 @@ RustFS S3 Tables is also the Iceberg REST catalog (`…:9000/iceberg`, prefix
 `/iceberg/v1`, SigV4 with the S3 keys, warehouse = the `lakehouse` table bucket).
 Trino's `iceberg` catalog, the data golden path, MLflow artifacts, OpenMetadata
 ingestion and the nightly table-maintenance Operation all point there.
+
+## Temporal Service-link env vars (2026-12-02)
+
+`application/temporal` adds Services `temporal-frontend` and `temporal-web` to
+`adhar-system`, so every pod in the namespace that keeps service links on gets
+`TEMPORAL_FRONTEND_PORT=tcp://…`, `TEMPORAL_WEB_PORT=tcp://…` and siblings.
+Nothing read a `TEMPORAL_*` variable when this was written, but a Temporal SDK
+or CLI configured from the environment (`TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`,
+…) shares that prefix: any pod in `adhar-system` that runs a Temporal client
+from env must set `enableServiceLinks: false`, as cosign's `WEBHOOK_PORT`
+already taught. The Temporal package's own pods already do.

@@ -3,7 +3,8 @@
 # In-cluster consumers keep using the Service directly.
 #
 # SSO: every backend below is the Keycloak oauth2-proxy from sso.yaml, which
-# forwards to the original upstream(s): mimir-distributor:8080.
+# forwards to the original upstream(s): mimir-gateway:8080, whose push path is
+# mimir-tenant-router (one tenant per organisation, design 0030).
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

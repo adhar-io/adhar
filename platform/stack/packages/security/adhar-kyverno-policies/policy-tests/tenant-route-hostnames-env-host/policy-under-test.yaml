@@ -1,0 +1,173 @@
+# GENERATED: manifests/tenant-route-hostnames.yaml as stageStack seeds it for the
+# host test.adhar.io (TestTenantRoutePolicyFollowsThePlatformHost regenerates the
+# comparison and fails when this copy drifts; ADHAR_UPDATE_POLICY_COPY=1 rewrites it).
+# A tenant namespace may publish a route only for a hostname that is its own
+# (2026-12-01).
+#
+# The platform's one Gateway, adhar-system/adhar-gateway, admits routes from
+# EVERY namespace (`allowedRoutes.namespaces.from: All` — it has to: every
+# team's application is published through it), and nothing restricted the
+# hostnames those routes claim. A team with `admin` in its own namespace could
+# therefore attach an HTTPRoute for keycloak.<domain>, console.<domain>,
+# argocd.<domain> or gitea.<domain>, and because Envoy prefers the longer path
+# match, `PathPrefix: /realms/adhar/login-actions` in a team namespace would
+# have taken the sign-in POSTs away from Keycloak while every other path kept
+# working. The same route would also have been published to DNS by external-dns.
+#
+# THE RULE. The platform domain is split by DEPTH, which is how the platform
+# already names things:
+#
+#   <service>.<domain>        the platform's own services (keycloak, console,
+#                             argocd, gitea, grafana, harbor, … — every one of
+#                             them is exactly one label below the domain)
+#   <app>.<env>.<domain>      a team's application in environment <env>, the
+#                             name every template's dev/test/prod overlay and
+#                             the Function composition publish on, and the
+#                             only names the cloud Gateway has a TLS listener
+#                             for besides *.<domain> (`https-<env>` listeners)
+#
+# Outside adhar-system a hostname INSIDE the platform domain is admitted only
+# when it is one of the team's:
+#
+#   * `<anything>.<env>.<domain>`, where <env> is the namespace's own
+#     `adhar.io/environment` label — so a dev namespace cannot take over a prod
+#     hostname — or, for a namespace with no environment (a team's home
+#     namespace), any of the platform environments dev/test/prod;
+#   * `<app>-<env>.<domain>`, ONLY when <env> is also the first label of the
+#     domain: on host test.example.io the Gateway has no `*.test.test…`
+#     listener (Let's Encrypt refuses it, see RouteEnvironments in
+#     api/v1alpha1), so the Function composition publishes test apps as
+#     `<name>-test.test.example.io`;
+#   * in a pull-request preview namespace `preview-<repo>-<n>` (plane
+#     `preview`), exactly `<repo>-pr-<n>.<domain>`, the name the
+#     preview-environments ApplicationSet patches onto every preview route.
+#
+# Everything else in the domain is the platform's: the apex, every name one
+# label down, anything below a name that is not an environment
+# (`x.keycloak.<domain>`), and every wildcard that would cover any of it
+# (`*.<domain>`, `*.dev.<domain>`, `*.<parent of the domain>`). A route that
+# attaches to a Gateway with NO hostnames is refused too: it inherits the
+# listener's — on Kind, every host — and would answer for any platform name
+# that has no route yet.
+#
+# Hostnames OUTSIDE the platform domain (a team's own custom domain, a
+# cluster-local `*.svc.cluster.local` name) are not the platform's to protect
+# and are admitted; which team owns `shop.example.com` is a DNS question this
+# cluster cannot answer.
+#
+# WHY A POLICY AND NOT THE GATEWAY. Gateway API can only restrict which
+# NAMESPACES attach to a listener, not which hostnames a namespace may claim on
+# it; a per-namespace split would need a listener per team. On Kind every
+# listener is hostname-less, so nothing there could separate platform and team
+# names at all.
+#
+# THE DOMAIN below is written as the local default host on purpose: the stack is
+# rewritten to the platform's real host when it is seeded into Gitea
+# (stageStack), so on a cloud cluster this policy names that cluster's domain.
+# TestTenantRoutePolicyFollowsThePlatformHost pins that; the platform
+# environments are pinned to globals.PlatformEnvironments by
+# TestTenantRoutePolicyKnowsThePlatformEnvironments.
+#
+# Enforced (Deny), and fail-OPEN like every platform policy but the three batch
+# policies (DEC-4, kyverno_failure_policy_test.go): a route written while
+# Kyverno cannot answer is admitted. Background scanning is what catches that
+# one, and every route admitted before this policy existed — it reports them
+# (the reports controller's read access is
+# tenant-route-hostnames-reports-rbac.yaml). adhar-system is excluded by a
+# matchCondition, which Kyverno hands to the API server, so platform routes
+# never reach the webhook either way. Proven by policy-tests/tenant-route-hostnames
+# and policy-tests/tenant-route-hostnames-env-host.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-tenant-route-hostnames
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Tenant routes claim only their own hostnames
+    policies.kyverno.io/category: Adhar Tenancy
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: HTTPRoute, GRPCRoute, TLSRoute
+    policies.kyverno.io/description: >-
+      Outside adhar-system a Gateway API route may claim a hostname in the
+      platform domain only in its own environment's space
+      (<app>.<env>.<domain>), never a platform service's name
+      (<service>.<domain>), a wildcard over the domain, or no hostname at all.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["httproutes", "grpcroutes", "tlsroutes"]
+  matchConditions:
+    - name: not-the-platform-namespace
+      expression: >-
+        object.metadata.?namespace.orValue('') != 'adhar-system'
+  variables:
+    - name: domain
+      expression: "'test.adhar.io'"
+    - name: platformEnvironments
+      expression: "['dev', 'test', 'prod']"
+    - name: nsLabels
+      expression: >-
+        namespaceObject == null ? {} : namespaceObject.metadata.?labels.orValue({})
+    - name: namespace
+      expression: "object.metadata.?namespace.orValue('')"
+    - name: environments
+      expression: >-
+        variables.nsLabels[?'adhar.io/environment'].orValue('') != ''
+          ? [variables.nsLabels['adhar.io/environment']]
+          : variables.platformEnvironments
+    - name: domainHead
+      expression: "variables.domain.split('.')[0]"
+    # preview-<repo>-<n> → <repo>-pr-<n>.<domain>; '' for any other namespace.
+    - name: previewRest
+      expression: >-
+        variables.namespace.startsWith('preview-') &&
+        variables.nsLabels[?'adhar.io/plane'].orValue('') == 'preview'
+          ? variables.namespace.substring(8) : ''
+    - name: previewHost
+      expression: >-
+        variables.previewRest.lastIndexOf('-') > 0
+          ? variables.previewRest.substring(0, variables.previewRest.lastIndexOf('-')) +
+            '-pr-' + variables.previewRest.substring(variables.previewRest.lastIndexOf('-') + 1) +
+            '.' + variables.domain
+          : ''
+    - name: hostnames
+      expression: "object.spec.?hostnames.orValue([])"
+    # A parentRef names a Gateway unless it says otherwise; a route whose only
+    # parents are Services (GAMMA mesh routing) is not published at an edge.
+    - name: attachesToAGateway
+      expression: >-
+        object.spec.?parentRefs.orValue([]).exists(p, p.?kind.orValue('Gateway') != 'Service')
+    # Hostnames in the platform's space that are not the namespace's own.
+    - name: reserved
+      expression: >-
+        variables.hostnames.filter(h,
+          (h == variables.domain ||
+           h.endsWith('.' + variables.domain) ||
+           (h.startsWith('*.') &&
+             (variables.domain == h.substring(2) || variables.domain.endsWith('.' + h.substring(2))))) &&
+          !(!h.startsWith('*') && (
+            variables.environments.exists(e, h.endsWith('.' + e + '.' + variables.domain)) ||
+            variables.environments.exists(e, e == variables.domainHead &&
+              h.endsWith('-' + e + '.' + variables.domain) &&
+              !h.substring(0, size(h) - size(variables.domain) - 1).contains('.')) ||
+            h == variables.previewHost)))
+  validations:
+    - expression: "size(variables.hostnames) > 0 || !variables.attachesToAGateway"
+      messageExpression: >-
+        'A route outside adhar-system that attaches to a Gateway must name its hostnames: with none it answers for every host the listener serves, platform services included. Use <app>.<env>.' + variables.domain + '.'
+    - expression: "size(variables.reserved) == 0"
+      messageExpression: >-
+        'Hostname(s) ' + variables.reserved.join(', ') + ' belong to the platform, not to namespace ' + variables.namespace +
+        '. A team route may claim <app>.<env>.' + variables.domain + ' for env ' + variables.environments.join('/') +
+        ', or a hostname outside ' + variables.domain + '; names one label below the domain, and wildcards over it, are the platform\'s.'

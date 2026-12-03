@@ -1,0 +1,35 @@
+# The network boundary of design 0030 (D11): one tenant per organisation means
+# nothing unless a tenant's pod cannot reach the backend and pick its own
+# X-Scope-OrgID, post an alert, or read the install-wide Prometheus. Tenant
+# namespaces carry ingress policies only (compositions/env/local.yaml), so the
+# backends admit, here, only:
+#   - endpoints in adhar-system (ADR-0011: every platform client lives there —
+#     Alloy, Grafana, the console, the oauth2-proxies behind the public routes,
+#     Kargo's and Argo Rollouts' analysis, the components talking to each other);
+#   - the kube-apiserver entity (the API server's service proxy: `adhar cost`);
+#   - the host entity (kubelet probes).
+# A CiliumNetworkPolicy, not a Kubernetes NetworkPolicy, because only Cilium can
+# name the kube-apiserver and host entities. Guard:
+# TestObservabilityBackendsAdmitOnlyThePlatformNamespace.
+---
+# Loki trusts X-Scope-OrgID.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tenancy-loki
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  labels:
+    adhar.io/component: observability-tenancy
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: loki
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: adhar-system
+    - fromEntities:
+        - kube-apiserver
+        - host

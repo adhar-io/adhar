@@ -21,9 +21,9 @@ spec:
         feature: bucket
   parameters:
     displayName: Payment invoices
-    # Defaults to the object's name. Must be a valid S3 bucket name (lower case,
-    # no underscores).
-    bucketName: payments-invoices
+    # bucketName defaults to `<organisation>.<name>` in a tenant namespace
+    # (here `acme.payments-invoices`): the organisation's object-store identity
+    # reaches only buckets with that prefix, so any other name is refused.
     # Keeps every version of an object: protects against an overwrite, and
     # doubles the space a rewritten object uses.
     versioning: true

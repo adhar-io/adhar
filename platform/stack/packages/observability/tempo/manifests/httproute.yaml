@@ -3,7 +3,8 @@
 # In-cluster consumers keep using the Service directly.
 #
 # SSO: every backend below is the Keycloak oauth2-proxy from sso.yaml, which
-# forwards to the original upstream(s): tempo:4318.
+# forwards to tempo-tenant-router:4318 (observability/mimir), which files each
+# span under its organisation's Tempo tenant (design 0030 §10).
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

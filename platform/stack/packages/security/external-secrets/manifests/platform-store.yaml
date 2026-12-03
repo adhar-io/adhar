@@ -68,85 +68,21 @@ spec:
       auth:
         serviceAccount: {name: eso-store-platform, namespace: adhar-system}
 # ---------------------------------------------------------------------------
-# Narrow stores for TENANT namespaces.
+# No shared store serves TENANT namespaces (2026-11-29).
 #
-# `platform` above reads every Secret in adhar-system, so it is restricted to
-# adhar-system. A few things the platform creates in tenant namespaces still
-# need one specific platform credential; each gets a store whose
-# ServiceAccount can `get` ONLY those named Secrets (RBAC `resourceNames`), so
-# a tenant who writes their own ExternalSecret against it can reach those keys
-# and nothing else. ESO validates a kubernetes-provider store by checking for
-# `get` on `secrets` in a SelfSubjectRulesReview, which a resourceNames rule
-# satisfies, and reads by name, which the rule permits.
-#
-# Each serves only namespaces the platform itself labels `adhar.io/plane`
-# workload (Project namespaces, golden-path namespaces) or preview (PR
-# previews). Tenant roles are namespace-scoped and cannot label a Namespace.
-#
-#   platform-messaging       rabbitmq                    a Queue's declare Job, chunked BatchJob runs
-#
-# There is NO `platform-delivery` any more (removed 2026-11-29). It served the
-# platform's Gitea and Harbor ADMIN credentials to every workload namespace for
-# Kargo, where any team member could read them. Each Organisation now composes
-# its own store, `tenant-<org>`, serving its own scoped bot and robot
-# credentials to its own namespaces only (compositions/organisation/local.yaml).
-#
-# Nor is there a `platform-object-storage` (removed 2026-11-29): it served
-# RustFS's ROOT credential to every workload namespace, for tenant Buckets and
-# tenant database/graph/document/search backups. Those now use the
-# organisation's own RustFS user `org-<org>` (buckets `<org>.*` and
-# `adhar-backups/<org>/` only) through the same `tenant-<org>` store; platform
-# namespaces read root-creds through `platform` above.
+# `platform` above reads every Secret in adhar-system, so it serves adhar-system
+# only. Tenants used to get three narrow stores here, each able to read one
+# platform Secret and serving every namespace labelled adhar.io/plane
+# workload/preview — but the Secrets they served were platform ADMIN
+# credentials, readable by any team member in such a namespace:
+#   platform-delivery        Gitea + Harbor admin      (Kargo)
+#   platform-object-storage  RustFS root               (Buckets, backups)
+#   platform-messaging       RabbitMQ admin            (Queues, chunked runs)
+# All three are gone. Each Organisation composes its own store `tenant-<org>`
+# (compositions/organisation/local.yaml): it reads exactly one Secret,
+# `tenant-<org>-delivery` (a Gitea bot token, a pull-only Harbor robot, a RustFS
+# user scoped to `<org>.*` + `adhar-backups/<org>/`, a RabbitMQ user on vhost
+# `<org>`), and serves only that organisation's namespaces. Guards:
+# TestNoTenantFacingStoreServesAPlatformAdminCredential,
+# TestEachOrganisationHasAStoreThatServesOnlyItself.
 # ---------------------------------------------------------------------------
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: eso-store-messaging
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "5"}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: eso-store-messaging
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "5"}
-rules:
-  - apiGroups: [""]
-    resources: [secrets]
-    resourceNames: [rabbitmq]
-    verbs: [get]
-  - apiGroups: [authorization.k8s.io]
-    resources: [selfsubjectrulesreviews]
-    verbs: [create]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: eso-store-messaging
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "5"}
-subjects:
-  - {kind: ServiceAccount, name: eso-store-messaging, namespace: adhar-system}
-roleRef: {kind: Role, name: eso-store-messaging, apiGroup: rbac.authorization.k8s.io}
----
-apiVersion: external-secrets.io/v1
-kind: ClusterSecretStore
-metadata:
-  name: platform-messaging
-  annotations:
-    argocd.argoproj.io/sync-wave: "5"
-    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
-spec:
-  conditions:
-    - namespaceSelector:
-        matchExpressions:
-          - {key: adhar.io/plane, operator: In, values: [workload, preview]}
-  provider:
-    kubernetes:
-      remoteNamespace: adhar-system
-      server:
-        caProvider: {type: ConfigMap, name: kube-root-ca.crt, namespace: adhar-system, key: ca.crt}
-      auth:
-        serviceAccount: {name: eso-store-messaging, namespace: adhar-system}

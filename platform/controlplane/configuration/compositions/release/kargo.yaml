@@ -50,6 +50,41 @@ spec:
             {{- $succeeded := dig "succeeded" 0 $jobStatus -}}
             {{- $failed := dig "failed" 0 $jobStatus -}}
             {{- $jobName := printf "release-%s" $xr.metadata.name -}}
+            {{- /*
+              Whose project this is (2026-12-02). The promotion Job runs in the
+              PROJECT's namespace through provider-kubernetes, which can write
+              anywhere, so a Release in one organisation's namespace that named
+              another organisation's project promoted that organisation's freight
+              into its environments. A Release outside adhar-system may name only a
+              project whose Kargo namespace carries the SAME organisation label as
+              the Release's own namespace (both are set by the platform, and a team
+              can change neither). Judged once both namespaces are known (the
+              function's second call); until then nothing is refused.
+            */ -}}
+            {{- $xrns := $xr.metadata.namespace -}}
+            {{- $nsKnown := or (hasKey (default (dict) .extraResources) "releaseNamespace") (hasKey (default (dict) .requiredResources) "releaseNamespace") -}}
+            {{- if and $nsKnown (ne $xrns "adhar-system") -}}
+            {{-   $mine := "" -}}{{- $theirs := "" -}}{{- $projectExists := false -}}
+            {{-   range (default (list) (getExtraResources . "releaseNamespace")) }}{{ $mine = dig "resource" "metadata" "labels" "adhar.io/organisation" "" . }}{{ end -}}
+            {{-   range (default (list) (getExtraResources . "projectNamespace")) }}{{ $projectExists = true }}{{ $theirs = dig "resource" "metadata" "labels" "adhar.io/organisation" "" . }}{{ end -}}
+            {{-   if not $projectExists -}}
+            {{-     fail (printf "release %s/%s: project %q has no namespace (no such project, or it is not provisioned yet)" $xrns $xr.metadata.name $project) -}}
+            {{-   else if or (not $mine) (ne $mine $theirs) -}}
+            {{-     fail (printf "release %s/%s: project %q belongs to organisation %q, and this release's namespace to %q; a release promotes only its own organisation's projects" $xrns $xr.metadata.name $project $theirs $mine) -}}
+            {{-   end -}}
+            {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              releaseNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $xrns | quote }}
+              projectNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $project | quote }}
             ---
             # The Promotion is CREATED by a one-shot Job, never applied by name.
             # Kargo's mutating webhook renames every Promotion to

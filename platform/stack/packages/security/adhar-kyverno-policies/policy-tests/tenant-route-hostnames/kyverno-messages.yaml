@@ -1,0 +1,20 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): which of the two
+# validations fired.
+adhar-tenant-route-hostnames:
+  hijack-keycloak: Hostname(s) keycloak.adhar.localtest.me belong to the platform
+  hijack-console: Hostname(s) console.adhar.localtest.me belong to the platform
+  hijack-argocd-among-own: Hostname(s) argocd.adhar.localtest.me belong to the platform
+  claims-the-apex: Hostname(s) adhar.localtest.me belong to the platform
+  wildcard-over-the-domain: Hostname(s) *.adhar.localtest.me belong to the platform
+  wildcard-over-the-parent: Hostname(s) *.localtest.me belong to the platform
+  wildcard-over-its-environment: Hostname(s) *.dev.adhar.localtest.me belong to the platform
+  below-a-platform-service: Hostname(s) x.keycloak.adhar.localtest.me belong to the platform
+  another-environments-host: Hostname(s) shop.prod.adhar.localtest.me belong to the platform
+  env-suffix-on-a-non-env-host: Hostname(s) shop-dev.adhar.localtest.me belong to the platform
+  no-hostnames-on-the-gateway: A route outside adhar-system that attaches to a Gateway must name its hostnames
+  grpc-hijack-gitea: Hostname(s) gitea.adhar.localtest.me belong to the platform
+  tls-hijack-harbor: Hostname(s) harbor.adhar.localtest.me belong to the platform
+  unlabelled-namespace-hijack: Hostname(s) grafana.adhar.localtest.me belong to the platform
+  preview-other-pr: Hostname(s) shop-pr-13.adhar.localtest.me belong to the platform
+  preview-hijack-keycloak: Hostname(s) keycloak.adhar.localtest.me belong to the platform
+  not-a-preview-namespace: Hostname(s) fake-pr-1.adhar.localtest.me belong to the platform

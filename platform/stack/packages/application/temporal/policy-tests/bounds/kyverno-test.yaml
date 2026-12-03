@@ -1,0 +1,18 @@
+# P3: the structural caps (INV-T8, level B).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: durable-bounds}
+policies: [../../manifests/platform/policies.yaml]
+resources: [resources.yaml]
+variables: values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-durable-bounds
+  kind: DurableWorkflow
+  resources: [shop-dev/ok, shop-dev/secret-by-reference]
+  result: pass
+- policy: adhar-durable-bounds
+  kind: DurableWorkflow
+  resources: [shop-dev/contract-two, shop-dev/too-many-tasks, shop-dev/too-parallel, shop-dev/no-requests,
+    shop-dev/big-script, shop-dev/literal-secret]
+  result: fail

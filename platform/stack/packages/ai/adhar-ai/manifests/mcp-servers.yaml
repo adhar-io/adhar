@@ -487,6 +487,15 @@ spec:
             # connection refusal rather than a DNS error, which is harder to spot.
             - name: TEMPO_URL
               value: "http://tempo.adhar-system.svc.cluster.local:3200"
+            # One Loki/Mimir tenant per organisation (adhar design 0030): every
+            # query carries X-Scope-OrgID for the CALLER's organisation(s), from
+            # the groups of the bearer agentgateway validated and passes through
+            # to this target (agentgateway mcp-federation.yaml) or the runtime
+            # forwards; platform staff read every tenant; the runtime's own
+            # identity reads the platform's. A caller in no organisation is
+            # refused, never answered from someone else's tenant.
+            - name: ADHAR_AI_TELEMETRY_TENANT
+              value: "caller"
             # The platform AI data plane (agentgateway, ADR-0025) — NOT the
             # retired adhar-ai-llm-gateway. The URL carries the /v1 prefix and
             # the caller POSTs an OpenAI-shaped body that NAMES A MODEL

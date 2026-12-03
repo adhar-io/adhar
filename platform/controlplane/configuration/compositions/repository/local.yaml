@@ -61,9 +61,31 @@ spec:
             {{- $p := dig "spec" "parameters" dict $xr -}}
             {{- $pc := dig "spec" "providerConfigRef" "name" "kubernetes-provider" $xr -}}
             {{- $repo := toString (dig "name" $name $p) -}}
+            {{- /* The organisation is the NAMESPACE's (label adhar.io/organisation, set by the
+                   platform; a team cannot change it), as in every tenant-facing composition
+                   (bucket/local-rustfs.yaml). This Job holds the Gitea and Harbor ADMIN
+                   credentials, so a Repository in a tenant namespace that names another
+                   organisation — the platform's `adhar` included — would create repositories
+                   and projects in it and grant that organisation's delivery bot write on
+                   them. It is refused instead (2026-12-02). adhar-system, the platform's own
+                   namespace, names its organisation by parameter. */ -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- /* The namespace arrives on the function's SECOND call; the first has no
+                   extra resources at all, and a refusal there would judge every request as
+                   if it came from a namespace with no organisation. */ -}}
+            {{- $nsKnown := or (hasKey (default (dict) .extraResources) "tenantNamespace") (hasKey (default (dict) .requiredResources) "tenantNamespace") -}}
+            {{- $platformNS := eq $ns "adhar-system" -}}
+            {{- $nsOrg := toString (default "" (get $nsLabels "adhar.io/organisation")) -}}
             {{- $org := toString (dig "organisation" "adhar" $p) -}}
+            {{- if and (not $platformNS) $nsOrg (ne $org $nsOrg) -}}
+            {{-   if hasKey $p "organisation" -}}
+            {{-     fail (printf "Repository %s/%s names Gitea organisation %q, but namespace %s belongs to organisation %q: a repository is created in its own organisation only" $ns $name $org $ns $nsOrg) -}}
+            {{-   end -}}
+            {{-   $org = $nsOrg -}}
+            {{- end -}}
             {{- $desc := dig "description" "" $p -}}
-            {{- $private := dig "private" false $p -}}
+            {{- $private := dig "private" true $p -}}
             {{- $branch := dig "defaultBranch" "main" $p -}}
             {{- $autoInit := dig "autoInit" true $p -}}
             {{- $gitOn := dig "git" "enabled" true $p -}}
@@ -72,6 +94,13 @@ spec:
             {{- $containerOn := dig "enabled" true $container -}}
             {{- $containerPublic := dig "public" false $container -}}
             {{- $harborProject := toString (dig "project" $org $container) -}}
+            {{- /* A tenant's images go to its organisation's Harbor project (`<org>`, or
+                   `<org>-<anything>`), or to the shared public `library` the platform's
+                   default registry points at. Any other project would be created — or
+                   adopted — with Harbor's admin credential on another tenant's behalf. */ -}}
+            {{- if and $nsKnown (not $platformNS) (dig "enabled" true $container) (ne $harborProject "library") (ne $harborProject $org) (not (hasPrefix (printf "%s-" $org) $harborProject)) -}}
+            {{-   fail (printf "Repository %s/%s asks for Harbor project %q; a repository of organisation %q may use the project %q, %q or the shared %q" $ns $name $harborProject $org $org (printf "%s-*" $org) "library") -}}
+            {{- end -}}
             {{- $imageName := toString (dig "image" $repo $container) -}}
             {{- $quotaGB := int (dig "quotaGB" 10 $container) -}}
             {{- /* Harbor's "unlimited" is -1 bytes, not -1 GiB. */ -}}
@@ -87,13 +116,14 @@ spec:
                    Its own PostSync hook registers the hook on the `adhar` organisation
                    only; a repository in any other organisation would push into silence. */ -}}
             {{- $ciListener := "http://el-app-ci.adhar-system.svc.cluster.local:8080" -}}
+            {{- $team := toString (dig "team" "platform" $p) -}}
             {{- $labels := dict
                   "platform.adhar.io/repository" $name
-                  "adhar.io/organisation" (toString (dig "organisationLabel" "adhar" $p))
+                  "adhar.io/organisation" (ternary (toString (dig "organisationLabel" "adhar" $p)) $org $platformNS)
                   "adhar.io/team" (toString (dig "team" "platform" $p))
                   "adhar.io/plane" "workload" -}}
             {{- if dig "project" "" $p }}{{ $_ := set $labels "adhar.io/project" (toString (dig "project" "" $p)) }}{{ end -}}
-            {{- $decl := dict "namespace" $ns "name" $name "repo" $repo "org" $org "description" $desc "private" $private "branch" $branch "autoInit" $autoInit "git" $gitOn "hook" $hookOn "container" $containerOn "public" $containerPublic "harborProject" $harborProject "quota" $quota "packages" $packagesOn "formats" $formats "deliveryGrant" true -}}
+            {{- $decl := dict "namespace" $ns "name" $name "repo" $repo "org" $org "description" $desc "private" $private "branch" $branch "autoInit" $autoInit "git" $gitOn "hook" $hookOn "container" $containerOn "public" $containerPublic "harborProject" $harborProject "quota" $quota "packages" $packagesOn "formats" $formats "deliveryGrant" true "teamGrant" $team -}}
             {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
             {{- $job := printf "%s-%s" (printf "repo-%s-%s" $ns $name | trunc 53 | trimSuffix "-") $hash -}}
             {{- $res := printf "repository-job-%s" $hash -}}
@@ -104,7 +134,15 @@ spec:
             {{- if $gitOn }}{{ $what = append $what (printf "Gitea %s/%s" $org $repo) }}{{ end -}}
             {{- if $hookOn }}{{ $what = append $what (printf "app-ci webhook on %s" $org) }}{{ end -}}
             {{- if $containerOn }}{{ $what = append $what (printf "Harbor project %s" $harborProject) }}{{ end -}}
-            {{- if $packagesOn }}{{ $what = append $what (printf "Nexus %s" (join "," $formats)) }}{{ end -}}
+            {{- if $packagesOn }}{{ $what = append $what (printf "Nexus %s" (join "," $formats)) }}{{ end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              tenantNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $ns | quote }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -167,6 +205,7 @@ spec:
                               # description is an unterminated quote.
                               - {name: ORG, value: {{ quote $org }}}
                               - {name: REPO, value: {{ quote $repo }}}
+                              - {name: TEAM, value: {{ quote $team }}}
                               - {name: HARBOR_PROJECT, value: {{ quote $harborProject }}}
                               - {name: CI_LISTENER, value: {{ quote $ciListener }}}
                               - name: ORG_PAYLOAD
@@ -217,6 +256,20 @@ spec:
                                 if [ -z "$TEAM_ID" ]; then echo "gitea team $ORG/delivery not there yet (its Organisation sets it up; will retry)"; exit 1; fi
                                 code=$(status $GAUTH -X PUT "$API/teams/$TEAM_ID/repos/$ORG/$REPO")
                                 case "$code" in 204|200) echo "gitea team $ORG/delivery may write $REPO" ;; *) cat /tmp/out; echo; echo "gitea team repo grant -> $code"; exit 1 ;; esac
+
+                                # ── Gitea: and the OWNING team, whose members reach the
+                                # organisation's repositories only through their team (the
+                                # Team composition creates it with no repositories; Keycloak
+                                # group ws-team-<org>.<team> maps people onto it). A team with
+                                # no Gitea team of that name is reported, not fatal.
+                                status $GAUTH "$API/orgs/$ORG/teams/search?q=$TEAM&limit=50" >/dev/null
+                                OWN_ID=$(sed -n 's/.*"id":\([0-9][0-9]*\),"name":"'"$TEAM"'","description".*/\1/p' /tmp/out | head -n1)
+                                if [ -n "$OWN_ID" ] && [ "$TEAM" != delivery ]; then
+                                  code=$(status $GAUTH -X PUT "$API/teams/$OWN_ID/repos/$ORG/$REPO")
+                                  case "$code" in 204|200) echo "gitea team $ORG/$TEAM may use $REPO" ;; *) cat /tmp/out; echo; echo "gitea owning-team repo grant -> $code"; exit 1 ;; esac
+                                else
+                                  echo "no gitea team $ORG/$TEAM; $REPO is reachable by the organisation's owners only"
+                                fi
                                 {{- end }}
                                 {{- if $hookOn }}
 
@@ -295,9 +348,38 @@ spec:
               {{- if $containerOn }}
               imageRepository: "{{ $registry }}/{{ $harborProject }}/{{ $imageName }}"
               {{- end }}
+              {{- if $platformNS }}
               # Credentials are the platform's CI identities, referenced rather
               # than copied: gitea-ci-creds for git, harbor-core for the registry.
               gitCredentialsSecret: "gitea-ci-creds"
+              {{- else }}
+              # A tenant's: its organisation's delivery bot (write on exactly the
+              # repositories its Repositories granted), projected below through the
+              # organisation's own store — never the platform's CI identity.
+              gitCredentialsSecret: {{ printf "%s-repository-git" $name | quote }}
+              {{- end }}
+            {{- if and (not $platformNS) $gitOn }}
+            ---
+            apiVersion: external-secrets.io/v1
+            kind: ExternalSecret
+            metadata:
+              name: {{ $name }}-repository-git
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: repository-git-credentials
+              labels:
+                platform.adhar.io/repository: {{ $name }}
+            spec:
+              refreshInterval: 1h
+              secretStoreRef: { kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }} }
+              target:
+                name: {{ $name }}-repository-git
+              data:
+                - secretKey: username
+                  remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: gitUsername }
+                - secretKey: password
+                  remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: gitPassword }
+            {{- end }}
             ---
             apiVersion: platform.adhar.io/v1alpha1
             kind: Repository

@@ -1,0 +1,219 @@
+# Routes in a team's dev namespace (acme-shop-dev), its prod namespace, its home
+# namespace (no environment label), a namespace with no adhar labels at all
+# (dp-fleet: a data-plane vcluster's host namespace), a pull-request preview
+# namespace, a namespace NAMED like a preview but not labelled one, and the
+# platform's own namespace. The domain is the local default host; the sibling
+# suite tenant-route-hostnames-env-host runs the same policy rendered for a host
+# whose first label is an environment.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: hijack-keycloak, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["keycloak.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: hijack-console, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["console.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: hijack-argocd-among-own, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["shop.dev.adhar.localtest.me", "argocd.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: claims-the-apex, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: wildcard-over-the-domain, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["*.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: wildcard-over-the-parent, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["*.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: wildcard-over-its-environment, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["*.dev.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: below-a-platform-service, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["x.keycloak.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: another-environments-host, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["shop.prod.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: env-suffix-on-a-non-env-host, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["shop-dev.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: no-hostnames-on-the-gateway, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata: { name: grpc-hijack-gitea, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["gitea.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TLSRoute
+metadata: { name: tls-hijack-harbor, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["harbor.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: backend, port: 443 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: unlabelled-namespace-hijack, namespace: dp-fleet }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["grafana.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: preview-other-pr, namespace: preview-shop-12 }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["shop-pr-13.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: preview-hijack-keycloak, namespace: preview-shop-12 }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["keycloak.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: not-a-preview-namespace, namespace: preview-fake-1 }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["fake-pr-1.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: own-dev-host, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["shop.dev.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: own-dev-hosts-deeper, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["api.shop.dev.adhar.localtest.me", "shop.dev.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: own-custom-domain, namespace: acme-shop-prod }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["shop.prod.adhar.localtest.me", "shop.example.com"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: cluster-local-name, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["shop.acme-shop-dev.svc.cluster.local"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: mesh-route-no-hostnames, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ group: "", kind: Service, name: shop }]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata: { name: grpc-own, namespace: acme-shop-dev }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["shop-grpc.dev.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: home-namespace-any-env, namespace: acme-shop }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["shop.test.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: preview-own, namespace: preview-shop-12 }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["shop-pr-12.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: platform-keycloak, namespace: adhar-system }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  hostnames: ["keycloak.adhar.localtest.me"]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: platform-catch-all, namespace: adhar-system }
+spec:
+  parentRefs: [{ name: adhar-gateway, namespace: adhar-system }]
+  rules: [{ backendRefs: [{ name: shop-oauth2-proxy, port: 80 }] }]

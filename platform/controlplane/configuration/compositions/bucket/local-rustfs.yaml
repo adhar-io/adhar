@@ -62,10 +62,22 @@ spec:
             {{- $name := $xr.metadata.name -}}
             {{- $ns := $xr.metadata.namespace -}}
             {{- $p := dig "spec" "parameters" dict $xr -}}
-            {{- $org := toString (dig "organisation" "adhar" $p) -}}
+            {{- /* The organisation is the NAMESPACE's (label adhar.io/organisation, set by the
+                   platform; a team cannot change it), so a resource cannot claim another
+                   organisation's credentials and a missing parameter does not fall back to
+                   `adhar`. The parameter is used only where the namespace carries no label.
+                   The namespace arrives as an extra resource on the function's second call. */ -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
             {{- $platform := eq $ns "adhar-system" -}}
             {{- $bucket := toString (dig "bucketName" (ternary $name (printf "%s.%s" $org $name) $platform) $p) -}}
-            {{- if and (not $platform) (not (hasPrefix (printf "%s." $org) $bucket)) -}}
+            {{- /* Judged on the function's SECOND call only, once the namespace (and so the
+                   organisation) is known: on the first there are no extra resources, $org is
+                   the parameter's default, and a correctly named `<org>.<name>` bucket was
+                   refused as if it belonged to `adhar` (2026-12-02). */ -}}
+            {{- $nsKnown := or (hasKey (default (dict) .extraResources) "tenantNamespace") (hasKey (default (dict) .requiredResources) "tenantNamespace") -}}
+            {{- if and $nsKnown (not $platform) (not (hasPrefix (printf "%s." $org) $bucket)) -}}
             {{- fail (printf "bucket %q in tenant namespace %s must be named %s.<name>: the organisation's object-store identity reaches only buckets with that prefix" $bucket $ns $org) -}}
             {{- end -}}
             {{- $versioning := dig "versioning" false $p -}}
@@ -78,6 +90,14 @@ spec:
             {{- $res := printf "bucket-job-%s" $hash -}}
             {{- $obsJob := dig "resources" $res "resource" "status" "atProvider" "manifest" "status" (dict) .observed -}}
             {{- $done := gt (int (default 0 (get $obsJob "succeeded"))) 0 }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              tenantNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $xr.metadata.namespace | quote }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -96,7 +116,7 @@ spec:
                     namespace: adhar-system
                     labels:
                       platform.adhar.io/bucket: {{ $name }}
-                      adhar.io/organisation: {{ dig "organisation" "adhar" $p | quote }}
+                      adhar.io/organisation: {{ $org | quote }}
                       adhar.io/team: {{ dig "team" "platform" $p | quote }}
                       {{- if dig "project" "" $p }}
                       adhar.io/project: {{ dig "project" "" $p | quote }}

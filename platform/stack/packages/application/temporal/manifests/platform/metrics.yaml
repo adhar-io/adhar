@@ -1,0 +1,45 @@
+# Prometheus scrape of the five server services (docs/design/0029 §11.1, F-13).
+#
+# Temporal labels its series with `namespace` meaning the TEMPORAL namespace.
+# Prometheus keeps the target's own `namespace` (adhar-system) and renames the
+# metric's to `exported_namespace`, after which every upstream dashboard silently
+# shows Kubernetes namespaces. So the metric's value moves to `temporal_namespace`
+# and `exported_namespace` is dropped (TestTemporalMetricsAreRelabelled).
+#
+# The headless Services carry the `metrics` port (9090) for every service;
+# networkpolicy.yaml admits only Prometheus to it. kube-prometheus selects every
+# ServiceMonitor in the cluster (serviceMonitorSelector: {}). `jobLabel` makes
+# the job the component (frontend, history, …), which rules.yaml selects on.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: temporal
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: metrics
+    app.kubernetes.io/managed-by: adhar
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  jobLabel: app.kubernetes.io/component
+  namespaceSelector:
+    matchNames: [adhar-system]
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: temporal
+      app.kubernetes.io/headless: "true"
+  endpoints:
+    - port: metrics
+      path: /metrics
+      scheme: http
+      interval: 30s
+      scrapeTimeout: 20s
+      metricRelabelings:
+        - action: replace
+          sourceLabels: [exported_namespace]
+          regex: (.+)
+          targetLabel: temporal_namespace
+        - action: labeldrop
+          regex: exported_namespace

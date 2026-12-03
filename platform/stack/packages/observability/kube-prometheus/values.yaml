@@ -1414,6 +1414,14 @@ grafana:
   envFromSecrets:
     - name: grafana-oidc
       optional: true
+  # GF_AUTH_GENERIC_OAUTH_ORG_MAPPING: one Grafana org per organisation (design
+  # 0030 §10), written by the observability-tenants reconciler
+  # (observability/mimir), which also creates the orgs, gives each its own
+  # datasources and restarts Grafana when the mapping changes. Optional: absent,
+  # only the staff sign in (role_attribute_path below).
+  envFromConfigMaps:
+    - name: grafana-org-mapping
+      optional: true
 
   # Grafana runs behind the platform host at /grafana.
   grafana.ini:
@@ -1442,8 +1450,29 @@ grafana:
       # ahead of time, so skip verification for this server-side OAuth client only.
       tls_skip_verify_insecure: true
       # Map Keycloak realm groups (in the `groups` claim) to Grafana org roles.
-      role_attribute_path: contains(groups[*], 'platform-admin') && 'Admin' || contains(groups[*], 'platform-developer') && 'Editor' || 'Viewer'
-      role_attribute_strict: false
+      #
+      # STAFF in the main org (design 0030 D12) — every tenant, through the
+      # reconciler's federated datasources. Grafana OSS has no datasource
+      # permissions: every member of a Grafana org queries every datasource in
+      # it, and this org's datasources read every organisation's metrics and
+      # logs (Prometheus, and the federated mimir/loki the
+      # observability-tenants reconciler writes). So only the platform team —
+      # the groups Kubernetes already gives cluster-wide access
+      # (security/keycloak/manifests/k8s-rbac.yaml) — gets a role, and with
+      # role_attribute_strict anyone else is refused at sign-in rather than
+      # landing as a Viewer of everything.
+      #
+      # ORGANISATIONS in an org of their own (design 0030 §10): org_mapping
+      # (GF_AUTH_GENERIC_OAUTH_ORG_MAPPING, from the reconciler) maps
+      # `org-<org>` to Viewer and `org-<org>-admin` to Editor of the Grafana
+      # org `<org>`, whose datasources read that organisation's tenant only;
+      # org_attribute_path names where those groups are. A member gets ONLY the
+      # orgs the mapping names (Grafana 13.2 OrgRoleMapper: role_attribute_path
+      # is merged into mapped orgs, never added to the main one), and a mapping
+      # naming an org that does not exist is dropped whole, so nobody gets in.
+      org_attribute_path: groups
+      role_attribute_path: contains(groups[*], 'platform-admin') && 'Admin' || contains(groups[*], 'super-admin') && 'Admin' || contains(groups[*], 'platform-engineer') && 'Editor' || contains(groups[*], 'platform-developer') && 'Editor' || contains(groups[*], 'platform-viewer') && 'Viewer' || ''
+      role_attribute_strict: true
       allow_assign_grafana_admin: true
       # Identity claims from Keycloak so accounts get stable logins/emails
       # instead of derived ones.
@@ -4687,7 +4716,15 @@ prometheus:
     ## possibility to break upgrades of Prometheus. It is advised to review Prometheus release notes to ensure that no incompatible alert relabel
     ## configs are going to break Prometheus after the upgrade.
     ##
-    additionalAlertRelabelConfigs: []
+    ## ADHAR (design 0030 D10): `adhar_ruler_tenant` is the label the Mimir
+    ## ruler's per-organisation loaders force on every alert, and the console
+    ## files an alert carrying it under that organisation BEFORE looking at its
+    ## namespace. Only the Mimir path may set it: a tenant's PrometheusRule that
+    ## wrote it here would choose its own organisation. Dropped from every alert
+    ## this Prometheus sends (TestPrometheusDropsTheRulerTenantLabel).
+    additionalAlertRelabelConfigs:
+      - action: labeldrop
+        regex: adhar_ruler_tenant
     # - separator: ;
     #   regex: prometheus_replica
     #   replacement: $1
@@ -4798,7 +4835,16 @@ prometheus:
     ## EnforcedNamespaceLabel enforces adding a namespace label of origin for each alert and metric that is user created.
     ## The label value will always be the namespace of the object that is being created.
     ## Disabled by default
-    enforcedNamespaceLabel: ""
+    ##
+    ## ADHAR (design 0030 D8): every tenant's PrometheusRule, ServiceMonitor,
+    ## PodMonitor, Probe and ScrapeConfig is pinned to its own namespace. A
+    ## rule's selectors all gain namespace="<its namespace>" and its alerts
+    ## carry that namespace whatever they wrote, so the console's
+    ## namespace -> organisation routing cannot be steered into another
+    ## organisation, and a tenant's rule cannot read another's series. The
+    ## platform's own objects (adhar-system, below) read across namespaces by
+    ## design (kube-state-metrics, the kubelet, the API server).
+    enforcedNamespaceLabel: namespace
 
     ## PrometheusRulesExcludedFromEnforce - list of prometheus rules to be excluded from enforcing of adding namespace labels.
     ## Works only if enforcedNamespaceLabel set to true. Make sure both ruleNamespace and ruleName are set for each pair
@@ -4809,7 +4855,22 @@ prometheus:
     ## to be excluded from enforcing a namespace label of origin.
     ## Works only if enforcedNamespaceLabel set to true.
     ## See https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#objectreference
-    excludedFromEnforcement: []
+    excludedFromEnforcement:
+      - group: monitoring.coreos.com
+        resource: prometheusrules
+        namespace: adhar-system
+      - group: monitoring.coreos.com
+        resource: servicemonitors
+        namespace: adhar-system
+      - group: monitoring.coreos.com
+        resource: podmonitors
+        namespace: adhar-system
+      - group: monitoring.coreos.com
+        resource: probes
+        namespace: adhar-system
+      - group: monitoring.coreos.com
+        resource: scrapeconfigs
+        namespace: adhar-system
 
     ## QueryLogFile specifies the file to which PromQL queries are logged. Note that this location must be writable,
     ## and can be persisted using an attached volume. Alternatively, the location can be set to a stdout location such

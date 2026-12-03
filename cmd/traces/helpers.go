@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -53,6 +54,15 @@ func joinURL(base, p string) (string, error) {
 	return u.String(), nil
 }
 
+// defaultTenant is the Tempo tenant a query runs as unless --tenant says
+// otherwise: $ADHAR_TRACES_TENANT, else the platform organisation's.
+func defaultTenant() string {
+	if v := strings.TrimSpace(os.Getenv("ADHAR_TRACES_TENANT")); v != "" {
+		return v
+	}
+	return "adhar"
+}
+
 // tempoGet performs a GET against the Tempo HTTP API and returns the raw body.
 // query is an optional already-encoded query string (without leading '?').
 func tempoGet(ctx context.Context, base, path, query string) ([]byte, error) {
@@ -67,6 +77,9 @@ func tempoGet(ctx context.Context, base, path, query string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
+	}
+	if tenant != "" {
+		req.Header.Set("X-Scope-OrgID", tenant)
 	}
 	client := &http.Client{Timeout: httpTimeout()}
 	resp, err := client.Do(req)

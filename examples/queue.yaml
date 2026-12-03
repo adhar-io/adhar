@@ -21,7 +21,8 @@ spec:
   parameters:
     displayName: Settlement work
     queueName: settlement.work
-    vhost: "/"
+    # vhost: a tenant queue always lives in its organisation's virtual host
+    # (`acme` here); naming another one is refused.
     # A non-durable queue is gone when the broker restarts.
     durable: true
     autoDelete: false

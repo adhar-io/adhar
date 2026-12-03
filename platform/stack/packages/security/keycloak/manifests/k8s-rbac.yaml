@@ -7,6 +7,9 @@
 #   platform-engineer  -> cluster-admin  (platform/infra admin tier; full access,
 #                                         incl. Secrets)
 #   application-admin  -> (nothing cluster-wide -- see below)
+#   application-developer -> (nothing cluster-wide, and deliberately NO binding
+#                         at all: a developer works in the namespaces of their
+#                         team, which the Project composition binds per team)
 #   platform-developer -> edit  (platform team; cluster-wide by design)
 #   platform-viewer    -> view  (platform team; cluster-wide by design)
 #
@@ -253,6 +256,18 @@ rules:
     verbs: [get, list, watch]
   - apiGroups: [wgpolicyk8s.io]
     resources: [policyreports, clusterpolicyreports]
+    verbs: [get, list, watch]
+  # Kyverno 1.20 runs ONLY the CEL policy types, all in policies.kyverno.io
+  # (ValidatingPolicy, MutatingPolicy, GeneratingPolicy, ImageValidatingPolicy,
+  # DeletingPolicy, their Namespaced* forms, PolicyException). Every policy the
+  # stack ships is one of them, so with only the legacy kyverno.io group below a
+  # platform reader saw no policy at all (2026-12-02). The whole group, read-only:
+  # it holds nothing but policies and their exceptions, and a kind added by a
+  # later Kyverno is then readable the day it ships. kyverno.io stays for the
+  # legacy objects a cluster being migrated still holds — the thing an operator
+  # has to find before the 1.20 upgrade gate opens.
+  - apiGroups: [policies.kyverno.io]
+    resources: ["*"]
     verbs: [get, list, watch]
   - apiGroups: [kyverno.io]
     resources: [policies, clusterpolicies]

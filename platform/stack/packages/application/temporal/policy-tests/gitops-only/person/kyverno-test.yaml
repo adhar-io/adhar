@@ -1,0 +1,23 @@
+# P1 as a team member: a hand-applied definition is refused in test and prod;
+# dev is not matched (the namespaceSelector), so the person may apply there.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: gitops-only-person}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-durableworkflow-gitops-only
+  kind: DurableWorkflow
+  resources: [shop-test/release-check, shop-prod/release-check]
+  result: fail
+- policy: adhar-durableworkflow-gitops-only
+  kind: DurableWorkflow
+  resources: [shop-test/release-check, shop-prod/release-check]
+  operation: UPDATE
+  result: fail
+- policy: adhar-durableworkflow-gitops-only
+  kind: DurableWorkflow
+  resources: [shop-dev/release-check]
+  result: skip

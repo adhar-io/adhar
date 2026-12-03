@@ -6,7 +6,8 @@
 # application that needed Kafka bundled its own: PostHog shipped Kafka 2.8.1
 # plus a ZooKeeper ensemble on images upstream has since deleted. Applications
 # now point at this one cluster instead
-# (adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9092).
+# (adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094, as a
+# KafkaUser of their own — see the listeners below).
 #
 # Sized for a single-node/local-friendly default (one dual-role node,
 # replication factor 1). Scale `replicas` and the replication factors together
@@ -78,15 +79,77 @@ spec:
     # Let Strimzi derive metadataVersion from the Kafka version — pinning it
     # to a non-existent IV level makes the cluster NotReady ("invalid").
     version: 4.3.1
+    # ── Who may talk to this cluster (2026-12-02) ─────────────────────────────
+    #
+    # Until 2026-12-02 both listeners were unauthenticated and the broker ran no
+    # authoriser: any pod in any namespace could read and write any topic,
+    # including another organisation's and the platform's event bus. Now every
+    # client is a KafkaUser with a SCRAM-SHA-512 password and the ACLs of its
+    # own job:
+    #
+    #   • `scram` 9094 — SASL_PLAINTEXT, the listener every client uses: the
+    #     platform's (manifests/users.yaml: the event bridge, kafka-ui) and every
+    #     organisation's `org-<org>` (composed by the Organisation, ACLs limited
+    #     to topics and groups `<org>.` and its environments' Dapr topics).
+    #   • `tls` 9093 — the same SCRAM identities over TLS (SASL_SSL), for a
+    #     client that wants the wire encrypted; it needs the cluster CA
+    #     (Secret adhar-kafka-cluster-ca-cert).
+    #   • `plain` 9092 — UNAUTHENTICATED, and reachable by PostHog's pods ONLY
+    #     (networkPolicyPeers: Strimzi renders them into the NetworkPolicy it
+    #     owns for the brokers). PostHog cannot move yet: the chart's ClickHouse
+    #     operator (Altinity 0.19, pinned by the chart) cannot take a Kafka
+    #     password from a Secret, and its Kafka-engine tables read every topic
+    #     through named collections. An unauthenticated client is the principal
+    #     ANONYMOUS, which is a super user below — so this listener is exactly as
+    #     open as before, to exactly PostHog. Moving PostHog to `scram` and
+    #     deleting this listener and the ANONYMOUS super user closes the last
+    #     exception (data/kafka-operator/MIGRATION.md, "PostHog").
+    #
+    # Strimzi's own components (entity operators, Kafka Exporter, Cruise
+    # Control) authenticate with certificates on the replication listener and
+    # are super users without being listed here.
+    #
+    # ⚠ An EXISTING cluster must not take this file in one step: every client
+    # still on 9092 would lose the broker the moment the peers below apply.
+    # MIGRATION.md is the order (stage 1 ships these listeners with 9092 still
+    # open, stage 2 is this file).
+    # TestTheSharedKafkaAuthenticatesEveryClient pins all of it.
     listeners:
       - name: plain
         port: 9092
         type: internal
         tls: false
+        networkPolicyPeers:
+          # PostHog's Django pods (events, web, worker, the migrate and
+          # bootstrap Jobs) and its ClickHouse, whose Kafka-engine tables
+          # consume. A podSelector with no namespaceSelector names pods in the
+          # brokers' own namespace (adhar-system), which no tenant can create
+          # pods in.
+          - podSelector:
+              matchLabels:
+                app: posthog
+                release: posthog
+          - podSelector:
+              matchLabels:
+                clickhouse.altinity.com/chi: posthog
       - name: tls
         port: 9093
         type: internal
         tls: true
+        authentication:
+          type: scram-sha-512
+      - name: scram
+        port: 9094
+        type: internal
+        tls: false
+        authentication:
+          type: scram-sha-512
+    authorization:
+      type: simple
+      superUsers:
+        # The `plain` listener's principal: PostHog, and nothing else can reach
+        # that listener (see above). Remove it together with the listener.
+        - ANONYMOUS
     config:
       offsets.topic.replication.factor: 1
       transaction.state.log.replication.factor: 1

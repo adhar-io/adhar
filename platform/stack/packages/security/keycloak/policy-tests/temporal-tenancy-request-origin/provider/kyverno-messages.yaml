@@ -1,0 +1,2 @@
+adhar-temporal-tenancy-request-origin:
+  shop-dev/temporal-req-forged: "ConfigMap temporal-req-forged: Temporal tenancy requests live in adhar-system"

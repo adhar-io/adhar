@@ -186,7 +186,7 @@ The first draft let people and team workers hold Temporal `write` in the same na
 | D-6 | Versions | Server and admin-tools image **1.32.2** (2026-11-02). Chart **`temporal` 1.8.0** (2026-11-03). UI **2.58.1** (2026-11-06; overrides the chart's 2.56.1). Go SDK **v1.52.0** (2026-11-24; v1.51.0 of 2026-11-10 if T1-1 starts before 2026-12-08, D-38). Go `contrib/opentelemetry` **v0.9.0** (2026-11-16; requires SDK ≥ v1.51.0). Java `temporal-bom`/starter **1.41.1** (2026-11-16). CLI **1.10.1** (2026-11-13). Floor **1.32.0**. | F-1; D-38 | Design |
 | D-7 | Install shape | Package `application/temporal`, one release in `adhar-system`. `generate-manifests.sh` runs `helm template` on chart 1.8.0 and post-renders: <ul><li>adds probe timeouts;</li><li>drops the `helm test` Pod;</li><li>turns the schema Job into an Argo `Sync` hook in wave −2;</li><li>sets `logLevel: info`;</li><li>sets `enableServiceLinks: false`;</li><li>adds resources everywhere.</li></ul> Checksums go into the file headers. | The argo-workflows and crossplane generator precedent; memory `regenerating-a-manifest-reverts-hand-edits` | Design |
 | D-8 | Persistence | One **`Database` XR `temporal-db`** with both databases (`temporal`, `temporal_visibility` via `additionalDatabases`), owner `temporal`, `replicas: 1` (two instances) in production. Plugin `postgres12_pgx`, **SQL visibility**, `createDatabase: false`, `manageSchema: true`, TLS verified against the CNPG CA. OpenSearch visibility is a later opt-in. | One cluster is cheaper than two; two instances survive the loss of a node-local volume (§5.4). OpenSearch is off locally. | Design |
-| D-9 | History shards | Measured in T0 (V-6) with the T0 load generator (T0-11): idle and loaded CNPG and history CPU at 128 and at 512. **The default proposal is 128**, written to `server.config.persistence.numHistoryShards` with the measurement. | F-9: immutable after install. | Design (measured) |
+| D-9 | History shards | Measured in T0 (V-6) with the T0 load generator (T0-11): idle and loaded CNPG and history CPU at 128 and at 512. **128, confirmed by T0 (2026-12-02):** at 512 the history service holds ~0.8 GiB idle against ~0.1 GiB at 128 (§13.3.1). Written to `server.config.persistence.numHistoryShards`. | F-9: immutable after install. | Design (measured) |
 | D-10 | Authorisation | `authorizer: default`, `claimMapper: default`, `audience: temporal`, JWKS from in-cluster Keycloak, `permissionsRegex: '^(?P<namespace>temporal-system\|[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.adhar)?):(?P<role>read\|write\|admin)$'`, `exposeAuthorizerErrors: false`. Entries that do not match (the container roles of §4.4) are ignored. | F-2; no platform-owned server image to rebuild for every security release | Design |
 | D-11 | Request path | **Reads:** browser session → BFF → Temporal frontend HTTP API, with a token the BFF obtains for **that user** by Keycloak standard token exchange (`audience=temporal`, cached per session for at most 60 s). CLI reads go through the BFF with a bearer the BFF verifies (signature, issuer, `aud` ∋ `adhar-console`, `azp` ∈ {`adhar-cli`}) and then exchanges. **Writes:** Kubernetes request objects created as the user (D-35), never a Temporal call from the console. No service fallback, and Temporal is never in the tool registry. | INV-T1, F-16, F-19. The console's session token is also its kube-apiserver credential (`gateway.ts:412`), so it is never forwarded to Temporal as is. | Design |
 | D-12 | Native UI | Its own Keycloak client `temporal-ui` (redirect-to-provider, so click-free), `TEMPORAL_DISABLE_WRITE_ACTIONS=true`, **behind a credential-less oauth2-proxy** (its own cookie, `--allowed-group` `platform-admin`, `platform-engineer` and `platform-viewer`; it injects nothing). Staff only. | F-3. Since no human holds `write`, a mutating call through the UI is refused by the server whatever the UI does; the gate keeps tenants and self-registered users off the route. | Design |
@@ -201,7 +201,7 @@ The first draft let people and team workers hold Temporal `write` in the same na
 | D-21 | Worker identity | One Keycloak **confidential client per worker**: `temporal-w-<ns>-interpreter` holds `<ns>.adhar:write` and `<ns>:write`; `temporal-w-<ns>-<worker>` (a `DurableWorker`) holds `<ns>:write` only. Secrets come from ESO `Password` generators: the interpreter's in `adhar-system`, a team worker's in its own namespace. Neither goes through `tenant-<org>`. Access-token lifespan 300 s on every `temporal-w-*` client. Rotation through `adhar-credential-rotation` (T6-13). | INV-T6, F-15; short revocation window (§4.3) | Design |
 | D-22 | Namespace provisioning | The `TemporalNamespace` composition runs a hash-named Job in `adhar-system` with the `temporal` CLI from admin-tools 1.32.2, using a token of the `temporal-provisioner` client (`temporal-system:admin`) against the **public** frontend. It refuses reserved names and mismatched ownership **before** any call (INV-T16). | The internal-frontend stays fenced; the provisioner's actions are authorised and attributed. | Design |
 | D-23 | Retention, deletion and revocation | Retention by tier: dev 3 d, test 7 d, prod 30 d (minimum 1 h [S16]). Crossplane cannot run a pipeline on delete here (§2.1), so cleanup is a **sweeper** CronJob in the package (`temporal-tenancy-sweeper`, every 10 min, same credential as the provisioner). It deprecates Temporal namespaces whose `TemporalNamespace` XR has been absent for two consecutive sweeps, and removes their roles and `temporal-w-*` clients. It refuses to act on a list error, or on an empty list while any owned namespace exists. Purging histories is an explicit runbook. | INV-T11. Deletion is irreversible and renames the namespace [S9]. | Design |
-| D-24 | Archival | Cluster-level `s3store` provider (`server.archival`) on RustFS, bucket `temporal-archive` (`Bucket` XR, `deletionPolicy: Orphan`). Every namespace is created with the URI; enabled for prod-tier namespaces. **T0 V-4 decides** (a) whether RustFS works with s3store at all and (b) whether a RustFS user scoped to `temporal-archive` can be created. With (a) and (b): archival on, archived reads on, the scoped credential on history, worker and frontend only (per-service `additionalEnv`). With (a) only: the only credential would be RustFS root, so archival stays off until a scoped user exists (the URI is still set on every namespace, so it can be enabled later). Without (a): archival off cluster-wide, documented as permanent for namespaces created then. **The RustFS root credential never goes into a Temporal pod.** | F-10; RustFS root covers `adhar-backups` | Design (verified in T0) |
+| D-24 | Archival | Cluster-level `s3store` provider (`server.archival`) on RustFS, bucket `temporal-archive` (`Bucket` XR, `deletionPolicy: Orphan`). Every namespace is created with the URI; enabled for prod-tier namespaces. **T0 V-4 decides** (a) whether RustFS works with s3store at all and (b) whether a RustFS user scoped to `temporal-archive` can be created. With (a) and (b): archival on, archived reads on, the scoped credential on history, worker, frontend **and internal-frontend** only (per-service `additionalEnv`; T0 V-14 found that the internal-frontend's `UpdateNamespace` validates the archival URI). **T0 outcome: (a) and (b) hold — archival is on** (§13.3.1). With (a) only: the only credential would be RustFS root, so archival stays off until a scoped user exists (the URI is still set on every namespace, so it can be enabled later). Without (a): archival off cluster-wide, documented as permanent for namespaces created then. **The RustFS root credential never goes into a Temporal pod.** | F-10; RustFS root covers `adhar-backups` | Design (verified in T0) |
 | D-25 | Observability | ServiceMonitor and PodMonitors with `exported_namespace`/`namespace` → `temporal_namespace` relabelling. Dashboards generated by `dash_*.py` from upstream `temporalio/dashboards@4994df2`. A `PrometheusRule` in the package, plus a per-worker one from `DurableWorker`. OTLP gRPC to Alloy `:4317` through env. `frontend.enablePrincipalPropagation: true` for every namespace (F-6), so history events carry the authenticated `sub`. Tenant numbers come from Temporal APIs called as the user (INV-T12). | F-13, F-6 | Design |
 | D-26 | Console shape | One Workflows module with an Engine facet and an `EngineAdapter` seam. The capability gate becomes "neither engine installed". Run links: `run=temporal:<k8s-ns>/<scope>/<urlenc wid>/<runId>` with `scope` ∈ {`canvas`, `code`}. | 0026's IA is kept (G-4). | Design |
 | D-27 | Builder libraries | `@xyflow/react` 12.12.1 now; 13.x as its own PR. elkjs as an opt-in, lazily loaded "Tidy" action, pinned by D-38 at adoption (0.12.1 today, 0.12.2 from 2026-12-09). The in-house deterministic layout stays the default. dagre is not adopted. | F-18; "the same template always draws the same way" (0026 §6.8) | Design |
@@ -294,8 +294,8 @@ The first draft let people and team workers hold Temporal `write` in the same na
 | Client scope `temporal` | A **User Client Role** mapper (client `temporal`, claim `permissions`, multivalued, access token only; composites expanded, V-2) and an **Audience** mapper (`temporal`). It is a default scope of `temporal-ui` and every `temporal-w-*` client, and an **optional** scope of `adhar-console`, used only on token exchange. |
 | Client `adhar-console` | Standard token exchange enabled (F-19). Its session token, issued to itself, can be exchanged for `audience=temporal` with `scope=temporal`. |
 | Client `adhar-cli` | Gains an Audience mapper for `adhar-console`, so a CLI token can be verified by the BFF and exchanged (V-31). |
-| Client `temporal-ui` (confidential) | The native UI's OIDC (§5.6) |
-| Client `temporal-provisioner` (confidential, service account) | Service-account role `temporal-system:admin`, plus Keycloak permissions to manage client `temporal`'s roles and composites and to create and manage clients prefixed `temporal-w-` (FGAP v2, V-9). **No Users or Groups permissions.** Its secret is minted into a **dedicated** Secret `adhar-system/temporal-provisioner` by an ESO `Password` generator; the Keycloak config Job registers it from there. It is not in `keycloak-clients`. |
+| Client `temporal-ui` (confidential) | The native UI's OIDC (§5.6) and its SSO gate's. Its tokens carry its OWN audience too: the UI server rejects any bearer without `temporal-ui` in `aud` (T0 V-3). |
+| Client `temporal-provisioner` (confidential, service account) | Service-account role `temporal-system:admin` and **no Keycloak permissions at all**: V-9 was refuted on 2026-12-02 (FGAP v2 cannot express it), so the Keycloak half of provisioning moves to the keycloak package's reconciler (§13.3.1, "V-9 consequence"). **No Users or Groups permissions.** Its secret is minted into a **dedicated** Secret `adhar-system/temporal-provisioner` by an ESO `Password` generator; the Keycloak config Job registers it from there. It is not in `keycloak-clients`. |
 | Clients `temporal-w-<ns>-interpreter`, `temporal-w-<ns>-<worker>` | One per worker (D-21) |
 
 **How a person gets `read` without the provisioner touching groups.** The console, which already manages groups with its own Keycloak admin service account (`workspace/keycloak-admin.ts:13-14,126-127`), maps container role `temporal/team.<org>.<team>` to group `ws-team-<org>.<team>`, and `temporal/orgadmin.<org>` to `org-<org>-admin`, once, when it creates the team or organisation (T2-C6, with a one-time backfill). The provisioner then only adds or removes namespace roles as composites of those container roles, which needs no power over users or groups. If the console mapping is missing, people simply cannot read (fail closed), and the T1 acceptance catches it.
@@ -417,6 +417,19 @@ platform/stack/packages/application/temporal/
         └── policies.yaml        Kyverno ValidatingPolicies P1–P3, P5, P6 + DeletingPolicy P4 (§5.10)
 ```
 
+**As built in T0 (2026-12-02).** T0 ships `values.yaml`, `generate-manifests.sh`,
+`manifests/base/`, and in `manifests/platform/`: `db.yaml`, `schema-job.yaml`
+(generated), `archive.yaml` (Bucket, scoped-user credential, the user's Sync-hook
+Job), `tls.yaml`, `keycloak-clients.yaml`, `ui-proxy.yaml` (gate + HTTPRoute; no
+separate `httproute.yaml.tmpl`), `ui-edge-ca.yaml.tmpl` (the self-signed edge
+certificate the UI's OIDC discovery must trust), `descriptor.yaml`,
+`networkpolicy.yaml`, `metrics.yaml`, `rules.yaml` (engine rules) and
+`policies.yaml` (**P5 and P6 only** — the fail-closed pair, in force before the
+first object of their kinds can exist; P1–P4 arrive with the CRDs in T1-2), plus
+`policy-tests/{request-actor,tenancy-origin}`. `crds.yaml`, `rbac.yaml`,
+`interpreter-lint.yaml` and `sweeper.yaml` are T1. The load generator is
+`hack/temporal/loadgen` (its own Go module).
+
 **`generate-manifests.sh`** follows `argo-workflows/generate-manifests.sh` (pinned `CHART_VERSION`, `APP_VERSION`, `MIN_VERSION=1.32.0`, sha256 headers):
 
 1. `helm template temporal temporalio/temporal --version 1.8.0 -n adhar-system -f values.yaml`.
@@ -483,7 +496,7 @@ server:
     limit.blobSize.error: [{ value: 2097152 }]                 # 2 MiB, the default, stated
     limit.historyCount.error: [{ value: 51200 }]
     system.visibilityAllowList: [{ value: true }]              # 1.33 flips the default (R-8)
-  internal-frontend: { enabled: true }                         # F-5; gRPC fenced, HTTP closed (§5.7)
+  internal-frontend: { enabled: true, additionalEnv: [ <tracing + scoped archive credential, T0 V-14> ] }  # F-5; gRPC fenced, HTTP closed (§5.7)
   tls:                                                         # values.yaml:107-133; serverName required (_helpers.tpl:443,527)
     internode: { enabled: true, secretName: temporal-internode-tls, serverName: temporal-internode.adhar-system.svc }
     frontend:  { enabled: true, secretName: temporal-frontend-tls, requireClientAuth: false,
@@ -497,6 +510,8 @@ server:
   history:  { additionalEnv: [ <scoped archive credential, D-24> ] }
   worker:   { additionalEnv: [ <scoped archive credential, D-24> ] }
   frontend: { additionalEnv: [ <scoped archive credential, only if enableRead> ] }
+  # T0: per-service additionalEnv REPLACES server.additionalEnv (server-deployment.yaml), so each repeats the tracing env.
+  config.tls.refreshInterval: 1m                                 # T0 V-13: re-read rotated certificates
   metrics: { serviceMonitor: { enabled: false } }              # the package ships its own (§11.1)
 admintools: { enabled: false }                                 # D-13
 web:
@@ -593,7 +608,7 @@ spec:
 | `TEMPORAL_CODEC_ENDPOINT` | unset | no payload codec in T1 |
 
 - **The gate.** An oauth2-proxy (`ui-proxy.yaml`) sits in front with its own cookie `_adhar_sso_temporal`, `--allowed-group` for the three platform groups, `--skip-provider-button`, and **no** injected credential (it passes nothing upstream). It keeps tenants and self-registered realm users off the route; the UI then signs the staff member in with its own OIDC client, click-free behind the Keycloak session.
-- **Why mutations cannot happen through it.** Staff hold `temporal-system:read` and nothing more, so the frontend refuses any mutating call the UI might make. Whether `TEMPORAL_DISABLE_WRITE_ACTIONS` is also enforced by the UI server's proxy is **unverified** and no longer load-bearing (V-3 records it).
+- **Why mutations cannot happen through it.** Staff hold `temporal-system:read` and nothing more, so the frontend refuses any mutating call the UI might make. `TEMPORAL_DISABLE_WRITE_ACTIONS` **is** enforced by the UI server (T0 V-3: terminate/signal/start → 405; with it off, the frontend → 403), so both layers hold.
 - **Click-free coverage.** An entry goes in `platform/controllers/adharplatform/sso_click_free_test.go`.
 - The UI 2.58.1 server already disables grpc-gateway's `X-HTTP-Method-Override` (CVE-2026-37236) [S45].
 
@@ -617,7 +632,7 @@ Egress from the server pods: kube-dns, `temporal-db-rw:5432`, Keycloak `:8080` (
 - **`Issuer temporal-ca`:** a namespaced selfSigned `Issuer` → `Certificate temporal-ca` (isCA) → `Issuer temporal-ca`, all in adhar-system, so no other package can sign with this CA. The package adds no `ClusterIssuer`.
 - **Certificates:** `temporal-internode-tls` (DNS names of every server Service, used both ways, SAN includes the internode `serverName`) and `temporal-frontend-tls` (`temporal-frontend.adhar-system.svc` and `…svc.cluster.local`). The UI needs only `ca.crt` (`temporal-frontend-ca`, a ConfigMap-sourced Secret), because the frontend does not require client certificates.
 - **CA distribution.** The CA's public certificate is `ConfigMap adhar-system/adhar-temporal-ca`. Each `TemporalNamespace` copies it into its namespace (an `Object`) for team workers; interpreters and the console mount it in adhar-system.
-- **Rotation.** cert-manager renews; V-13 confirms the server hot-reloads; otherwise a Reloader annotation restarts the pods.
+- **Rotation.** cert-manager renews; the server re-reads the files only with `global.tls.refreshInterval` set (T0 V-13: without it the old certificate was served indefinitely; with `1m` the new one was served within ~105 s, no restart). `values.yaml` sets it through `server.config.tls`.
 
 ### 5.9 Archival
 
@@ -713,10 +728,10 @@ status:
 Pipeline mode, function-go-templating plus function-auto-ready. Every object targeting `<ns>` or adhar-system is a provider-kubernetes `Object` (a namespaced XR cannot compose another namespace's objects directly; `compositions/env/local.yaml:105-306` is the precedent).
 
 1. **Provisioner Job** (adhar-system), named `tns-<ns>-<hash8(declaration)>`, admin-tools 1.32.2 image, client-credentials token of `temporal-provisioner` from the dedicated Secret. Inputs come in as environment variables, never spliced into the shell. Idempotent, each step re-runnable:
-   1. **Refuse before any call** if the name is reserved, or if an existing Temporal namespace's `data` lacks `adhar.io/project-uid` or carries a different one (T-11).
+   1. **Refuse before any call** if the name is reserved, or if an existing Temporal namespace's `data` lacks `adhar.io/project-uid` or carries a different one (T-11). `--data` values are JSON (T0 V-14): the uid is stored and compared as the JSON string `"<uid>"`.
    2. For each of `<ns>` and `<ns>.adhar`: `temporal operator namespace describe`; if missing, `namespace create --retention … --history-archival-state … --history-uri s3://temporal-archive --visibility-archival-state … --visibility-uri … --data adhar.io/project-uid=<uid> --data adhar.io/project=<p> --data adhar.io/organisation=<o>`; then `namespace update` for retention, archival state and description.
    3. `temporal operator search-attribute create` for the §4.7 attributes of each namespace ("already exists with the same type" is success, V-14).
-   4. Keycloak: ensure client roles `<ns>:read`, `<ns>:write`, `<ns>.adhar:read`, `<ns>.adhar:write` on client `temporal`; ensure container roles `team.<org>.<team>` and `orgadmin.<org>` exist; make both `:read` roles composites of both container roles (INV-T3), and remove any composite that names a namespace this project no longer owns.
+   4. *(T0 V-9: moved to the keycloak package's reconciler, which this Job only REQUESTS through a labelled ConfigMap — §13.3.1.)* Keycloak: ensure client roles `<ns>:read`, `<ns>:write`, `<ns>.adhar:read`, `<ns>.adhar:write` on client `temporal`; ensure container roles `team.<org>.<team>` and `orgadmin.<org>` exist; make both `:read` roles composites of both container roles (INV-T3), and remove any composite that names a namespace this project no longer owns.
    5. If an interpreter is wanted: ensure client `temporal-w-<ns>-interpreter` with service-account roles `<ns>.adhar:write` and `<ns>:write`, access-token lifespan 300 s, secret = the value of Secret `adhar-system/temporal-w-<hash10(ns)>-interp`.
 
    The Job is Ready only on success; its outcome is observed into `status.provisioned`, because auto-ready cannot read a Job's success (memory `auto-ready-and-statusless-kinds`).
@@ -733,7 +748,7 @@ Pipeline mode, function-go-templating plus function-auto-ready. Every object tar
 5. **Stickiness.** The interpreter objects are composed while `interpreter: on`, or `auto` with any `DurableWorkflow` or `DurableWorker` in `<ns>`, **or whenever they were composed before** (observed resources). `interpreter: off` removes them only after the provisioner's visibility check (`ExecutionStatus='Running'` in both namespaces) returns zero; otherwise `status.interpreter.blockedBy` names the open runs.
 6. **Status.** `temporalNamespaces`, `interpreter`, `message`.
 
-**Deletion and revocation (D-23, D-39).** Deleting the XR garbage-collects every composed object, the interpreter included. The Temporal namespaces and Keycloak roles are left to the **sweeper**: every 10 min it lists Temporal namespaces carrying `adhar.io/project-uid`, lists `TemporalNamespace` XRs and `DurableWorker` XRs, and for any namespace whose XR has been absent in two consecutive sweeps, it runs `namespace update --state deprecated` (flag name V-14) and deletes the four namespace roles (so no composite still grants them) and every `temporal-w-<ns>-*` client. It also deletes `temporal-w-*` clients whose `DurableWorker` is gone. It refuses to act, and raises `TemporalSweeperRefused`, when either list fails or comes back empty while owned namespaces exist ("could not ask" is never "nothing exists"). T1 acceptance 5 deletes a project and checks that its roles and clients are gone within two sweeps.
+**Deletion and revocation (D-23, D-39).** Deleting the XR garbage-collects every composed object, the interpreter included. The Temporal namespaces and Keycloak roles are left to the **sweeper**: every 10 min it lists Temporal namespaces carrying `adhar.io/project-uid`, lists `TemporalNamespace` XRs and `DurableWorker` XRs, and for any namespace whose XR has been absent in two consecutive sweeps, it deprecates them with `UpdateNamespace` (`state: NAMESPACE_STATE_DEPRECATED`; the CLI has no flag for it, T0 V-14 — and deprecation does not stop new runs, so the role removal is what revokes) and deletes the four namespace roles (so no composite still grants them) and every `temporal-w-<ns>-*` client. It also deletes `temporal-w-*` clients whose `DurableWorker` is gone. It refuses to act, and raises `TemporalSweeperRefused`, when either list fails or comes back empty while owned namespaces exist ("could not ask" is never "nothing exists"). T1 acceptance 5 deletes a project and checks that its roles and clients are gone within two sweeps.
 
 ### 6.4 Project composition changes (`compositions/project/local.yaml`, `xrd/project.xrd.yaml`)
 
@@ -1603,21 +1618,42 @@ The scorer reads platform Prometheus (server side) and the Kubernetes objects. I
 | Q-11 | **Confirm D-35:** people never hold Temporal `write`; every action goes through a Kubernetes request object. Consequence: nobody can use the `temporal` CLI to change things on the platform server (local `start-dev` is unaffected). | **User** |
 | Q-12 | Prod approvers: `approverGroups` defaults to empty (each environment names its approvers), or the team group approves prod by default? | **User** |
 
+#### 13.2.1 Answers taken to start the build (2026-12-02)
+
+The user asked for the build to start without further questions ("start these
+as well"), so each open question takes the design's recommended answer. Any of
+them can be reversed later; each names where a reversal would land.
+
+| # | Answer | Reversal lands in |
+|---|---|---|
+| Q-1 | **Confirmed:** Temporal namespaces per Kubernetes namespace of the project, two each (`<ns>`, `<ns>.adhar`) | the `TemporalNamespace` composition (T1) |
+| Q-2 | **Accepted:** `DurableWorkflow`, `DurableRun`, `DurableApproval`, `DurableRunAction` in `workflows.adhar.io` | CRDs (T1) |
+| Q-3 | **No:** `platform-developer` gets no `temporal-system:read` | the authoriser config (T0) |
+| Q-4 | **Yes:** Temporal is "recommended for new work"; Dapr Workflows is "supported" for services already on Dapr | docs only |
+| Q-5 | **Accepted:** `DurableWorker` with a `mode: client` variant | XRD (T1) |
+| Q-6 | **Local off by default**, opt-in through Marketplace; `localSafe` only after the T0 footprint measurement | `adhar-appset-local.yaml` |
+| Q-7 | **Deferred to T6:** payload encryption through a kit codec + codec server; T0–T5 do not block on it | T6 |
+| Q-8 | **T0 starts now; T3-B (builder upgrade, engine-neutral) runs NOW in parallel**, because the user asked for the builder improvement directly; T3-C publish still waits for 0026 W3 | queue only |
+| Q-9 | **Yes:** 0026's own decision record takes ADR-0030 | `docs/adr/` |
+| Q-10 | **Not now:** Airbyte keeps its bundled Temporal | — |
+| Q-11 | **Confirmed:** people never hold Temporal `write`; every action is a Kubernetes request object | the authoriser + RBAC (T1) |
+| Q-12 | **Empty means the organisation admins (`org-<org>-admin`) approve prod**, never the team by default; an environment's `approverGroups` replaces that | the Project composition (T1) |
+
 ### 13.3 Things to verify (owned by the phase named)
 
 | # | Check | Phase |
 |---|---|---|
-| V-1 | `setup-schema`/`update-schema` and `btree_gin` on the platform's CNPG PostgreSQL 18 image; SQL TLS with the CNPG CA and host verification; a 1-hour soak | T0 |
-| V-2 | Keycloak 26.8.2: token exchange from `adhar-console` with `audience=temporal`, `scope=temporal`; the exchanged token has a top-level `permissions` array with **composites expanded** and `aud: temporal` | T0 |
-| V-3 | Temporal UI 2.58.1 for staff with `temporal-system:read`; whether `TEMPORAL_DISABLE_WRITE_ACTIONS` is enforced by the UI server's proxy (informational) | T0 |
-| V-4 | (a) s3store on RustFS: write, archived read, archived-visibility `=` query, path-style; (b) a RustFS user and policy limited to `temporal-archive`; (c) a namespace accepts the `s3://` archival URI while the cluster-level provider is configured but archival is disabled (UNVERIFIED; if not, the no-scoped-user outcome is permanent for namespaces created then) | T0 |
-| V-5 | A bearer on the frontend HTTP API `/api/v1` reaches the ClaimMapper (`service/frontend/http_api_server.go`) and is authorised | T0 |
-| V-6 | CPU and memory at 128 versus 512 history shards on the CNPG cluster, idle and under T0-11 | T0 |
+| V-1 | `setup-schema`/`update-schema` and `btree_gin` on the platform's CNPG PostgreSQL 18 image; SQL TLS with the CNPG CA and host verification; a 1-hour soak | T0 — **VERIFIED 2026-12-02** (schema, TLS, `btree_gin`); soak **partial**: 3231/3600, an unexplained 6-minute auth failure at the end (§13.3.1) |
+| V-2 | Keycloak 26.8.2: token exchange from `adhar-console` with `audience=temporal`, `scope=temporal`; the exchanged token has a top-level `permissions` array with **composites expanded** and `aud: temporal` | T0 — **VERIFIED 2026-12-02**, with two findings (§13.3.1) |
+| V-3 | Temporal UI 2.58.1 for staff with `temporal-system:read`; whether `TEMPORAL_DISABLE_WRITE_ACTIONS` is enforced by the UI server's proxy (informational) | T0 — **VERIFIED 2026-12-02 after a fix** (`temporal-ui` audience); writes refused by the UI server (405) (§13.3.1) |
+| V-4 | (a) s3store on RustFS: write, archived read, archived-visibility `=` query, path-style; (b) a RustFS user and policy limited to `temporal-archive`; (c) a namespace accepts the `s3://` archival URI while the cluster-level provider is configured but archival is disabled (UNVERIFIED; if not, the no-scoped-user outcome is permanent for namespaces created then) | T0 — **VERIFIED 2026-12-02**: (a), (b), (c) all hold; archival ON (§13.3.1) |
+| V-5 | A bearer on the frontend HTTP API `/api/v1` reaches the ClaimMapper (`service/frontend/http_api_server.go`) and is authorised | T0 — **VERIFIED 2026-12-02** (§13.3.1) |
+| V-6 | CPU and memory at 128 versus 512 history shards on the CNPG cluster, idle and under T0-11 | T0 — **MEASURED 2026-12-02: 128 kept** (§13.3.1) |
 | V-7 | Events per step, from real histories (§7.8) | T1 |
 | V-8 | Interpreter RSS and CPU per namespace, including informer start-up and CEL | T1 |
-| V-9 | Keycloak FGAP v2 can limit the provisioner to client `temporal` (roles, composites) and clients prefixed `temporal-w-` | T0 |
-| V-13 | The server hot-reloads rotated TLS files | T0 |
-| V-14 | The CLI accepts namespace names with `.adhar`; the deprecate flag name; `search-attribute create` idempotent for the same type | T0 |
+| V-9 | Keycloak FGAP v2 can limit the provisioner to client `temporal` (roles, composites) and clients prefixed `temporal-w-` | T0 — **REFUTED 2026-12-02** (§13.3.1; design change for T1) |
+| V-13 | The server hot-reloads rotated TLS files | T0 — **REFUTED by default, VERIFIED with `global.tls.refreshInterval`** (§13.3.1; values changed) |
+| V-14 | The CLI accepts namespace names with `.adhar`; the deprecate flag name; `search-attribute create` idempotent for the same type | T0 — **VERIFIED 2026-12-02**, three findings (§13.3.1) |
 | V-16 | Argo honours a top-level `retryStrategy` override for a referenced template | T5 |
 | V-18 | The replacement for the deprecated `report_pollers` | T2 |
 | V-19 | The starter 1.41.1 on Spring Boot 4.1.0 | T4 |
@@ -1625,15 +1661,89 @@ The scorer reads platform Prometheus (server side) and the Kubernetes objects. I
 | V-21 | Spring binding names of `deployment-properties.*` | T4 |
 | V-22 | The Java `isContinueAsNewSuggested` name; MDC population by the SDK | T4 |
 | V-23 | `approximate_backlog_count` exists in 1.32 with a `task_queue` label | T1 |
-| V-24 | The generator's rendered-config assertions (§5.1 step 4) pass, and fail when a key is moved (mutation) | T0 |
+| V-24 | The generator's rendered-config assertions (§5.1 step 4) pass, and fail when a key is moved (mutation) | T0 — **VERIFIED 2026-12-02** (§13.3.1) |
 | V-26 | Whether the console's Keycloak access token ever reaches browser JavaScript (informational now: T-22) | T2 |
 | V-27 | Release years of temporal-operator v0.22.0 (31 Oct) and temporal-worker-controller v1.15.0 (24 Nov) | info |
 | V-28 | The KEDA Prometheus trigger of §6.3 scales an interpreter 0 → 1 on a new `DurableRun`, a firing timer and a backlog, and never to 0 with a task in flight | T1 |
 | V-29 | Whether Kyverno can emit P5/P6 as native `ValidatingAdmissionPolicy` on this cluster | T1 |
-| V-30 | `frontend.enablePrincipalPropagation` stamps the expected `sub` on events (read back through `GetWorkflowExecutionHistory`) | T0 |
+| V-30 | `frontend.enablePrincipalPropagation` stamps the expected `sub` on events (read back through `GetWorkflowExecutionHistory`) | T0 — **VERIFIED 2026-12-02** (`principal {type: jwt, name: <sub>}`) (§13.3.1) |
 | V-31 | A CLI token (`adhar-cli`, with the `adhar-console` audience) is accepted by the BFF and exchanged | T2 |
 
 **Closed by the review** (recorded with evidence, no longer open): V-10 (no route accepts a bearer today, §2.1), V-11 (`TemporalScheduledById` is client-settable, F-11), V-12 (`limit.blobSize.error` default 2 MiB), V-15 (`workflowcheck` and `worker.NewWorkflowReplayer` exist, §7.4), V-17 (`GetSystemInfo` always allowed, F-3), V-25 (`client.NewAPIKeyDynamicCredentials`, F-17).
+
+#### 13.3.1 T0 evidence (2026-12-02)
+
+All checks ran on a throw-away Kind cluster `temporal-t0` (Kubernetes 1.35, one
+node, kindnet — so no Cilium; the network policy is checked statically by
+`TestTemporalInternalPortsAreFenced`/`TestInternalFrontendHTTPIsUnreachable`
+and live at T0 acceptance 3). Installed in `adhar-system` exactly as the package
+renders it: cert-manager v1.21.3, the repo's CNPG 1.30.2 manifest, Keycloak
+26.8.2 (`start-dev`), RustFS 1.0.1, and `manifests/base/install.yaml` +
+`schema-job.yaml` + `tls.yaml` from `application/temporal`. ESO, Crossplane and
+Argo CD were not installed: the Secrets the package's ExternalSecrets mint and the
+CNPG `Cluster` its `Database` XR composes were created by hand with the same
+names, keys and shape. Keycloak was configured by running the REAL
+`security/keycloak/manifests/keycloak-config.yaml` Job (full mode, twice: the
+`temporal` block is idempotent). Logs are in the lane scratchpad
+(`lanes2/T0/spike/*.log`); the cluster was deleted afterwards.
+
+| # | Verdict | Evidence (commands → observed) |
+|---|---|---|
+| V-1 | **VERIFIED** | The generated schema Job against `temporal-db` (CNPG default image `ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie`, "PostgreSQL 18.7 … aarch64"): both stores `setup-schema` + `update-schema` over TLS with `SQL_TLS_CA_FILE=/etc/temporal/db-ca/ca.crt`, `SQL_TLS_DISABLE_HOST_VERIFICATION=false`, `SQL_TLS_SERVER_NAME=temporal-db-rw.adhar-system.svc.cluster.local` → "Schema updated from 1.13 to 1.14 … UpdateSchemaTask done"; `select curr_version from schema_version` → `temporal` 1.19, `temporal_visibility` 1.14; `pg_extension` → `btree_gin 1.3` owned by `temporal`, and `rolsuper` = `f` (trusted extension, no superuser). The CNPG CA Secret is `temporal-db-ca` (keys `ca.crt`, `ca.key` — so only `ca.crt` is projected); the server certificate's SANs include `temporal-db-rw.adhar-system.svc.cluster.local`. The Job is idempotent (re-run on every sync). Soak (1 h, 3600 runs × 20 activities at 1/s, 128 shards, after the internode and frontend certificates had been rotated): **3231 completed, p50 173 ms, p95 598 ms, p99 3.4 s**; no database or server error, no restart (one internal-frontend restart predates the soak: it started before the rebuilt database answered); averages history 0.24 CPU / ≤ 669 MiB, frontend 77m, matching 46m, database 92m / ≤ 395 MiB. **369 runs in the last ~6 minutes failed with `PermissionDenied: Request unauthorized`** at the start call — consecutive, with the server healthy and the same client authorised again immediately afterwards (5/5). The window coincides with the client's second token refresh and with the host suspending (the shared Docker VM's clock jumped ~12 h right after); it is **not explained** and is re-run at T0 acceptance on a real cluster, with the frontend's authorizer errors exposed for the run. Schema, TLS and storage held throughout. |
+| V-2 | **VERIFIED**, two findings | The real config Job, then a team user (`ws-team-acme.shop` → container role `team.acme.shop` with composites `shop-dev:read`, `shop-dev.adhar:read`), a `platform-viewer` and a `platform-developer`. Exchange of each user's own `adhar-console` token (`grant_type=…token-exchange`, `audience=temporal`, `scope=temporal`) → team user: `"aud":"temporal","permissions":["shop-dev.adhar:read","shop-dev:read","team.acme.shop"]` (top-level, composites expanded; the container role is ignored by the regex); viewer: `["temporal-system:read"]`; developer: no `permissions`. Lifespan 1800 s (the realm's). Provisioner `client_credentials`: `"permissions":["temporal-system:admin"]`, 300 s. `keycloak-clients` holds no `TEMPORAL_PROVISIONER_*` key. **Finding 1:** a user's ORDINARY console session token already carries `aud: temporal` once they hold any `temporal` client role — Keycloak's audience-resolve mapper adds it — but no `permissions` claim, so the frontend grants it nothing; D-11's "never forward the session token" stays the control, not the audience. **Finding 2:** exchanging without `scope=temporal` returns `aud: temporal` and no `permissions`. |
+| V-3 | **VERIFIED after a fix** | Browser flow driven with curl (login form → callback → the UI's `user*` cookies). With `temporal-ui` tokens carrying only `aud: ["temporal","account"]`, every UI API call answered **401 "invalid token: token invalid or expired"**: the UI server verifies the bearer against its own client id. The keycloak block now adds a `temporal-ui` audience mapper (guarded by `TestNoTenantRoleIsTemporalSystem`). Then: viewer → `GET /api/v1/namespaces` 200 (all namespaces), workflows of any namespace 200; team user → namespaces 403, own namespace 200, another's 403 (the server's authoriser, behind the UI). **Writes:** with `TEMPORAL_DISABLE_WRITE_ACTIONS=true` the UI server itself answers terminate/signal/start with **405**; with it `false`, the frontend answers **403** (no human holds write). Both layers hold. Two deployment defects found and fixed in `values.yaml`: the UI image's user is NAMED (`temporal`, uid 1000), so `runAsNonRoot` alone is a `CreateContainerConfigError` (uid now stated); and the UI exits when OIDC discovery at the public issuer fails, so a self-signed edge must be trusted (`ui-edge-ca.yaml.tmpl` + `SSL_CERT_DIR`). |
+| V-4 | **VERIFIED** (a)(b)(c) | (b) `rc` v0.1.37 as root: `admin user add`, `policy create` (Get/Put on `temporal-archive/*`, ListBucket/GetBucketLocation on the bucket), `policy attach` → as that user: PUT/GET/LIST own bucket allowed; PUT/LIST `adhar-backups`, DELETE own object, create bucket → 403. (c) `namespace create … --history-archival-state disabled --history-uri s3://temporal-archive …` accepted; `namespace update --history-archival-state enabled --visibility-archival-state enabled` → describe shows both ENABLED with the URI. (a) a terminated run was archived ~4 min after close: `<nsid>/history/arch-1/<run>/0/0` and four `visibility/{workflowID,workflowTypeName}/…` objects; after `workflow delete`, `workflow show` returned its 3 events from the archive (also as `temporal-system:read`), and `workflow list --archived --query "WorkflowId = 'arch-1'"` / `"WorkflowType = 'T'"` returned it. **Decision (D-24): archival on, scoped credential.** **Design change:** the credential must also reach the **internal-frontend** — `AddSearchAttributes` goes through it and its `UpdateNamespace` validates the archival URI with an S3 `HeadBucket`, which without credentials fell back to EC2 IMDS and failed every search-attribute create ("something went wrong (194db801)"). |
+| V-5 | **VERIFIED** | `https://temporal-frontend…:7243/api/v1/namespaces/shop-dev/workflows`: no bearer → 403 `PermissionDeniedFailure`; team user's exchanged token → 200; same token on another namespace → 403; a token with `permissions:["temporal-system:admin"]` but no `aud: temporal` → 403 (gRPC likewise). `GET /api/v1/system-info` → 200 without a token (F-3). |
+| V-6 | **128 kept** | `hack/temporal/loadgen` (SDK v1.51.0), runs of 20 sequential no-op activities. Heavy (3000 runs at 10/s, 128 shards): 3000/3000, 194 activities/s, p50 25 s (queueing on one Kind node); averages under load: history 1.7 CPU / 564 MiB, database 1.2 CPU / 450 MiB, frontend 0.63 CPU, matching 0.37 CPU. The 512-shard heavy run was invalidated by the shared Docker host (load average > 100 from other work: token requests timed out, 1627 failures), so the comparison was repeated light (600 runs at 2/s, 40 activities/s), each on a freshly rebuilt database (whole engine + one CNPG instance, `kubectl top` every 20 s):
+
+  | shards | idle CPU | idle memory | history idle | at 40 activities/s: CPU | memory | history | database | p50 / p95 / p99 |
+  |---|---|---|---|---|---|---|---|---|
+  | **128** | 0.10 | 0.50 GiB | 24m / 102 MiB | 0.57 | 0.77 GiB | 254m / 249 MiB | 114m / 264 MiB | 162 ms / 489 ms / 939 ms |
+  | 512 | 0.14 | 1.26 GiB | 60m / 792 MiB | 1.50 | 1.65 GiB | 717m / 829 MiB | 353m / 394 MiB | 301 ms / 19.1 s / 36.9 s |
+
+  Both runs completed 600/600. The deciding number is memory: at 512 the history service holds **~0.8 GiB idle** against **~0.1 GiB** at 128 — most of its 1 GiB limit before any work — and nothing at this platform's scale needs more than 128 shards' concurrency. |
+| V-9 | **REFUTED** | Realm `adminPermissionsEnabled: true`; a client policy and then a user policy naming the provisioner, with a scope permission (`resourceType: Clients`, resource = client `temporal`, scopes view/manage/map-roles/map-roles-composite/map-roles-client-scope) plus realm role `create-client`. As that subject: create a role on `temporal`, add a composite, create `temporal-w-…`, read/update it, add a mapper, map a role to its service account → **all 403**; FGAP v2 has no name-prefix resource, so "clients prefixed `temporal-w-`" cannot be expressed at all. Fallback `manage-clients`: creating the client → 201, but adding a mapper or mapping a role → 403, and reading **another client's secret (`adhar-console`) → 200** — platform-admin-equivalent, as R-13 warned. (Client-credentials tokens were inactive at the admin API on this `start-dev` Keycloak, so a user carried the same permissions; FGAP evaluates the subject either way.) **Consequence for T1 (below).** |
+| V-13 | **REFUTED by default; VERIFIED with `refreshInterval`** | Deleted `temporal-frontend-tls` (cert-manager reissued; kubelet updated the mounted files within ~40 s): 4 minutes later 7233 and 7243 still served the old certificate. With `server.config.tls.refreshInterval: 1m` (`RootTLS.RefreshInterval`, `common/config/config.go:159`@v1.32.2), rotating BOTH the frontend and internode certificates: the new certificate was served on 7233 and 7243 within ~105 s, zero restarts, the cluster kept working. Now in `values.yaml`, asserted by the generator and `TestTemporalRenderedConfigIsHonoured`. |
+| V-14 | **VERIFIED**, three findings | CLI 1.10.0 (in admin-tools 1.32.2): `namespace create --namespace shop-dev.adhar` accepted. `--data 'adhar.io/project-uid="<uid>"'` accepted, but **values are JSON**: describe returns `"adhar.io/project-uid": "\"<uid>\""` — T1's ownership check compares the JSON text. **There is no deprecate flag** (`namespace update` has none); deprecation is `UpdateNamespace` with `updateInfo.state: NAMESPACE_STATE_DEPRECATED` (HTTP `POST /api/v1/namespaces/<ns>/update` → 200). **A deprecated namespace still accepts `StartWorkflowExecution`** — revocation is the role removal, never the deprecation (D-23/T-20 rely on the former, which stands). `search-attribute create` with the same name and type twice → both "added"; with another type → "already exists and has different type Keyword". |
+| V-24 | **VERIFIED** | The generator's assertions passed on the real render, and refused each of: `numHistoryShards` moved out of `server.config.persistence` (rendered the chart's 512), `audience` moved beside `authorization`, the permissions regex loosened, a second JWKS URI, `refreshInterval` dropped, SQL host verification off (`SQL_TLS_DISABLE_HOST_VERIFICATION: 'true'`). Output deterministic (two runs, `cmp`). |
+| V-30 | **VERIFIED** | Started and signalled a run with a worker token; `workflow show -o json` → every event carries `"principal":{"type":"jwt","name":"<sub>"}` — the token's `sub` (a UUID for a service account), not a username. |
+
+**P5 and P6 on Kyverno 1.20.0 (live, T0).** With the repo's Kyverno admission
+controller on the Kind cluster, both policies reported `Ready` while their kinds did
+not exist, and the fail-closed webhook (`vpol.validate.kyverno.svc-fail`) was
+registered for exactly `temporalnamespaces, durableapprovals, durablerunactions,
+durableruns`. After creating stand-in CRDs: a `TemporalNamespace` from the cluster
+admin → denied ("may only be composed by the control plane"); a `DurableRun` naming
+another actor → denied; one with an extra group → denied; one naming the caller
+exactly → created. Both are on the DEC-4 fail-closed list
+(`kyverno_failure_policy_test.go`), and `TestTemporalFailClosedPoliciesMatchOnlyTheirKinds`
+pins that each matches only its own kinds, so a Kyverno outage blocks nothing else.
+
+**V-9 consequence (design change, T1).** The `temporal-provisioner` holds
+`temporal-system:admin` and **no Keycloak power**. The Keycloak half of §6.3 step 1
+(namespace roles, their composites into container roles, `temporal-w-*` clients)
+moves to the keycloak package's own reconciler, which already holds the realm
+admin and runs every 5 minutes: the `TemporalNamespace` composition and the
+`DurableWorker` composition emit a declarative request (a labelled ConfigMap in
+`adhar-system`) and the `temporal` block of `configure.sh` reconciles it —
+validating every name against the permissions regex and the reserved list,
+granting only `<ns>:read` into container roles and only `<ns>:write` /
+`<ns>.adhar:write` to `temporal-w-<ns>-*` clients, never `temporal-system:*`. A
+worker client can carry its permissions as a hard-coded claim mapper
+(`oidc-hardcoded-claim-mapper`, verified accepted by the frontend in the V-5 run)
+instead of role mappings on a service-account user, which removes user-management
+from the path entirely. Because a ConfigMap writer in `adhar-system` could then
+request roles, T1 must admit those ConfigMaps only from Crossplane (a P6-style
+fail-closed policy).
+
+**Footprint for Q-6 (local).** Idle, one CNPG instance, on Kind: the whole engine
+uses about **0.1 CPU and 0.5 GiB** (0.4 CPU in the minutes after activity); at a
+steady 40 activities/s, 0.57 CPU and 0.77 GiB;
+requests sum to 0.48 CPU and 1.3 GiB plus the database's 0.1 CPU / 256 MiB per
+instance (two in the package). Local stays **off by default** and `localSafe:
+false` (the local bootstrap is CPU-bound and gains nothing from an idle engine);
+it is a reasonable Marketplace opt-in on a 4-vCPU Kind node.
+
 
 ---
 

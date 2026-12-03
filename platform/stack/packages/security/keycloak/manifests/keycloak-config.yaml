@@ -33,6 +33,13 @@ rules:
   - apiGroups: ["external-secrets.io"]
     resources: ["externalsecrets"]
     verbs: ["get", "list", "patch"]
+  # seed_test_users_wanted: the platform ApplicationSet's name says which
+  # profile this cluster runs; the test users exist only on the local one.
+  # Without this the job reads every cluster as production (fail-safe), and
+  # a local platform comes up with no user1/user2.
+  - apiGroups: ["argoproj.io"]
+    resources: ["applicationsets"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -81,6 +88,13 @@ data:
     {"name":"platform-engineer"}
   group-application-admin-payload.json: |
     {"name":"application-admin"}
+  # Builds and ships applications. Like application-admin it carries NO
+  # Kubernetes authority of its own (keycloak k8s-rbac.yaml): a developer's
+  # namespaces come from their team (`ws-team-<org>.<team>`, bound by the
+  # Project composition). It sets the console's Developer persona and the
+  # Strapi Author role.
+  group-application-developer-payload.json: |
+    {"name":"application-developer"}
   group-security-reviewer-payload.json: |
     {"name":"security-reviewer"}
   group-security-admin-payload.json: |
@@ -109,7 +123,7 @@ data:
   # registrationEmailAsUsername keeps identities addressable: onboarding emails
   # the workspace contact, and Gitea/Argo CD map users by email.
   realm-payload.json: |
-    {"realm":"adhar","enabled":true,"sslRequired":"NONE","loginTheme":"adhar","registrationAllowed":true,"registrationEmailAsUsername":true,"resetPasswordAllowed":true,"verifyEmail":false,"ssoSessionIdleTimeout":28800,"ssoSessionMaxLifespan":36000,"accessTokenLifespan":1800,"clientSessionIdleTimeout":28800,"clientSessionMaxLifespan":36000}
+    {"realm":"adhar","enabled":true,"loginTheme":"adhar","sslRequired":"external","registrationAllowed":true,"registrationEmailAsUsername":true,"loginWithEmailAllowed":true,"duplicateEmailsAllowed":false,"editUsernameAllowed":false,"bruteForceProtected":true,"permanentLockout":false,"failureFactor":10,"waitIncrementSeconds":60,"maxFailureWaitSeconds":900,"minimumQuickLoginWaitSeconds":60,"quickLoginCheckMilliSeconds":1000,"maxDeltaTimeSeconds":43200,"passwordPolicy":"length(12) and maxLength(128) and notUsername and notEmail","resetPasswordAllowed":false,"verifyEmail":false,"ssoSessionIdleTimeout":28800,"ssoSessionMaxLifespan":36000,"accessTokenLifespan":1800,"clientSessionIdleTimeout":28800,"clientSessionMaxLifespan":36000}
   user-password.json: |
     {
         "temporary": false,
@@ -713,6 +727,225 @@ data:
     key_prefix() { echo "$1" | tr '[:lower:]' '[:upper:]' | tr '-' '_'; }
     realm_exists() { curl -sS --fail -H "Authorization: bearer ${KEYCLOAK_TOKEN}" "${REALM_URL}" >/dev/null 2>&1; }
 
+    # >>> seed-users (exercised by keycloak_seed_users_test.go; keep it self-contained)
+    #
+    # The test users user1@noreply.com (platform-admin) and user2@noreply.com
+    # (platform-developer) are a LOCAL-profile convenience (2026-12-01). They
+    # used to be created on every cluster, so every production platform carried
+    # a platform-ADMIN account whose name is in the public docs and whose
+    # never-rotated password sits in Secret/keycloak-config, printed by `adhar
+    # get secrets` — one credential away from the whole platform, and nothing
+    # that ever expires it.
+    #
+    # seed_test_users_wanted: the profile is read from the cluster's platform
+    # ApplicationSet, whose name carries it (helm-charts-local /
+    # helm-charts-production — the same rule `adhar stack` uses in
+    # cmd/stack/profile.go, and `adhar get secrets` in cmd/get/secrets.go). The
+    # package itself cannot tell: both profiles seed the SAME manifests, and the
+    # platform spec the stack is rendered with carries no profile. Anything but a
+    # clear "local" — an unreadable list, both profiles, neither — is treated as
+    # production: the failure mode of guessing wrong locally is a missing test
+    # user, the failure mode of guessing wrong on a cloud is a known admin.
+    seed_test_users_wanted() {
+      local sets
+      sets=$(kubectl -n adhar-system get applicationsets.argoproj.io -o name 2>/dev/null) || return 1
+      echo "${sets}" | grep -q -- '-local$' || return 1
+      echo "${sets}" | grep -q -- '-production$' && return 1
+      return 0
+    }
+
+    # retire_seed_user <username> <password>...: on a cluster that must not have
+    # the test users, an account created by an earlier release is DISABLED (and
+    # its sessions ended) when it still accepts one of the seeded passwords —
+    # that password is the problem, not the account. One the operator has since
+    # given a password of their own is theirs and is left alone; deleting either
+    # would throw away group memberships somebody may be relying on, and a
+    # disabled account can be re-enabled (with a new password) from the admin
+    # console. "Account is not fully set up" is a MATCH: Keycloak says it only
+    # after the password was accepted, and a browser login would then let the
+    # holder of the known password complete the required action.
+    retire_seed_user() {
+      local user="$1" id rep resp pass matched=""
+      shift
+      id=$(kc "${REALM_URL}/users?username=$(echo "${user}" | sed 's/@/%40/')&exact=true" | jq -r '.[0].id // empty')
+      [ -n "${id}" ] || return 0
+      rep=$(kc "${REALM_URL}/users/${id}")
+      [ "$(echo "${rep}" | jq -r '.enabled')" = "true" ] || return 0
+      for pass in "$@"; do
+        [ -n "${pass}" ] || continue
+        resp=$(curl -sS -X POST -H "Content-Type: application/x-www-form-urlencoded" \
+          --data-urlencode "username=${user}" --data-urlencode "password=${pass}" \
+          --data-urlencode "grant_type=password" --data-urlencode "client_id=admin-cli" \
+          "${KEYCLOAK_URL}/realms/adhar/protocol/openid-connect/token" 2>/dev/null)
+        if echo "${resp}" | jq -e '.access_token // empty' >/dev/null 2>&1 || \
+           echo "${resp}" | grep -q 'not fully set up'; then
+          matched=1
+          break
+        fi
+      done
+      if [ -z "${matched}" ]; then
+        echo "test user ${user} no longer has its seeded password; leaving the account as its owner set it"
+        return 0
+      fi
+      echo "${rep}" | jq -c '.enabled = false | .attributes = ((.attributes // {}) + {"adhar.io/seed-retired":["seeded-password"]})' > /tmp/seed-retire.json
+      # Read back rather than trust the PUT's exit status: kc() is curl without
+      # --fail, so an HTTP 4xx/5xx exits 0.
+      kc -X PUT --data @/tmp/seed-retire.json "${REALM_URL}/users/${id}" >/dev/null 2>&1
+      if [ "$(kc "${REALM_URL}/users/${id}" | jq -r '.enabled')" = "false" ]; then
+        kc -X POST "${REALM_URL}/users/${id}/logout" >/dev/null 2>&1 || true
+        echo "disabled test user ${user}: it still held its seeded password, and test users are local-profile only"
+      else
+        echo "WARNING: could not disable test user ${user}; will retry next sync"
+      fi
+    }
+    # <<< seed-users
+
+    # >>> smtp (exercised by keycloak_smtp_test.go; keep it self-contained)
+    #
+    # The realm's outgoing mail follows Secret/adhar-smtp, which the Console's
+    # SMTP settings page writes (keys: enabled, host, port, security
+    # (starttls|ssl|none), from, fromDisplayName, username, password). It is
+    # mounted read-only at /var/smtp from an OPTIONAL secret volume, so no RBAC
+    # is involved and a platform with no Secret works exactly as before.
+    #
+    # How a change reaches the realm: the full run (Sync hook) AND the
+    # keycloak-client-reconcile CronJob both call reconcile_smtp, the CronJob
+    # FIRST so the client pass's deadline cannot starve it. A change made in the
+    # Console therefore lands within five minutes, by the identity that already
+    # holds the realm-admin credential -- no new ServiceAccount, Role or Job
+    # trigger exists for it. The Console confirms it by reading the realm's
+    # smtpServer.host and verifyEmail (its view-realm role).
+    #
+    # What the Secret decides:
+    #   absent        -> smtpServer left as it is (an operator may have set it
+    #                    by hand); verifyEmail false.
+    #   enabled=true  -> smtpServer from the Secret; verifyEmail TRUE: open
+    #                    sign-up cannot prove an address without mail, and
+    #                    Gitea and Argo CD map people by email.
+    #   anything else -> smtpServer cleared; verifyEmail false.
+    #   enabled=true but no host/from, a non-numeric port or an unknown
+    #   security -> nothing applied to smtpServer and verifyEmail false: turning
+    #   verification on with no way to send the mail would lock every new
+    #   sign-up out of its own account.
+    # resetPasswordAllowed then follows whether the realm can send mail at all
+    # (read back after the update): "Forgot password?" with no mail server is a
+    # dead end that ends in "Failed to send email".
+    #
+    # The password never reaches a command line, a log line or a variable that
+    # is echoed: jq reads it from the mounted file into a 0600 temp file that
+    # curl sends and that is removed straight after.
+    SMTP_DIR="${SMTP_DIR:-/var/smtp}"
+    smtp_val() {
+      [ -f "${SMTP_DIR}/$1" ] || return 0
+      tr -d '\r' < "${SMTP_DIR}/$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+    }
+    # smtp_realm_patch <file>: writes the realm update the Secret asks for and
+    # prints one summary line (host, port, security; never a credential).
+    smtp_realm_patch() {
+      local out="$1" enabled host port security from name user
+      if [ ! -f "${SMTP_DIR}/enabled" ] && [ ! -f "${SMTP_DIR}/host" ]; then
+        echo '{"verifyEmail":false}' > "${out}"
+        echo "smtp: no Secret/adhar-smtp; realm mail settings left as they are, email verification off"
+        return 0
+      fi
+      enabled=$(smtp_val enabled | tr '[:upper:]' '[:lower:]')
+      if [ "${enabled}" != "true" ]; then
+        echo '{"verifyEmail":false,"smtpServer":{}}' > "${out}"
+        echo "smtp: disabled in Secret/adhar-smtp; realm mail cleared, email verification off"
+        return 0
+      fi
+      host=$(smtp_val host); port=$(smtp_val port); security=$(smtp_val security | tr '[:upper:]' '[:lower:]')
+      from=$(smtp_val from); name=$(smtp_val fromDisplayName); user=$(smtp_val username)
+      [ -n "${security}" ] || security=starttls
+      if [ -z "${port}" ]; then
+        case "${security}" in ssl) port=465 ;; none) port=25 ;; *) port=587 ;; esac
+      fi
+      local problem=""
+      [ -n "${host}" ] || problem="no host"
+      [ -n "${from}" ] || problem="${problem:+${problem}, }no from address"
+      case "${port}" in ''|*[!0-9]*) problem="${problem:+${problem}, }port is not a number" ;; esac
+      case "${security}" in starttls|ssl|none) : ;; *) problem="${problem:+${problem}, }security must be starttls, ssl or none" ;; esac
+      if [ -n "${problem}" ]; then
+        echo '{"verifyEmail":false}' > "${out}"
+        echo "WARNING: smtp: Secret/adhar-smtp is enabled but incomplete (${problem}); realm mail left as it is, email verification off"
+        return 0
+      fi
+      local pwfile="${SMTP_DIR}/password"
+      [ -f "${pwfile}" ] || pwfile=/dev/null
+      ( umask 077
+        jq -nc --arg host "${host}" --arg port "${port}" --arg sec "${security}" \
+          --arg from "${from}" --arg name "${name}" --arg user "${user}" --rawfile pw "${pwfile}" '
+          ($pw | sub("[\r\n]+$"; "")) as $pass
+          | {verifyEmail: true,
+             smtpServer: ({host: $host, port: $port, from: $from,
+                           ssl: ($sec == "ssl" | tostring), starttls: ($sec == "starttls" | tostring),
+                           auth: ($user != "" | tostring)}
+                          + (if $name != "" then {fromDisplayName: $name} else {} end)
+                          + (if $user != "" then {user: $user, password: $pass} else {} end))}' > "${out}" )
+      echo "smtp: applying ${host}:${port} (${security}, auth $([ -n "${user}" ] && echo on || echo off)); email verification on"
+    }
+    reconcile_smtp() {
+      local patch=/tmp/smtp-realm.json can
+      smtp_realm_patch "${patch}"
+      kc -X PUT --data @"${patch}" "${REALM_URL}" >/dev/null 2>&1 \
+        || echo "WARNING: smtp: realm update failed; will retry on the next run"
+      rm -f "${patch}"
+      # Offer "Forgot password?" exactly when the realm can send the mail.
+      can=$(kc "${REALM_URL}" 2>/dev/null | jq -r 'if ((.smtpServer.host // "") != "") then "true" else "false" end' 2>/dev/null)
+      if [ "${can}" = "true" ] || [ "${can}" = "false" ]; then
+        kc -X PUT --data "{\"resetPasswordAllowed\":${can}}" "${REALM_URL}" >/dev/null 2>&1 || true
+        echo "smtp: password reset by email $([ "${can}" = true ] && echo offered || echo not offered)"
+      fi
+      return 0
+    }
+    # <<< smtp
+
+    # >>> telemetry-writers (exercised by keycloak_telemetry_writers_test.go; keep it self-contained)
+    #
+    # The observability push endpoints (Mimir, Loki, Tempo, behind oauth2-proxy)
+    # admit platform-admin, platform-engineer and platform-telemetry-writer
+    # (design 0030). The writers are the SERVICE ACCOUNTS of the clients
+    # `mimir`, `loki` and `tempo`, with which the platform's collectors
+    # authenticate (client_credentials); their tokens carry the group through the
+    # `groups` scope every client gets. The group is created here and its
+    # membership CONVERGED: those service accounts are added, and anyone else
+    # (a hand-added person, a client renamed away) is taken out, so pushing
+    # telemetry never becomes something a group edit grants by accident. A client
+    # not registered yet (its package syncs later) is retried on the next run.
+    TELEMETRY_WRITER_GROUP=platform-telemetry-writer
+    TELEMETRY_WRITER_CLIENTS="mimir loki tempo"
+    telemetry_group_id() {
+      kc "${REALM_URL}/groups?search=${TELEMETRY_WRITER_GROUP}&exact=true" 2>/dev/null \
+        | jq -r --arg n "${TELEMETRY_WRITER_GROUP}" '.[]? | select(.name==$n) | .id' | head -n1
+    }
+    reconcile_telemetry_writers() {
+      local gid c cid uid want="" m
+      gid=$(telemetry_group_id)
+      if [ -z "${gid}" ]; then
+        kc -X POST --data "{\"name\":\"${TELEMETRY_WRITER_GROUP}\"}" "${REALM_URL}/groups" >/dev/null 2>&1
+        gid=$(telemetry_group_id)
+        [ -n "${gid}" ] && echo "created group ${TELEMETRY_WRITER_GROUP}"
+      fi
+      if [ -z "${gid}" ]; then echo "WARNING: could not create group ${TELEMETRY_WRITER_GROUP}; will retry"; return 0; fi
+      for c in ${TELEMETRY_WRITER_CLIENTS}; do
+        cid=$(client_uuid "${c}")
+        if [ -z "${cid}" ]; then echo "telemetry writers: client ${c} not registered yet"; continue; fi
+        uid=$(kc "${REALM_URL}/clients/${cid}/service-account-user" 2>/dev/null | jq -r '.id // empty' 2>/dev/null)
+        if [ -z "${uid}" ]; then echo "telemetry writers: client ${c} has no service account"; continue; fi
+        want="${want} ${uid}"
+        kc -X PUT "${REALM_URL}/users/${uid}/groups/${gid}" >/dev/null 2>&1 \
+          && echo "telemetry writers: service account of ${c} is in ${TELEMETRY_WRITER_GROUP}"
+      done
+      for m in $(kc "${REALM_URL}/groups/${gid}/members?max=500" 2>/dev/null | jq -r '.[]?.id' 2>/dev/null); do
+        case " ${want} " in *" ${m} "*) : ;; *)
+          kc -X DELETE "${REALM_URL}/users/${m}/groups/${gid}" >/dev/null 2>&1 \
+            && echo "telemetry writers: removed a member that is not a telemetry client's service account" ;;
+        esac
+      done
+      return 0
+    }
+    # <<< telemetry-writers
+
     # ensure_clients_secret: the keycloak-clients Secret lives in the cluster
     # and can be lost independently of the realm (e.g. a namespace migration)
     # — recreate it when missing so the per-client patches below have a
@@ -945,7 +1178,9 @@ data:
     }
 
     # publish_directory writes ConfigMap/keycloak-directory: every realm user's
-    # username, email, name and groups — no credentials. Apps behind the edge
+    # id, username, email, name and groups — no credentials. The id is the
+    # token's `sub`, which Gitea stores as an OAuth account's login_name
+    # (gitea-team-map.yaml pre-creates Gitea accounts from it). Apps behind the edge
     # SSO proxy that cannot speak OIDC (Nexus OSS) authenticate the proxy's
     # X-Forwarded-User header, and that only works for a user the app ALREADY
     # knows; without an account, Nexus drew its own login form after Keycloak
@@ -958,7 +1193,7 @@ data:
         n=$(echo "${batch}" | jq 'length')
         [ "${n}" -gt 0 ] || break
         for id in $(echo "${batch}" | jq -r '.[] | select(.enabled != false) | .id'); do
-          u=$(echo "${batch}" | jq -c --arg id "${id}" '.[] | select(.id==$id) | {username, email: (.email // ""), firstName: (.firstName // ""), lastName: (.lastName // "")}')
+          u=$(echo "${batch}" | jq -c --arg id "${id}" '.[] | select(.id==$id) | {id, username, email: (.email // ""), firstName: (.firstName // ""), lastName: (.lastName // "")}')
           g=$(kc "${REALM_URL}/users/${id}/groups?briefRepresentation=true" | jq -c '[.[].name]' 2>/dev/null || echo '[]')
           out=$(echo "${out}" | jq -c --argjson u "${u}" --argjson g "${g}" '. + [$u + {groups: $g}]')
         done
@@ -974,15 +1209,151 @@ data:
         || echo "WARNING: could not publish keycloak-directory"
     }
 
+    # >>> temporal (docs/design/0029 §4.4, §5.5; exercised by temporal_package_test.go — keep it self-contained)
+    #
+    # Temporal authorises on ONE claim, `permissions`: a list of
+    # "<temporal-namespace>:<read|write|admin>" strings. This block makes Keycloak
+    # emit it, and nothing more powerful than the design allows (INV-T2):
+    #   * client `temporal` (bearer-only) holds the roles; the static ones are
+    #     temporal-system:read and temporal-system:admin, per-namespace ones are
+    #     added later by the provisioner (T1);
+    #   * client scope `temporal` puts those roles in `permissions` (composites
+    #     expanded) and `temporal` in `aud`; it is a DEFAULT scope of temporal-ui
+    #     and an OPTIONAL scope of adhar-console, which exchanges a user's own token
+    #     for it (standard token exchange, D-11);
+    #   * temporal-system:read goes to platform-admin, platform-engineer and
+    #     platform-viewer ONLY — never platform-developer (Q-3), and no human group
+    #     ever gets temporal-system:admin or any write;
+    #   * client `temporal-provisioner` (service account) holds
+    #     temporal-system:admin. Its secret is minted by the temporal package into
+    #     Secret/temporal-provisioner and registered from there; it is NOT exported
+    #     to keycloak-clients (TestProvisionerSecretIsNotInKeycloakClients).
+    # Runs only while the temporal package is installed (its descriptor
+    # ConfigMap/adhar-temporal exists). Idempotent; non-fatal; never prints a secret.
+    reconcile_temporal_identity() {
+      kubectl -n adhar-system get configmap adhar-temporal >/dev/null 2>&1 || return 0
+      local tid sid uid cid gid r g rep sa_uid sec mid
+      tid=$(client_uuid temporal)
+      if [ -z "${tid}" ]; then
+        kc -X POST --data '{"clientId":"temporal","name":"Temporal","description":"Holds the Temporal permissions roles; never signs anyone in","protocol":"openid-connect","bearerOnly":true,"publicClient":false,"standardFlowEnabled":false,"implicitFlowEnabled":false,"directAccessGrantsEnabled":false,"serviceAccountsEnabled":false}' \
+          "${REALM_URL}/clients" >/dev/null 2>&1
+        tid=$(client_uuid temporal)
+      fi
+      if [ -z "${tid}" ]; then echo "WARNING: client temporal could not be created"; return 0; fi
+      for r in "temporal-system:read" "temporal-system:admin"; do
+        if [ -z "$(kc "${REALM_URL}/clients/${tid}/roles" | jq -r --arg n "${r}" '.[] | select(.name==$n) | .id')" ]; then
+          kc -X POST --data "{\"name\":\"${r}\"}" "${REALM_URL}/clients/${tid}/roles" >/dev/null 2>&1
+        fi
+      done
+      role_rep() { kc "${REALM_URL}/clients/${tid}/roles" | jq -c --arg n "$1" '[.[] | select(.name==$n)]'; }
+      # Per-project roles and worker clients, from the control plane's requests (temporal-tenancy.yaml, T1).
+      if kubectl -n adhar-system get configmap keycloak-temporal-tenancy -o jsonpath='{.data.tenancy\.sh}' > /tmp/temporal-tenancy.sh 2>/dev/null && [ -s /tmp/temporal-tenancy.sh ]; then . /tmp/temporal-tenancy.sh; reconcile_temporal_tenancy "${tid}"; fi
+
+      # The `temporal` client scope and its two mappers (matched by name, so a
+      # re-run never duplicates one).
+      sid=$(kc "${REALM_URL}/client-scopes" | jq -r '.[] | select(.name=="temporal") | .id')
+      if [ -z "${sid}" ]; then
+        kc -X POST --data '{"name":"temporal","description":"Temporal permissions and audience","protocol":"openid-connect","attributes":{"include.in.token.scope":"true","display.on.consent.screen":"false"}}' \
+          "${REALM_URL}/client-scopes" >/dev/null 2>&1
+        sid=$(kc "${REALM_URL}/client-scopes" | jq -r '.[] | select(.name=="temporal") | .id')
+      fi
+      if [ -z "${sid}" ]; then echo "WARNING: client scope temporal could not be created"; return 0; fi
+      for m in \
+        '{"name":"temporal-permissions","protocol":"openid-connect","protocolMapper":"oidc-usermodel-client-role-mapper","config":{"usermodel.clientRoleMapping.clientId":"temporal","claim.name":"permissions","jsonType.label":"String","multivalued":"true","access.token.claim":"true","id.token.claim":"false","userinfo.token.claim":"false","introspection.token.claim":"true"}}' \
+        '{"name":"temporal-audience","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.client.audience":"temporal","access.token.claim":"true","id.token.claim":"false","introspection.token.claim":"true"}}'; do
+        mid=$(kc "${REALM_URL}/client-scopes/${sid}/protocol-mappers/models" | jq -r --arg n "$(echo "${m}" | jq -r .name)" '.[] | select(.name==$n) | .id')
+        if [ -z "${mid}" ]; then
+          kc -X POST --data "${m}" "${REALM_URL}/client-scopes/${sid}/protocol-mappers/models" >/dev/null 2>&1
+        else
+          echo "${m}" | jq -c --arg id "${mid}" '. + {id: $id}' > /tmp/temporal-mapper.json
+          kc -X PUT --data @/tmp/temporal-mapper.json "${REALM_URL}/client-scopes/${sid}/protocol-mappers/models/${mid}" >/dev/null 2>&1
+        fi
+      done
+
+      # temporal-ui (shipped by the temporal package as a labelled client
+      # ConfigMap, created by reconcile_clients above): `temporal` by default.
+      # Its OWN audience too: the UI server verifies every bearer the browser
+      # sends against its client id, and without `temporal-ui` in `aud` it
+      # answered every API call with 401 "invalid token" (T0 V-3, UI 2.58.1).
+      uid=$(client_uuid temporal-ui)
+      if [ -n "${uid}" ]; then
+        kc -X PUT "${REALM_URL}/clients/${uid}/default-client-scopes/${sid}" >/dev/null 2>&1
+        if [ -z "$(kc "${REALM_URL}/clients/${uid}/protocol-mappers/models" | jq -r '.[] | select(.name=="temporal-ui-audience") | .id')" ]; then
+          kc -X POST --data '{"name":"temporal-ui-audience","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.client.audience":"temporal-ui","access.token.claim":"true","id.token.claim":"false","introspection.token.claim":"true"}}' \
+            "${REALM_URL}/clients/${uid}/protocol-mappers/models" >/dev/null 2>&1
+        fi
+      fi
+
+      # adhar-console: standard token exchange on, `temporal` optional — so the
+      # console can trade a user's OWN token for an aud=temporal one (D-11) and
+      # its ordinary sign-in tokens carry neither the claim nor the audience.
+      cid=$(client_uuid adhar-console)
+      if [ -n "${cid}" ]; then
+        kc "${REALM_URL}/clients/${cid}" \
+          | jq -c '.attributes = ((.attributes // {}) + {"standard.token.exchange.enabled":"true"})' > /tmp/temporal-console.json
+        kc -X PUT --data @/tmp/temporal-console.json "${REALM_URL}/clients/${cid}" >/dev/null 2>&1
+        rm -f /tmp/temporal-console.json
+        kc -X PUT "${REALM_URL}/clients/${cid}/optional-client-scopes/${sid}" >/dev/null 2>&1
+      fi
+      # adhar-cli: an `adhar-console` audience, so a CLI token can be verified by
+      # the console's BFF and exchanged there (V-31, T2).
+      cid=$(client_uuid adhar-cli)
+      if [ -n "${cid}" ] && [ -z "$(kc "${REALM_URL}/clients/${cid}/protocol-mappers/models" | jq -r '.[] | select(.name=="adhar-console-audience") | .id')" ]; then
+        kc -X POST --data '{"name":"adhar-console-audience","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.client.audience":"adhar-console","access.token.claim":"true","id.token.claim":"false","introspection.token.claim":"true"}}' \
+          "${REALM_URL}/clients/${cid}/protocol-mappers/models" >/dev/null 2>&1
+      fi
+
+      # People: temporal-system:read for platform staff, and nothing else. The
+      # removals make a hand-made grant (or a reversed Q-3) converge back.
+      rep=$(role_rep "temporal-system:read")
+      for g in platform-admin platform-engineer platform-viewer; do
+        gid=$(kc "${REALM_URL}/groups?search=${g}&exact=true" | jq -r --arg n "${g}" '.[]? | select(.name==$n) | .id')
+        [ -n "${gid}" ] && kc -X POST --data "${rep}" "${REALM_URL}/groups/${gid}/role-mappings/clients/${tid}" >/dev/null 2>&1
+      done
+      for g in platform-developer base-user admin application-admin application-developer; do
+        gid=$(kc "${REALM_URL}/groups?search=${g}&exact=true" | jq -r --arg n "${g}" '.[]? | select(.name==$n) | .id')
+        [ -n "${gid}" ] || continue
+        rep=$(kc "${REALM_URL}/groups/${gid}/role-mappings/clients/${tid}" | jq -c '[.[]? | select(.name|startswith("temporal-system:"))]')
+        [ -n "${rep}" ] && [ "${rep}" != "[]" ] && kc -X DELETE --data "${rep}" "${REALM_URL}/groups/${gid}/role-mappings/clients/${tid}" >/dev/null 2>&1
+      done
+
+      # The provisioner: its secret comes from Secret/temporal-provisioner and
+      # is handed to Keycloak through a file, never on a command line.
+      sec=$(kubectl -n adhar-system get secret temporal-provisioner -o jsonpath='{.data.clientSecret}' 2>/dev/null | base64 -d 2>/dev/null || true)
+      if [ -z "${sec}" ]; then echo "temporal-provisioner secret not minted yet; provisioner client next run"; return 0; fi
+      jq -n --arg s "${sec}" '{clientId:"temporal-provisioner",name:"Temporal provisioner",description:"Registers Temporal namespaces and their roles (TemporalNamespace composition, sweeper)",protocol:"openid-connect",publicClient:false,bearerOnly:false,standardFlowEnabled:false,implicitFlowEnabled:false,directAccessGrantsEnabled:false,serviceAccountsEnabled:true,clientAuthenticatorType:"client-secret",secret:$s,attributes:{"access.token.lifespan":"300"}}' > /tmp/temporal-provisioner.json
+      unset sec
+      cid=$(client_uuid temporal-provisioner)
+      if [ -z "${cid}" ]; then
+        kc -X POST --data @/tmp/temporal-provisioner.json "${REALM_URL}/clients" >/dev/null 2>&1
+        cid=$(client_uuid temporal-provisioner)
+      else
+        kc -X PUT --data @/tmp/temporal-provisioner.json "${REALM_URL}/clients/${cid}" >/dev/null 2>&1
+      fi
+      rm -f /tmp/temporal-provisioner.json
+      if [ -z "${cid}" ]; then echo "WARNING: client temporal-provisioner could not be created"; return 0; fi
+      sa_uid=$(kc "${REALM_URL}/clients/${cid}/service-account-user" | jq -r '.id // empty')
+      [ -n "${sa_uid}" ] && kc -X POST --data "$(role_rep "temporal-system:admin")" \
+        "${REALM_URL}/users/${sa_uid}/role-mappings/clients/${tid}" >/dev/null 2>&1
+      [ -n "${sa_uid}" ] && kc -X PUT "${REALM_URL}/clients/${cid}/default-client-scopes/${sid}" >/dev/null 2>&1
+      echo "temporal: client, scope, platform read grants and provisioner reconciled"
+    }
+    # <<< temporal
+
     # --- clients-only mode (CronJob) -------------------------------------
     if [ "${MODE}" = "clients" ]; then
       if ! realm_exists; then
         echo "adhar realm not provisioned yet; nothing to reconcile"
         exit 0
       fi
+      # First: the client pass below can run into the Job's deadline, and a
+      # mail change made in the Console must not wait behind it.
+      reconcile_smtp
       ensure_clients_secret
       reconcile_clients_and_nudge
+      reconcile_telemetry_writers
       reconcile_idps
+      reconcile_temporal_identity
       publish_directory
       exit 0
     fi
@@ -998,11 +1369,39 @@ data:
     # sslRequired=NONE on every sync, so admin login keeps working.
     kc -X PUT --data '{"sslRequired":"NONE"}' "${KEYCLOAK_URL}/admin/realms/master"
 
-    # Same for the adhar realm (user1@/user2@ + app SSO). No-op 404 on the very
-    # first run before the realm exists (it is then created with
-    # sslRequired=NONE from realm-payload.json below); on later runs it fixes
-    # a pre-existing realm created as sslRequired=external. Also (re)applies
-    # the Adhar-branded login theme so it survives realm re-imports.
+    # Whether this cluster gets the test users at all (see seed_test_users_wanted).
+    SEED_TEST_USERS=0
+    if seed_test_users_wanted; then SEED_TEST_USERS=1; fi
+    echo "test users user1@/user2@noreply.com: $([ "${SEED_TEST_USERS}" = 1 ] && echo "seeded (local profile)" || echo "not seeded (not the local profile)")"
+
+    # The adhar realm (people + app SSO) is reconciled by harden_realm below: a
+    # no-op 404 on the very first run, before the realm exists, and re-applied
+    # after it is created. It (re)applies the Adhar-branded login theme so it
+    # survives realm re-imports, and the settings OPEN SIGN-UP depends on
+    # (2026-12-02), identical on every profile because none of them costs the
+    # local one anything:
+    #
+    #   * sslRequired=external, not NONE. The "HTTPS required" refusal that once
+    #     made this NONE cannot happen any more: Keycloak's hostname is a fixed
+    #     https:// URL (install.yaml.tmpl, hostname v2), so every request's base
+    #     URI is https whatever the gateway forwards. Verified on 26.8.2 with
+    #     proxy-headers=xforwarded: a public X-Forwarded-For with
+    #     X-Forwarded-Proto http still gets the login form. NONE only removed
+    #     the guard for the day that hostname stops being https.
+    #   * brute-force detection: a self-service realm on a public address takes
+    #     password guessing from anyone. Ten failures lock the account for a
+    #     minute, growing to fifteen; never permanently, so a lockout cannot be
+    #     used to deny someone their own account.
+    #   * a password policy (12+ characters, not the username or the email):
+    #     Keycloak has none by default and a registration form accepted "a".
+    #     Checked when a password is SET, so existing accounts keep theirs; the
+    #     seeded test passwords are 36 characters.
+    #   * one account per address (duplicateEmailsAllowed=false), the address
+    #     as the username, and no username edits: Gitea, Argo CD and the
+    #     Console map people by email, so two accounts with one address, or a
+    #     renamed one, would be two people sharing an identity downstream.
+    # verifyEmail and resetPasswordAllowed are NOT here: both depend on whether
+    # the realm can send mail, which reconcile_smtp owns (Secret/adhar-smtp).
     #
     # registrationAllowed belongs HERE, not only in realm-payload.json: that
     # payload is POSTed exclusively when the realm does not yet exist, so a
@@ -1015,8 +1414,9 @@ data:
     #
     # registrationEmailAsUsername keeps the identity addressable — onboarding
     # emails the workspace contact, and Gitea/Argo CD map users by email.
-    # resetPasswordAllowed is the other half of self-service: an account nobody
-    # can recover is not self-service.
+    # resetPasswordAllowed is the other half of self-service (an account nobody
+    # can recover is not self-service), but only where mail can be sent, so
+    # reconcile_smtp sets it, not this function.
     # Session lifespans. Keycloak's defaults are a 30-minute SSO *idle* timeout
     # and a 5-minute access token, which is wrong for a platform whose whole
     # premise is one sign-in across many apps:
@@ -1054,7 +1454,7 @@ data:
     # this runs again after the realm is created, so a fresh and an existing
     # cluster converge on the same realm.
     harden_realm() {
-      kc -X PUT --data '{"sslRequired":"NONE","loginTheme":"adhar","registrationAllowed":true,"registrationEmailAsUsername":true,"resetPasswordAllowed":true,"verifyEmail":false,"ssoSessionIdleTimeout":28800,"ssoSessionMaxLifespan":36000,"accessTokenLifespan":1800,"clientSessionIdleTimeout":28800,"clientSessionMaxLifespan":36000}' "${REALM_URL}"
+      kc -X PUT --data '{"loginTheme":"adhar","sslRequired":"external","registrationAllowed":true,"registrationEmailAsUsername":true,"loginWithEmailAllowed":true,"duplicateEmailsAllowed":false,"editUsernameAllowed":false,"bruteForceProtected":true,"permanentLockout":false,"failureFactor":10,"waitIncrementSeconds":60,"maxFailureWaitSeconds":900,"minimumQuickLoginWaitSeconds":60,"quickLoginCheckMilliSeconds":1000,"maxDeltaTimeSeconds":43200,"passwordPolicy":"length(12) and maxLength(128) and notUsername and notEmail","ssoSessionIdleTimeout":28800,"ssoSessionMaxLifespan":36000,"accessTokenLifespan":1800,"clientSessionIdleTimeout":28800,"clientSessionMaxLifespan":36000}' "${REALM_URL}"
     }
     harden_realm
 
@@ -1095,18 +1495,60 @@ data:
       kc -X POST --data @/var/config/group-mapper-payload.json \
         "${REALM_URL}/client-scopes/${CLIENT_SCOPE_GROUPS_ID}/protocol-mappers/models"
 
-      echo "creating test users"
-      kc -X POST --data @/var/config/user-user1.json "${REALM_URL}/users"
-      kc -X POST --data @/var/config/user-user2.json "${REALM_URL}/users"
-      USER1ID=$(kc "${REALM_URL}/users?lastName=one" | jq -r '.[0].id')
-      USER2ID=$(kc "${REALM_URL}/users?lastName=two" | jq -r '.[0].id')
+      if [ "${SEED_TEST_USERS}" = "1" ]; then
+        echo "creating test users"
+        kc -X POST --data @/var/config/user-user1.json "${REALM_URL}/users"
+        kc -X POST --data @/var/config/user-user2.json "${REALM_URL}/users"
+        USER1ID=$(kc "${REALM_URL}/users?lastName=one" | jq -r '.[0].id')
+        USER2ID=$(kc "${REALM_URL}/users?lastName=two" | jq -r '.[0].id')
 
-      echo "setting user passwords"
-      jq -r --arg pass "${USER1_PASSWORD}" '.value = $pass' /var/config/user-password.json > /tmp/user1-password-to-be-applied.json
-      kc -X PUT --data @/tmp/user1-password-to-be-applied.json "${REALM_URL}/users/${USER1ID}/reset-password"
-      jq -r --arg pass "${USER2_PASSWORD}" '.value = $pass' /var/config/user-password.json > /tmp/user2-password-to-be-applied.json
-      kc -X PUT --data @/tmp/user2-password-to-be-applied.json "${REALM_URL}/users/${USER2ID}/reset-password"
+        echo "setting user passwords"
+        jq -r --arg pass "${USER1_PASSWORD}" '.value = $pass' /var/config/user-password.json > /tmp/user1-password-to-be-applied.json
+        kc -X PUT --data @/tmp/user1-password-to-be-applied.json "${REALM_URL}/users/${USER1ID}/reset-password"
+        jq -r --arg pass "${USER2_PASSWORD}" '.value = $pass' /var/config/user-password.json > /tmp/user2-password-to-be-applied.json
+        kc -X PUT --data @/tmp/user2-password-to-be-applied.json "${REALM_URL}/users/${USER2ID}/reset-password"
+      fi
       set +e
+    fi
+
+    # Not the local profile: no test users. A realm provisioned by an earlier
+    # release has them; disable each one that still holds a seeded password.
+    # user2 is checked against user1's password too, because before
+    # Secret/keycloak-user2 existed the two shared it.
+    if [ "${SEED_TEST_USERS}" != "1" ]; then
+      retire_seed_user user1@noreply.com "${USER1_PASSWORD}"
+      retire_seed_user user2@noreply.com "${USER2_PASSWORD}" "${USER1_PASSWORD}"
+    fi
+
+    # Mail (Secret/adhar-smtp), and with it verifyEmail and password reset.
+    reconcile_smtp
+
+    # Addresses no person can own are refused at sign-up (2026-12-02). Gitea
+    # links a Keycloak login to an EXISTING Gitea account with the same email
+    # (oauth2_client ACCOUNT_LINKING=auto), and Gitea's own accounts use
+    # addresses nobody can receive mail at: the admin `gitea@local.domain` and
+    # each organisation's delivery bot `delivery-<org>@delivery.adhar.invalid`.
+    # With open sign-up and no email verification, registering one of those
+    # addresses in Keycloak and signing in to Gitea was signing in AS that
+    # account -- the platform's Gitea admin, or an organisation's push
+    # credential. `.invalid` is reserved by RFC 2606 and can never be a real
+    # mailbox, so refusing it costs nothing. A pattern validator on the user
+    # profile's email attribute applies to self-registration, account edits and
+    # the admin API alike (Keycloak lower-cases the address first). Only that
+    # one validator is touched; the rest of the profile is left as found.
+    RESERVED_EMAIL_PATTERN='^(?!.*(@local\.domain|\.invalid)$).+$'
+    UP=$(kc "${REALM_URL}/users/profile" 2>/dev/null)
+    if echo "${UP}" | jq -e '.attributes | type == "array"' >/dev/null 2>&1; then
+      if [ "$(echo "${UP}" | jq -r '.attributes[] | select(.name=="email") | .validations.pattern.pattern // empty')" != "${RESERVED_EMAIL_PATTERN}" ]; then
+        echo "${UP}" | jq -c --arg p "${RESERVED_EMAIL_PATTERN}" \
+          '.attributes |= map(if .name == "email" then .validations.pattern = {"pattern": $p, "error-message": "This email address is reserved for the platform. Use your own address."} else . end)' \
+          > /tmp/user-profile.json
+        kc -X PUT --data @/tmp/user-profile.json "${REALM_URL}/users/profile" >/dev/null 2>&1 \
+          && echo "user profile: platform-reserved email addresses refused" \
+          || echo "WARNING: could not set the reserved-address rule on the user profile; will retry next sync"
+      fi
+    else
+      echo "WARNING: could not read the realm's user profile; reserved-address rule not checked"
     fi
 
     # One-time migration of user2 onto its own password.
@@ -1123,7 +1565,13 @@ data:
     # password an operator had deliberately changed. Absent attribute => the
     # account is still on the legacy shared secret => converge once, stamp it,
     # and never touch the password again.
-    U2ID=$(kc "${REALM_URL}/users?username=user2%40noreply.com&exact=true" | jq -r '.[0].id // empty')
+    #
+    # Local profile only: everywhere else this reset would hand a retired
+    # account its seeded password back.
+    U2ID=""
+    if [ "${SEED_TEST_USERS}" = "1" ]; then
+      U2ID=$(kc "${REALM_URL}/users?username=user2%40noreply.com&exact=true" | jq -r '.[0].id // empty')
+    fi
     if [ -n "${U2ID}" ] && [ -s /var/secrets-user2/USER_PASSWORD ]; then
       U2REP=$(kc "${REALM_URL}/users/${U2ID}")
       STAMP=$(echo "${U2REP}" | jq -r '.attributes."adhar.io/seed-password"[0] // empty')
@@ -1146,7 +1594,9 @@ data:
     # ensured here or existing realms never get it. Idempotent.
     #   security-reviewer, security-admin -> adhar-scan-reviewer (k8s-rbac.yaml):
     #                        approve scan waivers and paused scan reviews.
-    for g in security-reviewer security-admin; do
+    #   application-developer -> the console's Developer persona and Strapi
+    #                        Author; no Kubernetes authority (k8s-rbac.yaml).
+    for g in security-reviewer security-admin application-developer; do
       if [ -z "$(kc "${REALM_URL}/groups?search=${g}&exact=true" | jq -r --arg n "${g}" '.[]? | select(.name==$n) | .id')" ]; then
         kc -X POST --data @/var/config/group-${g}-payload.json "${REALM_URL}/groups" >/dev/null 2>&1 \
           && echo "created group ${g}" || echo "warning: could not create group ${g}"
@@ -1213,10 +1663,12 @@ data:
     # packages that are already present) converges on the FIRST run.
     ensure_clients_secret
     reconcile_clients_and_nudge
+    reconcile_telemetry_writers
     # Federation is reconciled on the full run too, not only on the CronJob:
     # a fresh realm must come up already federated, or the first person to log
     # in after a rebuild is told their corporate identity is unknown.
     reconcile_idps
+    reconcile_temporal_identity
 
     # Grant the adhar-console client's SERVICE ACCOUNT the realm-management
     # roles the console needs to keep organisation and team membership in
@@ -1303,6 +1755,12 @@ spec:
         - name: config-payloads
           configMap:
             name: config-job
+        # The realm's mail settings (reconcile_smtp). Optional: no Secret is
+        # an empty directory, and the realm keeps whatever mail it has.
+        - name: smtp
+          secret:
+            secretName: adhar-smtp
+            optional: true
       containers:
         - name: kubectl
           # alpine/k8s ships bash+curl+jq+kubectl preinstalled: the previous
@@ -1319,6 +1777,9 @@ spec:
             - name: config-payloads
               readOnly: true
               mountPath: "/var/config/"
+            - name: smtp
+              readOnly: true
+              mountPath: "/var/smtp/"
           env:
             - name: KEYCLOAK_CONFIG_MODE
               value: full
@@ -1329,7 +1790,9 @@ spec:
 # (a ConfigMap labelled adhar.io/keycloak-client=true with client.json — see
 # hack/gen-sso.sh) and have it provisioned, with its secret exported into
 # keycloak-clients, without a keycloak re-sync. Full realm configuration stays
-# with the Sync-hook Job above.
+# with the Sync-hook Job above -- except the realm's MAIL, which this CronJob
+# also reconciles (first, from Secret/adhar-smtp), because that Secret is
+# changed at run time from the Console and the Sync hook runs only on a sync.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -1368,6 +1831,12 @@ spec:
             - name: config-payloads
               configMap:
                 name: config-job
+            # Mail settings: a change in the Console reaches the realm on the
+            # next run (reconcile_smtp runs first in clients mode).
+            - name: smtp
+              secret:
+                secretName: adhar-smtp
+                optional: true
           containers:
             - name: kubectl
               image: docker.io/alpine/k8s:1.31.0
@@ -1378,6 +1847,9 @@ spec:
                 - name: config-payloads
                   readOnly: true
                   mountPath: "/var/config/"
+                - name: smtp
+                  readOnly: true
+                  mountPath: "/var/smtp/"
               env:
                 - name: KEYCLOAK_CONFIG_MODE
                   value: clients

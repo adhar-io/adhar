@@ -97199,6 +97199,24 @@ data:
 
 ---
 apiVersion: v1
+kind: Secret
+metadata:
+  name: prometheus-kube-prometheus-prometheus-am-relabel-confg
+  namespace: adhar-system
+  labels:
+    app: kube-prometheus-stack-prometheus-am-relabel-confg
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: prometheus
+    app.kubernetes.io/version: 89.2.2
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    chart: kube-prometheus-stack-89.2.2
+    release: prometheus
+    heritage: Helm
+data:
+  additional-alert-relabel-configs.yaml: LSBhY3Rpb246IGxhYmVsZHJvcAogIHJlZ2V4OiBhZGhhcl9ydWxlcl90ZW5hbnQ=
+
+---
+apiVersion: v1
 kind: ConfigMap
 metadata:
   labels:
@@ -97257,10 +97275,14 @@ data:
 
     name_attribute_path = name
 
-    role_attribute_path = contains(groups[*], ''platform-admin'') && ''Admin'' ||
-    contains(groups[*], ''platform-developer'') && ''Editor'' || ''Viewer''
+    org_attribute_path = groups
 
-    role_attribute_strict = false
+    role_attribute_path = contains(groups[*], ''platform-admin'') && ''Admin'' ||
+    contains(groups[*], ''super-admin'') && ''Admin'' || contains(groups[*], ''platform-engineer'')
+    && ''Editor'' || contains(groups[*], ''platform-developer'') && ''Editor'' ||
+    contains(groups[*], ''platform-viewer'') && ''Viewer'' || ''''
+
+    role_attribute_strict = true
 
     scopes = openid profile email groups
 
@@ -98308,7 +98330,7 @@ spec:
         app.kubernetes.io/instance: prometheus
         app.kubernetes.io/version: 13.2.1
       annotations:
-        checksum/config: 48349484cae279e7e50197884fafcecb3f79dbef339591528376353fd3c836c2
+        checksum/config: 92b3b807ea199ae93a10fef1480ef957b68b9929f95ee76feea03712b1574150
         checksum/sc-dashboard-provider-config: 81f722b8194d01e4a84ce12a0cbbe9b705b2d9145719c803ac264b4786c64a09
         checksum/secret: 032056e9c62bbe9d1daa41ee49cd3d9524c076f51ca4c65adadf4ef08ef28712
         kubectl.kubernetes.io/default-container: grafana
@@ -98480,6 +98502,9 @@ spec:
         envFrom:
         - secretRef:
             name: grafana-oidc
+            optional: true
+        - configMapRef:
+            name: grafana-org-mapping
             optional: true
         livenessProbe:
           failureThreshold: 10
@@ -98724,6 +98749,110 @@ spec:
       terminationGracePeriodSeconds: 30
 
 ---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: prometheus-kube-prometheus-admission
+  annotations: null
+  labels:
+    app: kube-prometheus-stack-admission
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: prometheus
+    app.kubernetes.io/version: 89.2.2
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    chart: kube-prometheus-stack-89.2.2
+    release: prometheus
+    heritage: Helm
+    app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
+    app.kubernetes.io/component: prometheus-operator-webhook
+webhooks:
+- name: prometheusrulemutate.monitoring.coreos.com
+  failurePolicy: Ignore
+  rules:
+  - apiGroups:
+    - monitoring.coreos.com
+    apiVersions:
+    - '*'
+    resources:
+    - prometheusrules
+    operations:
+    - CREATE
+    - UPDATE
+  clientConfig:
+    service:
+      namespace: adhar-system
+      name: prometheus-kube-prometheus-operator
+      path: /admission-prometheusrules/mutate
+  timeoutSeconds: 10
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: prometheus-kube-prometheus-admission
+  annotations: null
+  labels:
+    app: kube-prometheus-stack-admission
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: prometheus
+    app.kubernetes.io/version: 89.2.2
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    chart: kube-prometheus-stack-89.2.2
+    release: prometheus
+    heritage: Helm
+    app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
+    app.kubernetes.io/component: prometheus-operator-webhook
+webhooks:
+- name: prometheusrulevalidate.monitoring.coreos.com
+  failurePolicy: Ignore
+  rules:
+  - apiGroups:
+    - monitoring.coreos.com
+    apiVersions:
+    - '*'
+    resources:
+    - prometheusrules
+    operations:
+    - CREATE
+    - UPDATE
+  clientConfig:
+    service:
+      namespace: adhar-system
+      name: prometheus-kube-prometheus-operator
+      path: /admission-prometheusrules/validate
+  timeoutSeconds: 10
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+- name: alertmanagerconfigsvalidate.monitoring.coreos.com
+  failurePolicy: Ignore
+  rules:
+  - apiGroups:
+    - monitoring.coreos.com
+    apiVersions:
+    - v1alpha1
+    resources:
+    - alertmanagerconfigs
+    operations:
+    - CREATE
+    - UPDATE
+  clientConfig:
+    service:
+      namespace: adhar-system
+      name: prometheus-kube-prometheus-operator
+      path: /admission-alertmanagerconfigs/validate
+  timeoutSeconds: 10
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+
+---
 apiVersion: monitoring.coreos.com/v1
 kind: Alertmanager
 metadata:
@@ -98781,47 +98910,6 @@ spec:
               - prometheus-kube-prometheus-alertmanager
   portName: http-web
   hostNetwork: false
-
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: MutatingWebhookConfiguration
-metadata:
-  name: prometheus-kube-prometheus-admission
-  annotations: null
-  labels:
-    app: kube-prometheus-stack-admission
-    app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/instance: prometheus
-    app.kubernetes.io/version: 89.2.2
-    app.kubernetes.io/part-of: kube-prometheus-stack
-    chart: kube-prometheus-stack-89.2.2
-    release: prometheus
-    heritage: Helm
-    app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
-    app.kubernetes.io/component: prometheus-operator-webhook
-webhooks:
-- name: prometheusrulemutate.monitoring.coreos.com
-  failurePolicy: Ignore
-  rules:
-  - apiGroups:
-    - monitoring.coreos.com
-    apiVersions:
-    - '*'
-    resources:
-    - prometheusrules
-    operations:
-    - CREATE
-    - UPDATE
-  clientConfig:
-    service:
-      namespace: adhar-system
-      name: prometheus-kube-prometheus-operator
-      path: /admission-prometheusrules/mutate
-  timeoutSeconds: 10
-  admissionReviewVersions:
-  - v1
-  - v1beta1
-  sideEffects: None
 
 ---
 apiVersion: monitoring.coreos.com/v1
@@ -98913,7 +99001,274 @@ spec:
               operator: In
               values:
               - prometheus-kube-prometheus-prometheus
+  additionalAlertRelabelConfigs:
+    name: prometheus-kube-prometheus-prometheus-am-relabel-confg
+    key: additional-alert-relabel-configs.yaml
   portName: http-web
+  enforcedNamespaceLabel: namespace
+  prometheusRulesExcludedFromEnforce:
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-alertmanager.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-config-reloaders
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-etcd
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-general.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.container-cpu-limits
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.container-cpu-requests
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.container-cpu-usage-second
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.container-memory-cache
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.container-memory-limits
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.container-memory-requests
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.container-memory-rss
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.container-memory-swap
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.container-memory-working-s
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.container-resource
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-k8s.rules.pod-owner
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kube-apiserver-availability.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kube-apiserver-burnrate.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kube-apiserver-histogram.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kube-apiserver-slos
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kube-prometheus-general.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kube-prometheus-node-recording.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kube-scheduler.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kube-state-metrics
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kubelet.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kubernetes-apps
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kubernetes-resources
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kubernetes-storage
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kubernetes-system
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kubernetes-system-kube-proxy
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kubernetes-system-apiserver
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kubernetes-system-kubelet
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kubernetes-system-controller-manager
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-kubernetes-system-scheduler
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-node-exporter.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-node-exporter
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-node.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-node-network
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-prometheus-operator
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-prometheus
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-windows.node.rules
+  - ruleNamespace: adhar-system
+    ruleName: prometheus-kube-prometheus-windows.pod.rules
+  excludedFromEnforcement:
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-alertmanager.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-config-reloaders
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-etcd
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-general.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.container-cpu-limits
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.container-cpu-requests
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.container-cpu-usage-second
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.container-memory-cache
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.container-memory-limits
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.container-memory-requests
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.container-memory-rss
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.container-memory-swap
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.container-memory-working-s
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.container-resource
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-k8s.rules.pod-owner
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kube-apiserver-availability.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kube-apiserver-burnrate.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kube-apiserver-histogram.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kube-apiserver-slos
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kube-prometheus-general.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kube-prometheus-node-recording.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kube-scheduler.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kube-state-metrics
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kubelet.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kubernetes-apps
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kubernetes-resources
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kubernetes-storage
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kubernetes-system
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kubernetes-system-kube-proxy
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kubernetes-system-apiserver
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kubernetes-system-kubelet
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kubernetes-system-controller-manager
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-kubernetes-system-scheduler
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-node-exporter.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-node-exporter
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-node.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-node-network
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-prometheus-operator
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-prometheus
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-windows.node.rules
+  - group: monitoring.coreos.com
+    resource: prometheusrules
+    namespace: adhar-system
+    name: prometheus-kube-prometheus-windows.pod.rules
+  - group: monitoring.coreos.com
+    namespace: adhar-system
+    resource: prometheusrules
+  - group: monitoring.coreos.com
+    namespace: adhar-system
+    resource: servicemonitors
+  - group: monitoring.coreos.com
+    namespace: adhar-system
+    resource: podmonitors
+  - group: monitoring.coreos.com
+    namespace: adhar-system
+    resource: probes
+  - group: monitoring.coreos.com
+    namespace: adhar-system
+    resource: scrapeconfigs
   hostNetwork: false
 
 ---
@@ -102340,69 +102695,6 @@ spec:
     path: /metrics
   - port: reloader-web
     path: /metrics
-
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingWebhookConfiguration
-metadata:
-  name: prometheus-kube-prometheus-admission
-  annotations: null
-  labels:
-    app: kube-prometheus-stack-admission
-    app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/instance: prometheus
-    app.kubernetes.io/version: 89.2.2
-    app.kubernetes.io/part-of: kube-prometheus-stack
-    chart: kube-prometheus-stack-89.2.2
-    release: prometheus
-    heritage: Helm
-    app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
-    app.kubernetes.io/component: prometheus-operator-webhook
-webhooks:
-- name: prometheusrulevalidate.monitoring.coreos.com
-  failurePolicy: Ignore
-  rules:
-  - apiGroups:
-    - monitoring.coreos.com
-    apiVersions:
-    - '*'
-    resources:
-    - prometheusrules
-    operations:
-    - CREATE
-    - UPDATE
-  clientConfig:
-    service:
-      namespace: adhar-system
-      name: prometheus-kube-prometheus-operator
-      path: /admission-prometheusrules/validate
-  timeoutSeconds: 10
-  admissionReviewVersions:
-  - v1
-  - v1beta1
-  sideEffects: None
-- name: alertmanagerconfigsvalidate.monitoring.coreos.com
-  failurePolicy: Ignore
-  rules:
-  - apiGroups:
-    - monitoring.coreos.com
-    apiVersions:
-    - v1alpha1
-    resources:
-    - alertmanagerconfigs
-    operations:
-    - CREATE
-    - UPDATE
-  clientConfig:
-    service:
-      namespace: adhar-system
-      name: prometheus-kube-prometheus-operator
-      path: /admission-alertmanagerconfigs/validate
-  timeoutSeconds: 10
-  admissionReviewVersions:
-  - v1
-  - v1beta1
-  sideEffects: None
 
 ---
 apiVersion: v1

@@ -21,13 +21,13 @@ composed:
     spec:
       data:
       - remoteRef:
-          key: rabbitmq
-          property: rabbitmq-password
+          key: tenant-acme-delivery
+          property: rabbitmqPassword
         secretKey: rabbitmq-password
       refreshInterval: 1h
       secretStoreRef:
         kind: ClusterSecretStore
-        name: platform-messaging
+        name: tenant-acme
       target:
         creationPolicy: Owner
         name: ledger-batch-broker

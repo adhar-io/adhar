@@ -225,6 +225,12 @@ rules:
   - apiGroups: ["policy"]
     resources: ["poddisruptionbudgets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The shared Kafka's tenancy (2026-12-02): each Organisation's KafkaUser
+  # `org-<org>` and each Topic's KafkaTopic, both in adhar-system (the only
+  # namespace Strimzi's entity operators watch).
+  - apiGroups: ["kafka.strimzi.io"]
+    resources: ["kafkausers", "kafkatopics"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Workloads a Composition may compose directly
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets"]

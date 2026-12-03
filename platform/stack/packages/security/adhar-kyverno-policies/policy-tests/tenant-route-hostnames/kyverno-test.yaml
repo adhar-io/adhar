@@ -1,0 +1,22 @@
+# adhar-tenant-route-hostnames: a team route may not claim a platform hostname,
+# a wildcard over the platform domain, another environment's or another preview's
+# name, or no hostname at all; it may claim its own environment's names, names
+# outside the platform domain, and mesh routes need no hostname. adhar-system is
+# out of scope (`skip`: a matchCondition). kyverno-messages.yaml pins WHICH of the
+# two validations refused each `fail` row.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-route-hostnames
+policies:
+  - ../../manifests/tenant-route-hostnames.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - { policy: adhar-tenant-route-hostnames, kind: HTTPRoute, resources: [hijack-keycloak, hijack-console, hijack-argocd-among-own, claims-the-apex, wildcard-over-the-domain, wildcard-over-the-parent, wildcard-over-its-environment, below-a-platform-service, another-environments-host, env-suffix-on-a-non-env-host, no-hostnames-on-the-gateway, unlabelled-namespace-hijack, preview-other-pr, preview-hijack-keycloak, not-a-preview-namespace], result: fail }
+  - { policy: adhar-tenant-route-hostnames, kind: GRPCRoute, resources: [grpc-hijack-gitea], result: fail }
+  - { policy: adhar-tenant-route-hostnames, kind: TLSRoute, resources: [tls-hijack-harbor], result: fail }
+  - { policy: adhar-tenant-route-hostnames, kind: HTTPRoute, resources: [own-dev-host, own-dev-hosts-deeper, own-custom-domain, cluster-local-name, mesh-route-no-hostnames, home-namespace-any-env, preview-own], result: pass }
+  - { policy: adhar-tenant-route-hostnames, kind: GRPCRoute, resources: [grpc-own], result: pass }
+  - { policy: adhar-tenant-route-hostnames, kind: HTTPRoute, resources: [platform-keycloak, platform-catch-all], result: skip }

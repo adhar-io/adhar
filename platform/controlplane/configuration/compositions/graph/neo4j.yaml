@@ -83,7 +83,14 @@ spec:
             {{- $schedule := dig "backup" "schedule" "45 1 * * *" $p -}}
             {{- $keepDays := int (dig "backup" "retentionDays" 14 $p) -}}
             {{- $bucket := dig "backup" "bucket" "adhar-backups" $p -}}
-            {{- $org := dig "organisation" "adhar" $p -}}
+            {{- /* The organisation is the NAMESPACE's (label adhar.io/organisation, set by the
+                   platform; a team cannot change it), so a resource cannot claim another
+                   organisation's credentials and a missing parameter does not fall back to
+                   `adhar`. The parameter is used only where the namespace carries no label.
+                   The namespace arrives as an extra resource on the function's second call. */ -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
             {{- /* Tenant backups use the ORGANISATION's own object-store identity, which
                    may write only adhar-backups/<org>/ (2026-11-29), so a tenant's dumps live
                    under that prefix; platform namespaces keep the root credential and the
@@ -120,6 +127,14 @@ spec:
               {{- $phase = "Available" -}}{{- $ready = true -}}
               {{- $message = printf "Neo4j %s is serving" $version -}}
             {{- end -}}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              tenantNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $xr.metadata.namespace | quote }}
             ---
             # The credential. NEO4J_AUTH is read at FIRST BOOT only, and only
             # while /data is empty: once a store exists the image ignores it and

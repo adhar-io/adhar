@@ -14,10 +14,16 @@
 #       memory: 64Gi
 #       pods: "200"
 #       projects: 10
-#     payments: |           # a team that needs more
+#     acme.payments: |      # team `payments` of organisation `acme` needs more
 #       cpu: "128"
 #       memory: 256Gi
 #       projects: 40
+#
+# A team is the pair (organisation, team), so its key is `<org>.<team>`: two
+# organisations may each have a team called `payments`, and they never share an
+# allowance. A bare `<team>` key is honoured only for the platform organisation
+# (`adhar`), for compatibility; a tenant team's bare key is ignored (and logged),
+# so the team falls back to `default` until it is re-keyed.
 #
 # The sum is taken across every Project owned by the team, so the
 # ceiling constrains the TOTAL rather than each project. A project being updated

@@ -208,8 +208,8 @@ func TestNoAllowanceMeansNoCeiling(t *testing.T) {
 }
 
 func TestDenyMessageNamesTheTeamAndWhereToRaiseIt(t *testing.T) {
-	msg := DenyMessage("payments", Verdict{Reasons: []string{"cpu: over"}})
-	for _, want := range []string{"payments", "cpu: over", TenantQuotaConfigMap} {
+	msg := DenyMessage(NewTeamRef("acme", "payments"), Verdict{Reasons: []string{"cpu: over"}})
+	for _, want := range []string{"acme/payments", `"acme.payments"`, "cpu: over", TenantQuotaConfigMap} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("DenyMessage missing %q: %s", want, msg)
 		}

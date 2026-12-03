@@ -1,0 +1,81 @@
+# The platform's own Kafka identities (2026-12-02).
+#
+# Every client of adhar-kafka is a KafkaUser with a SCRAM-SHA-512 password and
+# ACLs for its own job (kafka-cluster.yaml, "Who may talk to this cluster").
+# The User Operator writes each password into a Secret of the user's name in
+# adhar-system — `password` and a ready `sasl.jaas.config` — which only
+# adhar-system pods mount. An organisation's identity is NOT here: the
+# Organisation composition composes `org-<org>`, whose password lives in the
+# organisation's own credential Secret (compositions/organisation/local.yaml).
+#
+# Tenant topics are `<org>.<name>`. The event topics are `adhar.<domain>`, which
+# the platform organisation's prefix `adhar.` also covers, so every
+# organisation's user carries an explicit DENY on them, and the bridge's grant
+# names them LITERALLY — never the prefix `adhar.`, which would hand the bridge
+# (and anyone it admits) the platform organisation's own topics.
+# TestThePlatformKafkaUsersHoldOnlyTheirOwnGrants pins both lists to
+# platform/events/taxonomy.go.
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: adhar-events-bridge
+  namespace: adhar-system
+  labels:
+    strimzi.io/cluster: adhar-kafka
+    adhar.io/component: events
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      # Publish to, and read back, the event topics (events-bus.yaml).
+      - resource: {type: topic, name: adhar.platform, patternType: literal}
+        operations: [Write, Read, Describe]
+      - resource: {type: topic, name: adhar.cluster, patternType: literal}
+        operations: [Write, Read, Describe]
+      - resource: {type: topic, name: adhar.tenancy, patternType: literal}
+        operations: [Write, Read, Describe]
+      - resource: {type: topic, name: adhar.delivery, patternType: literal}
+        operations: [Write, Read, Describe]
+      - resource: {type: topic, name: adhar.ai, patternType: literal}
+        operations: [Write, Read, Describe]
+      - resource: {type: topic, name: adhar.batch, patternType: literal}
+        operations: [Write, Read, Describe]
+      # The readers' consumer groups: `adhar-cli-<n>` (adhar events tail|list,
+      # adhar batch history) and `adhar-console-<n>` (the Console). A DASH, so
+      # the platform organisation's groups (`adhar.`) are not among them.
+      - resource: {type: group, name: adhar-, patternType: prefix}
+        operations: [Read, Describe]
+---
+# Kafka UI (data/kafka-ui): what the cluster holds and how far behind each
+# consumer group is — never the messages. Its single sign-on admits any user of
+# the realm, so READ on topics would hand every tenant every organisation's
+# messages; Describe shows topics, partitions, configs and lag without them.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: adhar-kafka-ui
+  namespace: adhar-system
+  labels:
+    strimzi.io/cluster: adhar-kafka
+    app.kubernetes.io/part-of: kafka-ui
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource: {type: cluster}
+        operations: [Describe, DescribeConfigs]
+      - resource: {type: topic, name: "*", patternType: literal}
+        operations: [Describe, DescribeConfigs]
+      - resource: {type: group, name: "*", patternType: literal}
+        operations: [Describe]

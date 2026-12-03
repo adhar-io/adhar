@@ -210,7 +210,12 @@ metadata:
   annotations: {argocd.argoproj.io/sync-wave: "5"}
 spec:
   refreshPolicy: CreatedOnce
-  refreshInterval: 30s
+  # 10s, not 30s: this is the RETRY cadence until keycloak-clients exists, and
+  # the wait is the platform's critical path — Keycloak's wave-20 config Job
+  # writes that Secret and several apps cannot go Healthy until their own ES has
+  # picked it up. At 30s each consumer could sit on a Secret that was already
+  # there for half a minute; the whole GitOps phase is a chain of such waits.
+  refreshInterval: 10s
   secretStoreRef:
     name: keycloak
     kind: ClusterSecretStore
@@ -245,6 +250,10 @@ metadata:
     app.kubernetes.io/part-of: ${APP}
 spec:
   replicas: 1
+  # A late SSO secret (this app can sync before Keycloak has written
+  # keycloak-clients) must not hold the rollout Progressing for the default
+  # 10 minutes — surface it fast so ArgoCD retries.
+  progressDeadlineSeconds: 120
   selector:
     matchLabels:
       app: ${APP}-oauth2-proxy

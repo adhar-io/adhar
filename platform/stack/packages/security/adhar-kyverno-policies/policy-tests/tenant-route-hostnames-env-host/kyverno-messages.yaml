@@ -1,0 +1,6 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh).
+adhar-tenant-route-hostnames:
+  collided-hijack-keycloak: Hostname(s) keycloak.test.adhar.io belong to the platform
+  collided-nested: Hostname(s) a.shop-test.test.adhar.io belong to the platform
+  collided-from-dev: Hostname(s) shop-test.test.adhar.io belong to the platform
+  dev-suffix-on-test-host: Hostname(s) shop-dev.test.adhar.io belong to the platform

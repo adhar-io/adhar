@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop-dev
+  labels:
+    adhar.io/organisation: acme
+    adhar.io/team: web
+    adhar.io/project: shop
+    adhar.io/temporal-namespace: shop-dev

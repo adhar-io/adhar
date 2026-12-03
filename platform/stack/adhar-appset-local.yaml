@@ -563,6 +563,14 @@ spec:
             namespace: "adhar-system"
             category: "application"
             manifestPath: "application/argo-workflows/manifests/platform"
+          # temporal: the durable workflow engine beside Argo Workflows
+          # (docs/design/0029). Off in both profiles until T1 acceptance (D-30),
+          # and opt-in locally after that (Q-6: ~0.4 CPU idle for the engine).
+          - name: "temporal"
+            enabled: "false"
+            namespace: "adhar-system"
+            category: "application"
+            manifestPath: "application/temporal/manifests/platform"
           - name: "adhar-console"
             enabled: "true"
             namespace: "adhar-system"
@@ -884,24 +892,13 @@ spec:
             - '.spec.conversion.webhook.clientConfig.service.path'
             - '.spec.conversion.webhook.clientConfig.service.port'
             - '.spec.names.listKind'
-        - group: kyverno.io
-          kind: ClusterPolicy
-          jsonPointers:
-            - /status
-            - /spec/admission
-            - /spec/emitWarning
-            - /spec/validationFailureAction
-          jqPathExpressions:
-            - '.spec.rules[]?.skipBackgroundRequests'
-        - group: kyverno.io
-          kind: Policy
-          jsonPointers:
-            - /status
-            - /spec/admission
-            - /spec/emitWarning
-            - /spec/validationFailureAction
-          jqPathExpressions:
-            - '.spec.rules[]?.skipBackgroundRequests'
+        # No rule for Kyverno policies (2026-12-02). The two kyverno.io
+        # ClusterPolicy/Policy rules that stood here matched nothing once Kyverno 1.20
+        # left only the CEL kinds (policies.kyverno.io), and the CEL kinds need no
+        # replacement: every element syncs with ServerSideApply=true, so Argo CD diffs
+        # a server-side dry-run that already carries what the API server and Kyverno's
+        # admission default, and v3 leaves /status out of every diff. Guard:
+        # TestAppSetIgnoreDifferencesNameShippedKinds.
         # NO rule may reach into a Tekton object's spec (2026-11-22). Tekton's
         # CRDs publish a schemaless root (x-kubernetes-preserve-unknown-fields,
         # no properties), and with RespectIgnoreDifferences=true Argo CD v3

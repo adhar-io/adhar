@@ -9,7 +9,8 @@ sidecar. Enabled in the production profile; off in the local one.
 | Piece | Where | Source |
 | --- | --- | --- |
 | Control plane: operator, sentry, sidecar injector (Deployments); placement and scheduler (StatefulSets) — one replica each | `adhar-system` | `manifests/install.yaml`, generated (below) |
-| `dapr-state`: a standalone Valkey with an append-only file, the store behind every environment's state, locks, configuration and (without Kafka) pub/sub | `adhar-system` | `manifests/state-store.yaml` |
+| `dapr-state`: a standalone Valkey with an append-only file — adhar-system's own store only (its NetworkPolicy admits adhar-system alone) | `adhar-system` | `manifests/state-store.yaml` |
+| `dapr-state-<org>`: the same store, one per ORGANISATION, with a password and a NetworkPolicy admitting only that organisation's namespaces — behind every one of its environments' state, locks, configuration and (without Kafka) pub/sub | `adhar-system` | the Organisation composition, `platform/controlplane/configuration/compositions/organisation/local.yaml` |
 | The platform namespace's own `pubsub` and `statestore` (dapr-state, database 0) | `adhar-system` | `manifests/pubsub.yaml`, `manifests/statestore.yaml` |
 | Every environment's building blocks (below) | each environment namespace (`dev`, `test`, `prod`, `<project>-<env>`) | the Environment composition, `platform/controlplane/configuration/compositions/env/local.yaml` |
 | Monitors, alerts | `adhar-system` | `manifests/servicemonitor.yaml`, `manifests/rules.yaml` |
@@ -29,10 +30,11 @@ local profile composes environments exactly as before):
 
 | Kind | Name | What |
 | --- | --- | --- |
-| Component | `pubsub` | `pubsub.kafka` on the platform's Kafka (`adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9092`, the `plain` listener: PLAINTEXT, no auth) when the cluster runs it; otherwise `pubsub.redis` (Redis streams) on dapr-state |
-| Component | `statestore` | `state.redis` on dapr-state; the actor state store, so also the Workflow store |
-| Component | `lockstore` | `lock.redis` on dapr-state (`ignoreErrors`: optional) |
-| Component | `configstore` | `configuration.redis` on dapr-state, a database of its own (`ignoreErrors`: optional) |
+| Component | `pubsub` | `pubsub.kafka` on the platform's Kafka (`adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094`, SASL SCRAM-SHA-512 as the organisation's KafkaUser `org-<org>`) when the cluster runs it; otherwise `pubsub.redis` (Redis streams) on the organisation's `dapr-state-<org>` |
+| Component | `statestore` | `state.redis` on `dapr-state-<org>`; the actor state store, so also the Workflow store |
+| Component | `lockstore` | `lock.redis` on `dapr-state-<org>` (`ignoreErrors`: optional) |
+| Component | `configstore` | `configuration.redis` on `dapr-state-<org>`, a database of its own (`ignoreErrors`: optional) |
+| ExternalSecret | `adhar-dapr-credentials` | `statePassword` and `kafkaPassword`, from the organisation's `tenant-<org>-delivery` through its own store `tenant-<org>`; every component above names it |
 | Component | `secretstore` | `secretstores.kubernetes` over this namespace's Secrets |
 | Configuration | `adhar-dapr` | Tracing to Alloy (`alloy.adhar-system.svc.cluster.local:4317`, OTLP gRPC; every trace in dev/test, one in ten in prod), low-cardinality HTTP metrics with path patterns for `/api/{version}/...`, Dapr error codes recorded |
 | Resiliency | `adhar-default` | Defaults only: invocation timeout 60s and a circuit breaker after 5 consecutive failures; component timeouts and short retries for the building blocks above; ~1 minute of backoff when delivering an event |
@@ -54,27 +56,38 @@ removing Kafka on a running cluster: a switch leaves messages not yet delivered
 on the old broker, and running sidecars keep the old component until they
 restart.
 
-**Isolation in shared stores.** Dapr prefixes some keys and not others; the
-contract closes each gap:
+**Isolation between organisations (2026-12-02).** Each organisation has its own
+state store `dapr-state-<org>` and its own Kafka identity `org-<org>`, and only
+its namespaces receive their passwords; nothing below is the boundary between
+organisations any more. Until then every organisation's environments shared one
+passwordless `dapr-state`, where actor, workflow and configuration keys — which
+Dapr does not prefix — of one organisation were readable by another's apps.
+`org-<org>`'s ACLs reach `<org>.` topics and each of its environments' Dapr
+topics (`<namespace><topic>`), and are denied any other organisation's namespace
+that one of its environments is a prefix of (data/kafka-operator/MIGRATION.md).
+
+**Isolation inside an organisation's stores.** Dapr prefixes some keys and not
+others; the contract closes each gap:
 
 - pub/sub: `consumerID: "{namespace}"`. Dapr expands it to `<namespace>.<app-id>`,
   so each app is its own consumer group, and because the value names
   `{namespace}` Dapr also prefixes every topic with the namespace on the wire:
   `orders` published in `dev` is the Kafka topic (or Redis stream) `devorders`.
-  Environments never read each other's events. To pre-create a Kafka topic for
-  Dapr with a `Topic`, set its `topicName` to `<namespace><topic>`; otherwise
-  the broker creates it on first use with one partition. A new subscriber
+  Environments never read each other's events. A `Topic` names its topic
+  `<org>.<name>`, so it cannot pre-create a Dapr topic; the broker creates it
+  on first use with one partition (the organisation's identity may create
+  topics under its environments' prefixes). A new subscriber
   starts from the oldest retained message (`initialOffset: oldest`, as a Redis
   stream group does), so events published before its first start are not lost.
 - state: `keyPrefix: namespace` — keys are `<namespace>.<app-id>||<key>`.
 - locks: `keyPrefix: "{namespace}"` — keys are `lock||<namespace>.<app-id>||<resource>`.
 - actor state, workflow state and configuration keys are NOT prefixed by Dapr,
-  so dapr-state gives each tier its own database: 1/2/3 for dev/test/prod state,
-  locks and streams, 9/10/11 for their configuration (0 is `adhar-system`).
+  so the organisation's store gives each tier its own database: 1/2/3 for
+  dev/test/prod state, locks and streams, 9/10/11 for their configuration.
   Within one tier, actor state is keyed `<app-id>||<type>||<id>`: an app-id must
   be unique among the environments of a tier. Use the Application's name, which
   is.
-- The pub/sub Redis streams share dapr-state's 160 MB (`noeviction`) with state,
+- The pub/sub Redis streams share the store's 160 MB (`noeviction`) with state,
   so each stream is capped at ~10,000 entries (`maxLenApprox`); a subscriber
   further behind than that loses the oldest. That is the fallback; Kafka keeps
   what its topic retention says.
@@ -196,3 +209,31 @@ kubectl -n adhar-system logs dapr-scheduler-server-0 | grep -m1 'became leader'
 
 Then `etcd_server_has_leader{job="scheduler"}` reads 1, and
 `dapr_scheduler_sidecars_connected` counts the running sidecars.
+
+## Per-organisation state: moving a running cluster (2026-12-02)
+
+Environments' components move from the shared `dapr-state` to their
+organisation's `dapr-state-<org>` with a **controller release**; the shared
+store stops admitting environment namespaces with a **stack push** of
+`manifests/state-store.yaml`. Order:
+
+1. Controller release. Each Organisation re-runs its setup Job (it adds
+   `daprStatePassword` to `tenant-<org>-delivery`) and composes
+   `dapr-state-<org>`; each Environment repoints its components and composes
+   `adhar-dapr-credentials`.
+2. Move the data that must survive. The new store starts EMPTY: running actors,
+   workflows, locks and configuration stay in the shared store, in the tier's
+   database (1/2/3, 9/10/11). Per organisation, copy what is its own with
+   `MIGRATE` from the shared store (an exec into `dapr-state-0`):
+   state keys `<namespace>.<app-id>||*` and locks `lock||<namespace>.*` of the
+   organisation's namespaces; actor and workflow keys `<app-id>||*` of its
+   apps' app-ids; configuration keys by name. A workflow in flight that is not
+   copied restarts from nothing.
+3. Restart every Dapr app (`dapr.io/sidecar-injected=true`): a sidecar keeps the
+   components it started with.
+4. Stack push of `manifests/state-store.yaml` (the NetworkPolicy that admits
+   adhar-system only). Pushed before step 3, it cuts every running sidecar off
+   its state.
+
+`TestEachOrganisationHasItsOwnDaprStateStore` and
+`TestTheSharedDaprStateAdmitsOnlyThePlatform` hold the two halves.

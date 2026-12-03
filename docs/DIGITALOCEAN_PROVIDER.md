@@ -363,11 +363,19 @@ adhar get status                                        # per-package health
 adhar get secrets                                       # console/Keycloak/ArgoCD/Gitea credentials
 ```
 
-Log in at `https://console.platform.adhar.io` with the seeded platform-admin
-credentials from `adhar get secrets`. **The username is `user1@noreply.com`, not
-`user1`** — the realm sets `registrationEmailAsUsername: true`, so Keycloak uses
-the email as the username; signing in as `user1` fails with the deliberately
-vague "Invalid username or password". Every other UI (`argocd.`, `gitea.`,
+A cloud platform has **no test users**: `user1@noreply.com` / `user2@noreply.com`
+are created only on the local (Kind) profile, because on a public cluster a
+platform-admin account with a documented name and a stored, never-rotated
+password is one credential away from the whole platform (since 2026-12-01; an
+account an older release created is disabled while it still holds its seeded
+password). Give yourself a real account instead: sign in to
+`https://keycloak.platform.adhar.io/admin/` as `adhar-admin` (the "Keycloak
+(admin)" row of `adhar get secrets`), and in the `adhar` realm create your user
+(the username is the email — the realm sets `registrationEmailAsUsername: true`)
+and add it to the `platform-admin` group — or self-register on the console and
+have an existing admin add you, or federate your IdP
+(`adhar.io/keycloak-idp=true`, see the keycloak package). Then log in at
+`https://console.platform.adhar.io`. Every other UI (`argocd.`, `gitea.`,
 `grafana.`, `harbor.`, `nexus.`, …`.platform.adhar.io`) uses the same SSO.
 
 ### kubectl with your platform identity (opt-in)
@@ -438,10 +446,10 @@ with a bare `Unauthorized`.
 | `platform-admin`, `platform-engineer` | `cluster-admin` |
 | `platform-developer` | `edit` |
 | `platform-viewer` | `view` |
-| `application-admin` | `admin` |
+| `application-admin`, `application-developer` | nothing cluster-wide — their namespaces come from their team (`ws-team-<org>.<team>`, bound by the Project composition) |
 
 ```bash
-adhar auth login user1@noreply.com --issuer https://keycloak.platform.adhar.io/realms/adhar
+adhar auth login you@example.com --issuer https://keycloak.platform.adhar.io/realms/adhar   # a platform-admin account
 kubectl --token "$(adhar auth token)" auth can-i '*' '*'      # yes, for platform-admin
 ```
 
@@ -508,7 +516,7 @@ Every request needs a platform token — agentgateway runs
 is a `401 no bearer token found`:
 
 ```bash
-adhar auth login user1@noreply.com --issuer https://keycloak.<your-domain>/realms/adhar
+adhar auth login you@example.com --issuer https://keycloak.<your-domain>/realms/adhar
 TOKEN=$(adhar auth token)
 
 # Completions, routed BY MODEL NAME (no caller ever sees a provider or a key)
@@ -1001,7 +1009,7 @@ export DIGITALOCEAN_ACCESS_TOKEN="dop_v1_…"     # DIGITALOCEAN_TOKEN also acce
 export KUBECONFIG=~/.adhar/clusters/adhar/kubeconfig   # cluster is `adhar` unless --name is passed
 kubectl get nodes
 ./adhar get status
-./adhar get secrets                # every platform credential, incl. user1 + user2
+./adhar get secrets                # sign-in credentials (no test users on a cloud cluster)
 
 # 3. Let the catalogue converge — 30–45 min AFTER the CLI returns. Not a hang.
 kubectl -n adhar-system get applications.argoproj.io

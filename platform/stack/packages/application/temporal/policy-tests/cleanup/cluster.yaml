@@ -1,0 +1,23 @@
+# What the kyverno CLI needs to evaluate the P4 DeletingPolicies offline: the
+# kinds' REST mappings and the namespaces the fixtures live in.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: ClusterResource
+metadata:
+  name: durable-cleanup
+spec:
+  crds:
+    - durableworkflows-crd.yaml
+    - durableruns-crd.yaml
+    - durableapprovals-crd.yaml
+    - durablerunactions-crd.yaml
+  resources:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: shop-dev
+        labels: {adhar.io/plane: workload, adhar.io/project: shop, adhar.io/tier: dev}
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: shop-prod
+        labels: {adhar.io/plane: workload, adhar.io/project: shop, adhar.io/tier: prod}

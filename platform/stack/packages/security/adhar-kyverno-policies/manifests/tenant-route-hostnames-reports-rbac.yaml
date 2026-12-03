@@ -1,0 +1,19 @@
+# Kyverno's reports controller reads the routes adhar-tenant-route-hostnames
+# scans in the background (Gateway API kinds are not in the built-in `view` role
+# the chart binds it to). Kyverno 1.20 marks a background-scanning policy Ready
+# only once the reports controller may get/list/watch everything it matches, and
+# checks that when it reconciles the POLICY, so this role is at wave 0, before
+# the policy's wave 1 (see core/adhar-batch/manifests/volcano/kyverno-reports-rbac.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-tenant-route-hostnames-reports
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+    app.kubernetes.io/part-of: adhar
+rules:
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes", "grpcroutes", "tlsroutes"]
+    verbs: ["get", "list", "watch"]

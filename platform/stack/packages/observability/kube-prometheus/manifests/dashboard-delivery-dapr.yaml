@@ -428,7 +428,7 @@ data:
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "max(redis_up{job=\"dapr-state\"})",
+              "expr": "max(redis_up{job=~\"dapr-state(-.+)?\"})",
               "legendFormat": "",
               "range": true,
               "instant": false,
@@ -7286,7 +7286,7 @@ data:
                     "type": "prometheus",
                     "uid": "${datasource}"
                   },
-                  "expr": "max(redis_memory_used_bytes{job=\"dapr-state\"})",
+                  "expr": "max(redis_memory_used_bytes{job=~\"dapr-state(-.+)?\"})",
                   "legendFormat": "used",
                   "range": true,
                   "instant": false,
@@ -7298,7 +7298,7 @@ data:
                     "type": "prometheus",
                     "uid": "${datasource}"
                   },
-                  "expr": "max(redis_memory_max_bytes{job=\"dapr-state\"})",
+                  "expr": "max(redis_memory_max_bytes{job=~\"dapr-state(-.+)?\"})",
                   "legendFormat": "maxmemory",
                   "range": true,
                   "instant": false,
@@ -7431,7 +7431,7 @@ data:
                     "type": "prometheus",
                     "uid": "${datasource}"
                   },
-                  "expr": "sum by (db) (redis_db_keys{job=\"dapr-state\"})",
+                  "expr": "sum by (db) (redis_db_keys{job=~\"dapr-state(-.+)?\"})",
                   "legendFormat": "{{db}}",
                   "range": true,
                   "instant": false,
@@ -7524,7 +7524,7 @@ data:
                     "type": "prometheus",
                     "uid": "${datasource}"
                   },
-                  "expr": "sum(rate(redis_commands_processed_total{job=\"dapr-state\"}[$__rate_interval]))",
+                  "expr": "sum(rate(redis_commands_processed_total{job=~\"dapr-state(-.+)?\"}[$__rate_interval]))",
                   "legendFormat": "commands / s",
                   "range": true,
                   "instant": false,
@@ -7536,7 +7536,7 @@ data:
                     "type": "prometheus",
                     "uid": "${datasource}"
                   },
-                  "expr": "max(redis_connected_clients{job=\"dapr-state\"})",
+                  "expr": "max(redis_connected_clients{job=~\"dapr-state(-.+)?\"})",
                   "legendFormat": "clients",
                   "range": true,
                   "instant": false,

@@ -1,0 +1,33 @@
+# The labels of the namespaces the routes live in (the policy reads them from
+# namespaceObject).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: values
+namespaceSelector:
+- name: acme-shop-dev
+  labels:
+    adhar.io/plane: workload
+    adhar.io/organisation: acme
+    adhar.io/environment: dev
+- name: acme-shop-prod
+  labels:
+    adhar.io/plane: workload
+    adhar.io/organisation: acme
+    adhar.io/environment: prod
+- name: acme-shop
+  labels:
+    adhar.io/plane: workload
+    adhar.io/organisation: acme
+- name: dp-fleet
+  labels: {}
+- name: preview-shop-12
+  labels:
+    adhar.io/plane: preview
+    adhar.io/preview: "true"
+- name: preview-fake-1
+  labels:
+    adhar.io/plane: workload
+- name: adhar-system
+  labels:
+    adhar.io/plane: control

@@ -50,6 +50,13 @@ var failClosedPolicies = map[string]bool{
 	"adhar-batch-run-integrity":         true,
 	"adhar-batch-run-integrity-volcano": true,
 	"adhar-batch-queue-binding":         true,
+	// Design 0029 P5 (INV-T5): a durable request's actor IS its creator; matches only DurableRun/Approval/RunAction CREATE.
+	"adhar-durable-request-actor": true,
+	// Design 0029 P6 (T-18): only Crossplane declares a TemporalNamespace; matches only temporalnamespaces CREATE/UPDATE.
+	"adhar-temporal-tenancy-origin": true,
+	// Design 0029 §13.3.1 (V-9 consequence): only provider-kubernetes writes a Temporal tenancy
+	// request ConfigMap; the webhook's objectSelector keeps every other ConfigMap off it.
+	"adhar-temporal-tenancy-request-origin": true,
 }
 
 func failClosedNames() []string {

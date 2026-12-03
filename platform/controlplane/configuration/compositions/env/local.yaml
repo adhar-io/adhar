@@ -83,6 +83,18 @@ spec:
                    configuration keys with the namespace, so the database is what
                    keeps dev's actors out of prod's. */ -}}
             {{- $daprStateDB := get (dict "dev" "1" "test" "2" "prod" "3") $tier | default "1" -}}
+            {{- /* The ORGANISATION's own state store (2026-12-02), composed by the
+                   Organisation (compositions/organisation/local.yaml, "Dapr state") with
+                   the same database layout, a password in the organisation's credential
+                   Secret, and a NetworkPolicy that admits only the organisation's
+                   namespaces. The shared dapr-state holds no environment's data any
+                   more: with no password and one keyspace per tier, an app of one
+                   organisation could read another's actors, workflows and
+                   configuration (Dapr prefixes neither). */ -}}
+            {{- $daprStateHost := printf "%s.adhar-system.svc.cluster.local:6379" (printf "dapr-state-%s" $org | trunc 52 | trimSuffix "-") -}}
+            {{- /* Where every component's password comes from: one ExternalSecret per
+                   environment, through the organisation's own store tenant-<org>. */ -}}
+            {{- $daprCreds := "adhar-dapr-credentials" -}}
             {{- $daprConfigDB := get (dict "dev" "9" "test" "10" "prod" "11") $tier | default "9" -}}
             {{- $daprLabels := dict "adhar.io/organisation" $org "adhar.io/team" $team "adhar.io/environment" $env "app.kubernetes.io/part-of" "dapr" -}}
             {{- if $project }}{{ $_ := set $daprLabels "adhar.io/project" $project }}{{ end -}}
@@ -99,6 +111,42 @@ spec:
             {{- $wfParallelism := int (dig "workflowParallelism" (get (dict "dev" 3 "test" 3 "prod" 5) $tier | default 3) $p) -}}
             {{- $wfLabels := dict "adhar.io/organisation" $org "adhar.io/team" $team "adhar.io/environment" $env "app.kubernetes.io/part-of" "argo-workflows" -}}
             {{- if $project }}{{ $_ := set $wfLabels "adhar.io/project" $project }}{{ end -}}
+            {{- /*
+              Whose namespace this is (2026-12-01) — the Project composition's rule,
+              repeated here because an Environment also exists on its own (the
+              `environment` template) and composes the namespace itself. The
+              namespace below is a provider-kubernetes Object: applied over an
+              existing namespace it RELABELS it as this organisation's (moving the
+              other tenant's credential store and RBAC with it), binds this team in
+              it, and deletes it with the environment. So it may be FREE, or held by
+              this organisation (adhar.io/organisation; the console's fallback
+              writes adhar.io/org or adhar.io/tenant) and by no other project; an
+              existing namespace with no owner only the platform organisation may
+              adopt (`adhar up` creates dev, test and prod unlabelled); system names
+              never. An Environment XR in a namespace the platform labelled for an
+              organisation must be of that organisation. Refused with `fail`, so
+              nothing is applied; the objects arrive as required resources on the
+              second pass.
+            */ -}}
+            {{- $xrNSOrg := "" -}}
+            {{- range (default (list) (getExtraResources . "environmentXRNamespace")) }}{{ $xrNSOrg = dig "resource" "metadata" "labels" "adhar.io/organisation" "" . }}{{ end -}}
+            {{- if and (ne $xr.metadata.namespace "adhar-system") $xrNSOrg (ne $xrNSOrg $org) -}}
+            {{-   fail (printf "environment %q declares organisation %q but its namespace %q belongs to organisation %q" $name $org $xr.metadata.namespace $xrNSOrg) -}}
+            {{- end -}}
+            {{- if or (has $name (list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "local-path-storage" "adhar-environments")) (hasPrefix "kube-" $name) -}}
+            {{-   fail (printf "environment namespace %q is a reserved system namespace; an environment composes and OWNS its namespace" $name) -}}
+            {{- end -}}
+            {{- range (default (list) (getExtraResources . "environmentNamespace")) -}}
+            {{-   $l := dig "resource" "metadata" "labels" (dict) . -}}
+            {{-   $owner := get $l "adhar.io/organisation" | default (get $l "adhar.io/org") | default (get $l "adhar.io/tenant") -}}
+            {{-   if and $owner (ne $owner $org) -}}
+            {{-     fail (printf "environment namespace %q belongs to organisation %q, not %q" $name $owner $org) -}}
+            {{-   else if and (not $owner) (ne $org "adhar") -}}
+            {{-     fail (printf "environment namespace %q already exists and is not an Adhar namespace of organisation %q; an environment would adopt it and delete it with the environment" $name $org) -}}
+            {{-   else if and (get $l "adhar.io/project") (ne (get $l "adhar.io/project") $project) -}}
+            {{-     fail (printf "environment namespace %q belongs to project %q%s" $name (get $l "adhar.io/project") (ternary (printf ", not %q" $project) " and this environment names no project" (ne $project ""))) -}}
+            {{-   end -}}
+            {{- end -}}
             ---
             # Namespace (cluster-scoped) wrapped in a provider-kubernetes Object
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -405,6 +453,15 @@ spec:
                 kind: Service
                 matchName: adhar-kafka-kafka-bootstrap
                 namespace: adhar-system
+              # Whose namespace this is (see "Whose namespace this is" above).
+              environmentNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $name | quote }}
+              environmentXRNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $xr.metadata.namespace | quote }}
             {{- if $daprOn }}
             {{- /*
               Dapr building blocks: the contract every app in an environment can
@@ -424,13 +481,53 @@ spec:
                 * state: keyPrefix `namespace` (<namespace>.<app-id>||<key>);
                 * locks: keyPrefix "{namespace}" (lock||<namespace>.<app-id>||<id>);
                 * actor and workflow state and configuration keys carry no
-                  namespace: the tier's database keeps dev, test and prod apart.
+                  namespace: the tier's database keeps dev, test and prod apart;
+                * between organisations, none of that is the boundary (2026-12-02):
+                  each organisation has its OWN state store and Kafka identity, with
+                  passwords only its namespaces receive.
 
               Every metadata value Dapr expands at sidecar start ({namespace},
               {appID}) is a literal here, not a template action.
             */}}
             ---
-            # Dapr pub/sub: the platform's Kafka, or Redis streams on dapr-state.
+            # The passwords every component below names: the organisation's Dapr state
+            # store and its Kafka identity, from the organisation's credential Secret
+            # through its own store tenant-<org>, which serves only this
+            # organisation's namespaces. No platform credential is read.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: dapr-credentials
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: external-secrets.io/v1
+                  kind: ExternalSecret
+                  metadata:
+                    name: {{ $daprCreds }}
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $daprLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  spec:
+                    refreshInterval: 1h
+                    secretStoreRef: { kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }} }
+                    target:
+                      name: {{ $daprCreds }}
+                      creationPolicy: Owner
+                    data:
+                      - secretKey: statePassword
+                        remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: daprStatePassword }
+                      - secretKey: kafkaPassword
+                        remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: kafkaPassword }
+            ---
+            # Dapr pub/sub: the platform's Kafka, or Redis streams on the
+            # organisation's state store.
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
             metadata:
@@ -460,13 +557,21 @@ spec:
                     # restarts until Kafka answers instead.
                     initTimeout: 30s
                     metadata:
-                      # The `plain` listener: PLAINTEXT, no authentication, open to
-                      # every namespace (Strimzi's own NetworkPolicy), as the Topic
-                      # composition's connection Secret describes it.
+                      # The authenticated `scram` listener, as the organisation's own
+                      # Kafka identity org-<org> (2026-12-02). Its ACLs reach this
+                      # environment's topics (Dapr prefixes them with the namespace)
+                      # and consumer groups `<namespace>.<app-id>`, and no other
+                      # organisation's (compositions/organisation/local.yaml).
                       - name: brokers
-                        value: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9092
+                        value: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094
                       - name: authType
-                        value: none
+                        value: password
+                      - name: saslUsername
+                        value: {{ printf "org-%s" $org | quote }}
+                      - name: saslPassword
+                        secretKeyRef: { name: {{ $daprCreds }}, key: kafkaPassword }
+                      - name: saslMechanism
+                        value: SHA-512
                       # Dapr's default protocol version is 2.0.0, below the 2.1
                       # floor Kafka 4 accepts (KIP-896; the cluster runs 4.3).
                       # 3.9.0 is within what Dapr 1.18.3's client (sarama 1.48)
@@ -485,7 +590,9 @@ spec:
                     initTimeout: 15s
                     metadata:
                       - name: redisHost
-                        value: dapr-state.adhar-system.svc.cluster.local:6379
+                        value: {{ $daprStateHost }}
+                      - name: redisPassword
+                        secretKeyRef: { name: {{ $daprCreds }}, key: statePassword }
                       - name: redisDB
                         value: {{ $daprStateDB | quote }}
                       - name: consumerID
@@ -523,7 +630,9 @@ spec:
                     initTimeout: 15s
                     metadata:
                       - name: redisHost
-                        value: dapr-state.adhar-system.svc.cluster.local:6379
+                        value: {{ $daprStateHost }}
+                      - name: redisPassword
+                        secretKeyRef: { name: {{ $daprCreds }}, key: statePassword }
                       - name: redisDB
                         value: {{ $daprStateDB | quote }}
                       - name: keyPrefix
@@ -561,7 +670,9 @@ spec:
                     ignoreErrors: true
                     metadata:
                       - name: redisHost
-                        value: dapr-state.adhar-system.svc.cluster.local:6379
+                        value: {{ $daprStateHost }}
+                      - name: redisPassword
+                        secretKeyRef: { name: {{ $daprCreds }}, key: statePassword }
                       - name: redisDB
                         value: {{ $daprStateDB | quote }}
                       - name: keyPrefix
@@ -595,7 +706,9 @@ spec:
                     ignoreErrors: true
                     metadata:
                       - name: redisHost
-                        value: dapr-state.adhar-system.svc.cluster.local:6379
+                        value: {{ $daprStateHost }}
+                      - name: redisPassword
+                        secretKeyRef: { name: {{ $daprCreds }}, key: statePassword }
                       - name: redisDB
                         value: {{ $daprConfigDB | quote }}
             ---
@@ -787,7 +900,7 @@ spec:
                 {{- if $daprOn }}
                 pubsub: {{ $pubsub }}
                 configuration: adhar-dapr
-                message: {{ printf "pubsub on %s; state, locks and configuration on dapr-state (databases %s and %s)" (ternary "Kafka (adhar-kafka)" "Redis streams (dapr-state)" (eq $pubsub "kafka")) $daprStateDB $daprConfigDB | quote }}
+                message: {{ printf "pubsub on %s; state, locks and configuration on %s (databases %s and %s)" (ternary (printf "Kafka (adhar-kafka, as org-%s)" $org) "Redis streams" (eq $pubsub "kafka")) $daprStateHost $daprStateDB $daprConfigDB | quote }}
                 {{- else if not $daprInstalled }}
                 message: "Dapr is not installed on this cluster (no components.dapr.io)"
                 {{- else }}

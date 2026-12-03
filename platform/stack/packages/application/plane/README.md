@@ -101,7 +101,17 @@ writes `KEYCLOAK_ISSUER_URL` / `KEYCLOAK_INTERNAL_ISSUER_URL` /
 `KEYCLOAK_ADMIN_GROUPS=platform-admin` and `KEYCLOAK_GUEST_GROUPS=platform-viewer`,
 so every Keycloak user is a workspace member the moment they first sign in,
 with a role that follows the realm's groups (everyone else is a Member). Only
-then does it turn the password form off. The Gitea-federation detour that stood in for this while
+then does it turn the password form off.
+
+Nobody has to sign in first, either: every five minutes `plane-project-access`
+reads `ConfigMap/keycloak-directory` and makes each person of the platform
+organisation (platform-* / admin / super-admin, `org-adhar`, `org-adhar-admin`,
+`ws-team-adhar.*`) a Plane account and workspace member — pre-created by email
+with no usable password, so their first "Continue with Keycloak" lands in it —
+at the role the same admin/guest groups give, capping project roles when a role
+drops, and removing Keycloak-created accounts that left the realm. Tenant
+users, the break-glass account and accounts deactivated in Plane are left alone
+(`plane_keycloak_members_test.go`). The Gitea-federation detour that stood in for this while
 the frontend was the stock image is retired, and the Job switches
 `IS_GITEA_ENABLED` off so clusters that ran it do not show two buttons.
 

@@ -202,17 +202,24 @@ and taint the nodes you want batch on yourself (`adhar.io/node-pool=batch`,
 `adhar.io/batch=true:NoSchedule`): the policy places runs there all the same, but nothing
 grows or shrinks those nodes.
 
-## Storage: the root-credential risk (R5)
+## Storage: whose credential a bucket hands out (R5, narrowed 2026-11-29)
 
-**A `Bucket`'s connection Secret holds the object store's ROOT credential.** Anything
-that mounts it can read and write every bucket on the platform, not just its own.
-Recorded as design 0025 R5 and accepted on 2026-11-13: the RustFS client can mint a
-scoped user and policy, but swapping the credential under every existing `Bucket`
-consumer needs a live bucket test first. Until per-bucket users land, **use a bucket
-for one team only**. The decision is recorded in
+**A `Bucket` in a team's namespace hands out the ORGANISATION's own object-store
+identity, not the store's root.** Each Organisation composes a RustFS user `org-<org>`
+whose policy names only buckets `<org>.*` and the backup prefix `adhar-backups/<org>/`,
+and a tenant Bucket is therefore named `<org>.<name>` (the dot, because organisation
+names can never contain one, so `acme.*` cannot match an organisation called
+`acme-corp`). Its connection Secret points at `<name>-bucket-s3`, projected by the
+organisation's own store `tenant-<org>`, which serves only that organisation's
+namespaces. Verified on RustFS 1.0.1: the user writes its own buckets and prefix and
+gets 403 on another organisation's buckets, prefixes and the admin API.
+
+**Design 0025 R5 (accepted 2026-11-13) now covers platform namespaces only:** a Bucket
+in `adhar-system` (the platform's own, such as Argo Workflows' artefacts) still hands out
+the root credential, which no tenant can read. The decision is recorded in
 [`compositions/bucket/local-rustfs.yaml`](../platform/controlplane/configuration/compositions/bucket/local-rustfs.yaml),
-where `TestBucketRootCredentialRiskIsRecordedWhereItIsTaken` keeps it next to the code
-that hands the credential out.
+where `TestBucketRootCredentialRiskIsRecordedWhereItIsTaken` keeps it next to the code;
+`TestTenantObjectStorageNeverUsesTheRootCredential` holds the tenant side.
 
 ### A job's bucket (D26)
 
@@ -233,16 +240,18 @@ spec:
 Every run pod (each role, scheduled or started by hand) then gets `ADHAR_S3_ENDPOINT`,
 `ADHAR_S3_REGION` and `ADHAR_S3_BUCKET` from the Bucket's Secret `inbound-bucket`, and
 `ADHAR_S3_ACCESS_KEY` / `ADHAR_S3_SECRET_KEY` from `importer-s3`, which the composition
-projects from `root-creds` through the `platform-object-storage` store (it serves
-environment namespaces only). `adhar-kit-batch` turns the five into Spring Cloud AWS's
+projects from the organisation's own object-store identity through its store
+`tenant-<org>` (the organisation comes from the namespace's labels, which a team cannot
+set). `adhar-kit-batch` turns the five into Spring Cloud AWS's
 settings, so the job's S3 readers and writers need no configuration; whatever the
 application sets under `spring.cloud.aws.*` wins, and one that sets its own endpoint keeps
 its own credential chain rather than the bucket's key. A Bucket that does
 not exist, or publishes another Secret, suspends the schedule with
 `PrerequisitesReady=False` (`BucketUnavailable`), and an `env` entry starting `ADHAR_S3_`
-beside `bucket` is refused. **This is the same root credential (R5)**: the composition
-records it beside the ExternalSecret, and
-`TestBatchJobBucketRecordsR5WhereItTakesTheRootCredential` keeps it there. A run that
+beside `bucket` is refused. A platform job in `adhar-system` reads the root credential
+instead (R5, platform namespaces only); the composition records that beside the
+ExternalSecret, and `TestBatchJobBucketRecordsR5WhereItTakesTheRootCredential` keeps it
+there. A run that
 points a variable at another Secret is refused by `adhar-batch-run-integrity`
 (`policy-tests/bucket-run-integrity`).
 

@@ -1,0 +1,22 @@
+# P6 as Crossplane: its own composition in adhar-system passes, on create and
+# update; even Crossplane may not place one in a tenant namespace.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: tenancy-origin-crossplane}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- policy: adhar-temporal-tenancy-origin
+  kind: TemporalNamespace
+  resources: [adhar-system/shop-temporal-dev]
+  result: pass
+- policy: adhar-temporal-tenancy-origin
+  kind: TemporalNamespace
+  resources: [adhar-system/shop-temporal-dev]
+  operation: UPDATE
+  result: pass
+- policy: adhar-temporal-tenancy-origin
+  kind: TemporalNamespace
+  resources: [shop-dev/steal-prod]
+  result: fail

@@ -1,0 +1,215 @@
+# Who may connect to the engine (docs/design/0029 §5.7, INV-T7).
+#
+# Cilium policies, because the Gateway's Envoy carries the reserved `ingress`
+# identity that no namespaceSelector matches (argo-workflows networkpolicy.yaml).
+# Once an endpoint is selected by an ingress policy, everything not admitted is
+# refused — which is how the two ports NOBODY may reach stay closed:
+#
+#   internal-frontend HTTP 7246  grants admin WITHOUT the authorizer (F-5); closed
+#                                to every pod, Temporal's own included (F-1: the
+#                                system worker uses gRPC 7236);
+#   pprof 7936                   process internals.
+#
+# `host` stays admitted on the probe ports only (the kubelet's tcpSocket probes
+# come from the node). Port lists are pinned by TestTemporalInternalPortsAreFenced
+# and TestInternalFrontendHTTPIsUnreachable.
+---
+# The public frontend: gRPC 7233 and HTTP 7243 for every legitimate client —
+# the console BFF, the interpreters and the provisioner/sweeper (T1), the web UI,
+# team workers in namespaces the TemporalNamespace composition labelled, and the
+# server's own pods. Authorisation is the JWT on every call; this decides who may
+# even try.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: temporal-frontend
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: frontend}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: temporal
+      app.kubernetes.io/component: frontend
+  ingress:
+    - fromEndpoints:
+        # The console BFF (reads with the user's exchanged token, T2).
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app: console}
+        # Interpreters (one per tenant namespace, placed in adhar-system, T1).
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/component: adhar-interpreter}
+        # Provisioner Jobs and the tenancy sweeper (T1).
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/component: temporal-provisioner}
+        # The native UI.
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/instance: temporal, app.kubernetes.io/component: web}
+        # Team workers: only namespaces a TemporalNamespace has wired.
+        - matchExpressions:
+            - {key: k8s:io.cilium.k8s.namespace.labels.adhar.io/temporal-namespace, operator: Exists}
+        # The server itself (internal clients of the public frontend).
+        - matchExpressions:
+            - {key: k8s:io.kubernetes.pod.namespace, operator: In, values: [adhar-system]}
+            - {key: app.kubernetes.io/instance, operator: In, values: [temporal]}
+            - {key: app.kubernetes.io/component, operator: In, values: [frontend, internal-frontend, history, matching, worker]}
+      toPorts:
+        - ports:
+            - {port: "7233", protocol: TCP}
+            - {port: "7243", protocol: TCP}
+    # Membership (ringpop) between server pods.
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: k8s:io.kubernetes.pod.namespace, operator: In, values: [adhar-system]}
+            - {key: app.kubernetes.io/instance, operator: In, values: [temporal]}
+            - {key: app.kubernetes.io/component, operator: In, values: [frontend, internal-frontend, history, matching, worker]}
+      toPorts:
+        - ports:
+            - {port: "6933", protocol: TCP}
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: prometheus}
+      toPorts:
+        - ports:
+            - {port: "9090", protocol: TCP}
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: "7233", protocol: TCP}
+---
+# Every other server service: reachable by Temporal's own server pods and by
+# nothing else (INV-T7). internal-frontend 7236, history 7234, matching 7235,
+# membership 6933-6939 (the worker's gRPC 7239 is a Service port the chart never
+# binds). 7246 and 7936 appear in no rule.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: temporal-internal
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: server}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/instance, operator: In, values: [temporal]}
+      - {key: app.kubernetes.io/component, operator: In, values: [internal-frontend, history, matching, worker]}
+  ingress:
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: k8s:io.kubernetes.pod.namespace, operator: In, values: [adhar-system]}
+            - {key: app.kubernetes.io/instance, operator: In, values: [temporal]}
+            - {key: app.kubernetes.io/component, operator: In, values: [frontend, internal-frontend, history, matching, worker]}
+      toPorts:
+        - ports:
+            - {port: "7236", protocol: TCP}
+            - {port: "7234", protocol: TCP}
+            - {port: "7235", protocol: TCP}
+            - {port: "7239", protocol: TCP}
+            - {port: "6933", protocol: TCP}
+            - {port: "6934", protocol: TCP}
+            - {port: "6935", protocol: TCP}
+            - {port: "6936", protocol: TCP}
+            - {port: "6939", protocol: TCP}
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: prometheus}
+      toPorts:
+        - ports:
+            - {port: "9090", protocol: TCP}
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: "7236", protocol: TCP}
+            - {port: "7234", protocol: TCP}
+            - {port: "7235", protocol: TCP}
+            - {port: "6939", protocol: TCP}
+---
+# What the server pods may reach (§5.7): DNS, their database, Keycloak's JWKS,
+# the archive bucket, the trace collector, and each other. Nothing else — in
+# particular no tenant namespace and no kube-apiserver.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: temporal-server-egress
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: server}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/instance, operator: In, values: [temporal]}
+      - {key: app.kubernetes.io/component, operator: In, values: [frontend, internal-frontend, history, matching, worker]}
+  egress:
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, cnpg.io/cluster: temporal-db}
+      toPorts:
+        - ports:
+            - {port: "5432", protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app: keycloak}
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: rustfs}
+      toPorts:
+        - ports:
+            - {port: "9000", protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: alloy}
+      toPorts:
+        - ports:
+            - {port: "4317", protocol: TCP}
+    - toEndpoints:
+        - matchExpressions:
+            - {key: k8s:io.kubernetes.pod.namespace, operator: In, values: [adhar-system]}
+            - {key: app.kubernetes.io/instance, operator: In, values: [temporal]}
+            - {key: app.kubernetes.io/component, operator: In, values: [frontend, internal-frontend, history, matching, worker]}
+---
+# The native UI: only its SSO gate may reach it (§5.6).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: temporal-web
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: web}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: temporal
+      app.kubernetes.io/component: web
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app: temporal-ui-oauth2-proxy}
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+---
+# The SSO gate: the Gateway's Envoy (`ingress`; `remote-node` when the Gateway is
+# served from the nodes' host network) and the kubelet.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: temporal-ui-oauth2-proxy
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: ui-proxy}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels:
+      app: temporal-ui-oauth2-proxy
+  ingress:
+    - fromEntities: [ingress, host, remote-node]
+      toPorts:
+        - ports:
+            - {port: "4180", protocol: TCP}

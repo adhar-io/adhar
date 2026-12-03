@@ -73,6 +73,17 @@ func brRenderQueue(t *testing.T, xr map[string]any) []map[string]any {
 		t.Fatalf("%s has no function-go-templating step", queueComposition)
 	}
 	funcs := template.FuncMap{
+		// function-go-templating's own helper: the Queue reads its namespace's
+		// organisation label from the extra resources the function supplies.
+		"getExtraResources": func(r map[string]any, name string) []any {
+			if m, ok := r["extraResources"].(map[string]any); ok {
+				if rs, ok := m[name].(map[string]any); ok {
+					items, _ := rs["items"].([]any)
+					return items
+				}
+			}
+			return nil
+		},
 		"merge": func(dst map[string]any, srcs ...map[string]any) map[string]any {
 			for _, s := range srcs {
 				for k, v := range s {
@@ -88,7 +99,14 @@ func brRenderQueue(t *testing.T, xr map[string]any) []map[string]any {
 	if err != nil {
 		t.Fatalf("the template does not parse: %v", err)
 	}
-	raw, _ := json.Marshal(map[string]any{"observed": map[string]any{"composite": map[string]any{"resource": xr}}})
+	req := map[string]any{"observed": map[string]any{"composite": map[string]any{"resource": xr}}}
+	// An environment namespace as the platform labels it: organisation acme.
+	if ns, _ := dig(xr, "metadata", "namespace").(string); ns != "adhar-system" {
+		req["extraResources"] = map[string]any{"tenantNamespace": map[string]any{"items": []any{map[string]any{"resource": map[string]any{
+			"metadata": map[string]any{"name": ns, "labels": map[string]any{"adhar.io/organisation": "acme", "adhar.io/plane": "workload"}},
+		}}}}}
+	}
+	raw, _ := json.Marshal(req)
 	var in map[string]any
 	_ = json.Unmarshal(raw, &in)
 	var out bytes.Buffer
@@ -181,14 +199,16 @@ func brAssertBrokerES(t *testing.T, es map[string]any, namespace, name string) {
 		dig(es, "metadata", "name") != name || dig(es, "metadata", "namespace") != namespace {
 		t.Fatalf("the broker credential is %v %v %v/%v, want ExternalSecret %s/%s", es["apiVersion"], es["kind"], dig(es, "metadata", "namespace"), dig(es, "metadata", "name"), namespace, name)
 	}
-	if store := dig(es, "spec", "secretStoreRef"); !reflect.DeepEqual(store, map[string]any{"kind": "ClusterSecretStore", "name": "platform-messaging"}) {
-		t.Errorf("read through %v, want ClusterSecretStore platform-messaging", store)
+	// The ORGANISATION's RabbitMQ user through its own store (R16 resolved
+	// 2026-11-29): the broker's admin credential never leaves adhar-system.
+	if store := dig(es, "spec", "secretStoreRef"); !reflect.DeepEqual(store, map[string]any{"kind": "ClusterSecretStore", "name": "tenant-acme"}) {
+		t.Errorf("read through %v, want the organisation's ClusterSecretStore tenant-acme", store)
 	}
 	if got := tqJSON(dig(es, "spec", "target")); got != fmt.Sprintf(`{"creationPolicy":"Owner","name":%q}`, name) {
 		t.Errorf("target = %s, want %s with creationPolicy Owner", got, name)
 	}
-	if got := tqJSON(dig(es, "spec", "data")); got != `[{"remoteRef":{"key":"rabbitmq","property":"rabbitmq-password"},"secretKey":"rabbitmq-password"}]` {
-		t.Errorf("data = %s, want only rabbitmq-password from Secret rabbitmq", got)
+	if got := tqJSON(dig(es, "spec", "data")); got != `[{"remoteRef":{"key":"tenant-acme-delivery","property":"rabbitmqPassword"},"secretKey":"rabbitmq-password"}]` {
+		t.Errorf("data = %s, want only the organisation's rabbitmqPassword (never Secret rabbitmq, the broker's admin)", got)
 	}
 	if dig(es, "spec", "refreshInterval") != "1h" {
 		t.Errorf("refreshInterval = %v, want 1h (as the D26 credential)", dig(es, "spec", "refreshInterval"))
@@ -427,65 +447,21 @@ func TestBrokerCredentialsArePerObject(t *testing.T) {
 	}
 }
 
-// The store's half of R15: platform-messaging serves the environment namespaces
-// (workload, preview) and only them, reads adhar-system, and its ServiceAccount may
-// get Secret `rabbitmq` — which also holds the Erlang cookie — and no other Secret.
-func TestThePlatformMessagingStoreReadsOnlyTheBrokerSecret(t *testing.T) {
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
+// R16, resolved 2026-11-29: the broker's ADMIN password no longer reaches any
+// tenant namespace. The shared platform-messaging store that served it is gone;
+// a tenant Queue and a chunked BatchJob read the organisation's own RabbitMQ user
+// (vhost <org>) through the organisation's store (TestATenantQueueLivesInIts...,
+// TestChunkedRunProjectsTheBrokerCredential), and the Organisation creates it.
+func TestNoSharedStoreServesTheBrokersAdminPassword(t *testing.T) {
+	raw := readStackFile(t, "security/external-secrets/manifests/platform-store.yaml")
+	if strings.Contains(raw, "name: platform-messaging") || strings.Contains(raw, "resourceNames: [rabbitmq]") {
+		t.Error("a shared store still serves Secret rabbitmq (the broker's admin) to workload namespaces")
 	}
-	var store, role, binding map[string]any
-	for _, d := range readYAMLDocs(t, filepath.Join(root, "platform/stack/packages/security/external-secrets/manifests/platform-store.yaml")) {
-		switch {
-		case d["kind"] == "ClusterSecretStore" && dig(d, "metadata", "name") == "platform-messaging":
-			store = d
-		case d["kind"] == "Role" && dig(d, "metadata", "name") == "eso-store-messaging":
-			role = d
-		case d["kind"] == "RoleBinding" && dig(d, "metadata", "name") == "eso-store-messaging":
-			binding = d
+	org := readConfigurationFile(t, "compositions", "organisation", "local.yaml")
+	for _, want := range []string{`"$RMQ/vhosts/$ORG"`, `"$RMQ/permissions/$ORG/$MQ_USER"`, "rabbitmqPassword="} {
+		if !strings.Contains(org, want) {
+			t.Errorf("the Organisation setup Job no longer creates the organisation's RabbitMQ identity (%s)", want)
 		}
-	}
-	if store == nil || role == nil || binding == nil {
-		t.Fatalf("security/external-secrets ships store %v, Role %v, RoleBinding %v", store != nil, role != nil, binding != nil)
-	}
-	if got := tqJSON(dig(store, "spec", "conditions")); got != `[{"namespaceSelector":{"matchExpressions":[{"key":"adhar.io/plane","operator":"In","values":["workload","preview"]}]}}]` {
-		t.Errorf("platform-messaging serves %s, want exactly the adhar.io/plane workload and preview namespaces", got)
-	}
-	k := dig(store, "spec", "provider", "kubernetes").(map[string]any)
-	if k["remoteNamespace"] != "adhar-system" || tqJSON(dig(k, "auth", "serviceAccount")) != `{"name":"eso-store-messaging","namespace":"adhar-system"}` {
-		t.Errorf("the store reads %v as %s", k["remoteNamespace"], tqJSON(dig(k, "auth", "serviceAccount")))
-	}
-	if dig(role, "metadata", "namespace") != "adhar-system" {
-		t.Errorf("the Role is in %v", dig(role, "metadata", "namespace"))
-	}
-	secretRules := 0
-	for _, r := range asList(role["rules"]) {
-		m := r.(map[string]any)
-		if !strings.Contains(fmt.Sprint(m["resources"]), "secrets") && !strings.Contains(fmt.Sprint(m["resources"]), "*") {
-			continue
-		}
-		secretRules++
-		if tqJSON(m["resourceNames"]) != `["rabbitmq"]` || tqJSON(m["verbs"]) != `["get"]` || tqJSON(m["resources"]) != `["secrets"]` {
-			t.Errorf("the store's Role grants %s on %s named %s, want get on secrets named [rabbitmq] only", tqJSON(m["verbs"]), tqJSON(m["resources"]), tqJSON(m["resourceNames"]))
-		}
-	}
-	if secretRules != 1 {
-		t.Errorf("the store's Role has %d rules on secrets, want exactly one", secretRules)
-	}
-	if tqJSON(binding["subjects"]) != `[{"kind":"ServiceAccount","name":"eso-store-messaging","namespace":"adhar-system"}]` ||
-		dig(binding, "roleRef", "name") != "eso-store-messaging" || dig(binding, "roleRef", "kind") != "Role" {
-		t.Errorf("the RoleBinding binds %s to %v", tqJSON(binding["subjects"]), binding["roleRef"])
-	}
-	// The source exists where the store looks: the chart's Secret rabbitmq, with the key.
-	found := false
-	for _, d := range readYAMLDocs(t, filepath.Join(root, "platform/stack/packages/data/rabbitmq/manifests/install.yaml")) {
-		if d["kind"] == "Secret" && dig(d, "metadata", "name") == "rabbitmq" && dig(d, "metadata", "namespace") == "adhar-system" {
-			_, found = dig(d, "data").(map[string]any)["rabbitmq-password"]
-		}
-	}
-	if !found {
-		t.Error("data/rabbitmq no longer ships Secret adhar-system/rabbitmq with key rabbitmq-password, which platform-messaging projects")
 	}
 }
 
@@ -514,7 +490,18 @@ func TestQueueBrokerCredentialRendersWithCrossplane(t *testing.T) {
 				t.Fatal(err)
 			}
 			var stdout, stderr bytes.Buffer
-			cmd := exec.Command(bin, "render", xrFile, filepath.Join(controlPlaneDir(t), queueComposition), filepath.Join(bjFixtureDir, "functions.yaml"))
+			args := []string{"render", xrFile, filepath.Join(controlPlaneDir(t), queueComposition), filepath.Join(bjFixtureDir, "functions.yaml")}
+			// The same labelled namespace the in-process render supplies (the Queue
+			// reads its organisation from it).
+			if ns, _ := dig(xr, "metadata", "namespace").(string); ns != "adhar-system" {
+				nsFile := filepath.Join(t.TempDir(), "namespace.yaml")
+				nsYAML := "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: " + ns + "\n  labels:\n    adhar.io/organisation: acme\n    adhar.io/plane: workload\n"
+				if err := os.WriteFile(nsFile, []byte(nsYAML), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--extra-resources", nsFile)
+			}
+			cmd := exec.Command(bin, args...)
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			if err := runRender(cmd); err != nil {
 				t.Fatalf("crossplane render: %v\n%s", err, stderr.String())
@@ -553,5 +540,22 @@ func TestQueueBrokerCredentialRendersWithCrossplane(t *testing.T) {
 				t.Errorf("in %s crossplane render composes queue-broker = %v", ns, hasES)
 			}
 		})
+	}
+}
+
+// A tenant Queue lives in its organisation's vhost and is used with its
+// organisation's user, both taken from the NAMESPACE's label — not from a
+// parameter a team could set to another organisation — and a Queue asking for
+// another vhost is refused.
+func TestATenantQueueLivesInItsOrganisationsVhost(t *testing.T) {
+	q := brQueue("dev", "ledger-chunks")
+	dig(q, "spec", "parameters").(map[string]any)["organisation"] = "globex" // ignored: the namespace says acme
+	docs := brRenderQueue(t, q)
+	conn := brComposed(docs, "queue-conn")
+	if dig(conn, "stringData", "vhost") != "acme" || dig(conn, "stringData", "username") != "org-acme" {
+		t.Errorf("connection vhost=%v username=%v; want the namespace's organisation acme / org-acme", dig(conn, "stringData", "vhost"), dig(conn, "stringData", "username"))
+	}
+	if store := dig(brComposed(docs, "queue-broker"), "spec", "secretStoreRef", "name"); store != "tenant-acme" {
+		t.Errorf("the broker credential comes through %v; a parameter must not move a Queue to another organisation's store", store)
 	}
 }

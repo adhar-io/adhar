@@ -1,0 +1,22 @@
+# NOT for people to write: a Project composes one per namespace it owns, in
+# adhar-system, and admission refuses any other creator (docs/design/0029 §6.2,
+# policy P6). Shown so the object is recognisable in `kubectl get tns`. Each
+# provisions two Temporal namespaces: `dev` (team code) and `dev.adhar` (the
+# platform interpreter's, which only the interpreter may write).
+apiVersion: platform.adhar.io/v1alpha1
+kind: TemporalNamespace
+metadata:
+  name: adhar-temporal-dev
+  namespace: adhar-system
+spec:
+  parameters:
+    namespace: dev
+    project: adhar
+    projectUID: 0a1b2c3d-aaaa-4bbb-8ccc-000000000001   # the owning Project's metadata.uid
+    organisation: adhar
+    team: platform
+    environment: dev
+    tier: dev
+    access: admin
+    approverGroups: []
+    interpreter: auto

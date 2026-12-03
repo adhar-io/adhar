@@ -1,0 +1,6 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata: {name: request-actor-team-member}
+userInfo:
+  username: oidc:alice@example.com
+  groups: [oidc:ws-team-acme.shop, system:authenticated]

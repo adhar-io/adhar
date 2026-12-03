@@ -16,6 +16,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: alloy
     app.kubernetes.io/component: rbac
+
 ---
 # Source: alloy/templates/configmap.yaml
 apiVersion: v1
@@ -57,20 +58,31 @@ data:
       }
     }
     
+    // One Loki tenant per organisation (design 0030): a browser event names
+    // its own app, which proves nothing about whose it is, so Faro's events
+    // are the platform organisation's (`adhar`, staff-only). Loki refuses a
+    // push that names no tenant (auth_enabled, design 0030 §6).
     loki.write "default" {
       endpoint {
-        url = "http://loki.adhar-system.svc.cluster.local:3100/loki/api/v1/push"
+        url       = "http://loki.adhar-system.svc.cluster.local:3100/loki/api/v1/push"
+        tenant_id = "adhar"
       }
     }
     
+    // Tempo keeps one tenant per organisation too (design 0030 §10). A
+    // browser span names whatever it likes, so it never picks a tenant:
+    // Faro's traces are the platform organisation's, like its logs.
     otelcol.exporter.otlp "tempo" {
       client {
         endpoint = "tempo.adhar-system.svc.cluster.local:4317"
+        headers  = { "X-Scope-OrgID" = "adhar" }
         tls {
           insecure = true
         }
       }
     }
+    
+
 ---
 # Source: alloy/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -199,6 +211,7 @@ rules:
     - /metrics
     verbs:
     - get
+
 ---
 # Source: alloy/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -221,6 +234,7 @@ subjects:
   - kind: ServiceAccount
     name: faro-alloy
     namespace: adhar-system
+
 ---
 # Source: alloy/templates/service.yaml
 apiVersion: v1
@@ -251,6 +265,7 @@ spec:
       port: 12347
       targetPort: 12347
       protocol: TCP
+
 ---
 # Source: alloy/templates/controllers/deployment.yaml
 apiVersion: apps/v1

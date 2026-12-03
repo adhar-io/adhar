@@ -155,13 +155,19 @@ adhar health                 # platform health checks
 ### Self-service resources
 
 ```bash
-adhar cache create sessions            # a Valkey cache, one node
+adhar cache create sessions            # a Valkey cache (Cache), one node
 adhar cache create sessions --replicas 2
-adhar bucket create uploads            # S3 object storage
+adhar bucket create uploads            # S3 object storage (Bucket)
+adhar repo create payments-api --team payments   # Gitea repo + CI webhook + Harbor project
 adhar database create --name orders --engine postgresql
 adhar cache connection sessions        # where host/port/uri are published
 adhar application bind <app> sessions  # mount that Secret into a workload
+adhar release create api-v42 --project shop --app api --env prod --freight <hash>
 ```
+
+Pass `-n <your namespace>` to create them where your team works; in a team's
+namespace the organisation comes from the namespace (a bucket is
+`<organisation>.<name>`, a repository lives in the organisation's Gitea).
 
 Each is a namespaced Crossplane request, so RBAC you already have decides who may
 create one, and the platform publishes the connection details as a Secret.
@@ -538,14 +544,16 @@ adhar cache create sessions --replicas 2                     # Valkey/Redis cach
 adhar bucket create uploads                                  # S3 object storage
 ```
 
-`adhar cache` defaults to **Valkey** — the BSD-licensed drop-in for Redis, managed
-here by an operator that handles failover, scaling and metrics — and publishes
-`uri`, `host`, `port` and `engine` in a `<name>-app` Secret. Every standard Redis
-client works unchanged (`valkey://` and `redis://` are interchangeable). Replicas
-are read replicas of one primary, not shards. Unlike `adhar database`, it pins the
-**adhar-controlplane** composition: there is no managed-cache composition yet, so a request
-that inherited a cloud provider would match nothing — `--provider` is the hook for
-when one exists.
+`adhar cache` asks for a **Cache** — Valkey, the BSD-licensed drop-in for Redis,
+managed here by an operator that handles failover, scaling and metrics — and the
+connection details land in a `<name>-cache` Secret. Every standard Redis client
+works unchanged (`valkey://` and `redis://` are interchangeable). Replicas are
+replicas per node; `--nodes` shards. `adhar bucket` asks for a **Bucket**
+(versioning, `--size` quota, `--expire-after` lifecycle; the data is kept when the
+Bucket is deleted unless `--keep-data=false`). Both name no composition and get
+their kind's default, so they work the same on every provider. Caches and buckets
+an older release made are a `Database` / `Storage`: `adhar database list`,
+`adhar storage list`.
 
 Bind the resulting connection Secret into an application:
 

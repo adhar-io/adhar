@@ -1,7 +1,17 @@
-# dapr-state — the store behind every environment's statestore, lockstore and
-# configstore, and behind pub/sub where the cluster runs no Kafka. The
-# Environment composition (compositions/env/local.yaml) points each
-# environment's Components here.
+# dapr-state — the PLATFORM namespace's Dapr store (adhar-system's own
+# statestore and pubsub, database 0: manifests/statestore.yaml, pubsub.yaml).
+#
+# Until 2026-12-02 it was also the store behind every environment's statestore,
+# lockstore, configstore and Redis-streams pub/sub, for every organisation, with
+# no password: one keyspace per tier, kept apart only by the namespace prefix
+# Dapr puts on SOME keys. Actor and workflow state and configuration keys carry
+# no namespace, so an app of one organisation could read another's in the same
+# tier, and any pod in a workload namespace could read all of it. Each
+# organisation now has its own store, `dapr-state-<org>`, composed by the
+# Organisation with the same settings as this one, a password in the
+# organisation's credential Secret and a NetworkPolicy admitting only the
+# organisation's namespaces (compositions/organisation/local.yaml, "Dapr
+# state"). This one admits adhar-system only (the NetworkPolicy below).
 #
 # Not the shared adhar-cache, deliberately. adhar-cache is a Valkey the operator
 # runs in CLUSTER mode (`cluster-enabled yes`, even with one node), and a
@@ -30,9 +40,8 @@
 # is business-critical declares its own state.postgresql Component on a
 # Database instead (README.md).
 #
-# No password, like adhar-cache: a credential would have to be copied into every
-# environment's namespace for every component, and the store is reachable only
-# from the namespaces the NetworkPolicy below admits.
+# No password, like adhar-cache: it is reachable from adhar-system only (the
+# NetworkPolicy below), where every pod is the platform's.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -196,9 +205,13 @@ spec:
           requests:
             storage: 2Gi
 ---
-# Who may reach the store: the environment namespaces (and preview ones), whose
-# Components point here, and the platform namespace — its own statestore, and
-# Prometheus scraping the exporter.
+# Who may reach the store: the platform namespace only — its own statestore and
+# pubsub, and Prometheus scraping the exporter. Environment namespaces were
+# admitted until 2026-12-02; their components now point at their organisation's
+# own store. ⚠ On a cluster that ran Dapr apps before that, push this only after
+# the controller release AND every Dapr app has restarted onto the new
+# components (MIGRATION in application/dapr/README.md, "Per-organisation state").
+# TestTheSharedDaprStateAdmitsOnlyThePlatform.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -214,11 +227,6 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
-        - namespaceSelector:
-            matchExpressions:
-              - key: adhar.io/plane
-                operator: In
-                values: [workload, preview]
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: adhar-system

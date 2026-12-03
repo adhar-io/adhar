@@ -1,0 +1,129 @@
+# TLS for the engine (docs/design/0029 §5.8, D-14).
+#
+# A CA of the package's OWN: a namespaced selfSigned Issuer signs the CA
+# certificate, and a namespaced CA Issuer signs the two serving certificates —
+# all in adhar-system, so no other package can sign with this CA, and the package
+# adds no ClusterIssuer.
+#
+#   temporal-internode-tls  mutual TLS between every server service (frontend,
+#                           internal-frontend, history, matching, worker). Clients
+#                           verify the fixed serverName below, whatever address
+#                           they dialled, so the SAN list is that name.
+#   temporal-frontend-tls   the public frontend (7233 gRPC, 7243 HTTP). Server TLS
+#                           only: tenant identity is the JWT, not a certificate.
+#   temporal-frontend-ca    ca.crt ALONE, for every client of the frontend (the
+#                           web UI here; the console and the interpreters in T1).
+#                           Copied by ESO out of the serving Secret so that no
+#                           client — and no RBAC grant that lets a composition read
+#                           it — ever names a Secret that holds a private key.
+#
+# Wave -4: Ready before the server pods (wave 0) mount them. cert-manager renews at
+# two thirds of the lifetime; the server re-reads rotated files (V-13).
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: temporal-selfsigned
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: temporal-ca
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  isCA: true
+  commonName: adhar-temporal-ca
+  secretName: temporal-ca
+  duration: 87600h      # 10 years: rotating the CA means re-trusting every client
+  renewBefore: 720h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {name: temporal-selfsigned, kind: Issuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: temporal-ca
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  ca:
+    secretName: temporal-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: temporal-internode
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  secretName: temporal-internode-tls
+  commonName: temporal-internode.adhar-system.svc
+  dnsNames:
+    - temporal-internode.adhar-system.svc
+  duration: 2160h
+  renewBefore: 720h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [server auth, client auth, digital signature, key encipherment]
+  issuerRef: {name: temporal-ca, kind: Issuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: temporal-frontend
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  secretName: temporal-frontend-tls
+  commonName: temporal-frontend.adhar-system.svc
+  dnsNames:
+    - temporal-frontend.adhar-system.svc
+    - temporal-frontend.adhar-system.svc.cluster.local
+    - temporal-frontend.adhar-system
+    - temporal-frontend
+  duration: 2160h
+  renewBefore: 720h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [server auth, digital signature, key encipherment]
+  issuerRef: {name: temporal-ca, kind: Issuer}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: temporal-frontend-ca
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  # The CA is ten years; an hour is plenty, and a rotated CA arrives within it.
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: platform}
+  target:
+    name: temporal-frontend-ca
+    template:
+      metadata:
+        labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: tls}
+  data:
+    - secretKey: ca.crt
+      remoteRef: {key: temporal-frontend-tls, property: ca.crt}

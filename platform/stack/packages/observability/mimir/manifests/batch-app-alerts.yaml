@@ -54,6 +54,13 @@
 #
 # Severity `auto`, as on the composed rules: critical in prod, warning elsewhere.
 # promtool tests: platform/controllers/adharplatform/testdata/batch-app-alerts/.
+#
+# One Mimir tenant per organisation (design 0030 D9): a team's run pod pushes
+# its meters into ITS organisation's tenant, so a rule evaluated in one tenant
+# sees one organisation. adhar.io/rules-tenants: every makes the
+# observability-tenants loader load this rule into EVERY organisation's tenant
+# (and the platform's), each copy labelled adhar_ruler_tenant/organisation with
+# that organisation, which is how the console files its alerts.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -64,6 +71,7 @@ metadata:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
   labels:
     adhar.io/rules-target: mimir
+    adhar.io/rules-tenants: every
     adhar.io/component: batch
     app.kubernetes.io/name: adhar-batch
     app.kubernetes.io/part-of: adhar

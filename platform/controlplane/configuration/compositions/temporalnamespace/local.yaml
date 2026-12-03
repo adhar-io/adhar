@@ -1,0 +1,942 @@
+---
+# TemporalNamespace — the Temporal side of one Kubernetes namespace a Project
+# owns (docs/design/0029 §6.2-§6.3; README.md beside this file).
+#
+# For Kubernetes namespace <ns> it composes:
+#   * a provisioner Job (adhar-system) that creates the Temporal namespaces <ns>
+#     (team code) and <ns>.adhar (the interpreter's, ONE writer), records the
+#     owning Project's uid in their data, sets retention and archival, and adds
+#     the search attributes. It holds the provisioner's temporal-system:admin
+#     token and NO Keycloak power (T0 V-9);
+#   * a Keycloak REQUEST (ConfigMap temporal-req-<h>, labelled) that the keycloak
+#     package's reconciler turns into the namespace roles, their composites into
+#     the team's and the org admins' container roles, and the interpreter's
+#     client. Only provider-kubernetes may write such a ConfigMap (a fail-closed
+#     policy in the keycloak package);
+#   * in <ns>: the step identities, the frontend CA, a request quota, the
+#     approver binding and the interpreter's Role (no Secrets);
+#   * in adhar-system, while the interpreter is wanted: its ServiceAccount,
+#     client secret, Deployment, PodMonitor, network policy and (where KEDA
+#     runs) ScaledObject.
+#
+# IDENTITY IS NEVER TAKEN FROM THE PARAMETERS (§6.2, Appendix A #1). Before
+# anything is composed the template requires: the XR is in adhar-system and is
+# controlled by a Project XR whose uid, name, organisation and team equal the
+# parameters; the target Namespace carries that project's labels (and its uid
+# when it has one); the name is not reserved (INV-T16). Any mismatch is a
+# `fail`: the XR reports why and nothing is applied, so nothing is granted.
+#
+# The Namespace itself is NEVER patched here: its labels (adhar.io/project-uid,
+# adhar.io/temporal-namespace) come from the Project composition, which already
+# manages it — two provider-kubernetes Objects on one object do not merge.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: temporalnamespace-local
+  labels:
+    feature: temporal
+    provider: local
+spec:
+  compositeTypeRef:
+    apiVersion: platform.adhar.io/v1alpha1
+    kind: TemporalNamespace
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource -}}
+            {{- $xrns := $xr.metadata.namespace -}}
+            {{- $p := dig "spec" "parameters" dict $xr -}}
+            {{- $ns := toString (get $p "namespace") -}}
+            {{- $project := toString (get $p "project") -}}
+            {{- $uid := toString (get $p "projectUID") -}}
+            {{- $org := toString (get $p "organisation") -}}
+            {{- $team := toString (get $p "team") -}}
+            {{- $env := toString (dig "environment" "" $p) -}}
+            {{- $tier := toString (dig "tier" "dev" $p) -}}
+            {{- $approvers := dig "approverGroups" (list) $p -}}
+            {{- $mode := toString (dig "interpreter" "auto" $p) -}}
+            {{- $observed := default (dict) .observed.resources -}}
+            {{- $h := trunc 10 (sha256sum $ns) -}}
+            {{- $canvas := printf "%s.adhar" $ns -}}
+            {{- $interp := printf "interp-%s" $h -}}
+            {{- $clientID := printf "temporal-w-%s-interpreter" $ns -}}
+            {{- $clientSecret := printf "temporal-w-%s-interp" $h -}}
+            {{- /* ── INV-T16: reserved names, refused before anything else ── */ -}}
+            {{- if or (has $ns (list "default" "adhar-system" "temporal-system")) (hasPrefix "temporal-" $ns) (hasPrefix "kube-" $ns) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) (gt (len $ns) 63) -}}
+            {{-   fail (printf "TemporalNamespace %s: %q is reserved or not a namespace name (temporal-system, default, temporal-*, adhar-system and kube-* never become Temporal namespaces)" $xr.metadata.name $ns) -}}
+            {{- end -}}
+            {{- if ne $xrns "adhar-system" -}}
+            {{-   fail (printf "TemporalNamespace %s must live in adhar-system (it is composed by a Project there), not %s" $xr.metadata.name $xrns) -}}
+            {{- end -}}
+            {{- /* ── the owning Project, from the XR's controller reference ── */ -}}
+            {{- $ownerName := "" -}}
+            {{- range (dig "metadata" "ownerReferences" (list) $xr) -}}
+            {{-   if and (eq (toString (get . "kind")) "Project") (eq (toString (get . "uid")) $uid) (hasPrefix "platform.adhar.io/" (toString (get . "apiVersion"))) }}{{ $ownerName = toString (get . "name") }}{{ end -}}
+            {{- end -}}
+            {{- if not $ownerName -}}
+            {{-   fail (printf "TemporalNamespace %s is not controlled by the Project %s (uid %s) it names; only a Project composes one" $xr.metadata.name $project $uid) -}}
+            {{- end -}}
+            {{- $extras := merge (default (dict) .extraResources) (default (dict) .requiredResources) -}}
+            {{- $known := and (hasKey $extras "targetNamespace") (hasKey $extras "ownerProject") -}}
+            {{- $nsFound := false -}}
+            {{- $nsLabels := dict -}}
+            {{- $refusal := "" -}}
+            {{- if $known -}}
+            {{-   $proj := dict -}}
+            {{-   range (default (list) (getExtraResources . "ownerProject")) }}{{ $proj = default (dict) .resource }}{{ end -}}
+            {{-   $pp := dig "spec" "parameters" (dict) $proj -}}
+            {{-   if not $proj -}}
+            {{-     $refusal = printf "its Project %s does not exist in adhar-system" $ownerName -}}
+            {{-   else if ne (dig "metadata" "uid" "" $proj) $uid -}}
+            {{-     $refusal = printf "Project %s has uid %s, not %s" $ownerName (dig "metadata" "uid" "" $proj) $uid -}}
+            {{-   else if or (ne (toString (dig "name" $ownerName $pp)) $project) (ne (toString (dig "organisation" "adhar" $pp)) $org) (ne (toString (dig "team" "platform" $pp)) $team) -}}
+            {{-     $refusal = printf "Project %s is %s/%s/%s, not the %s/%s/%s this TemporalNamespace names" $ownerName (dig "organisation" "adhar" $pp) (dig "team" "platform" $pp) (dig "name" $ownerName $pp) $org $team $project -}}
+            {{-   end -}}
+            {{-   range (default (list) (getExtraResources . "targetNamespace")) }}{{ $nsFound = true }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{-   if and (not $refusal) $nsFound -}}
+            {{-     $orgHome := and (eq $ns $org) (eq $project $org) -}}
+            {{-     $lp := toString (get $nsLabels "adhar.io/project") -}}
+            {{-     $lt := toString (get $nsLabels "adhar.io/team") -}}
+            {{-     $lu := toString (get $nsLabels "adhar.io/project-uid") -}}
+            {{-     if ne (toString (get $nsLabels "adhar.io/organisation")) $org -}}
+            {{-       $refusal = printf "namespace %s belongs to organisation %q, not %q" $ns (get $nsLabels "adhar.io/organisation") $org -}}
+            {{-     else if and $lp (ne $lp $project) -}}
+            {{-       $refusal = printf "namespace %s belongs to project %q, not %q" $ns $lp $project -}}
+            {{-     else if and (not $lp) (not $orgHome) -}}
+            {{-       $refusal = printf "namespace %s carries no adhar.io/project label; it is not project %s's" $ns $project -}}
+            {{-     else if and $lt (ne $lt $team) -}}
+            {{-       $refusal = printf "namespace %s belongs to team %q, not %q" $ns $lt $team -}}
+            {{-     else if and $lu (ne $lu $uid) -}}
+            {{-       $refusal = printf "namespace %s belongs to project uid %s, not %s (a project of the same name was recreated; a platform admin must purge the old Temporal namespaces)" $ns $lu $uid -}}
+            {{-     end -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- if $refusal -}}
+            {{-   fail (printf "TemporalNamespace %s refused: %s" $xr.metadata.name $refusal) -}}
+            {{- end -}}
+            {{- /* ── the descriptor (package installed?), the CA, the platform image ── */ -}}
+            {{- $desc := dict -}}
+            {{- range (default (list) (getExtraResources . "descriptor")) }}{{ $desc = dig "resource" "data" (dict) . }}{{ end -}}
+            {{- $retention := toString (dig "retention" (get (dict "dev" "72h" "test" "168h" "prod" "720h") $tier) $p) -}}
+            {{- $archivalAvailable := ne (toString (default "true" (get $desc "archivalAvailable"))) "false" -}}
+            {{- $archival := and $archivalAvailable (dig "archival" (eq $tier "prod") $p) -}}
+            {{- $archivalURI := toString (default "s3://temporal-archive" (get $desc "archivalURI")) -}}
+            {{- $ca := "" -}}
+            {{- range (default (list) (getExtraResources . "caSecret")) }}{{ $ca = b64dec (toString (dig "resource" "data" "ca.crt" "" .)) }}{{ end -}}
+            {{- if not $ca }}{{ $ca = toString (dig "ca" "resource" "spec" "forProvider" "manifest" "data" "ca.crt" "" $observed) }}{{ end -}}
+            {{- $image := "" -}}
+            {{- range (default (list) (getExtraResources . "platformImage")) -}}
+            {{-   range (dig "resource" "spec" "template" "spec" "containers" (list) .) }}{{ if eq (get . "name") "manager" }}{{ $image = get . "image" }}{{ end }}{{ end -}}
+            {{- end -}}
+            {{- if not $image -}}
+            {{-   range (dig "interp-deployment" "resource" "spec" "forProvider" "manifest" "spec" "template" "spec" "containers" (list) $observed) }}{{ if eq (get . "name") "interpreter" }}{{ $image = get . "image" }}{{ end }}{{ end -}}
+            {{- end -}}
+            {{- $keda := gt (len (default (list) (getExtraResources . "kedaCRD"))) 0 -}}
+            {{- /* ── is the interpreter wanted? (D-37; sticky) ── */ -}}
+            {{- /* DurableWorkflows are listed only once their CRD exists: listing a kind the API
+                   server does not serve fails the whole composition. */ -}}
+            {{- $dwfCRD := gt (len (default (list) (getExtraResources . "durableWorkflowsCRD"))) 0 -}}
+            {{- $usage := gt (add (len (default (list) (getExtraResources . "durableWorkflows"))) (len (default (list) (getExtraResources . "durableWorkers")))) 0 -}}
+            {{- $had := hasKey $observed "interp-deployment" -}}
+            {{- $drainJob := printf "tns-%s-drain" $h -}}
+            {{- $drained := gt (int (default 0 (dig "interp-drain" "resource" "status" "atProvider" "manifest" "status" "succeeded" 0 $observed))) 0 -}}
+            {{- $blockedBy := "" -}}
+            {{- $want := or (eq $mode "on") (and (eq $mode "auto") (or $usage $had)) -}}
+            {{- if and (eq $mode "off") $had (not $drained) -}}
+            {{-   $want = true -}}
+            {{-   $blockedBy = printf "interpreter: off waits for Job %s to find no open executions in %s and %s" $drainJob $ns $canvas -}}
+            {{- end -}}
+            {{- if and $want (not $image) -}}
+            {{-   $blockedBy = "the platform image is not known yet (Deployment adhar-system/adhar-controller-manager not found)" -}}
+            {{- end -}}
+            {{- $deploy := and $want (ne $image "") -}}
+            {{- /* ── the provisioner Job: named by the declaration, re-runs when it changes ── */ -}}
+            {{- $decl := dict "v" 1 "ns" $ns "uid" $uid "project" $project "org" $org "env" $env "tier" $tier "retention" $retention "archival" $archival "uri" $archivalURI -}}
+            {{- $jobHash := trunc 8 (sha256sum (toJson $decl)) -}}
+            {{- $jobName := printf "%s-%s" (printf "tns-%s" $ns | trunc 54 | trimSuffix "-") $jobHash -}}
+            {{- $obsJob := dig "provisioner" "resource" "status" "atProvider" "manifest" "status" (dict) $observed -}}
+            {{- $obsJobName := toString (dig "provisioner" "resource" "spec" "forProvider" "manifest" "metadata" "name" "" $observed) -}}
+            {{- $provisioned := and (eq $obsJobName $jobName) (gt (int (default 0 (get $obsJob "succeeded"))) 0) -}}
+            {{- $labels := dict "adhar.io/organisation" $org "adhar.io/team" $team "adhar.io/project" $project "adhar.io/temporal-namespace" $ns "app.kubernetes.io/part-of" "temporal" -}}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              ownerProject:
+                apiVersion: platform.adhar.io/v1alpha1
+                kind: Project
+                matchName: {{ $ownerName | quote }}
+                namespace: adhar-system
+              targetNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $ns | quote }}
+              descriptor:
+                apiVersion: v1
+                kind: ConfigMap
+                matchName: adhar-temporal
+                namespace: adhar-system
+              # ca.crt ALONE (temporal package tls.yaml); never the serving Secret.
+              caSecret:
+                apiVersion: v1
+                kind: Secret
+                matchName: temporal-frontend-ca
+                namespace: adhar-system
+              # The interpreter is the platform's own binary: the release this cluster runs.
+              platformImage:
+                apiVersion: apps/v1
+                kind: Deployment
+                matchName: adhar-controller-manager
+                namespace: adhar-system
+              durableWorkflowsCRD:
+                apiVersion: apiextensions.k8s.io/v1
+                kind: CustomResourceDefinition
+                matchName: durableworkflows.workflows.adhar.io
+              {{- if $dwfCRD }}
+              durableWorkflows:
+                apiVersion: workflows.adhar.io/v1alpha1
+                kind: DurableWorkflow
+                matchLabels: {}
+                namespace: {{ $ns | quote }}
+              {{- end }}
+              durableWorkers:
+                apiVersion: platform.adhar.io/v1alpha1
+                kind: DurableWorker
+                matchLabels: {}
+                namespace: {{ $ns | quote }}
+              kedaCRD:
+                apiVersion: apiextensions.k8s.io/v1
+                kind: CustomResourceDefinition
+                matchName: scaledobjects.keda.sh
+            {{- if and $known $nsFound }}
+            ---
+            # The Temporal namespaces <ns> and <ns>.adhar. Refuses BEFORE any call when
+            # an existing namespace's data does not carry this project's uid (T-11):
+            # `--data` values are JSON (T0 V-14), so the uid is the JSON text "<uid>".
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: provisioner
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $provisioned | quote }}
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: batch/v1
+                  kind: Job
+                  metadata:
+                    name: {{ $jobName | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/component: temporal-provisioner
+                  spec:
+                    # Runs once per declaration (no TTL, so it is observed as done); the
+                    # server may still be starting on a fresh cluster.
+                    backoffLimit: 20
+                    template:
+                      metadata:
+                        labels:
+                          app.kubernetes.io/component: temporal-provisioner
+                          adhar.io/temporal-namespace: {{ $ns | quote }}
+                      spec:
+                        restartPolicy: OnFailure
+                        enableServiceLinks: false
+                        automountServiceAccountToken: false
+                        securityContext:
+                          runAsNonRoot: true
+                          runAsUser: 1000
+                          seccompProfile: { type: RuntimeDefault }
+                        containers:
+                          - name: provision
+                            image: temporalio/admin-tools:1.32.2
+                            securityContext:
+                              allowPrivilegeEscalation: false
+                              readOnlyRootFilesystem: true
+                              capabilities: { drop: [ALL] }
+                            env:
+                              # Every input is an environment variable, never spliced into the script.
+                              - { name: NS, value: {{ $ns | quote }} }
+                              - { name: PROJECT, value: {{ $project | quote }} }
+                              - { name: PROJECT_UID, value: {{ $uid | quote }} }
+                              - { name: ORGANISATION, value: {{ $org | quote }} }
+                              - { name: RETENTION, value: {{ $retention | quote }} }
+                              - { name: ARCHIVAL, value: {{ ternary "enabled" "disabled" $archival | quote }} }
+                              - { name: ARCHIVAL_URI, value: {{ $archivalURI | quote }} }
+                              - { name: DESCRIPTION, value: {{ printf "%s/%s %s" $org $project (default "home" $env) | quote }} }
+                              - { name: TOKEN_URL, value: "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/token" }
+                              - { name: TEMPORAL_ADDRESS, value: "temporal-frontend.adhar-system.svc.cluster.local:7233" }
+                              - { name: TEMPORAL_TLS_SERVER_NAME, value: "temporal-frontend.adhar-system.svc" }
+                              - { name: TEMPORAL_TLS_CA_PATH, value: /etc/temporal/ca/ca.crt }
+                            command: [sh, -c]
+                            args:
+                              - |
+                                set -eu
+                                # INV-T16, again, before any call.
+                                case "$NS" in
+                                  default|adhar-system|temporal-*|kube-*|"") echo "refused: $NS is reserved"; exit 2 ;;
+                                esac
+                                # The provisioner's token (temporal-system:admin, 300 s): the
+                                # secret travels in a file, never on a command line or in the log.
+                                umask 077
+                                printf 'grant_type=client_credentials&client_id=%s&client_secret=%s' \
+                                  "$(cat "${CRED_DIR:-/etc/temporal/provisioner}/clientId")" "$(cat "${CRED_DIR:-/etc/temporal/provisioner}/clientSecret")" > "${TMPDIR:-/tmp}/token-request"
+                                wget -q -O "${TMPDIR:-/tmp}/token" --post-file="${TMPDIR:-/tmp}/token-request" "$TOKEN_URL"
+                                rm -f "${TMPDIR:-/tmp}/token-request"
+                                TEMPORAL_API_KEY=$(sed -n 's/.*"access_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${TMPDIR:-/tmp}/token")
+                                rm -f "${TMPDIR:-/tmp}/token"
+                                [ -n "$TEMPORAL_API_KEY" ] || { echo "no provisioner token"; exit 1; }
+                                export TEMPORAL_API_KEY
+                                want_uid="\"adhar.io/project-uid\":\"\\\"$PROJECT_UID\\\"\""
+                                # Pass 1: ask about BOTH namespaces and refuse before changing either.
+                                for tns in "$NS" "$NS.adhar"; do
+                                  if out=$(temporal operator namespace describe --namespace "$tns" -o json 2>&1); then
+                                    flat=$(printf '%s' "$out" | tr -d ' \n\t\r')
+                                    case "$flat" in
+                                      *"$want_uid"*) : ;;
+                                      *'"adhar.io/project-uid"'*) echo "refused: Temporal namespace $tns belongs to another project (T-11); a platform admin must purge it"; exit 3 ;;
+                                      *) echo "refused: Temporal namespace $tns exists without an owning project uid (T-11)"; exit 3 ;;
+                                    esac
+                                  else
+                                    case "$out" in
+                                      *[Nn]ot[[:space:]]found*|*NotFound*) : ;;
+                                      *) echo "could not describe $tns (not the same as absent): $out"; exit 1 ;;
+                                    esac
+                                  fi
+                                done
+                                # Pass 2: create what is missing, then converge what may change.
+                                for tns in "$NS" "$NS.adhar"; do
+                                  if ! temporal operator namespace describe --namespace "$tns" -o json >/dev/null 2>&1; then
+                                    temporal operator namespace create --namespace "$tns" \
+                                      --retention "$RETENTION" --description "$DESCRIPTION" \
+                                      --history-archival-state "$ARCHIVAL" --history-uri "$ARCHIVAL_URI" \
+                                      --visibility-archival-state "$ARCHIVAL" --visibility-uri "$ARCHIVAL_URI" \
+                                      --data "adhar.io/project-uid=\"$PROJECT_UID\"" \
+                                      --data "adhar.io/project=\"$PROJECT\"" \
+                                      --data "adhar.io/organisation=\"$ORGANISATION\""
+                                  fi
+                                  temporal operator namespace update --namespace "$tns" \
+                                    --retention "$RETENTION" --description "$DESCRIPTION" \
+                                    --history-archival-state "$ARCHIVAL" --visibility-archival-state "$ARCHIVAL"
+                                done
+                                # Search attributes (§4.7); the same name and type twice is success (V-14).
+                                for a in AdharDefinition AdharSpecHash AdharSubmitter AdharProvenance AdharApplication AdharEnvironment AdharAwaiting; do
+                                  temporal operator search-attribute create --namespace "$NS.adhar" --name "$a" --type Keyword
+                                done
+                                for a in AdharApplication AdharEnvironment AdharSubmitter; do
+                                  temporal operator search-attribute create --namespace "$NS" --name "$a" --type Keyword
+                                done
+                                echo "provisioned $NS and $NS.adhar"
+                            volumeMounts:
+                              - { name: ca, mountPath: /etc/temporal/ca, readOnly: true }
+                              - { name: provisioner, mountPath: /etc/temporal/provisioner, readOnly: true }
+                              - { name: tmp, mountPath: /tmp }
+                            resources:
+                              requests: { cpu: 10m, memory: 32Mi }
+                              limits: { memory: 128Mi }
+                        volumes:
+                          - name: ca
+                            secret: { secretName: temporal-frontend-ca, items: [ { key: ca.crt, path: ca.crt } ] }
+                          - name: provisioner
+                            secret: { secretName: temporal-provisioner }
+                          - name: tmp
+                            emptyDir: { sizeLimit: 1Mi }
+            ---
+            # The Keycloak half of provisioning (T0 V-9): a REQUEST the keycloak
+            # package's reconciler validates and carries out with the realm admin it
+            # already holds. Only provider-kubernetes may write one (fail-closed policy).
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: keycloak-request
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: {{ printf "temporal-req-%s" $h | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      adhar.io/temporal-tenancy-request: "true"
+                  data:
+                    request.json: {{ toJson (dict "kind" "namespace" "namespace" $ns "organisation" $org "team" $team "project" $project "projectUID" $uid "interpreter" $deploy "interpreterSecret" $clientSecret) | quote }}
+            ---
+            # Step identities (INV-T15): the interpreter fixes them, a definition cannot.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: sa-step
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: adhar-durable-step
+                    namespace: {{ $ns | quote }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  automountServiceAccountToken: false
+            ---
+            # Resource steps run as this; the platform grants it NOTHING — the team
+            # binds whatever its resource steps need in its own manifests.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: sa-resource
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: adhar-durable-resource
+                    namespace: {{ $ns | quote }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+            {{- if $ca }}
+            ---
+            # The frontend's CA (public certificate only) for team workers in <ns>.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: ca
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: adhar-temporal-ca
+                    namespace: {{ $ns | quote }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  data:
+                    ca.crt: {{ $ca | quote }}
+            {{- end }}
+            ---
+            # Bounded request objects on the API server (0026 INV-7). A namespace may
+            # hold several ResourceQuotas; each is enforced on its own, so this never
+            # touches the project's or environment's quota.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: request-quota
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ResourceQuota
+                  metadata:
+                    name: adhar-durable-requests
+                    namespace: {{ $ns | quote }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  spec:
+                    hard:
+                      count/durableruns.workflows.adhar.io: "2000"
+                      count/durableapprovals.workflows.adhar.io: "2000"
+                      count/durablerunactions.workflows.adhar.io: "2000"
+            {{- if $approvers }}
+            ---
+            # Who may approve here besides edit/admin holders (§4.3; Q-12: a prod
+            # environment with none named gets the organisation's admins — the
+            # Project resolves that before it gets here).
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: approver-binding
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: adhar-durable-approver
+                    namespace: {{ $ns | quote }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: adhar-durable-approver }
+                  subjects:
+                    {{- range $approvers }}
+                    - { apiGroup: rbac.authorization.k8s.io, kind: Group, name: {{ printf "oidc:%s" (trimPrefix "oidc:" (toString .)) | quote }} }
+                    {{- end }}
+            {{- end }}
+            {{- if $deploy }}
+            ---
+            # What the interpreter may do in <ns>: run step Jobs, read its definitions
+            # and requests, write their status. NO Secrets (INV-T15).
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-role
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: Role
+                  metadata:
+                    name: adhar-interpreter
+                    namespace: {{ $ns | quote }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  rules:
+                    - apiGroups: [batch]
+                      resources: [jobs]
+                      verbs: [create, get, list, watch, delete]
+                    - apiGroups: [""]
+                      resources: [pods]
+                      verbs: [get, list, watch]
+                    - apiGroups: [""]
+                      resources: [pods/log]
+                      verbs: [get]
+                    - apiGroups: [workflows.adhar.io]
+                      resources: [durableworkflows, durableruns, durableapprovals, durablerunactions]
+                      verbs: [get, list, watch]
+                    - apiGroups: [workflows.adhar.io]
+                      resources: [durableworkflows/status, durableruns/status, durableapprovals/status, durablerunactions/status]
+                      verbs: [get, update, patch]
+                    - apiGroups: [platform.adhar.io]
+                      resources: [durableworkers]
+                      verbs: [get, list, watch]
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-rolebinding
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: adhar-interpreter
+                    namespace: {{ $ns | quote }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-interpreter }
+                  subjects:
+                    - { kind: ServiceAccount, name: {{ $interp | quote }}, namespace: adhar-system }
+            ---
+            # The interpreter lives in adhar-system (D-37): a tenant can read neither
+            # its credential nor its pod.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-sa
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: {{ $interp | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/component: adhar-interpreter
+            ---
+            # The interpreter's Keycloak client secret, minted ONCE in adhar-system and
+            # never through the organisation's store (INV-T6); the keycloak reconciler
+            # registers the client from it.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-secret-generator
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: generators.external-secrets.io/v1alpha1
+                  kind: Password
+                  metadata:
+                    name: {{ $clientSecret | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  spec: { length: 40, digits: 8, symbols: 0, noUpper: false, allowRepeat: true }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-secret
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: external-secrets.io/v1
+                  kind: ExternalSecret
+                  metadata:
+                    name: {{ $clientSecret | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  spec:
+                    refreshInterval: "0"
+                    refreshPolicy: CreatedOnce
+                    target:
+                      name: {{ $clientSecret | quote }}
+                      template:
+                        engineVersion: v2
+                        data:
+                          clientId: {{ $clientID | quote }}
+                          clientSecret: "{{ "{{" }} .password {{ "}}" }}"
+                    dataFrom:
+                      - sourceRef:
+                          generatorRef:
+                            apiVersion: generators.external-secrets.io/v1alpha1
+                            kind: Password
+                            name: {{ $clientSecret | quote }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-deployment
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: apps/v1
+                  kind: Deployment
+                  metadata:
+                    name: {{ $interp | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/name: adhar-interpreter
+                      app.kubernetes.io/component: adhar-interpreter
+                  spec:
+                    {{- if not $keda }}
+                    replicas: 1
+                    {{- end }}
+                    strategy: { type: Recreate }
+                    selector:
+                      matchLabels:
+                        app.kubernetes.io/name: adhar-interpreter
+                        adhar.io/temporal-namespace: {{ $ns | quote }}
+                    template:
+                      metadata:
+                        labels:
+                          app.kubernetes.io/name: adhar-interpreter
+                          app.kubernetes.io/component: adhar-interpreter
+                          adhar.io/temporal-namespace: {{ $ns | quote }}
+                      spec:
+                        serviceAccountName: {{ $interp | quote }}
+                        enableServiceLinks: false
+                        terminationGracePeriodSeconds: 60
+                        securityContext:
+                          runAsNonRoot: true
+                          seccompProfile: { type: RuntimeDefault }
+                        containers:
+                          - name: interpreter
+                            image: {{ $image | quote }}
+                            args: [workflow, interpreter, {{ printf "--namespace=%s" $ns | quote }}]
+                            env:
+                              - { name: ADHAR_TEMPORAL_ADDRESS, value: "temporal-frontend.adhar-system.svc.cluster.local:7233" }
+                              - { name: ADHAR_TEMPORAL_TLS_SERVER_NAME, value: "temporal-frontend.adhar-system.svc" }
+                              - { name: ADHAR_TEMPORAL_CA_FILE, value: /etc/temporal/ca/ca.crt }
+                              - { name: ADHAR_TEMPORAL_OIDC_TOKEN_URL, value: "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/token" }
+                              - { name: ADHAR_TEMPORAL_OIDC_CLIENT_ID, value: {{ $clientID | quote }} }
+                              - { name: ADHAR_TEMPORAL_OIDC_CLIENT_SECRET_FILE, value: /etc/temporal/client/clientSecret }
+                              # Step pods run the output wrapper and the HTTP step from
+                              # the platform's own image (§7.11) — the interpreter's.
+                              - { name: ADHAR_PLATFORM_IMAGE, value: {{ $image | quote }} }
+                            ports:
+                              - { name: metrics, containerPort: 9464 }
+                              - { name: health, containerPort: 8081 }
+                            livenessProbe:
+                              httpGet: { path: /healthz, port: health }
+                              periodSeconds: 20
+                              timeoutSeconds: 5
+                              failureThreshold: 3
+                            readinessProbe:
+                              httpGet: { path: /readyz, port: health }
+                              periodSeconds: 10
+                              timeoutSeconds: 3
+                              failureThreshold: 3
+                            securityContext:
+                              allowPrivilegeEscalation: false
+                              readOnlyRootFilesystem: true
+                              capabilities: { drop: [ALL] }
+                            # Requests pending V-8 (interpreter RSS/CPU, T1).
+                            resources:
+                              requests: { cpu: 20m, memory: 48Mi }
+                              limits: { memory: 128Mi }
+                            volumeMounts:
+                              - { name: ca, mountPath: /etc/temporal/ca, readOnly: true }
+                              - { name: client, mountPath: /etc/temporal/client, readOnly: true }
+                              - { name: tmp, mountPath: /tmp }
+                        volumes:
+                          - name: ca
+                            secret: { secretName: temporal-frontend-ca, items: [ { key: ca.crt, path: ca.crt } ] }
+                          - name: client
+                            secret: { secretName: {{ $clientSecret | quote }}, items: [ { key: clientSecret, path: clientSecret } ] }
+                          - name: tmp
+                            emptyDir: { sizeLimit: 16Mi }
+            ---
+            # SDK metrics carry `namespace` = the TEMPORAL namespace (F-13).
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-podmonitor
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: monitoring.coreos.com/v1
+                  kind: PodMonitor
+                  metadata:
+                    name: {{ $interp | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  spec:
+                    jobLabel: app.kubernetes.io/name
+                    selector:
+                      matchLabels:
+                        app.kubernetes.io/name: adhar-interpreter
+                        adhar.io/temporal-namespace: {{ $ns | quote }}
+                    podMetricsEndpoints:
+                      - port: metrics
+                        path: /metrics
+                        interval: 30s
+                        metricRelabelings:
+                          - action: replace
+                            sourceLabels: [exported_namespace]
+                            regex: (.+)
+                            targetLabel: temporal_namespace
+                          - action: labeldrop
+                            regex: exported_namespace
+            ---
+            # INV-T15: the interpreter reaches the frontend, Keycloak and the API server
+            # (and DNS) — never a tenant. HTTP steps leave from the tenant namespace.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-egress
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: cilium.io/v2
+                  kind: CiliumNetworkPolicy
+                  metadata:
+                    name: {{ $interp | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  spec:
+                    endpointSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: adhar-interpreter
+                        adhar.io/temporal-namespace: {{ $ns | quote }}
+                    egress:
+                      - toEndpoints:
+                          - matchLabels: { k8s:io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns }
+                        toPorts:
+                          - ports: [ { port: "53", protocol: UDP }, { port: "53", protocol: TCP } ]
+                      - toEndpoints:
+                          - matchLabels: { k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/instance: temporal, app.kubernetes.io/component: frontend }
+                        toPorts:
+                          - ports: [ { port: "7233", protocol: TCP } ]
+                      - toEndpoints:
+                          - matchLabels: { k8s:io.kubernetes.pod.namespace: adhar-system, app: keycloak }
+                        toPorts:
+                          - ports: [ { port: "8080", protocol: TCP } ]
+                      - toEntities: [kube-apiserver]
+                    ingress:
+                      - fromEndpoints:
+                          - matchLabels: { k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: prometheus }
+                        toPorts:
+                          - ports: [ { port: "9464", protocol: TCP } ]
+                      - fromEntities: [host]
+                        toPorts:
+                          - ports: [ { port: "8081", protocol: TCP } ]
+            {{- if $keda }}
+            ---
+            # Scale to zero in production (D-40), from platform Prometheus — no Temporal
+            # credential. minReplicaCount stays 1 until V-23 (the backlog series) and
+            # V-28 (the trigger wakes a sleeping interpreter for a run, a timer and a
+            # backlog) are verified; with min = max = 1 the object changes nothing yet.
+            # Composed directly beside the XR (both in adhar-system), not through an Object.
+            apiVersion: keda.sh/v1alpha1
+            kind: ScaledObject
+            metadata:
+              name: {{ $interp | quote }}
+              namespace: adhar-system
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-scaler
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec:
+              scaleTargetRef: { name: {{ $interp | quote }} }
+              minReplicaCount: 1
+              maxReplicaCount: 1
+              cooldownPeriod: 600
+              triggers:
+                - type: prometheus
+                  metadata:
+                    serverAddress: http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090
+                    threshold: "1"
+                    activationThreshold: "0"
+                    query: {{ printf "sum(approximate_backlog_count{temporal_namespace=~\"%s(\\\\.adhar)?\",task_queue=\"adhar-interpreter\"} or vector(0)) + sum(temporal_worker_task_slots_used{temporal_namespace=~\"%s(\\\\.adhar)?\",job=\"adhar-interpreter\"} or vector(0)) + sum(adhar_durable_requests_pending{namespace=\"%s\"} or vector(0))" $ns $ns $ns | quote }}
+            {{- end }}
+            {{- if and (eq $mode "off") $had }}
+            ---
+            # interpreter: off is honoured only once no execution is open (§6.3 step 5).
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-drain
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $drained | quote }}
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: batch/v1
+                  kind: Job
+                  metadata:
+                    name: {{ $drainJob | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/component: temporal-provisioner
+                  spec:
+                    backoffLimit: 100
+                    template:
+                      metadata:
+                        labels: { app.kubernetes.io/component: temporal-provisioner }
+                      spec:
+                        restartPolicy: OnFailure
+                        enableServiceLinks: false
+                        automountServiceAccountToken: false
+                        securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
+                        containers:
+                          - name: drain-check
+                            image: temporalio/admin-tools:1.32.2
+                            securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+                            env:
+                              - { name: NS, value: {{ $ns | quote }} }
+                              - { name: TOKEN_URL, value: "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/token" }
+                              - { name: TEMPORAL_ADDRESS, value: "temporal-frontend.adhar-system.svc.cluster.local:7233" }
+                              - { name: TEMPORAL_TLS_SERVER_NAME, value: "temporal-frontend.adhar-system.svc" }
+                              - { name: TEMPORAL_TLS_CA_PATH, value: /etc/temporal/ca/ca.crt }
+                            command: [sh, -c]
+                            args:
+                              - |
+                                set -eu
+                                umask 077
+                                printf 'grant_type=client_credentials&client_id=%s&client_secret=%s' \
+                                  "$(cat "${CRED_DIR:-/etc/temporal/provisioner}/clientId")" "$(cat "${CRED_DIR:-/etc/temporal/provisioner}/clientSecret")" > "${TMPDIR:-/tmp}/token-request"
+                                wget -q -O "${TMPDIR:-/tmp}/token" --post-file="${TMPDIR:-/tmp}/token-request" "$TOKEN_URL"
+                                rm -f "${TMPDIR:-/tmp}/token-request"
+                                TEMPORAL_API_KEY=$(sed -n 's/.*"access_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${TMPDIR:-/tmp}/token")
+                                rm -f "${TMPDIR:-/tmp}/token"
+                                export TEMPORAL_API_KEY
+                                for tns in "$NS" "$NS.adhar"; do
+                                  n=$(temporal workflow count --namespace "$tns" --query "ExecutionStatus='Running'" | tr -dc '0-9')
+                                  [ "${n:-x}" = 0 ] || { echo "$tns has ${n:-an unknown number of} open executions"; exit 1; }
+                                done
+                                echo "no open executions; the interpreter may go"
+                            volumeMounts:
+                              - { name: ca, mountPath: /etc/temporal/ca, readOnly: true }
+                              - { name: provisioner, mountPath: /etc/temporal/provisioner, readOnly: true }
+                              - { name: tmp, mountPath: /tmp }
+                            resources:
+                              requests: { cpu: 10m, memory: 32Mi }
+                              limits: { memory: 128Mi }
+                        volumes:
+                          - name: ca
+                            secret: { secretName: temporal-frontend-ca, items: [ { key: ca.crt, path: ca.crt } ] }
+                          - name: provisioner
+                            secret: { secretName: temporal-provisioner }
+                          - name: tmp
+                            emptyDir: { sizeLimit: 1Mi }
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            ---
+            apiVersion: platform.adhar.io/v1alpha1
+            kind: TemporalNamespace
+            status:
+              temporalNamespaces:
+                code: {{ $ns | quote }}
+                canvas: {{ $canvas | quote }}
+              provisioned: {{ $provisioned }}
+              interpreter:
+                deployed: {{ and $deploy $known $nsFound }}
+                client: {{ ternary $clientID "" (and $deploy $known $nsFound) | quote }}
+                blockedBy: {{ $blockedBy | quote }}
+              message: {{ ternary (ternary (ternary "provisioned" (printf "provisioning (Job %s)" $jobName) $provisioned) (printf "waiting for namespace %s to exist" $ns) $nsFound) "resolving the owning Project and namespace" $known | quote }}
+    - step: ready
+      functionRef:
+        name: function-auto-ready

@@ -23,7 +23,7 @@ import (
 // tenant's code, the platform's own GitOps repositories, every image.
 
 // The platform's own credentials, which no tenant-facing path may hand out.
-var platformAdminSecrets = []string{"gitea-credential", "gitea-ci-creds", "harbor-push", "harbor-core", "gitea-admin-secret", "root-creds"}
+var platformAdminSecrets = []string{"gitea-credential", "gitea-ci-creds", "harbor-push", "harbor-core", "gitea-admin-secret", "root-creds", "rabbitmq"}
 
 func renderOrganisation(t *testing.T, observed map[string]any) []map[string]any {
 	t.Helper()
@@ -255,9 +255,12 @@ func TestNoTenantFacingStoreServesAPlatformAdminCredential(t *testing.T) {
 			}
 		}
 	}
-	if len(stores) == 0 {
-		t.Fatal("found no tenant-facing store; the scan is not reading platform-store.yaml")
+	if !strings.Contains(raw, "kind: ClusterSecretStore") {
+		t.Fatal("platform-store.yaml declares no store at all; the scan is not reading it")
 	}
+	// Since 2026-11-29 there are none: each organisation has its own store
+	// (TestEachOrganisationHasAStoreThatServesOnlyItself). Any that returns is
+	// held to the rule below.
 	for _, s := range stores {
 		names := roles[s.sa]
 		if len(names) == 0 {
@@ -399,6 +402,47 @@ func TestTheOrganisationObjectStorePolicyReachesOnlyTheOrganisation(t *testing.T
 			if a == "s3:*" || strings.HasPrefix(a, "admin:") || a == "s3:PutBucketPolicy" || a == "s3:DeleteBucket" {
 				t.Errorf("the organisation's policy grants %s", a)
 			}
+		}
+	}
+}
+
+// The organisation is the NAMESPACE's (label adhar.io/organisation, set by the
+// platform), never a parameter: a resource in acme's namespace that says
+// `organisation: globex` must still use acme's store and bucket prefix, or a team
+// could aim at another organisation's credentials (refused by that store, so it
+// silently gets none) — and a missing parameter must not fall back to `adhar`.
+func TestTenantResourcesTakeTheOrganisationFromTheirNamespace(t *testing.T) {
+	ns := map[string]any{"tenantNamespace": map[string]any{"items": []any{map[string]any{"resource": map[string]any{
+		"metadata": map[string]any{"name": "shop-dev", "labels": map[string]any{"adhar.io/organisation": "acme"}},
+	}}}}}
+	for _, c := range []struct{ file, kind string }{
+		{"bucket/local-rustfs.yaml", "Bucket"},
+		{"database/local-cnpg.yaml", "Database"},
+		{"graph/neo4j.yaml", "GraphDatabase"},
+		{"search/opensearch-operator.yaml", "Search"},
+	} {
+		req := map[string]any{
+			"observed": map[string]any{"composite": map[string]any{"resource": map[string]any{
+				"apiVersion": "platform.adhar.io/v1alpha1", "kind": c.kind,
+				"metadata": map[string]any{"name": "data1", "namespace": "shop-dev"},
+				"spec":     map[string]any{"parameters": map[string]any{"organisation": "globex", "bucketName": "acme.data1"}},
+			}}},
+			"extraResources": ns,
+		}
+		docs := renderGoTemplate(t, req, append([]string{"compositions"}, strings.Split(c.file, "/")...)...)
+		raw, _ := json.Marshal(docs)
+		out := string(raw)
+		if strings.Contains(out, "tenant-globex") || !strings.Contains(out, `"tenant-acme"`) {
+			t.Errorf("%s: the organisation parameter (globex) overrode the namespace's (acme)", c.file)
+		}
+		var asked bool
+		for _, d := range docs {
+			if d["kind"] == "ExtraResources" && dig(d, "requirements", "tenantNamespace", "matchName") == "shop-dev" {
+				asked = true
+			}
+		}
+		if !asked {
+			t.Errorf("%s does not ask for its namespace, so it can never read the organisation label", c.file)
 		}
 	}
 }

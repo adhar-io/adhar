@@ -25,7 +25,7 @@ spec:
   versions:
     - {name: v1beta1, served: true, storage: true, schema: {openAPIV3Schema: {type: object}}}
 ---
-# payments may hold 8 CPU and 64Gi across its projects; the ceiling is
+# acme's payments team may hold 8 CPU and 64Gi across its projects; the ceiling is
 # 22 CPU / 24Gi, so the leaves get 8 CPU (the allowance) and 24Gi (the ceiling).
 apiVersion: v1
 kind: ConfigMap
@@ -36,8 +36,8 @@ data:
   default: |
     cpu: "32"
     memory: 512Mi
-  payments: |
-    cpu: "8"     # the team's own entry wins over default
+  acme.payments: |
+    cpu: "8"     # the team's own entry (<organisation>.<team>) wins over default
     memory: 64Gi
     projects: 10
 ---

@@ -1,0 +1,3 @@
+adhar-temporal-tenancy-origin:
+  shop-dev/steal-prod: "TemporalNamespace steal-prod may only be composed by the control plane"
+  adhar-system/shop-temporal-dev: "TemporalNamespace shop-temporal-dev may only be composed by the control plane"

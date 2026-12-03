@@ -1,6 +1,7 @@
 package adharplatform
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -428,7 +429,7 @@ func TestOnlyReviewersCanRelaxTheScanGate(t *testing.T) {
 		t.Errorf("adhar-oidc-security-reviewer binds %v; it must bind oidc:security-reviewer and oidc:security-admin to adhar-scan-reviewer", groups)
 	}
 	kc := readStackFile(t, "security/keycloak/manifests/keycloak-config.yaml")
-	if !strings.Contains(kc, `{"name":"security-reviewer"}`) || !strings.Contains(kc, "for g in security-reviewer security-admin; do") {
+	if !strings.Contains(kc, `{"name":"security-reviewer"}`) || !regexp.MustCompile(`for g in security-reviewer security-admin( [a-z-]+)*; do`).MatchString(kc) {
 		t.Error("the realm job does not ensure the security-reviewer group on existing realms")
 	}
 

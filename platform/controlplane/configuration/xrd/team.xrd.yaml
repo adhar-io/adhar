@@ -34,9 +34,11 @@ spec:
         - name: Group
           type: string
           jsonPath: .status.group
+        # The composite's own Ready condition: `.status.ready` was never written
+        # by anything, so this column was always empty.
         - name: Ready
           type: string
-          jsonPath: .status.ready
+          jsonPath: .status.conditions[?(@.type=='Ready')].status
       schema:
         openAPIV3Schema:
           type: object

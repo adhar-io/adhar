@@ -1,0 +1,8 @@
+# Which validation refused each `fail` row (hack/policy-test.sh).
+adhar-durable-request-actor:
+  shop-prod/approval-as-bob: "DurableApproval approval-as-bob: spec.actor.username must be the caller"
+  shop-prod/approval-extra-group: "DurableApproval approval-extra-group: spec.actor.groups must be exactly"
+  shop-dev/run-fewer-groups: "DurableRun run-fewer-groups: spec.actor.groups must be exactly"
+  shop-dev/action-no-actor: "DurableRunAction action-no-actor: spec.actor.username must be the caller"
+  shop-prod/prod-terminate-by-alice: "DurableRunAction prod-terminate-by-alice: in a prod namespace only platform staff"
+  shop-prod/prod-reset-by-alice: "DurableRunAction prod-reset-by-alice: in a prod namespace only platform staff"

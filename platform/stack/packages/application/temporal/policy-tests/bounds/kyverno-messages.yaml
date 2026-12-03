@@ -1,0 +1,7 @@
+adhar-durable-bounds:
+  shop-dev/contract-two: "DurableWorkflow contract-two: contract 2 is not supported"
+  shop-dev/too-many-tasks: "DurableWorkflow too-many-tasks: a DAG has more than 200 tasks"
+  shop-dev/too-parallel: "DurableWorkflow too-parallel: dag.maxParallel must be between 1 and 100"
+  shop-dev/no-requests: "DurableWorkflow no-requests: every container and script step"
+  shop-dev/big-script: "DurableWorkflow big-script: a script source is larger than 64 KiB"
+  shop-dev/literal-secret: "DurableWorkflow literal-secret: an environment variable named like a"

@@ -1,0 +1,29 @@
+# Temporal as the platform runs it — the Argo CD element's manifestPath
+# (docs/design/0029 §5). Both profiles use this one overlay; it is disabled in
+# both until T1 acceptance (D-30), and local stays opt-in after that (Q-6).
+#
+#   ../base     GENERATED: the server and the web UI (generate-manifests.sh)
+#   schema-job  GENERATED: the schema setup/update Sync hook (wave -2)
+#
+# Files ending in .yaml.tmpl are rendered to .yaml when the stack is staged into
+# Gitea (stageStack); this kustomization names the RENDERED files.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+  - db.yaml
+  - archive.yaml
+  - tls.yaml
+  - schema-job.yaml
+  - keycloak-clients.yaml
+  - ui-edge-ca.yaml
+  - ui-proxy.yaml
+  - descriptor.yaml
+  - networkpolicy.yaml
+  - metrics.yaml
+  - rules.yaml
+  - policies.yaml
+  - sweeper.yaml
+  - crds.yaml
+  - rbac.yaml
+  - cleanup.yaml

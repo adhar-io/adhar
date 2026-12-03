@@ -1,0 +1,65 @@
+# Engine alerts for platform staff (docs/design/0029 §11.3, the T0 half; the
+# per-team rules arrive with DurableWorker in T4). Routed like every platform
+# alert to the console's Notification Center through Alertmanager.
+#
+# Every series below was read from the live /metrics of server 1.32.2 on the T0
+# Kind cluster (2026-12-02): `up` per service (metrics.yaml, job = component),
+# `numshards_gauge` (shards a history host owns; they sum to numHistoryShards),
+# and `persistence_error_with_type`. After the ServiceMonitor's relabelling,
+# `namespace` is the KUBERNETES namespace and `temporal_namespace` Temporal's.
+# Tenant-facing numbers never come from here (INV-T12).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: temporal
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/part-of: adhar
+    adhar.io/component: temporal
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  groups:
+    - name: adhar.delivery.temporal.engine
+      rules:
+        - alert: TemporalServiceDown
+          expr: >-
+            max by (job) (up{namespace="adhar-system", service=~"temporal-(frontend|internal-frontend|history|matching|worker)-headless"}) < 1
+          for: 5m
+          labels: {severity: critical, source: temporal}
+          annotations:
+            summary: "Temporal {{ $labels.job }} has not answered a scrape for 5 minutes"
+            description: "A Temporal server service is down. Without history no workflow advances; without matching no worker receives a task; without the frontend no client connects; without the internal-frontend the system worker (schedules, batch operations, archival) stops. `kubectl -n adhar-system get pods -l app.kubernetes.io/instance=temporal` and the pod's log; a server that cannot reach temporal-db does not start."
+        - alert: TemporalHistoryShardsUnowned
+          # 128 = numHistoryShards (descriptor.yaml; TestTemporalRulesMatchTheShardCount).
+          expr: >-
+            (sum(numshards_gauge{namespace="adhar-system", service_name="history"}) or vector(0)) < 128
+          for: 10m
+          labels: {severity: critical, source: temporal}
+          annotations:
+            summary: "Only {{ $value }} of 128 Temporal history shards are owned"
+            description: "Workflows whose shard has no owner neither start nor progress. Shards are taken by history pods through the database; a history pod that cannot hold its shard locks (database latency, a restart loop) leaves them unowned. Check the history pods and temporal-db."
+        - alert: TemporalPersistenceErrors
+          expr: >-
+            sum by (service_name) (rate(persistence_error_with_type{namespace="adhar-system"}[5m])) > 0.5
+          for: 10m
+          labels: {severity: warning, source: temporal}
+          annotations:
+            summary: "Temporal {{ $labels.service_name }} sees {{ $value | humanize }} database errors per second"
+            description: "The server's calls to temporal-db are failing. Runs slow down and retry; sustained errors stop them. Check the CNPG cluster temporal-db (instances, failover, volume) before the server."
+    - name: adhar.delivery.temporal.admission
+      rules:
+        # P5 and P6 fail CLOSED (DEC-4 list). If either webhook is ever registered
+        # Ignore again, the API server admits a durable request or a
+        # TemporalNamespace unchecked and counts it here. Kyverno 1.20 put both on
+        # the SHARED fail-closed webhook live on Kind (they have no
+        # matchConditions); a fine-grained one is counted too
+        # (TestEveryFailClosedPolicyHasAFailOpenAlert).
+        - alert: TemporalRequestAdmittedUnchecked
+          expr: sum(increase(apiserver_admission_webhook_fail_open_count{name=~"(vpol\\.)?validate\\.kyverno\\.svc-(ignore|fail)(-finegrained-adhar-(durable-request-actor|temporal-tenancy-origin|temporal-tenancy-request-origin))?"}[15m])) > 0
+          labels: {severity: critical, source: temporal}
+          annotations:
+            summary: "A request was admitted without Kyverno's check"
+            description: "The API server could not reach a fail-closed Kyverno webhook and admitted {{ $value | humanize }} request(s) anyway, so it is registered Ignore although adhar-durable-request-actor (P5) and adhar-temporal-tenancy-origin (P6) say Fail: check security/kyverno's forceFailurePolicyIgnore. A DurableRun, DurableApproval or DurableRunAction admitted then may name an actor other than its creator; a TemporalNamespace may not come from the control plane. `kubectl get durableruns,durableapprovals,durablerunactions -A` created in the window, and `kubectl -n adhar-system get temporalnamespaces` against their Projects."

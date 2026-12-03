@@ -17,9 +17,21 @@ package webhooks
 //       memory: 64Gi
 //       pods: "200"
 //       projects: 10
-//     platform: |           # a named team's own allowance
+//     acme.payments: |      # team `payments` of organisation `acme`
 //       cpu: "128"
 //       ...
+//     platform: |           # legacy bare key: the PLATFORM organisation's team only
+//       cpu: "256"
+//
+// A team is `<organisation>.<team>`, keyed and charged as a pair (2026-12-01).
+// Team slugs are unique only inside one organisation: keyed by the bare slug,
+// every organisation's `payments` team shared ONE usage sum and one ceiling, and
+// a tenant team called `platform` inherited the platform team's allowance. The
+// dot cannot occur in either slug (both are namespace-name shaped), so no other
+// pair spells the same key — the same reason the team's Keycloak group is
+// `ws-team-<organisation>.<team>`. A bare `<team>` entry written before this
+// still applies, but only to the platform organisation's team of that name:
+// that is the one reading of it that cannot hand one tenant another's budget.
 //
 // A ConfigMap because the allowance is policy, not infrastructure: it belongs in
 // the environments repo where it is reviewed like any other config, and it must
@@ -46,7 +58,46 @@ const (
 	TenantQuotaConfigMap = "adhar-tenant-quotas"
 	// TenantQuotaDefaultKey applies to teams with no entry of their own.
 	TenantQuotaDefaultKey = "default"
+	// PlatformOrganisation is the platform's own organisation (globals
+	// GiteaPlatformOrg, Organisation/adhar in adhar-supply-chain's default
+	// tenancy) and what a Project naming no organisation belongs to, as in the
+	// project composition. Only its teams may use a legacy bare-slug entry.
+	PlatformOrganisation = "adhar"
 )
+
+// TeamRef is a team as the quota sees it: a slug is unique only inside its
+// organisation, so the pair is the identity.
+type TeamRef struct {
+	Organisation string
+	Team         string
+}
+
+// NewTeamRef normalises an organisation that was not given to the platform's,
+// which is what the project composition does with it.
+func NewTeamRef(organisation, team string) TeamRef {
+	if organisation == "" {
+		organisation = PlatformOrganisation
+	}
+	return TeamRef{Organisation: organisation, Team: team}
+}
+
+// Key is the team's own entry in the allowance ConfigMap: `<organisation>.<team>`.
+func (r TeamRef) Key() string { return r.Organisation + "." + r.Team }
+
+func (r TeamRef) String() string { return r.Organisation + "/" + r.Team }
+
+// AllowanceKeys lists the ConfigMap keys that may hold this team's ceiling, most
+// specific first: its own `<organisation>.<team>`; the legacy bare `<team>`,
+// only for the platform organisation; then `default`. The Team composition reads
+// the same keys in the same order for its Volcano queue capability
+// (compositions/team/local.yaml), pinned by TestTeamQueueAllowanceIsKeyedByOrganisationAndTeam.
+func AllowanceKeys(r TeamRef) []string {
+	keys := []string{r.Key()}
+	if r.Organisation == PlatformOrganisation {
+		keys = append(keys, r.Team)
+	}
+	return append(keys, TenantQuotaDefaultKey)
+}
 
 // Allowance is a team's ceiling. A zero field means "not limited on this axis",
 // which lets an operator cap memory without having to invent a CPU number.
@@ -227,10 +278,10 @@ func Check(allow Allowance, current Usage, req ProjectRequest) (Verdict, error) 
 }
 
 // DenyMessage renders a verdict as the sentence an engineer sees when their
-// project is rejected. It names the team and every breached axis, because the
-// alternative — "quota exceeded" — sends them to ask an administrator what the
-// limit is.
-func DenyMessage(team string, v Verdict) string {
-	return fmt.Sprintf("project exceeds the %q team's tenant quota — %s. Raise the team's entry in the %s ConfigMap, or reduce this project's quotas.",
-		team, strings.Join(v.Reasons, "; "), TenantQuotaConfigMap)
+// project is rejected. It names the team, the key to raise and every breached
+// axis, because the alternative — "quota exceeded" — sends them to ask an
+// administrator what the limit is.
+func DenyMessage(team TeamRef, v Verdict) string {
+	return fmt.Sprintf("project exceeds the %q team's tenant quota — %s. Raise the team's entry %q in the %s ConfigMap, or reduce this project's quotas.",
+		team.String(), strings.Join(v.Reasons, "; "), team.Key(), TenantQuotaConfigMap)
 }

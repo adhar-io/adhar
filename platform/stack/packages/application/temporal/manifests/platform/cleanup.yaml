@@ -1,0 +1,96 @@
+# P4 (docs/design/0029 §5.10, 0026 INV-7): the janitor for the workflows.adhar.io
+# kinds, run every 30 minutes by Kyverno's cleanup controller (its permission to
+# delete them is ClusterRole adhar-durable-cleanup in rbac.yaml).
+#
+#   * an expired DRAFT DurableWorkflow in a dev namespace (P2 admits drafts only
+#     there; a draft-labelled definition elsewhere came from Git and is Argo CD's);
+#   * a request object (DurableRun, DurableApproval, DurableRunAction) seven days
+#     after the interpreter SETTLED it (status.settledAt). An unsettled request is
+#     never deleted: the interpreter has not carried it out yet, and deleting it
+#     would drop a person's action silently.
+#
+# Two DeletingPolicies because their conditions read different fields; the CLI
+# proves both (policy-tests/cleanup). The tier is read with resource.Get rather
+# than a namespaceSelector, as the argo-workflows draft janitor does, because the
+# kyverno CLI resolves no namespace for a selector.
+---
+apiVersion: policies.kyverno.io/v1beta1
+kind: DeletingPolicy
+metadata:
+  name: adhar-durableworkflow-draft-expiry
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "8"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Expired durable workflow drafts are deleted (P4)
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/subject: DurableWorkflow
+    policies.kyverno.io/description: >-
+      Every 30 minutes, deletes DurableWorkflows labelled adhar.io/workflow-draft
+      "true" in dev namespaces whose adhar.io/draft-expires time has passed (or,
+      unreadable, that were created more than seven days ago).
+spec:
+  schedule: "*/30 * * * *"
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [workflows.adhar.io]
+        apiVersions: [v1alpha1]
+        resources: [durableworkflows]
+    objectSelector:
+      matchLabels:
+        adhar.io/workflow-draft: "true"
+  variables:
+    - name: expires
+      expression: >-
+        has(object.metadata.annotations) && 'adhar.io/draft-expires' in object.metadata.annotations
+        ? object.metadata.annotations['adhar.io/draft-expires'] : ''
+    - name: readable
+      expression: >-
+        variables.expires.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$')
+  conditions:
+    - name: in-a-dev-namespace
+      expression: >-
+        resource.Get('v1', 'namespaces', '', object.metadata.namespace).?metadata.?labels[?'adhar.io/tier'].orValue('') == 'dev'
+    - name: expired
+      expression: >-
+        variables.readable
+        ? timestamp(variables.expires) < time.now()
+        : has(object.metadata.creationTimestamp)
+          && timestamp(object.metadata.creationTimestamp) + duration('168h') < time.now()
+---
+apiVersion: policies.kyverno.io/v1beta1
+kind: DeletingPolicy
+metadata:
+  name: adhar-durable-request-expiry
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "8"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Settled durable requests are deleted after a week (P4)
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/subject: DurableRun, DurableApproval, DurableRunAction
+    policies.kyverno.io/description: >-
+      Every 30 minutes, deletes DurableRuns, DurableApprovals and DurableRunActions
+      whose status.settledAt is more than seven days ago. Unsettled requests are
+      never deleted.
+spec:
+  schedule: "*/30 * * * *"
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [workflows.adhar.io]
+        apiVersions: [v1alpha1]
+        resources: [durableruns, durableapprovals, durablerunactions]
+  variables:
+    - name: settledAt
+      expression: object.?status.?settledAt.orValue('')
+  conditions:
+    - name: settled-a-week-ago
+      expression: >-
+        variables.settledAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$')
+        && timestamp(variables.settledAt) + duration('168h') < time.now()

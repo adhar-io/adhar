@@ -618,7 +618,7 @@ def dapr():
     — an idle sidecar draws empty panels, not zeros. Names are Dapr 1.18.3's
     (TestDaprPanelsAndRulesUseMetricsDaprPublishes)."""
     S = f'{DAPR_SIDECARS}, namespace=~"$namespace", app_id=~"$app_id"'
-    ST = 'job="dapr-state"'
+    ST = 'job=~"dapr-state(-.+)?"'  # shared + one store per organisation
 
     def rate(metric, by, extra=""):
         sel = f"{S}, {extra}" if extra else S

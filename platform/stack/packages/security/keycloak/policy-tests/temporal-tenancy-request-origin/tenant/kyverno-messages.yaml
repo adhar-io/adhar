@@ -1,0 +1,3 @@
+adhar-temporal-tenancy-request-origin:
+  adhar-system/temporal-req-e9e1a2f650: "ConfigMap temporal-req-e9e1a2f650 is a Temporal tenancy request; only the control plane"
+  shop-dev/temporal-req-forged: "ConfigMap temporal-req-forged is a Temporal tenancy request; only the control plane"

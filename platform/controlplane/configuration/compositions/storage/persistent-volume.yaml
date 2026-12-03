@@ -28,9 +28,12 @@ spec:
                 kind = "PersistentVolumeClaim"
                 metadata = {name = spec.name}
                 spec = {
-                    accessModes = spec.get("accessModes", ["ReadWriteOnce"])
+                    accessModes = spec.accessModes or ["ReadWriteOnce"]
                     resources = {requests = {storage = spec.size}}
-                    storageClassName = spec.get("storageClass", "")
+                    # Only when asked: an EMPTY storageClassName is not "the default
+                    # class", it is "no class", and the claim stays Pending for ever.
+                    if spec.storageClass:
+                        storageClassName = spec.storageClass
                 }
             }
             {apiVersion = "krm.kcl.dev/v1alpha1", kind = "ResourceList", items = [pvc]}

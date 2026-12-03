@@ -180,6 +180,12 @@ spec:
 ---
 apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
 conditions:
+- message: Job adhar-system/team-acme-payments-gitea-21efc120 is creating Gitea team
+    acme/payments
+  reason: Creating
+  status: "False"
+  target: Composite
+  type: GiteaTeamReady
 - message: 'Volcano refused acme-payments-prod: cannot create object: admission webhook
     "validatequeue.volcano.sh" denied the request: queue acme-payments-prod: the sum
     of the deserved resources of the children of adhar-batch exceeds its deserved

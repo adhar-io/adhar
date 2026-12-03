@@ -3,6 +3,16 @@
 # (chart default) those queries fail with "error finding generators: empty
 # ring" because no generator is registered in the ring.
 tempo:
+  # One tenant per organisation (adhar design 0030 §10): every push carries
+  # X-Scope-OrgID. The DaemonSet's OpenTelemetry Engine sends traces to
+  # tempo-tenant-router (observability/mimir observability-tenants), which
+  # splits them by the adhar.organisation k8s_attributes set from the sender's
+  # namespace; platform senders that cannot set a header (agentgateway) go
+  # through it too, and Faro names `adhar` itself. Reads: staff through the
+  # reconciler-written Grafana datasource (`adhar|single-tenant|<orgs…>`),
+  # members through the console. `single-tenant` is the legacy tenant holding
+  # the pre-split traces; block_retention ages it out in a day.
+  multitenancyEnabled: true
   # The chart ships no resources, so Tempo took the namespace's 64Mi default
   # request while holding ~690 MiB (ingester + metrics-generator in one
   # process; 2026-10-22). Request only: Tempo buffers traces in memory, and a
@@ -14,7 +24,15 @@ tempo:
     # span-metrics / service-graphs are remote-written to Mimir so they are
     # queryable as Prometheus metrics; local-blocks powers TraceQL metrics
     # (rate/quantile_over_time) queried directly from Tempo.
-    remoteWriteUrl: "http://mimir-gateway.adhar-system.svc.cluster.local/api/v1/push"
+    #
+    # To the DISTRIBUTOR, not the gateway: the gateway's push path is
+    # mimir-tenant-router, which sets the tenant from an adhar_organisation
+    # label span metrics do not carry (everything would land in `adhar`).
+    # Tempo's generator runs per tenant and stamps that tenant's
+    # X-Scope-OrgID on its own remote write (remote_write_add_org_id_header,
+    # default true), so an organisation's span metrics land in its own
+    # Mimir tenant.
+    remoteWriteUrl: "http://mimir-distributor-headless.adhar-system.svc.cluster.local:8080/api/v1/push"
     processor:
       local_blocks:
         # Required for TraceQL metrics over recent traces via the drilldown.

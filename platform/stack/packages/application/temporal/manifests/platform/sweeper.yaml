@@ -1,0 +1,183 @@
+# The tenancy sweeper (docs/design/0029 D-23, §6.3 "Deletion and revocation").
+#
+# Crossplane runs no composition pipeline when an XR is deleted (§2.1), so
+# nothing would ever retire the Temporal namespaces of a deleted Project. Every
+# 10 minutes this lists the TemporalNamespace XRs and the Temporal namespaces that
+# carry an owning project uid (adhar.io/project-uid in their data), and
+# DEPRECATES a Temporal namespace whose XR has been absent on two consecutive
+# sweeps (UpdateNamespace state NAMESPACE_STATE_DEPRECATED over the frontend's
+# HTTP API; the CLI has no flag for it — T0 V-14).
+#
+# Deprecation does NOT stop new runs (V-14). What revokes is the Keycloak side:
+# the XR's deletion garbage-collects its tenancy request ConfigMap, and the
+# keycloak package's reconciler (security/keycloak/manifests/temporal-tenancy.yaml)
+# removes the namespace's read roles and its temporal-w-* clients after two runs
+# without a request. Histories are never deleted here; purging is a README
+# runbook.
+#
+# It REFUSES to act — exits non-zero, so the CronJob reports a failed Job — when
+# the XR list cannot be read, or comes back empty while owned Temporal namespaces
+# exist: "could not ask" is never "nothing exists".
+#
+# Identity: the provisioner client (temporal-system:admin), whose secret is
+# Secret/temporal-provisioner; Kubernetes: list TemporalNamespaces and keep its
+# own state ConfigMap, nothing else.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: temporal-tenancy-sweeper
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-provisioner}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: temporal-tenancy-sweeper
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-provisioner}
+rules:
+  - apiGroups: [platform.adhar.io]
+    resources: [temporalnamespaces]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [temporal-tenancy-sweeper-state]
+    verbs: [get, update, patch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: temporal-tenancy-sweeper
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-provisioner}
+subjects:
+  - {kind: ServiceAccount, name: temporal-tenancy-sweeper, namespace: adhar-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: temporal-tenancy-sweeper}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-tenancy-sweeper
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-provisioner}
+data:
+  sweep.sh: |
+    #!/bin/bash
+    # Inputs: TOKEN_URL, TEMPORAL_TLS_CA_PATH, HTTP_API (the frontend's HTTP API,
+    # TLS verified against the CA), STATE_CM; the provisioner's credential at
+    # /etc/temporal/provisioner. Never prints a secret, never runs the temporal
+    # CLI (ListNamespaces and UpdateNamespace are both on the HTTP API).
+    set -uo pipefail
+    STATE_CM="${STATE_CM:-temporal-tenancy-sweeper-state}"
+    refuse() { echo "TemporalSweeperRefused: $*"; exit 1; }
+
+    # 1. The declared set — "could not ask" refuses.
+    xrs=$(kubectl -n adhar-system get temporalnamespaces.platform.adhar.io -o json) || refuse "cannot list TemporalNamespace XRs"
+    declared=$(printf '%s' "$xrs" | jq -c '[.items[]? | select(.metadata.deletionTimestamp == null) | .spec.parameters.namespace // empty] | unique') \
+      || refuse "cannot read the TemporalNamespace list"
+
+    # 2. The provisioner's token: the secret goes to curl through a file.
+    umask 077
+    printf 'grant_type=client_credentials&client_id=%s&client_secret=%s' \
+      "$(cat "${CRED_DIR:-/etc/temporal/provisioner}/clientId")" "$(cat "${CRED_DIR:-/etc/temporal/provisioner}/clientSecret")" > "${TMPDIR:-/tmp}/token-request"
+    TOKEN=$(curl -sf --data-binary @"${TMPDIR:-/tmp}/token-request" "$TOKEN_URL" | jq -r '.access_token // empty')
+    rm -f "${TMPDIR:-/tmp}/token-request"
+    [ -n "${TOKEN}" ] || refuse "no provisioner token"
+    api() { curl -sf --cacert "$TEMPORAL_TLS_CA_PATH" -H "Authorization: Bearer ${TOKEN}" "$@"; }
+
+    # 3. The owned set: Temporal namespaces carrying an owning project uid, not yet deprecated.
+    listed='[]'; page=''
+    while :; do
+      resp=$(api "${HTTP_API}/api/v1/namespaces?pageSize=500&nextPageToken=${page}") || refuse "cannot list Temporal namespaces"
+      listed=$(jq -cn --argjson a "$listed" --argjson r "$resp" '$a + ($r.namespaces // [])') || refuse "cannot read the Temporal namespace list"
+      page=$(printf '%s' "$resp" | jq -r '.nextPageToken // "" | @uri')
+      [ -n "$page" ] || break
+    done
+    owned=$(printf '%s' "$listed" | jq -c '[.[]
+      | select((.namespaceInfo.data // {}) | has("adhar.io/project-uid"))
+      | select((.namespaceInfo.state // "" | ascii_upcase | test("DEPRECATED|DELETED")) | not)
+      | .namespaceInfo.name] | unique') || refuse "cannot read the Temporal namespace list"
+
+    if [ "$(printf '%s' "$declared" | jq length)" = 0 ] && [ "$(printf '%s' "$owned" | jq length)" != 0 ]; then
+      refuse "no TemporalNamespace XR exists while $(printf '%s' "$owned" | jq length) owned Temporal namespaces do; not acting on an empty list"
+    fi
+
+    # 4. Orphans: <ns> or <ns>.adhar whose <ns> no XR declares.
+    gone=$(jq -cn --argjson o "$owned" --argjson d "$declared" '[$o[] | select((sub("\\.adhar$"; "")) as $b | $d | index($b) | not)]')
+    prev=$(kubectl -n adhar-system get configmap "$STATE_CM" -o jsonpath='{.data.absent\.json}' 2>/dev/null)
+    [ -n "$prev" ] || prev='{}'
+    next=$(jq -cn --argjson p "$prev" --argjson g "$gone" 'reduce $g[] as $x ({}; .[$x] = (($p[$x] // 0) + 1))')
+    rc=0
+    for tns in $(printf '%s' "$next" | jq -r 'to_entries[] | select(.value >= 2) | .key'); do
+      code=$(curl -s -o "${TMPDIR:-/tmp}/update.out" -w '%{http_code}' --cacert "$TEMPORAL_TLS_CA_PATH" \
+        -H "Authorization: Bearer ${TOKEN}" -H 'Content-Type: application/json' \
+        --data '{"updateInfo":{"state":"NAMESPACE_STATE_DEPRECATED"}}' "${HTTP_API}/api/v1/namespaces/${tns}/update")
+      if [ "$code" = 200 ]; then
+        echo "deprecated Temporal namespace ${tns} (no TemporalNamespace for two sweeps)"
+        next=$(printf '%s' "$next" | jq -c --arg k "$tns" 'del(.[$k])')
+      else
+        echo "could not deprecate ${tns}: HTTP ${code}"; rc=1
+      fi
+    done
+    kubectl -n adhar-system create configmap "$STATE_CM" --from-literal=absent.json="$next" --dry-run=client -o yaml | kubectl apply -f - >/dev/null \
+      || { echo "could not record the sweep state"; rc=1; }
+    echo "sweep: $(printf '%s' "$owned" | jq length) owned, $(printf '%s' "$gone" | jq length) without a TemporalNamespace"
+    exit "$rc"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: temporal-tenancy-sweeper
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-provisioner}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-provisioner}
+        spec:
+          serviceAccountName: temporal-tenancy-sweeper
+          restartPolicy: Never
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: sweep
+              image: docker.io/alpine/k8s:1.31.0
+              command: [bash, /scripts/sweep.sh]
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: TOKEN_URL, value: "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/token"}
+                - {name: TEMPORAL_TLS_CA_PATH, value: /etc/temporal/ca/ca.crt}
+                - {name: HTTP_API, value: "https://temporal-frontend.adhar-system.svc:7243"}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: ca, mountPath: /etc/temporal/ca, readOnly: true}
+                - {name: provisioner, mountPath: /etc/temporal/provisioner, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+              resources:
+                requests: {cpu: 10m, memory: 48Mi}
+                limits: {memory: 128Mi}
+          volumes:
+            - {name: tmp, emptyDir: {sizeLimit: 8Mi}}
+            - {name: scripts, configMap: {name: temporal-tenancy-sweeper}}
+            - name: ca
+              secret: {secretName: temporal-frontend-ca, items: [{key: ca.crt, path: ca.crt}]}
+            - {name: provisioner, secret: {secretName: temporal-provisioner}}

@@ -4,6 +4,8 @@
 FROM gcr.io/distroless/static:nonroot
 WORKDIR /
 COPY adhar /adhar
+# The durable workflow step binary (docs/design/0029 §7.11; build id adhar-step).
+COPY adhar-step /adhar-step
 USER 65532:65532
 
 ENTRYPOINT ["/adhar"]

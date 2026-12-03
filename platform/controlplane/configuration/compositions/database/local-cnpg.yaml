@@ -76,7 +76,14 @@ spec:
             {{- $schedule := dig "backupSchedule" "0 30 1 * * *" $p -}}
             {{- $bucket := dig "backupBucket" "adhar-backups" $p -}}
             {{- $component := dig "component" "" $p -}}
-            {{- $org := dig "organisation" "adhar" $p -}}
+            {{- /* The organisation is the NAMESPACE's (label adhar.io/organisation, set by the
+                   platform; a team cannot change it), so a resource cannot claim another
+                   organisation's credentials and a missing parameter does not fall back to
+                   `adhar`. The parameter is used only where the namespace carries no label.
+                   The namespace arrives as an extra resource on the function's second call. */ -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
             {{- /* Backup credentials (2026-11-29). A platform database (adhar-system)
                    uses RustFS's root credential, Secret root-creds beside it (design
                    0025 R5, narrowed to platform namespaces). A TENANT database has no
@@ -101,6 +108,14 @@ spec:
                   "adhar.io/plane" "workload" -}}
             {{- if $project }}{{ $_ := set $labels "adhar.io/project" $project }}{{ end -}}
             {{- if $component }}{{ $_ := set $labels "adhar.io/component" $component }}{{ end -}}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              tenantNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $xr.metadata.namespace | quote }}
             ---
             apiVersion: postgresql.cnpg.io/v1
             kind: Cluster

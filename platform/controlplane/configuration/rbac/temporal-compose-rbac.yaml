@@ -1,0 +1,79 @@
+---
+# RBAC the Temporal compositions need (docs/design/0029 §6.3, §6.5), kept apart
+# from local-compose-rbac.yaml and provider-runtime-rbac.yaml so the grant is
+# read in one place with its reasons.
+#
+# Crossplane itself (aggregated into the `crossplane` ClusterRole):
+#   * reads DurableWorkflows as extra resources (the TemporalNamespace composition
+#     deploys an interpreter only where definitions or workers exist);
+#   * composes the DurableWorker's allow-only CiliumNetworkPolicy beside the XR,
+#     and the interpreter's KEDA ScaledObject beside its TemporalNamespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: crossplane-compose-temporal
+  labels:
+    rbac.crossplane.io/aggregate-to-crossplane: "true"
+rules:
+  - apiGroups: ["workflows.adhar.io"]
+    resources: ["durableworkflows"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnetworkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The interpreter's KEDA ScaledObject, composed beside the XR (D-40).
+  - apiGroups: ["keda.sh"]
+    resources: ["scaledobjects"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+# provider-kubernetes applies the TemporalNamespace composition's Objects:
+#   * the interpreter's Role in a tenant namespace. Kubernetes refuses to let a
+#     creator grant what it does not hold ("attempting to grant RBAC permissions
+#     not currently held"), so the provider holds EXACTLY the interpreter's rules
+#     — reads of the four workflows.adhar.io kinds, their status, pods, pods/log
+#     and DurableWorkers (jobs it already holds) — rather than `escalate` on
+#     every Role;
+#   * the approver RoleBinding to ClusterRole adhar-durable-approver (temporal
+#     package rbac.yaml): `bind`, pinned by name, as for the platform's other
+#     tenant-facing roles;
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: crossplane-provider-kubernetes-temporal
+  labels:
+    app.kubernetes.io/managed-by: adhar
+rules:
+  - apiGroups: ["workflows.adhar.io"]
+    resources: ["durableworkflows", "durableruns", "durableapprovals", "durablerunactions"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["workflows.adhar.io"]
+    resources: ["durableworkflows/status", "durableruns/status", "durableapprovals/status", "durablerunactions/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: ["platform.adhar.io"]
+    resources: ["durableworkers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["adhar-durable-approver"]
+    verbs: ["bind"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: crossplane-provider-kubernetes-temporal
+  labels:
+    app.kubernetes.io/managed-by: adhar
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: crossplane-provider-kubernetes-temporal
+subjects:
+  - kind: ServiceAccount
+    name: provider-kubernetes
+    namespace: adhar-system

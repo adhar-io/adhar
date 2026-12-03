@@ -7,27 +7,25 @@ you may not use this file except in compliance with the License.
 
 // Package cache provides `adhar cache` — self-service in-memory caching.
 //
-// A cache is requested as a namespaced Crossplane Database with a cache
-// ENGINE (valkey by default, redis for the raw-Deployment path), which is the same
-// contract the Console and `adhar database` use. On this platform that resolves to
-// an operator-managed Valkey in the requester's namespace — Valkey being the
-// BSD-licensed drop-in for Redis, and protocol-compatible with every redis://
-// client.
+// A cache is a namespaced `Cache` XR (platform.adhar.io), the kind a manifest or
+// the Console's catalogue asks for (2026-12-02). Until then this command made a
+// `Database` with a cache engine, so a cache made here and one made anywhere
+// else were different objects with different fields, and the platform's own
+// shared cache (data/valkey) was a Cache this command could not see. A Cache
+// resolves to an operator-managed Valkey in the requester's namespace — the
+// BSD-licensed drop-in for Redis, protocol-compatible with every redis://
+// client — with metrics, a memory limit that evicts rather than OOMs, and an
+// optional password.
 //
-// WHY A COMMAND OF ITS OWN, WHEN `adhar database --engine valkey` EXISTS. Because
-// that is not where anyone looks. A developer who needs a cache is not thinking
-// about databases, does not want to choose an engine version or a storage size,
-// and needs exactly three things: a host, a port and a Secret to bind. This
-// command asks for the two decisions that matter for a cache (engine and
-// replicas), defaults the rest, and publishes where the connection details landed.
+// WHY A COMMAND OF ITS OWN. A developer who needs a cache is not thinking about
+// databases and needs three things: a host, a port and a Secret to bind. This
+// command asks for the decisions that matter for a cache (replicas, memory,
+// password) and defaults the rest.
 //
-// WHY IT DEFAULTS TO THE IN-CLUSTER PROVIDER EVEN ON A CLOUD PLATFORM. There is no
-// managed-cache composition yet (ElastiCache / Memorystore / Azure Cache are not
-// in platform/controlplane/configuration/compositions/database). A cache request
-// that inherited ADHAR_PROVIDER=gcp would match no composition and fail with
-// Crossplane's "no composition matched" — accurate and useless. So the provider is
-// pinned to `local` unless --provider says otherwise, and the flag is documented
-// as the hook for the day a cloud composition exists.
+// The request names no composition: Cache has one, its defaultCompositionRef,
+// on every platform — a selector carrying the cloud provider would match none.
+// Caches an older release requested as a Database are listed by
+// `adhar database list`.
 package cache
 
 import (
@@ -48,31 +46,21 @@ import (
 )
 
 const (
-	// xrKind and xrPlural address the Database XRD — a cache is a
-	// database request with a cache engine, not a separate API.
-	xrKind   = "Database"
-	xrPlural = "databases"
-	// feature is the composition-selector category.
-	feature = "database"
+	// xrKind and xrPlural address the Cache XRD (xrd/cache.xrd.yaml).
+	xrKind   = "Cache"
+	xrPlural = "caches"
 
 	engineValkey = "valkey"
 	engineRedis  = "redis"
-
-	// defaultProvider pins cache requests to the adhar-controlplane compositions. See the
-	// package comment for why this is not ActiveProvider().
-	defaultProvider = "local"
 )
-
-// cacheEngines are the engines this command owns. `adhar database` still covers
-// every engine including these; this list is what makes `adhar cache list` show
-// caches and not the Postgres cluster next to them.
-var cacheEngines = map[string]bool{engineValkey: true, engineRedis: true}
 
 var (
 	cacheNamespace string
 	cacheEngine    string
 	cacheReplicas  int
-	cacheProvider  string
+	cacheNodes     int
+	cacheMemory    string
+	cachePassword  bool
 	outputFormat   string
 )
 
@@ -88,8 +76,8 @@ is decided by RBAC you already have. The platform provisions it and publishes th
 host, port and URI as a Secret; bind that Secret to a workload and the application
 is done.
 
-The default engine is Valkey — the BSD-licensed drop-in for Redis, managed here by
-an operator that handles failover, scaling and metrics. Every standard Redis client
+The engine is Valkey — the BSD-licensed drop-in for Redis, managed here by an
+operator that handles failover, scaling and metrics. Every standard Redis client
 works unchanged: ` + "`valkey://`" + ` and ` + "`redis://`" + ` are interchangeable, and the published
 Secret carries both a URI and the host/port separately so either style of
 configuration is a one-line bind.
@@ -99,9 +87,9 @@ ServiceMonitor, so a new cache appears in the Valkey/Redis Grafana dashboard wit
 no per-instance wiring.
 
 Examples:
-  adhar cache create sessions                      # one Valkey node
+  adhar cache create sessions -n shop-dev          # one Valkey node
   adhar cache create sessions --replicas 2         # a primary plus two replicas
-  adhar cache create legacy --engine redis         # the plain-Deployment path
+  adhar cache create sessions --password --max-memory 512Mi
   adhar cache list
   adhar cache status sessions
   adhar cache connection sessions                  # where the host and URI live
@@ -117,10 +105,11 @@ func init() {
 	CacheCmd.PersistentFlags().StringVarP(&cacheNamespace, "namespace", "n", "", "Namespace (default: the platform namespace)")
 	CacheCmd.PersistentFlags().StringVarP(&outputFormat, "output", "o", "table", "Output format (table, json, yaml)")
 
-	createCmd.Flags().StringVar(&cacheEngine, "engine", engineValkey, "Cache engine: valkey (operator-managed, recommended) or redis")
-	createCmd.Flags().IntVar(&cacheReplicas, "replicas", 0, "Read replicas alongside the primary (0 = single node)")
-	createCmd.Flags().StringVar(&cacheProvider, "provider", defaultProvider,
-		"Composition provider to satisfy the request (only `local` has a cache composition today)")
+	createCmd.Flags().StringVar(&cacheEngine, "engine", engineValkey, "Cache engine (valkey; for a raw Redis Deployment use `adhar database create --engine redis`)")
+	createCmd.Flags().IntVar(&cacheReplicas, "replicas", 0, "Replicas per node (0 = a single instance with no failover)")
+	createCmd.Flags().IntVar(&cacheNodes, "nodes", 1, "Primary nodes; more than one shards the keyspace (cluster mode)")
+	createCmd.Flags().StringVar(&cacheMemory, "max-memory", "", "Memory limit per node, e.g. 512Mi (default 256Mi): at the limit a cache evicts")
+	createCmd.Flags().BoolVar(&cachePassword, "password", false, "Generate a password and require it")
 
 	CacheCmd.AddCommand(createCmd, listCmd, statusCmd, connectionCmd, deleteCmd)
 }
@@ -149,8 +138,7 @@ the right shape for a session store or a request cache.
 
 The cache is unauthenticated inside the cluster by default, which is deliberate for
 a cache reached over the pod network: for anything that must not be readable by a
-neighbouring workload, set a password and TLS on the composed Valkey and front it
-with a NetworkPolicy.`,
+neighbouring workload, pass --password.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name := args[0]
@@ -161,44 +149,19 @@ with a NetworkPolicy.`,
 		if err != nil {
 			return err
 		}
-		if cacheReplicas < 0 || cacheReplicas > 5 {
-			return fmt.Errorf("--replicas must be between 0 and 5 (the Database XRD's bounds), got %d", cacheReplicas)
-		}
-		if cacheReplicas > 0 && engine == engineRedis {
-			// The redis composition is a single Deployment with no replication, so
-			// accepting the flag would silently do nothing.
-			return fmt.Errorf("--replicas is not supported by the redis engine (a single Deployment with no replication); use --engine valkey")
-		}
-
-		parameters := map[string]interface{}{
-			"engine": engine,
-			// engineVersion is required by the XRD and defaults to "16", which is a
-			// Postgres major. It is unused by the cache compositions (the image is
-			// pinned there), so send the engine's own current major rather than
-			// leave a nonsensical value on the object for the next reader.
-			"engineVersion": cacheEngineVersion(engine),
-		}
-		if cacheReplicas > 0 {
-			parameters["replicas"] = cacheReplicas
-		}
-
-		obj := helpers.NewXR(xrKind, name, ns(), feature,
-			map[string]string{"engine": engine},
-			map[string]interface{}{"parameters": parameters})
-		// Pin the provider: see the package comment. NewXR fills this from
-		// ActiveProvider, which on a cloud platform selects a composition that
-		// does not exist for caches.
-		if err := setCompositionProvider(obj, cacheProvider); err != nil {
+		spec, err := cacheSpec(engine)
+		if err != nil {
 			return err
 		}
+		obj := helpers.NewDefaultXR(xrKind, name, ns(), spec)
 
-		logger.Info(fmt.Sprintf("▸ Requesting %s cache %s in %s (provider: %s)", engine, name, ns(), cacheProvider))
+		logger.Info(fmt.Sprintf("▸ Requesting %s cache %s in %s", engine, name, ns()))
 
 		if err := helpers.ApplyXR(ctx(cmd), xrPlural, obj); err != nil {
 			return fmt.Errorf("requesting cache %s: %w", name, err)
 		}
 		fmt.Println(helpers.CreateSuccess(fmt.Sprintf("Cache %s requested in namespace %s", name, ns())))
-		fmt.Printf("  connection details will appear in Secret %s-app; see: adhar cache connection %s\n", name, name)
+		helpers.Printf("  connection details will appear in Secret %s-cache; see: adhar cache connection %s\n", name, name)
 		return nil
 	},
 }
@@ -276,7 +239,7 @@ in scrollback or a CI log.
   adhar application bind <app> <cache>
 
 To read one key deliberately:
-  kubectl -n <namespace> get secret <name>-app -o jsonpath='{.data.uri}' | base64 -d`,
+  kubectl -n <namespace> get secret <name>-cache -o jsonpath='{.data.uri}' | base64 -d`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getCache(ctx(cmd), args[0])
@@ -285,13 +248,13 @@ To read one key deliberately:
 		}
 		secret := c.SecretName
 		if secret == "" {
-			// The cache compositions publish `<name>-app` by convention; say so
-			// rather than reporting nothing while the XR is still settling.
-			secret = c.Name + "-app"
+			// The Cache composition publishes `<name>-cache`; say so rather than
+			// reporting nothing while the XR is still settling.
+			secret = c.Name + "-cache"
 		}
 		helpers.Printf("%s %s\n", helpers.IconSecurity, secret)
 		fmt.Printf("  namespace  %s\n", ns())
-		fmt.Printf("  keys       uri, host, port, engine\n")
+		fmt.Printf("  keys       host, port, uri (and password with --password)\n")
 		if !c.Ready {
 			fmt.Printf("  note       the cache is not Ready yet, so the Secret may not exist\n")
 		}
@@ -312,9 +275,7 @@ it as a store rather than a cache loses what was in it.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name := args[0]
-		// Refuse to delete a Database that is not a cache: the same XRD
-		// backs Postgres, and `adhar cache delete` must not be a way to drop a
-		// database by mistake.
+		// Read it first: deleting only what is a Cache, by its real name.
 		c, err := getCache(ctx(cmd), name)
 		if err != nil {
 			return err
@@ -344,42 +305,38 @@ func ctx(cmd *cobra.Command) context.Context {
 }
 
 // normalizeEngine accepts the friendly spellings and rejects anything that is not
-// a cache. A typo must not fall through to the XRD's default (postgresql), which
-// would quietly provision a database from `adhar cache create`.
+// a Cache engine. A typo must never become a different kind of request.
 func normalizeEngine(engine string) (string, error) {
 	e := strings.ToLower(strings.TrimSpace(engine))
 	switch e {
 	case "", engineValkey:
 		return engineValkey, nil
 	case engineRedis:
-		return engineRedis, nil
+		// The Cache kind is Valkey only; plain Redis is a Database engine.
+		return "", fmt.Errorf("a Cache is Valkey, which every Redis client speaks; for a raw Redis Deployment use `adhar database create --engine redis`")
 	}
-	return "", fmt.Errorf("unknown cache engine %q — expected valkey or redis (for a durable database use `adhar database create --engine %s`)", engine, e)
+	return "", fmt.Errorf("unknown cache engine %q — a Cache is valkey (for a durable database use `adhar database create --engine %s`)", engine, e)
 }
 
-// cacheEngineVersion is the major the engine's composition actually runs. The XRD
-// requires engineVersion and defaults it to a Postgres major, so leaving it unset
-// would stamp "16" on a Valkey request.
-func cacheEngineVersion(engine string) string {
-	switch engine {
-	case engineRedis:
-		return "8"
-	default:
-		return "8"
+// cacheSpec is the Cache's spec for the create flags, bounded as the XRD is.
+func cacheSpec(engine string) (map[string]interface{}, error) {
+	if cacheReplicas < 0 || cacheReplicas > 5 {
+		return nil, fmt.Errorf("--replicas must be between 0 and 5 (the Cache XRD's bounds), got %d", cacheReplicas)
 	}
-}
-
-// setCompositionProvider overrides the provider label NewXR derived from the
-// environment.
-func setCompositionProvider(obj *unstructured.Unstructured, provider string) error {
-	if provider == "" {
-		provider = defaultProvider
+	if cacheNodes < 1 || cacheNodes > 6 {
+		return nil, fmt.Errorf("--nodes must be between 1 and 6 (the Cache XRD's bounds), got %d", cacheNodes)
 	}
-	if err := unstructured.SetNestedField(obj.Object, provider,
-		"spec", "crossplane", "compositionSelector", "matchLabels", "provider"); err != nil {
-		return fmt.Errorf("setting the composition provider: %w", err)
+	p := map[string]interface{}{"engine": engine, "password": cachePassword}
+	if cacheReplicas > 0 {
+		p["replicas"] = int64(cacheReplicas)
 	}
-	return nil
+	if cacheNodes > 1 {
+		p["nodes"] = int64(cacheNodes)
+	}
+	if m := strings.TrimSpace(cacheMemory); m != "" {
+		p["maxMemory"] = m
+	}
+	return map[string]interface{}{"parameters": p}, nil
 }
 
 func validateName(name string) error {
@@ -435,12 +392,9 @@ func listCaches(c context.Context) ([]cacheInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing caches in %s: %w", ns(), err)
 	}
-	var out []cacheInfo
+	out := make([]cacheInfo, 0, len(list.Items))
 	for i := range list.Items {
-		info, isCache := flatten(&list.Items[i])
-		if isCache {
-			out = append(out, info)
-		}
+		out = append(out, flatten(&list.Items[i]))
 	}
 	return out, nil
 }
@@ -452,48 +406,48 @@ func getCache(c context.Context, name string) (cacheInfo, error) {
 	}
 	obj, err := client.Resource(helpers.XRGVR(xrPlural)).Namespace(ns()).Get(c, name, metav1.GetOptions{})
 	if err != nil {
-		return cacheInfo{}, fmt.Errorf("reading cache %s in %s: %w", name, ns(), err)
+		return cacheInfo{}, fmt.Errorf("reading cache %s in %s (a cache an older release made is a Database: adhar database list): %w", name, ns(), err)
 	}
-	info, isCache := flatten(obj)
-	if !isCache {
-		return cacheInfo{}, fmt.Errorf("%s is a %s database, not a cache — use `adhar database` for it", name, dash(info.Engine))
-	}
-	return info, nil
+	return flatten(obj), nil
 }
 
-// flatten reads the display fields out of an unstructured XR and reports whether
-// the request is a cache at all.
-func flatten(obj *unstructured.Unstructured) (cacheInfo, bool) {
+// flatten reads the display fields out of a Cache.
+func flatten(obj *unstructured.Unstructured) cacheInfo {
 	params, _, _ := unstructured.NestedMap(obj.Object, "spec", "parameters")
 	engine, _ := params["engine"].(string)
+	if engine == "" {
+		engine = engineValkey
+	}
 	// int64 is what the apiserver returns; float64 is what a JSON decode produces.
 	// Those are the only two an unstructured object may legally hold for a number,
 	// and reading just one of them showed every cache as having 0 replicas.
-	replicas := 0
-	switch v := params["replicas"].(type) {
-	case int64:
-		replicas = int(v)
-	case float64:
-		replicas = int(v)
+	num := func(v interface{}) int {
+		switch n := v.(type) {
+		case int64:
+			return int(n)
+		case float64:
+			return int(n)
+		}
+		return 0
 	}
-
 	ready, message := readiness(obj)
-	endpoint, _, _ := unstructured.NestedString(obj.Object, "status", "endpoint")
-	secret, _, _ := unstructured.NestedString(obj.Object, "status", "connectionSecret")
-	if secret == "" {
-		secret, _, _ = unstructured.NestedString(obj.Object, "spec", "writeConnectionSecretToRef", "name")
+	host, _, _ := unstructured.NestedString(obj.Object, "status", "host")
+	port := num(func() interface{} { v, _, _ := unstructured.NestedFieldNoCopy(obj.Object, "status", "port"); return v }())
+	endpoint := host
+	if host != "" && port > 0 {
+		endpoint = fmt.Sprintf("%s:%d", host, port)
 	}
-
+	secret, _, _ := unstructured.NestedString(obj.Object, "status", "connectionSecret")
 	return cacheInfo{
 		Name:       obj.GetName(),
 		Engine:     engine,
 		Ready:      ready,
-		Replicas:   replicas,
+		Replicas:   num(params["replicas"]),
 		Endpoint:   endpoint,
 		SecretName: secret,
 		Message:    message,
 		Age:        duration.HumanDuration(time.Since(obj.GetCreationTimestamp().Time)),
-	}, cacheEngines[strings.ToLower(engine)]
+	}
 }
 
 // readiness reads the standard Crossplane Ready condition.

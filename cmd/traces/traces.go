@@ -53,6 +53,7 @@ var (
 	output     string
 	detailed   bool
 	tempoURL   string
+	tenant     string
 	traceLimit int
 	tags       string
 )
@@ -68,6 +69,12 @@ func init() {
 
 	// Tempo endpoint and search options (shared by subcommands).
 	TracesCmd.PersistentFlags().StringVar(&tempoURL, "tempo-url", defaultTempoURL, "Tempo HTTP API base URL")
+	// Tempo keeps one tenant per organisation (design 0030 §10) and refuses a
+	// query that names none. `adhar` is the platform organisation's; staff read
+	// several at once with `adhar|acme|globex` (and `single-tenant` for traces
+	// from before the split).
+	TracesCmd.PersistentFlags().StringVar(&tenant, "tenant", defaultTenant(),
+		"Tempo tenant (X-Scope-OrgID): an organisation, or several joined by '|' (env ADHAR_TRACES_TENANT)")
 	TracesCmd.PersistentFlags().IntVarP(&traceLimit, "limit", "l", 20, "Maximum number of traces to return")
 	TracesCmd.PersistentFlags().StringVar(&tags, "tags", "", "Additional TraceQL tag filters (e.g. 'http.status_code=500')")
 

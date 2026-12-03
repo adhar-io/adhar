@@ -39,6 +39,26 @@ others about it.
 Read it with `adhar events tail` / `adhar events list`, which go through the same
 bridge via the API server's service proxy (no port-forward, no second credential).
 
+### Who may reach it (2026-12-02)
+
+The bridge has no authentication of its own, so its reach is its boundary:
+
+- **Network.** CiliumNetworkPolicy `adhar-events-bridge-platform-only` admits
+  pods in `adhar-system` and the API server (its service proxy, which is
+  RBAC-gated on `services/proxy`) — no tenant pod.
+- **Kafka.** The bridge is KafkaUser `adhar-events-bridge` on the authenticated
+  `scram` listener (9094). Its ACLs name the topics of `Topics` (taxonomy.go)
+  LITERALLY, plus consumer groups `adhar-` (readers name theirs `adhar-cli-<n>`
+  and `adhar-console-<n>`); a request for any other topic — a tenant's — is
+  refused by the broker (`Not authorized to access topics`). A new domain topic
+  must therefore be declared in `events-bus.yaml` AND granted in `users.yaml`;
+  `TestThePlatformKafkaUsersHoldOnlyTheirOwnGrants` fails until both name it.
+- **Tenants.** An organisation's Kafka identity `org-<org>` is DENIED every
+  event topic by name — the platform organisation's own prefix `adhar.` would
+  otherwise cover them. A consumer in another language that wants the bus
+  directly needs a KafkaUser of its own in
+  `platform/stack/packages/data/kafka-operator/manifests/users.yaml`.
+
 ## The envelope
 
 | Attribute | Notes |

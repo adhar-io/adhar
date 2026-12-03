@@ -48,7 +48,7 @@ spec:
   parameters:
     name: platform
     organisation: adhar
-    displayName: Platform team
+    displayName: Platform Team
     description: Operates the platform; owns the adhar project.
 ---
 apiVersion: platform.adhar.io/v1alpha1

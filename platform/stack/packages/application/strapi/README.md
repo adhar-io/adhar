@@ -131,7 +131,7 @@ moved there once). After editing the ConfigMap, bump
 |---|---|
 | `platform-admin` | Super Admin |
 | `platform-engineer`, `application-admin` | Editor |
-| `platform-developer` | Author |
+| `platform-developer`, `application-developer` | Author |
 | anything else (`platform-viewer`, `base-user`, no group) | **no access** — a page says which groups grant it |
 
 Re-applied on **every** sign-in: a group removed in Keycloak removes the role;

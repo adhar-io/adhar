@@ -197,7 +197,7 @@ stringData:
   indexer: ISSUE_INDEXER_TYPE=db
   metrics: ENABLED=true
   oauth2_client: |-
-    ACCOUNT_LINKING=auto
+    ACCOUNT_LINKING=login
     ENABLE_AUTO_REGISTRATION=true
     UPDATE_AVATAR=false
     USERNAME=preferred_username
@@ -218,7 +218,9 @@ stringData:
     SSH_LISTEN_PORT=2222
     SSH_PORT=22
     START_SSH_SERVER=true
-  service: REQUIRE_SIGNIN_VIEW=true
+  service: |-
+    DEFAULT_ALLOW_CREATE_ORGANIZATION=false
+    REQUIRE_SIGNIN_VIEW=true
   session: |-
     PROVIDER=redis
     PROVIDER_CONFIG=redis://:changeme@gitea-valkey-primary.adhar-system.svc.cluster.local:6379/0?pool_size=100&idle_timeout=180s&
@@ -928,7 +930,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 2bf137bf68f4a573784bf6191212a3034a39a13ae4a64392200b2365ed7de53e
+        checksum/config: 52f1079d71f14bf3046928ff2e321d52b7e7116400d0fc688853d1a5dc16f5df
         backup.velero.io/backup-volumes: data
       labels:
         helm.sh/chart: gitea-12.7.0

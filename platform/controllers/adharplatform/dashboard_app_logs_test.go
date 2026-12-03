@@ -229,7 +229,10 @@ func TestAlloyTagsCustomApplicationLogsOnlyInWorkloadNamespaces(t *testing.T) {
 			got := map[string]string{}
 			out := relabel(t, rules, c.in)
 			for k, v := range out {
-				if strings.HasPrefix(k, "adhar_") {
+				// adhar_organisation routes the stream to its tenant and is dropped
+				// by loki.process "tenant" before the write (design 0030 D5;
+				// observability_tenancy_test.go), so it is never a stream label.
+				if strings.HasPrefix(k, "adhar_") && k != "adhar_organisation" {
 					got[k] = v
 				}
 			}

@@ -758,6 +758,78 @@ configs:
         health_status.message = "Waiting for a Ready condition"
       end
       return health_status
+    resource.customizations.health.platform.adhar.io_TemporalNamespace: |
+      health_status = {}
+      -- Crossplane composite (docs/design/0029 §5.11): Ready once its Temporal namespaces are
+      -- provisioned and its interpreter (if wanted) is up.
+      -- Without this customisation Argo CD calls the unknown kind Healthy the
+      -- moment it exists.
+      if obj.status == nil or obj.status.conditions == nil then
+        health_status.status = "Progressing"
+        health_status.message = "Waiting for Crossplane to reconcile the composite"
+        return health_status
+      end
+      local ready = nil
+      local synced = nil
+      for _, c in ipairs(obj.status.conditions) do
+        if c.type == "Ready" then ready = c end
+        if c.type == "Synced" then synced = c end
+      end
+      -- A refused or unrenderable composition (wrong namespace, a reserved name,
+      -- a namespace another project owns) will not resolve on its own.
+      if synced ~= nil and synced.status == "False" and synced.reason == "ReconcileError" then
+        health_status.status = "Degraded"
+        health_status.message = synced.message or "composition failed to reconcile"
+        return health_status
+      end
+      if ready ~= nil and ready.status == "True" then
+        health_status.status = "Healthy"
+        health_status.message = obj.status.message or "composed resources are ready"
+        return health_status
+      end
+      health_status.status = "Progressing"
+      if ready ~= nil then
+        health_status.message = obj.status.message or ready.message or ready.reason or "composing"
+      else
+        health_status.message = "Waiting for a Ready condition"
+      end
+      return health_status
+    resource.customizations.health.platform.adhar.io_DurableWorker: |
+      health_status = {}
+      -- Crossplane composite (docs/design/0029 §5.11): Ready once the worker's credential,
+      -- env ConfigMap and Keycloak request exist; an app wave gated on it waits.
+      -- Without this customisation Argo CD calls the unknown kind Healthy the
+      -- moment it exists.
+      if obj.status == nil or obj.status.conditions == nil then
+        health_status.status = "Progressing"
+        health_status.message = "Waiting for Crossplane to reconcile the composite"
+        return health_status
+      end
+      local ready = nil
+      local synced = nil
+      for _, c in ipairs(obj.status.conditions) do
+        if c.type == "Ready" then ready = c end
+        if c.type == "Synced" then synced = c end
+      end
+      -- A refused or unrenderable composition (wrong namespace, a reserved name,
+      -- a namespace another project owns) will not resolve on its own.
+      if synced ~= nil and synced.status == "False" and synced.reason == "ReconcileError" then
+        health_status.status = "Degraded"
+        health_status.message = synced.message or "composition failed to reconcile"
+        return health_status
+      end
+      if ready ~= nil and ready.status == "True" then
+        health_status.status = "Healthy"
+        health_status.message = obj.status.message or "composed resources are ready"
+        return health_status
+      end
+      health_status.status = "Progressing"
+      if ready ~= nil then
+        health_status.message = obj.status.message or ready.message or ready.reason or "composing"
+      else
+        health_status.message = "Waiting for a Ready condition"
+      end
+      return health_status
     resource.customizations.health.postgresql.cnpg.io_Cluster: |
       health_status = {}
       if obj.status ~= nil and obj.status.phase ~= nil then

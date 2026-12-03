@@ -1,0 +1,317 @@
+---
+# DurableWorker — a team's code-first Temporal worker (docs/design/0029 §6.5;
+# README.md beside this file).
+#
+# Tenants create this XR on purpose, so NOTHING about where it acts comes from its
+# parameters: the namespace is the XR's own, it must already carry
+# adhar.io/temporal-namespace (which only the Project composition sets), and the
+# organisation is that namespace's label. The worker's Keycloak client
+# `temporal-w-<ns>-<name>` gets `<ns>:write` ONLY — never `<ns>.adhar`, where the
+# interpreter is the only writer (D-36, INV-T4) — and its secret is minted in the
+# worker's own namespace, never through the organisation's store (INV-T6).
+#
+# Composed beside the XR (all namespaced, no provider-kubernetes Object): the
+# credential, the env ConfigMap the app's Deployment envFroms (the composition
+# never owns the Deployment), a Role letting the keycloak reconciler read exactly
+# that one Secret, a PodMonitor, a PrometheusRule and an allow-only egress policy.
+# Through an Object in adhar-system: the Keycloak REQUEST the keycloak package's
+# reconciler carries out (only provider-kubernetes may write one).
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: durableworker-local
+  labels:
+    feature: temporal
+    provider: local
+spec:
+  compositeTypeRef:
+    apiVersion: platform.adhar.io/v1alpha1
+    kind: DurableWorker
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource -}}
+            {{- $name := $xr.metadata.name -}}
+            {{- $ns := $xr.metadata.namespace -}}
+            {{- $p := dig "spec" "parameters" dict $xr -}}
+            {{- $app := toString (get $p "application") -}}
+            {{- $mode := toString (dig "mode" "worker" $p) -}}
+            {{- $queue := toString (default $app (get $p "taskQueue")) -}}
+            {{- $client := printf "temporal-w-%s-%s" $ns $name -}}
+            {{- $secret := printf "temporal-w-%s" $name -}}
+            {{- $h := trunc 10 (sha256sum $ns) -}}
+            {{- if or (eq $name "interpreter") (hasPrefix "interp" $name) -}}
+            {{-   fail (printf "DurableWorker %s/%s: the name is reserved for the platform interpreter" $ns $name) -}}
+            {{- end -}}
+            {{- if or (gt (len $name) 50) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name)) -}}
+            {{-   fail (printf "DurableWorker %s/%s: the name must be a DNS label of at most 50 characters" $ns $name) -}}
+            {{- end -}}
+            {{- $extras := merge (default (dict) .extraResources) (default (dict) .requiredResources) -}}
+            {{- $known := hasKey $extras "workerNamespace" -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "workerNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $org := toString (get $nsLabels "adhar.io/organisation") -}}
+            {{- $wired := eq (toString (get $nsLabels "adhar.io/temporal-namespace")) $ns -}}
+            {{- if and $known (not $wired) -}}
+            {{-   fail (printf "DurableWorker %s/%s: namespace %s is not wired for Temporal (no adhar.io/temporal-namespace label from its Project); a worker can only run where its Project provisioned Temporal namespaces" $ns $name $ns) -}}
+            {{- end -}}
+            {{- $labels := dict "adhar.io/application" $app "adhar.io/organisation" $org "platform.adhar.io/durable-worker" $name "app.kubernetes.io/part-of" "temporal" -}}
+            {{- $catalog := dict "temporalNamespace" $ns "taskQueue" $queue "mode" $mode "workflowTypes" (dig "workflowTypes" (list) $p) -}}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              workerNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $ns | quote }}
+            {{- if and $known $wired }}
+            ---
+            apiVersion: generators.external-secrets.io/v1alpha1
+            kind: Password
+            metadata:
+              name: {{ $secret | quote }}
+              namespace: {{ $ns | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: secret-generator
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec: { length: 40, digits: 8, symbols: 0, noUpper: false, allowRepeat: true }
+            ---
+            # The worker's client secret: minted once HERE (refreshPolicy CreatedOnce;
+            # rotation is T6-13), never through tenant-<org> (INV-T6). The keycloak
+            # reconciler registers client `temporal-w-<ns>-<name>` with it.
+            apiVersion: external-secrets.io/v1
+            kind: ExternalSecret
+            metadata:
+              name: {{ $secret | quote }}
+              namespace: {{ $ns | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: secret
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec:
+              refreshInterval: "0"
+              refreshPolicy: CreatedOnce
+              target:
+                name: {{ $secret | quote }}
+                template:
+                  engineVersion: v2
+                  data:
+                    clientId: {{ $client | quote }}
+                    clientSecret: "{{ "{{" }} .password {{ "}}" }}"
+              dataFrom:
+                - sourceRef:
+                    generatorRef:
+                      apiVersion: generators.external-secrets.io/v1alpha1
+                      kind: Password
+                      name: {{ $secret | quote }}
+            ---
+            # What the app's Deployment envFroms. The CA is ConfigMap adhar-temporal-ca
+            # (composed into this namespace by its TemporalNamespace) and the client
+            # secret is the Secret above, each mounted at the path named here.
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: {{ printf "%s-temporal" $name | quote }}
+              namespace: {{ $ns | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: env
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            data:
+              ADHAR_TEMPORAL_ADDRESS: temporal-frontend.adhar-system.svc.cluster.local:7233
+              ADHAR_TEMPORAL_NAMESPACE: {{ $ns | quote }}
+              ADHAR_TEMPORAL_TASK_QUEUE: {{ $queue | quote }}
+              ADHAR_TEMPORAL_TLS: "true"
+              ADHAR_TEMPORAL_TLS_SERVER_NAME: temporal-frontend.adhar-system.svc
+              ADHAR_TEMPORAL_CA_FILE: /etc/adhar/temporal-ca/ca.crt
+              ADHAR_TEMPORAL_OIDC_ISSUER: http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar
+              ADHAR_TEMPORAL_OIDC_TOKEN_URL: http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/token
+              ADHAR_TEMPORAL_OIDC_CLIENT_ID: {{ $client | quote }}
+              ADHAR_TEMPORAL_OIDC_CLIENT_SECRET_FILE: /etc/adhar/temporal-client/clientSecret
+              ADHAR_TEMPORAL_MODE: {{ $mode | quote }}
+            ---
+            # The keycloak reconciler (adhar-system/keycloak-config) may read exactly
+            # this one Secret, to register the client with it.
+            apiVersion: rbac.authorization.k8s.io/v1
+            kind: Role
+            metadata:
+              name: {{ printf "%s-keycloak-read" $secret | quote }}
+              namespace: {{ $ns | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: keycloak-read
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            rules:
+              - apiGroups: [""]
+                resources: [secrets]
+                resourceNames: [{{ $secret | quote }}]
+                verbs: [get]
+            ---
+            apiVersion: rbac.authorization.k8s.io/v1
+            kind: RoleBinding
+            metadata:
+              name: {{ printf "%s-keycloak-read" $secret | quote }}
+              namespace: {{ $ns | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: keycloak-read-binding
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ printf "%s-keycloak-read" $secret | quote }} }
+            subjects:
+              - { kind: ServiceAccount, name: keycloak-config, namespace: adhar-system }
+            ---
+            # SDK metrics carry `namespace` = the TEMPORAL namespace (F-13).
+            apiVersion: monitoring.coreos.com/v1
+            kind: PodMonitor
+            metadata:
+              name: {{ printf "%s-temporal" $name | quote }}
+              namespace: {{ $ns | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: podmonitor
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec:
+              selector:
+                matchLabels:
+                  adhar.io/application: {{ $app | quote }}
+              podMetricsEndpoints:
+                - port: metrics
+                  path: /metrics
+                  interval: 30s
+                  metricRelabelings:
+                    - action: replace
+                      sourceLabels: [exported_namespace]
+                      regex: (.+)
+                      targetLabel: temporal_namespace
+                    - action: labeldrop
+                      regex: exported_namespace
+            ---
+            apiVersion: monitoring.coreos.com/v1
+            kind: PrometheusRule
+            metadata:
+              name: {{ printf "%s-temporal" $name | quote }}
+              namespace: {{ $ns | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: rules
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec:
+              groups:
+                - name: {{ printf "durable-worker-%s" $name | quote }}
+                  rules:
+                    {{- if eq $mode "worker" }}
+                    # A worker whose metrics vanish is not polling its task queue: work
+                    # piles up on the server with no error anywhere else.
+                    - alert: DurableWorkerDown
+                      expr: {{ printf "sum(up{namespace=\"%s\",job=\"%s/%s-temporal\"}) == 0 or absent(up{namespace=\"%s\",job=\"%s/%s-temporal\"})" $ns $ns $name $ns $ns $name | quote }}
+                      for: 10m
+                      labels: { severity: warning, adhar_io_application: {{ $app | quote }} }
+                      annotations:
+                        summary: {{ printf "Temporal worker %s in %s is not running" $name $ns | quote }}
+                        description: {{ printf "No pod of application %s exposes worker metrics; task queue %s in Temporal namespace %s is not being polled." $app $queue $ns | quote }}
+                    {{- end }}
+                    - alert: DurableWorkerTaskFailures
+                      expr: {{ printf "sum(rate(temporal_workflow_task_execution_failed{temporal_namespace=\"%s\",task_queue=\"%s\"}[10m])) > 0" $ns $queue | quote }}
+                      for: 15m
+                      labels: { severity: warning, adhar_io_application: {{ $app | quote }} }
+                      annotations:
+                        summary: {{ printf "Workflow tasks of %s keep failing" $name | quote }}
+                        description: "Workflow task failures are usually non-determinism after a code change; read the worker's log."
+            ---
+            # Allow-only egress (enableDefaultDeny.egress: false): it ADDS the frontend
+            # and Keycloak to whatever the namespace's own policy allows and never puts
+            # the app's other egress into default-deny.
+            apiVersion: cilium.io/v2
+            kind: CiliumNetworkPolicy
+            metadata:
+              name: {{ printf "%s-temporal" $name | quote }}
+              namespace: {{ $ns | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: egress
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec:
+              endpointSelector:
+                matchLabels:
+                  adhar.io/application: {{ $app | quote }}
+              enableDefaultDeny: { egress: false, ingress: false }
+              egress:
+                - toEndpoints:
+                    - matchLabels: { k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/instance: temporal, app.kubernetes.io/component: frontend }
+                  toPorts:
+                    - ports: [ { port: "7233", protocol: TCP } ]
+                - toEndpoints:
+                    - matchLabels: { k8s:io.kubernetes.pod.namespace: adhar-system, app: keycloak }
+                  toPorts:
+                    - ports: [ { port: "8080", protocol: TCP } ]
+            ---
+            # The Keycloak request (adhar-system), carried out by the keycloak package's
+            # reconciler: client temporal-w-<ns>-<name> with `<ns>:write` only. Every
+            # field comes from the XR's own namespace and name, never its parameters.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: keycloak-request
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: {{ printf "temporal-req-%s-w-%s" $h (trunc 8 (sha256sum $name)) | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      adhar.io/temporal-namespace: {{ $ns | quote }}
+                      adhar.io/temporal-tenancy-request: "true"
+                  data:
+                    request.json: {{ toJson (dict "kind" "worker" "namespace" $ns "worker" $name "secretName" $secret) | quote }}
+            {{- end }}
+            ---
+            apiVersion: platform.adhar.io/v1alpha1
+            kind: DurableWorker
+            status:
+              catalog: {{ toJson $catalog }}
+              credentialSecret: {{ $secret | quote }}
+              ready: {{ and $known $wired }}
+              message: {{ ternary (printf "client %s holds %s:write" $client $ns) "resolving the namespace" $known | quote }}
+    - step: ready
+      functionRef:
+        name: function-auto-ready

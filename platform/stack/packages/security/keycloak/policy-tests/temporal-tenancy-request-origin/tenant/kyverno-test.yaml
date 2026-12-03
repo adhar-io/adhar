@@ -1,0 +1,23 @@
+# Anyone else — Argo CD syncing a tenant's repository, a person with
+# ConfigMap rights in adhar-system — is refused, wherever the request claims
+# to be; an unlabelled ConfigMap is never matched.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: tenancy-request-tenant}
+policies: [../../../manifests/temporal-tenancy-policy.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- policy: adhar-temporal-tenancy-request-origin
+  kind: ConfigMap
+  resources: [adhar-system/temporal-req-e9e1a2f650, shop-dev/temporal-req-forged]
+  result: fail
+- policy: adhar-temporal-tenancy-request-origin
+  kind: ConfigMap
+  resources: [adhar-system/temporal-req-e9e1a2f650]
+  operation: UPDATE
+  result: fail
+- policy: adhar-temporal-tenancy-request-origin
+  kind: ConfigMap
+  resources: [adhar-system/app-settings]
+  result: skip

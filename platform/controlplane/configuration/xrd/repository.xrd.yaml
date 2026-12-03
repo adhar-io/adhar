@@ -60,18 +60,23 @@ spec:
                       default: ""
                     organisation:
                       type: string
-                      default: adhar
                       description: >-
                         The Gitea organisation that owns the repository, and the
-                        Harbor project name. One organisation per platform is the
-                        tenancy model, so the default is almost always right.
+                        default Harbor project. In a tenant namespace it is the
+                        namespace's organisation (label adhar.io/organisation)
+                        and may be omitted; naming another organisation is
+                        refused. In adhar-system it defaults to `adhar`. No
+                        schema default, so the composition can tell "omitted"
+                        from "asked for adhar".
                     private:
                       type: boolean
-                      default: false
+                      default: true
                       description: >-
-                        Private repositories need credentials in every CI step
-                        that reads them; the platform's own CI uses the
-                        gitea-ci-creds secret either way.
+                        Private by default: an organisation's code is its own,
+                        and every signed-in user of the platform's Gitea could
+                        read a public repository. The platform's CI clones with
+                        gitea-ci-creds and Kargo with the organisation's delivery
+                        bot, so private costs nothing on the paved road.
                     defaultBranch:
                       type: string
                       default: main

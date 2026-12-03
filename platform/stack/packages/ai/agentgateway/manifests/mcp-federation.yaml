@@ -104,6 +104,15 @@ spec:
           port: 8080
           path: /mcp
           protocol: StreamableHTTP
+          # The caller's VALIDATED bearer goes through to this target, and only
+          # this one: Loki and Mimir keep one tenant per organisation (adhar
+          # design 0030), and the server picks the X-Scope-OrgID from the
+          # token's groups (adhar-ai clients/tenancy.py). jwtAuthentication
+          # removes the token after validating it, so without this every query
+          # would have no organisation and be refused.
+          policies:
+            auth:
+              passthrough: {}
       - name: cost
         static:
           backendRef:

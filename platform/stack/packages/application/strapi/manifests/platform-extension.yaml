@@ -311,7 +311,7 @@ data:
     const DEFAULT_ROLE_MAP =
       'platform-admin=strapi-super-admin,' +
       'platform-engineer=strapi-editor,application-admin=strapi-editor,' +
-      'platform-developer=strapi-author';
+      'platform-developer=strapi-author,application-developer=strapi-author';
 
     const trimSlash = (v) => String(v || '').trim().replace(/\/+$/, '');
 

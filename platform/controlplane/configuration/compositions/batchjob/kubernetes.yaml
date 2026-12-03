@@ -740,16 +740,16 @@ spec:
                    ADHAR_BATCH_MODE. The manager stops waiting for replies before the pod
                    is killed, as a partitioned manager does. The broker's password is the
                    one thing the Queue's connection Secret only REFERENCES (key
-                   rabbitmq-password of adhar-system's Secret `rabbitmq`), so it is read
+                   rabbitmq-password of the organisation's RabbitMQ user), so it is read
                    here; host, port, vhost, queue, dead-letter queue and user arrive whole by
                    envFrom, one prefix per Queue. R15: the job projects that key beside
-                   itself as <name>-batch-broker (below), as it projects root-creds as
-                   <name>-s3, rather than reading the Queue's own <queue>-broker: it does
+                   itself as <name>-batch-broker (below), as it projects the organisation's
+                   object-store keys as <name>-s3, rather than reading the Queue's own <queue>-broker: it does
                    not depend on how the Queue composition names its copy, and the
                    `-batch-` keeps a Queue and a BatchJob of one name from composing the
                    same ExternalSecret. There is no adhar-system case: a BatchJob there
-                   is refused above, so every chunked job is in a namespace the
-                   platform-messaging store serves. */ -}}
+                   is refused above, so every chunked job is in a namespace of an
+                   organisation, served by that organisation's store. */ -}}
             {{- $brokerSecret := printf "%s-batch-broker" $name -}}
             {{- $chunkEnv := list -}}
             {{- $chunkEnvFrom := list -}}
@@ -1161,6 +1161,13 @@ spec:
                 gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" (get $seen "run-template") | quote }}
             data:
               template.yaml: {{ toYaml $runTemplate | toJson }}
+              # The same template as JSON, which is what the run-integrity policies
+              # read on Kyverno 1.20: its CEL yaml.parse refuses inputs over ~4,882
+              # bytes (a compiled-in cost limit, no flag) and a run template is
+              # 5–12 KB, so with template.yaml alone the fail-closed policy refused
+              # EVERY manual run. json.unmarshal reads up to 78,125 bytes.
+              # template.yaml stays for people and for the CLI, which read it.
+              template.json: {{ $runTemplate | toJson | toJson }}
               parameters.json: {{ toJson $declared | toJson }}
               kind: {{ $runKind }}
               naming: v1
@@ -1226,12 +1233,13 @@ spec:
             {{- end }}
             {{- if $chunked }}
             ---
-            # R15: the broker's password for ADHAR_BATCH_CHUNKING_PASSWORD. The Queues'
-            # connection Secrets only name it (key rabbitmq-password of `rabbitmq` in
-            # adhar-system), so it is projected here through the platform-messaging
-            # store, which serves only namespaces labelled adhar.io/plane workload or
-            # preview and can read `rabbitmq` and nothing else. It IS the broker's
-            # admin credential (design 0025 R16): a broker is one team's.
+            # R15: the broker's password for ADHAR_BATCH_CHUNKING_PASSWORD. It is the
+            # ORGANISATION's RabbitMQ user (the one its Queues are declared with and
+            # their connection Secrets name; it reaches only the organisation's vhost),
+            # projected through the organisation's own store tenant-<org>. The
+            # organisation comes from the namespace's labels, which a team cannot set.
+            # Design 0025 R16, resolved 2026-11-29: the broker's admin credential no
+            # longer leaves adhar-system.
             apiVersion: external-secrets.io/v1
             kind: ExternalSecret
             metadata:
@@ -1243,13 +1251,13 @@ spec:
                 gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" (get $seen "broker-credentials") | quote }}
             spec:
               refreshInterval: 1h
-              secretStoreRef: {kind: ClusterSecretStore, name: platform-messaging}
+              secretStoreRef: {kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }}}
               target:
                 name: {{ $brokerSecret }}
                 creationPolicy: Owner
               data:
                 - secretKey: rabbitmq-password
-                  remoteRef: {key: rabbitmq, property: rabbitmq-password}
+                  remoteRef: {key: {{ printf "tenant-%s-delivery" $org | quote }}, property: rabbitmqPassword}
             {{- end }}
             {{- if $switchWaits }}
             ---

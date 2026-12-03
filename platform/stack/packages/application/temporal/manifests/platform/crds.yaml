@@ -1,0 +1,341 @@
+# The four workflows.adhar.io kinds (docs/design/0029 §6.6, D-16, D-35).
+#
+#   DurableWorkflow   a canvas definition in Argo's DAG vocabulary (§7.2). The
+#                     schema is minimal on purpose: the interpreter's start
+#                     activity runs the full Go Validate (level C) and P3 bounds
+#                     the structure at admission (level B), so a field the
+#                     interpreter refuses is reported with a reason, not pruned
+#                     silently by the API server.
+#   DurableRun        start a definition (or a declared code-first type)  ┐ created AS the person
+#   DurableApproval   approve or reject a waiting approval node            │ (P5: spec.actor ==
+#   DurableRunAction  signal, cancel, terminate or reset a run             ┘ request.userInfo)
+#
+# The three request kinds have an IMMUTABLE spec (`self == oldSelf`): what P5
+# admitted is what the interpreter carries out; a later edit of the actor or the
+# decision is refused by the API server itself, whoever asks. Their status is
+# written only by the namespace's interpreter (its Role is the only grant of a
+# */status verb; no aggregated role carries one).
+#
+# INV-T11: Delete=false,Prune=false — disabling the package never deletes the
+# definitions and request history of every tenant with the CRDs. Wave -6: the
+# kinds exist before the policies (8) that bound them and before any tenant
+# object can be synced.
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: durableworkflows.workflows.adhar.io
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: crd}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false,ServerSideApply=true
+spec:
+  group: workflows.adhar.io
+  scope: Namespaced
+  names:
+    kind: DurableWorkflow
+    listKind: DurableWorkflowList
+    plural: durableworkflows
+    singular: durableworkflow
+    shortNames: [dwf]
+    categories: [adhar, workflows]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Contract, type: integer, jsonPath: .spec.contract}
+        - {name: Entrypoint, type: string, jsonPath: .spec.entrypoint}
+        - {name: Last run, type: string, jsonPath: .status.lastRun.phase}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [contract, entrypoint, templates]
+              # Argo's vocabulary is wide and evolves; the interpreter, not the
+              # API server, decides what it accepts (§7.2 "Refused" fields).
+              x-kubernetes-preserve-unknown-fields: true
+              properties:
+                contract:
+                  type: integer
+                  minimum: 1
+                  description: Document contract; the interpreter refuses an unknown one at start (§7.9).
+                entrypoint:
+                  type: string
+                  minLength: 1
+                templates:
+                  type: array
+                  maxItems: 400
+                  items:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: durableruns.workflows.adhar.io
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: crd}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false,ServerSideApply=true
+spec:
+  group: workflows.adhar.io
+  scope: Namespaced
+  names:
+    kind: DurableRun
+    listKind: DurableRunList
+    plural: durableruns
+    singular: durablerun
+    shortNames: [dwr]
+    categories: [adhar, workflows]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Definition, type: string, jsonPath: .spec.definition.name}
+        - {name: Type, type: string, jsonPath: .spec.workflow.type}
+        - {name: Actor, type: string, jsonPath: .spec.actor.username}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Workflow ID, type: string, jsonPath: .status.workflowId, priority: 1}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [actor]
+              x-kubernetes-validations:
+                - {rule: "self == oldSelf", message: spec is immutable}
+                - rule: "has(self.definition) != has(self.workflow)"
+                  message: a DurableRun names exactly one of definition (a canvas run) or workflow (a code-first type)
+              properties:
+                actor:
+                  type: object
+                  required: [username]
+                  description: The creator, as the API server authenticated them (P5 refuses anything else).
+                  properties:
+                    username: {type: string, minLength: 1, maxLength: 512}
+                    groups:
+                      type: array
+                      maxItems: 256
+                      items: {type: string, maxLength: 512}
+                definition:
+                  type: object
+                  required: [name, specHash]
+                  properties:
+                    name: {type: string, minLength: 1, maxLength: 253}
+                    specHash:
+                      type: string
+                      pattern: '^sha256:[0-9a-f]{64}$'
+                      description: The adhar.io/spec-hash the person saw; the start activity refuses a different one (DefinitionChanged).
+                parameters:
+                  type: object
+                  maxProperties: 64
+                  additionalProperties: {type: string, maxLength: 8192}
+                workflow:
+                  type: object
+                  required: [type]
+                  properties:
+                    type: {type: string, minLength: 1, maxLength: 256}
+                    taskQueue: {type: string, maxLength: 256}
+                input:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum: [Pending, Accepted, Refused, Done]
+                reason: {type: string}
+                message: {type: string}
+                workflowId: {type: string}
+                runId: {type: string}
+                temporalNamespace: {type: string}
+                settledAt: {type: string, format: date-time}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: durableapprovals.workflows.adhar.io
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: crd}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false,ServerSideApply=true
+spec:
+  group: workflows.adhar.io
+  scope: Namespaced
+  names:
+    kind: DurableApproval
+    listKind: DurableApprovalList
+    plural: durableapprovals
+    singular: durableapproval
+    shortNames: [dwa]
+    categories: [adhar, workflows]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Run, type: string, jsonPath: .spec.run.workflowId}
+        - {name: Node, type: string, jsonPath: .spec.node}
+        - {name: Decision, type: string, jsonPath: .spec.decision}
+        - {name: Actor, type: string, jsonPath: .spec.actor.username}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [actor, run, node, decision]
+              x-kubernetes-validations:
+                - {rule: "self == oldSelf", message: spec is immutable}
+              properties:
+                actor:
+                  type: object
+                  required: [username]
+                  description: The creator, as the API server authenticated them (P5 refuses anything else).
+                  properties:
+                    username: {type: string, minLength: 1, maxLength: 512}
+                    groups:
+                      type: array
+                      maxItems: 256
+                      items: {type: string, maxLength: 512}
+                run:
+                  type: object
+                  required: [workflowId]
+                  properties:
+                    scope:
+                      type: string
+                      enum: [canvas, code]
+                      default: canvas
+                    workflowId: {type: string, minLength: 1, maxLength: 1000}
+                    runId: {type: string, maxLength: 64}
+                node: {type: string, minLength: 1, maxLength: 512}
+                decision:
+                  type: string
+                  enum: [approve, reject]
+                comment: {type: string, maxLength: 2048}
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum: [Pending, Accepted, Refused, Done]
+                reason: {type: string}
+                message: {type: string}
+                workflowId: {type: string}
+                runId: {type: string}
+                temporalNamespace: {type: string}
+                settledAt: {type: string, format: date-time}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: durablerunactions.workflows.adhar.io
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: crd}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false,ServerSideApply=true
+spec:
+  group: workflows.adhar.io
+  scope: Namespaced
+  names:
+    kind: DurableRunAction
+    listKind: DurableRunActionList
+    plural: durablerunactions
+    singular: durablerunaction
+    shortNames: [dwx]
+    categories: [adhar, workflows]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Run, type: string, jsonPath: .spec.run.workflowId}
+        - {name: Action, type: string, jsonPath: .spec.action}
+        - {name: Actor, type: string, jsonPath: .spec.actor.username}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [actor, run, action]
+              x-kubernetes-validations:
+                - {rule: "self == oldSelf", message: spec is immutable}
+                - rule: "self.action != 'signal' || has(self.signal)"
+                  message: a signal action names the signal
+              properties:
+                actor:
+                  type: object
+                  required: [username]
+                  description: The creator, as the API server authenticated them (P5 refuses anything else).
+                  properties:
+                    username: {type: string, minLength: 1, maxLength: 512}
+                    groups:
+                      type: array
+                      maxItems: 256
+                      items: {type: string, maxLength: 512}
+                run:
+                  type: object
+                  required: [workflowId]
+                  properties:
+                    scope:
+                      type: string
+                      enum: [canvas, code]
+                      default: canvas
+                    workflowId: {type: string, minLength: 1, maxLength: 1000}
+                    runId: {type: string, maxLength: 64}
+                action:
+                  type: string
+                  enum: [signal, cancel, terminate, reset]
+                signal:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: {type: string, minLength: 1, maxLength: 256}
+                    payload:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                reset:
+                  type: object
+                  properties:
+                    to:
+                      type: string
+                      enum: [first, last-completed, event]
+                    eventId: {type: integer, minimum: 1}
+                    excludeSignals: {type: boolean}
+                reason: {type: string, maxLength: 2048}
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum: [Pending, Accepted, Refused, Done]
+                reason: {type: string}
+                message: {type: string}
+                workflowId: {type: string}
+                runId: {type: string}
+                temporalNamespace: {type: string}
+                settledAt: {type: string, format: date-time}

@@ -1,7 +1,14 @@
-# Kafka UI — a web console for browsing topics/consumers/messages. Points at the
-# adhar-controlplane Kafka bootstrap (the `kafka` package's broker Service). Dynamic
-# config is enabled so clusters can also be added from the UI at runtime — so the
-# UI is useful even before/without the `kafka` package being enabled.
+# Kafka UI — a web console for the platform's shared Kafka (adhar-kafka, the
+# kafka-operator package): topics, partitions, configs, consumer groups and lag.
+#
+# It connects as KafkaUser adhar-kafka-ui (kafka-operator/manifests/users.yaml)
+# over the authenticated `scram` listener (2026-12-02). That user may DESCRIBE
+# and never READ: the UI's sign-on admits any user of the realm, and read access
+# would show every one of them every organisation's messages. It used to point
+# at `kafka.adhar-system.svc.cluster.local:9092`, a Service that never existed.
+#
+# Dynamic config is OFF: with it on, anyone signed in could add a cluster, or
+# read back the configured one — including its SASL configuration.
 #
 # Image: provectuslabs/kafka-ui (widely available); kafbat/kafka-ui is the
 # maintained successor if you prefer to track it.
@@ -21,13 +28,22 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: kafka-ui}
     spec:
+      # adhar-system's ~hundred Services would each inject <NAME>_PORT=tcp://…
+      # variables, and Spring reads KAFKA_* variables as this app's own settings
+      # (platform/stack/packages/CONFLICTS.md).
+      enableServiceLinks: false
       containers:
         - name: kafka-ui
           image: provectuslabs/kafka-ui:v0.7.2
           env:
-            - {name: DYNAMIC_CONFIG_ENABLED, value: "true"}
+            - {name: DYNAMIC_CONFIG_ENABLED, value: "false"}
             - {name: KAFKA_CLUSTERS_0_NAME, value: "adhar"}
-            - {name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS, value: "kafka.adhar-system.svc.cluster.local:9092"}
+            - {name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS, value: "adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094"}
+            - {name: KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL, value: "SASL_PLAINTEXT"}
+            - {name: KAFKA_CLUSTERS_0_PROPERTIES_SASL_MECHANISM, value: "SCRAM-SHA-512"}
+            # The User Operator writes a ready JAAS line beside the password.
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG
+              valueFrom: {secretKeyRef: {name: adhar-kafka-ui, key: sasl.jaas.config}}
             - {name: SERVER_SERVLET_CONTEXT_PATH, value: "/"}
           ports:
             - {name: http, containerPort: 8080}

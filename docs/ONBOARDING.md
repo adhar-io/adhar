@@ -1,0 +1,119 @@
+# Sign-up, onboarding and tenant provisioning
+
+How a person who has never used the platform ends up owning a working
+organisation, and what the platform half of that journey guarantees. The
+Console drives the journey (invitation token, onboarding wizard, Settings →
+Email); this page is the contract it builds on.
+
+```
+sign up (Keycloak)  →  invitation token (Console)  →  Organisation XR
+                                                     →  Team XR  <org>-core
+                                                     →  Project XR  <org>
+                                                     →  wait: Ready on all three
+```
+
+## 1. Signing up
+
+The `adhar` realm allows self-registration; the address is the username, one
+account per address, no renames — Gitea, Argo CD and the Console map people by
+email. A new account lands in group `base-user`, which grants nothing: authority
+comes only from an organisation (`org-<org>`, `org-<org>-admin`) or a team
+(`ws-team-<org>.<team>`), which the Console assigns after the invitation token is
+accepted.
+
+What the realm enforces on every profile (keycloak `configure.sh`, `harden_realm`):
+
+| Setting | Value | Why |
+|---|---|---|
+| `sslRequired` | `external` | Keycloak's hostname is a fixed `https://` URL, so this never refuses a real request; it keeps the guard if that ever changes |
+| brute-force detection | 10 failures, wait 60 s growing to 15 min, never permanent | a public sign-up page takes guessing from anyone; a permanent lockout would let anyone lock someone out |
+| password policy | `length(12) and maxLength(128) and notUsername and notEmail` | Keycloak has none by default |
+| reserved addresses | `@local.domain`, `*.invalid` refused | Gitea links a login to an existing Gitea account with the same email; those are Gitea's admin and the delivery bots |
+| `verifyEmail`, password reset | follow the mail settings (§2) | neither works without mail |
+
+## 2. Mail: Secret `adhar-system/adhar-smtp`
+
+The Console's Settings → Email writes it; nothing else should.
+
+| Key | Meaning |
+|---|---|
+| `enabled` | `"true"` turns mail on; anything else turns it off |
+| `host`, `port` | the SMTP server; port defaults to 587 / 465 / 25 by `security` |
+| `security` | `starttls` (default), `ssl` or `none` |
+| `from`, `fromDisplayName` | the sender |
+| `username`, `password` | authentication; no username means no auth |
+
+The realm follows the Secret within **five minutes** (the
+`keycloak-client-reconcile` CronJob applies it first on every run; the keycloak
+Sync hook does too). No Secret: the realm's mail is left as it is and
+verification is off — the platform works as before. `enabled=true` with a host
+and a from address: `smtpServer` is set and `verifyEmail` is **on**. Disabled:
+`smtpServer` is cleared and verification is off. Enabled but incomplete: nothing
+is applied and verification stays off (a WARNING in the job log names the
+missing key). "Forgot password?" is offered exactly when the realm has a mail
+host. The password is never logged.
+
+To confirm, the Console reads the realm (`view-realm`): `smtpServer.host` and
+`verifyEmail`. Turning verification on affects existing unverified accounts at
+their next sign-in: Keycloak sends them a verification mail.
+
+## 3. What an Organisation gives you
+
+`Organisation <org>` (in adhar-system) composes:
+
+* the home namespace `<org>` with quota, container defaults, a default-deny
+  ingress NetworkPolicy (itself + adhar-system), and RBAC: `org-<org>-admin` →
+  `admin`, `org-<org>` → `view`;
+* one setup Job, which creates the Gitea organisation, its `delivery` team and
+  bot, its `members` team (no repositories), the private Harbor project `<org>`
+  (org groups as members) with a pull-only robot, the RustFS user `org-<org>`
+  (buckets `<org>.*`), the RabbitMQ vhost `<org>`, and Secret
+  `tenant-<org>-delivery`;
+* the ClusterSecretStore `tenant-<org>`, which serves that Secret to the
+  organisation's namespaces only.
+
+**Readiness the Console waits on:** the composite's `Ready`, plus
+`CredentialsReady` — `Provisioning`, `Retrying` (with the failure count: read the
+Job log), or `True`. A **Team** reports `GiteaTeamReady` the same way; a
+**Project** reports `TenancyReady` (its organisation and team exist).
+
+**Gitea membership** comes from Keycloak groups at the person's next Gitea
+sign-in (keycloak `gitea-team-map.yaml`, every five minutes):
+`org-<org>-admin` → Owners, `org-<org>` → `members`, `ws-team-<org>.<team>` → the
+team `<team>`. Each Repository grants its owning team (and the delivery bot)
+exactly that repository. `owners`, `members` and `delivery` are reserved team
+names.
+
+What an organisation does NOT get yet: a Grafana organisation / per-tenant LGTM
+isolation, a Plane workspace, Coder access beyond platform groups, Nexus
+permissions, an aggregate quota across its projects.
+
+### Reusing an organisation name
+
+Deleting an Organisation removes its namespace, store and RBAC, but not what the
+setup Job made through APIs: the Gitea organisation and repositories, the Harbor
+project and images, the RustFS user and buckets, the RabbitMQ vhost, and Secret
+`tenant-<org>-delivery`. A NEW Organisation with the same name refuses to adopt
+them (its setup Job stops with `CredentialsReady=False`), because they hold the
+previous tenant's code and data. To free the name, a platform admin removes them
+— Gitea org `<org>`, Harbor project `<org>` and robot `kargo-<org>`, RustFS user
+and policy `org-<org>` (and buckets `<org>.*`), RabbitMQ vhost and user, then the
+Secret — and deletes the stuck Job so it runs again.
+
+## 4. Self-service kinds
+
+Every kind below has a `defaultCompositionRef`, so a request that names no
+composition (the Console's generic form, a bare manifest, the CLI) is composed
+the same way everywhere. Tenant-facing compositions take the organisation from
+the namespace label `adhar.io/organisation` and use the organisation's own
+credentials, never a platform admin's.
+
+| Kind | CLI | Notes |
+|---|---|---|
+| Bucket | `adhar bucket` | `<org>.<name>` in a team namespace; data kept on delete by default |
+| Cache | `adhar cache` | Valkey; Secret `<name>-cache` |
+| Repository | `adhar repo` | private by default; only the namespace's organisation; Harbor project `<org>`, `<org>-*` or `library` |
+| Release | `adhar release` | promotes only the namespace organisation's projects; the prod path |
+| Database, NoSqlDatabase, GraphDatabase, Search, Vector, Queue, Topic, Table | `adhar database` (Database only) / manifest | |
+| Secret | `adhar secrets` | generic data lives in the XR; `type: external` reads through `tenant-<org>` (or `platform` in adhar-system) |
+| Organisation, Team, Project, Environment | Console / `adhar project` | |

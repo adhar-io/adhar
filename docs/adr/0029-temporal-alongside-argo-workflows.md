@@ -154,7 +154,25 @@ This ADR is accepted when the design's T1 acceptance passes on a live cluster:
 - a tenant-declared `TemporalNamespace` is refused at admission;
 - the replay corpus guards, including a rule change against recorded runs, are mutation-tested.
 
-The T0 checks V-1, V-2, V-4 to V-6, V-9, V-13, V-14, V-24 and V-30 must be recorded with evidence in the package README before the first install.
+The T0 checks V-1, V-2, V-4 to V-6, V-9, V-13, V-14, V-24 and V-30 must be recorded with evidence before the first install.
+
+### T0 outcome (2026-12-02, throw-away Kind cluster)
+
+Recorded with commands and observed output in the design, §13.3.1. In short:
+- **Held:** PostgreSQL 18.7 on CNPG with verified TLS (V-1); token exchange yields
+  a top-level `permissions` claim with composites expanded and `aud: temporal`
+  (V-2); s3store archival on RustFS with a bucket-scoped user, archived reads and
+  queries (V-4); bearer authorisation on the frontend HTTP API (V-5); principal
+  propagation (V-30); the generator's rendered-config assertions (V-24); 128 shards
+  (V-6).
+- **Changed the build:** the server does not re-read rotated certificates unless
+  `global.tls.refreshInterval` is set (V-13); the internal-frontend needs the archive
+  credential, because `UpdateNamespace` validates the archival URI there (V-14); the
+  UI rejects any bearer without its own client id in `aud` (V-3).
+- **Refuted, changes T1:** Keycloak FGAP v2 cannot confine the provisioner to
+  client `temporal` and `temporal-w-*` clients (V-9). The provisioner therefore
+  holds `temporal-system:admin` only, and Keycloak-side provisioning moves to the
+  keycloak package's reconciler (design §13.3.1, "V-9 consequence").
 
 ## Sources
 

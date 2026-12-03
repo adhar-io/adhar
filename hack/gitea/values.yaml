@@ -460,6 +460,11 @@ gitea:
     # API route this does not cover.
     service:
       REQUIRE_SIGNIN_VIEW: true
+      # Only the platform creates Gitea organisations (the Organisation
+      # composition's setup Job, as admin). Gitea's default lets any signed-in
+      # user create one, so a tenant could take a future tenant's slug first
+      # (2026-12-02).
+      DEFAULT_ALLOW_CREATE_ORGANIZATION: false
     server:
       # Gitea is served behind the Cilium Gateway under the /gitea sub-path at the
       # platform host. ROOT_URL must carry that sub-path so Gitea emits all assets,
@@ -496,7 +501,14 @@ gitea:
     oauth2_client:
       ENABLE_AUTO_REGISTRATION: true
       USERNAME: preferred_username
-      ACCOUNT_LINKING: auto
+      # `login`, not `auto`: auto links a Keycloak sign-in to ANY existing local
+      # account with the same email or username, so before verified email a
+      # self-registered `gitea@local.domain` signed in as Gitea's admin, and a
+      # registration named after a bot (delivery-<org>, adhar-ai-bot) took the
+      # bot (2026-12-02). People have no local Gitea account — first SSO
+      # sign-in still auto-registers — so `login` only ever asks for a local
+      # password when a sign-in collides with an admin or bot account.
+      ACCOUNT_LINKING: login
       UPDATE_AVATAR: false
   #
   #  security:

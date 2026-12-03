@@ -432,6 +432,13 @@ packages:
     namespace: "adhar-system"
     category: "application"
     manifestPath: "application/argo-workflows/manifests/platform"
+  # temporal: the durable workflow engine (docs/design/0029). Disabled until T1
+  # acceptance (D-30); mirrors adhar-appset-production.yaml.
+  - name: "temporal"
+    enabled: "false"
+    namespace: "adhar-system"
+    category: "application"
+    manifestPath: "application/temporal/manifests/platform"
   - name: "adhar-console"
     enabled: "true"
     namespace: "adhar-system"

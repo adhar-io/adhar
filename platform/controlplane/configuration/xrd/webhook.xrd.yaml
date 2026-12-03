@@ -9,6 +9,10 @@ spec:
   names:
     kind: Webhook
     plural: webhooks
+  # Without a default Crossplane picks among matching compositions at random
+  # when a request names none (2026-12-02). Default: its only composition.
+  defaultCompositionRef:
+    name: webhook-k8s
   versions:
   - name: v1alpha1
     served: true

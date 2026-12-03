@@ -1,0 +1,25 @@
+# The platform's edge certificate, for the native UI's OIDC client (§5.6).
+#
+# The UI server discovers Keycloak at its PUBLIC issuer URL
+# (https://keycloak.<host>/realms/adhar) and refuses to start when discovery
+# fails (T0, Kind: "dial tcp … connection refused" → CrashLoopBackOff). On a
+# platform whose edge is self-signed (local Kind, or a cloud before its ACME
+# certificate is issued) the Go TLS stack would refuse that certificate, so it is
+# rendered here at seed time and ADDED to the system roots through SSL_CERT_DIR
+# (values.yaml) — never verification turned off, and a publicly trusted edge
+# still verifies against the system roots. Empty when the edge is not
+# self-signed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-ui-edge-ca
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: web}
+  annotations: {argocd.argoproj.io/sync-wave: "4"}
+data:
+{{- if .SelfSignedCert }}
+  edge-ca.crt: |
+{{ .SelfSignedCert | trim | indent 4 }}
+{{- else }}
+  README: "The edge certificate is publicly trusted; nothing to add."
+{{- end }}

@@ -52,9 +52,22 @@ data:
     ]\n\t\tregex         = \"true\"\n\t\taction        = \"keep\"\n\t}\n\trule {\n\
     \t\tsource_labels = [\"__meta_kubernetes_namespace\"]\n\t\ttarget_label  = \"\
     namespace\"\n\t}\n\trule {\n\t\tsource_labels = [\"__meta_kubernetes_pod_name\"\
-    ]\n\t\ttarget_label  = \"pod\"\n\t}\n}\n\nprometheus.remote_write \"hub\" {\n\t\
-    endpoint {\n\t\turl = sys.env(\"HUB_MIMIR_URL\")\n\t}\n\texternal_labels = {\n\
-    \t\tcluster = sys.env(\"HUB_CLUSTER_NAME\"),\n\t}\n}\n\n// Carry the Kubernetes\
+    ]\n\t\ttarget_label  = \"pod\"\n\t}\n\t// The organisation that owns the series\
+    \ (design 0030 D2/D3): the\n\t// NAMESPACE label, which only the control plane\
+    \ writes, defaulting to\n\t// the platform organisation. The default is stamped\
+    \ too, so a scraped\n\t// metric that names its own adhar_organisation is renamed\n\
+    \t// exported_adhar_organisation (honor_labels is off) and can never pick\n\t\
+    // its tenant. mimir-tenant-router reads this label, removes it, and\n\t// pushes\
+    \ the series under X-Scope-OrgID: <organisation>.\n\trule {\n\t\ttarget_label\
+    \ = \"adhar_organisation\"\n\t\treplacement  = \"adhar\"\n\t}\n\trule {\n\t\t\
+    source_labels = [\"__meta_kubernetes_namespace_label_adhar_io_organisation\"]\n\
+    \t\tregex         = \"(.+)\"\n\t\ttarget_label  = \"adhar_organisation\"\n\t}\n\
+    \t// The console's own provisioner labels adhar.io/org; it wins, as in\n\t// the\
+    \ console's orgOfLabels, so both sides agree on a namespace.\n\trule {\n\t\tsource_labels\
+    \ = [\"__meta_kubernetes_namespace_label_adhar_io_org\"]\n\t\tregex         =\
+    \ \"(.+)\"\n\t\ttarget_label  = \"adhar_organisation\"\n\t}\n}\n\nprometheus.remote_write\
+    \ \"hub\" {\n\tendpoint {\n\t\turl = sys.env(\"HUB_MIMIR_URL\")\n\t}\n\texternal_labels\
+    \ = {\n\t\tcluster = sys.env(\"HUB_CLUSTER_NAME\"),\n\t}\n}\n\n// Carry the Kubernetes\
     \ identity of every log stream: without these\n// relabels Loki only gets job/instance,\
     \ making namespace/pod filtering\n// (and Grafana's log volume breakdowns) useless.\n\
     discovery.relabel \"pod_logs\" {\n\ttargets = discovery.kubernetes.pods.targets\n\
@@ -102,46 +115,53 @@ data:
     \n\t}\n\trule {\n\t\tsource_labels = [\"__meta_kubernetes_namespace_label_adhar_io_plane\"\
     , \"__meta_kubernetes_namespace_label_adhar_io_project\"]\n\t\tseparator     =\
     \ \";\"\n\t\tregex         = \"workload;(.+)\"\n\t\ttarget_label  = \"adhar_project\"\
-    \n\t}\n}\n\nloki.source.kubernetes \"pods\" {\n\ttargets    = discovery.relabel.pod_logs.output\n\
-    \tforward_to = [loki.write.hub.receiver]\n\n\t// Each tailed container is a follow\
-    \ stream THROUGH the API server.\n\t// Without clustering every agent tailed every\
-    \ container in the\n\t// cluster: 10 agents x 463 containers = 4,607 open pods/log\
-    \ streams\n\t// held by kube-apiserver (2026-11-03). Now one agent per container.\n\
-    \tclustering {\n\t\tenabled = true\n\t}\n}\n\nloki.write \"hub\" {\n\tendpoint\
-    \ {\n\t\turl = sys.env(\"HUB_LOKI_URL\")\n\t}\n\texternal_labels = {\n\t\tcluster\
-    \ = sys.env(\"HUB_CLUSTER_NAME\"),\n\t}\n}\n\n// Application OTLP (:4317 gRPC,\
-    \ :4318 HTTP \u2014 every workload's\n// OTEL_EXPORTER_OTLP_ENDPOINT) is NOT received\
-    \ here: the OpenTelemetry\n// Engine (`alloy otel`, the otel-engine container\
-    \ in this pod, configured\n// by the alloy-otel-engine ConfigMap) owns those ports\
-    \ and ships traces to\n// Tempo and metrics to Mimir itself. This engine keeps\
-    \ what it is built\n// for: pull-based scraping, pod logs and clustering.\n//\n\
-    // The Engine's component bundle has no Loki exporter, so OTLP LOGS cross\n//\
-    \ back to this engine over the pod's loopback and leave through the same\n// loki.write\
-    \ as the pod-log tailer: the same stream labels and the same\n// cluster label\
-    \ as before the split. 127.0.0.1 only \u2014 nothing outside\n// the pod can reach\
-    \ this receiver, and it never contends for :4317.\notelcol.receiver.otlp \"otel_engine_logs\"\
-    \ {\n\tgrpc {\n\t\tendpoint = \"127.0.0.1:14317\"\n\t}\n\toutput {\n\t\tlogs =\
-    \ [otelcol.exporter.loki.otel_engine_logs.input]\n\t}\n}\n\n// OTLP logs \u2192\
-    \ Loki, same stream labels as the pod-log tailer.\notelcol.exporter.loki \"otel_engine_logs\"\
-    \ {\n\tforward_to = [loki.write.hub.receiver]\n}\n\n// ---------------------------------------------------------------\n\
-    // Rules that must be evaluated where the series live (design 0025\n// section\
-    \ 11.3, PLAT-3.5). The in-cluster Prometheus evaluates every\n// PrometheusRule\
-    \ except those labelled adhar.io/rules-target: mimir\n// (kube-prometheus ruleSelector);\
-    \ this loads exactly those into the\n// hub's Mimir ruler, because their series\
-    \ (the OTLP metrics batch\n// runs push, which reach Mimir only) never exist in\
-    \ Prometheus. One\n// agent of the cluster syncs (the component honours clustering),\
-    \ every\n// sync_interval and on every PrometheusRule change.\n//\n// The ruler\
-    \ API sits behind the same gateway as the push endpoint\n// (HUB_MIMIR_URL), which\
-    \ supplies the tenant. Each cluster owns its own\n// Mimir rule namespaces (prefix\
-    \ adhar-<cluster>), because the loader\n// deletes every rule group under its\
-    \ prefix that its cluster does not\n// declare, and every query is pinned to that\
-    \ cluster's series.\n// ---------------------------------------------------------------\n\
-    mimir.rules.kubernetes \"hub\" {\n\taddress                = string.trim_suffix(sys.env(\"\
-    HUB_MIMIR_URL\"), \"/api/v1/push\")\n\tmimir_namespace_prefix = string.format(\"\
-    adhar-%s\", sys.env(\"HUB_CLUSTER_NAME\"))\n\n\trule_selector {\n\t\tmatch_labels\
-    \ = {\n\t\t\t\"adhar.io/rules-target\" = \"mimir\",\n\t\t}\n\t}\n\n\textra_query_matchers\
-    \ {\n\t\tmatcher {\n\t\t\tname       = \"cluster\"\n\t\t\tmatch_type = \"=\"\n\
-    \t\t\tvalue      = sys.env(\"HUB_CLUSTER_NAME\")\n\t\t}\n\t}\n}"
+    \n\t}\n\t// The stream's organisation, from the namespace (design 0030 D2):\n\t\
+    // loki.process \"tenant\" turns it into the Loki tenant and drops it.\n\trule\
+    \ {\n\t\ttarget_label = \"adhar_organisation\"\n\t\treplacement  = \"adhar\"\n\
+    \t}\n\trule {\n\t\tsource_labels = [\"__meta_kubernetes_namespace_label_adhar_io_organisation\"\
+    ]\n\t\tregex         = \"(.+)\"\n\t\ttarget_label  = \"adhar_organisation\"\n\t\
+    }\n\t// The console's own provisioner labels adhar.io/org; it wins, as in\n\t\
+    // the console's orgOfLabels, so both sides agree on a namespace.\n\trule {\n\t\
+    \tsource_labels = [\"__meta_kubernetes_namespace_label_adhar_io_org\"]\n\t\tregex\
+    \         = \"(.+)\"\n\t\ttarget_label  = \"adhar_organisation\"\n\t}\n}\n\nloki.source.kubernetes\
+    \ \"pods\" {\n\ttargets    = discovery.relabel.pod_logs.output\n\tforward_to =\
+    \ [loki.process.tenant.receiver]\n\n\t// Each tailed container is a follow stream\
+    \ THROUGH the API server.\n\t// Without clustering every agent tailed every container\
+    \ in the\n\t// cluster: 10 agents x 463 containers = 4,607 open pods/log streams\n\
+    \t// held by kube-apiserver (2026-11-03). Now one agent per container.\n\tclustering\
+    \ {\n\t\tenabled = true\n\t}\n}\n\n// One Loki tenant per organisation (design\
+    \ 0030 D5). Every stream that\n// reaches loki.write passes here: the platform\
+    \ organisation unless the\n// stream carries adhar_organisation, which only the\
+    \ namespace relabel\n// above and the OpenTelemetry Engine's k8s_attributes (by\
+    \ connection,\n// after it deleted whatever the sender claimed) can set. loki.write\n\
+    // sends each tenant's batch with its own X-Scope-OrgID.\nloki.process \"tenant\"\
+    \ {\n\tforward_to = [loki.write.hub.receiver]\n\n\tstage.tenant {\n\t\tvalue =\
+    \ \"adhar\"\n\t}\n\tstage.tenant {\n\t\tlabel = \"adhar_organisation\"\n\t}\n\t\
+    stage.label_drop {\n\t\tvalues = [\"adhar_organisation\"]\n\t}\n}\n\nloki.write\
+    \ \"hub\" {\n\tendpoint {\n\t\turl = sys.env(\"HUB_LOKI_URL\")\n\t}\n\texternal_labels\
+    \ = {\n\t\tcluster = sys.env(\"HUB_CLUSTER_NAME\"),\n\t}\n}\n\n// Application\
+    \ OTLP (:4317 gRPC, :4318 HTTP \u2014 every workload's\n// OTEL_EXPORTER_OTLP_ENDPOINT)\
+    \ is NOT received here: the OpenTelemetry\n// Engine (`alloy otel`, the otel-engine\
+    \ container in this pod, configured\n// by the alloy-otel-engine ConfigMap) owns\
+    \ those ports and ships traces to\n// Tempo and metrics to Mimir itself. This\
+    \ engine keeps what it is built\n// for: pull-based scraping, pod logs and clustering.\n\
+    //\n// The Engine's component bundle has no Loki exporter, so OTLP LOGS cross\n\
+    // back to this engine over the pod's loopback and leave through the same\n//\
+    \ loki.write as the pod-log tailer: the same stream labels and the same\n// cluster\
+    \ label as before the split. 127.0.0.1 only \u2014 nothing outside\n// the pod\
+    \ can reach this receiver, and it never contends for :4317.\notelcol.receiver.otlp\
+    \ \"otel_engine_logs\" {\n\tgrpc {\n\t\tendpoint = \"127.0.0.1:14317\"\n\t}\n\t\
+    output {\n\t\tlogs = [otelcol.exporter.loki.otel_engine_logs.input]\n\t}\n}\n\n\
+    // OTLP logs \u2192 Loki, same stream labels as the pod-log tailer. The\n// engine\
+    \ set the loki.resource.labels hint itself (resource/loki-hints),\n// so adhar.organisation\
+    \ arrives as the adhar_organisation stream label\n// that loki.process \"tenant\"\
+    \ routes on.\notelcol.exporter.loki \"otel_engine_logs\" {\n\tforward_to = [loki.process.tenant.receiver]\n\
+    }\n\n// Rules labelled adhar.io/rules-target: mimir are NOT loaded here any\n\
+    // more. They are loaded per organisation, each into its own Mimir\n// tenant,\
+    \ by the observability-tenants Deployment (observability/mimir,\n// design 0030\
+    \ D9): one loader here loaded every organisation's rules\n// into ONE tenant,\
+    \ where a rule could query any organisation's series\n// and label its alert with\
+    \ any namespace."
 ---
 apiVersion: v1
 data:
@@ -173,6 +193,66 @@ data:
         check_interval: 1s
         limit_percentage: 80
         spike_limit_percentage: 25
+      # Design 0030 D4: the organisation a signal belongs to is decided
+      # HERE, by connection, never by what the sender wrote. First every
+      # sender-supplied spelling that would become the adhar_organisation
+      # label (remote write turns any non-alphanumeric run into `_`) is
+      # deleted from resources, data points and log records, with every
+      # loki.* hint (loki.tenant / loki.attribute.labels would otherwise let
+      # a log record name its own tenant or stream labels).
+      transform/untrusted:
+        error_mode: ignore
+        trace_statements:
+          - delete_matching_keys(resource.attributes, "^adhar[^a-zA-Z0-9]+org(anisation)?$")
+        metric_statements:
+          - delete_matching_keys(resource.attributes, "^adhar[^a-zA-Z0-9]+org(anisation)?$")
+          - delete_matching_keys(datapoint.attributes, "^adhar[^a-zA-Z0-9]+org(anisation)?$")
+        log_statements:
+          - delete_matching_keys(resource.attributes, "^adhar[^a-zA-Z0-9]+org(anisation)?$")
+          - delete_matching_keys(resource.attributes, "^loki\\.")
+          - delete_matching_keys(log.attributes, "^adhar[^a-zA-Z0-9]+org(anisation)?$")
+          - delete_matching_keys(log.attributes, "^loki\\.")
+      # ...then the sending pod is looked up by the connection's source
+      # address (the only association: a resource's k8s.pod.ip or
+      # k8s.pod.uid is the sender's claim) and its NAMESPACE's
+      # adhar.io/organisation label becomes adhar.organisation, which
+      # mimir-tenant-router (metrics) and loki.process "tenant" (logs)
+      # route on. A sender that cannot be associated (hostNetwork) keeps no
+      # organisation and lands in the platform's tenant. Only
+      # k8s.namespace.name is extracted, and only where the sender did not
+      # set it, so existing series keep their label sets.
+      k8s_attributes:
+        auth_type: serviceAccount
+        passthrough: false
+        pod_association:
+          - sources:
+              - from: connection
+        extract:
+          metadata:
+            - k8s.namespace.name
+          labels:
+            - tag_name: adhar.organisation
+              key: adhar.io/organisation
+              from: namespace
+            - tag_name: adhar.org
+              key: adhar.io/org
+              from: namespace
+      # The console's provisioner labels adhar.io/org, and it wins (the
+      # console's orgOfLabels; Alloy's relabels do the same).
+      transform/organisation:
+        error_mode: ignore
+        trace_statements: &organisation
+          - set(resource.attributes["adhar.organisation"], resource.attributes["adhar.org"]) where resource.attributes["adhar.org"] != nil
+          - delete_key(resource.attributes, "adhar.org")
+        metric_statements: *organisation
+        log_statements: *organisation
+      # Loki: carry adhar.organisation as a stream label. The engine sets
+      # the hint itself after transform/untrusted deleted any sender's.
+      resource/loki-hints:
+        attributes:
+          - key: loki.resource.labels
+            value: adhar.organisation
+            action: upsert
       # Traces carry no cluster label of their own; on the hub they come
       # from every data plane.
       resource/cluster:
@@ -187,8 +267,10 @@ data:
         endpoint: ${env:HUB_TEMPO_URL}
         tls:
           insecure_skip_verify: true
-      # Through mimir-gateway (HUB_MIMIR_URL), which sets X-Scope-OrgID:
-      # the distributor answers 401 "no org id" to a bare push. Every
+      # Through mimir-gateway (HUB_MIMIR_URL), whose push path is
+      # mimir-tenant-router: it sets X-Scope-OrgID per series from the
+      # adhar_organisation label (design 0030 D3); the distributor answers
+      # 401 "no org id" to a bare push. Every
       # resource attribute becomes a label (k8s_namespace_name,
       # service_name: what the app dashboards key on) plus target_info;
       # the cluster label matches the default engine's scrapes.
@@ -223,17 +305,19 @@ data:
                     host: 0.0.0.0
                     port: 8888
       pipelines:
+        # transform/untrusted then k8s_attributes, both BEFORE batch: the
+        # connection's address is lost once batch regroups the data.
         traces:
           receivers: [otlp]
-          processors: [memory_limiter, resource/cluster, batch]
+          processors: [memory_limiter, transform/untrusted, k8s_attributes, transform/organisation, resource/cluster, batch]
           exporters: [otlp_http/tempo]
         metrics:
           receivers: [otlp]
-          processors: [memory_limiter, batch]
+          processors: [memory_limiter, transform/untrusted, k8s_attributes, transform/organisation, batch]
           exporters: [prometheus_remote_write/mimir]
         logs:
           receivers: [otlp]
-          processors: [memory_limiter, batch]
+          processors: [memory_limiter, transform/untrusted, k8s_attributes, transform/organisation, resource/loki-hints, batch]
           exporters: [otlp_grpc/default_engine]
 kind: ConfigMap
 metadata:
@@ -482,7 +566,7 @@ spec:
     metadata:
       annotations:
         kubectl.kubernetes.io/default-container: alloy
-        checksum/otel-engine-config: dec7137ce2f82296231c7ec4e8858c79db16f61c9f5afcc3892ad639cb729ec4
+        checksum/otel-engine-config: f878803bf1e5038a2dcf01e838f7e1c719b7732b2ef6bad7e0dc0ca394e58f10
       labels:
         app.kubernetes.io/name: alloy
         app.kubernetes.io/instance: alloy

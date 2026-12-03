@@ -1,0 +1,28 @@
+# Tenancy request ConfigMaps (security/keycloak/manifests/temporal-tenancy.yaml):
+# what the TemporalNamespace composition composes, one a tenant might create in
+# its own namespace, and an ordinary ConfigMap the policy must never see.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-req-e9e1a2f650
+  namespace: adhar-system
+  labels: {adhar.io/temporal-tenancy-request: "true"}
+data:
+  request.json: '{"kind":"namespace","namespace":"shop-dev","organisation":"acme","team":"web","interpreter":true}'
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-req-forged
+  namespace: shop-dev
+  labels: {adhar.io/temporal-tenancy-request: "true"}
+data:
+  request.json: '{"kind":"namespace","namespace":"other-prod","organisation":"other","team":"x","interpreter":true}'
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-settings
+  namespace: adhar-system
+data:
+  key: value

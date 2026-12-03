@@ -9,6 +9,10 @@ spec:
   names:
     kind: Metrics
     plural: metrics
+  # Without a default Crossplane picks among matching compositions at random
+  # when a request names none (2026-12-02). Default: its only composition.
+  defaultCompositionRef:
+    name: metrics-prometheus
   versions:
   - name: v1alpha1
     served: true

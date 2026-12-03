@@ -263,7 +263,9 @@ func TestTheRepositoryProvisionsOnlyWhatIsMissing(t *testing.T) {
 	if !strings.Contains(script, grant) {
 		t.Error("the repository is not granted to its organisation's delivery team; Kargo's bot (which holds no repositories by default) could not push its promotions")
 	}
-	rest := strings.Replace(script, grant, "", 1)
+	// The second additive grant: the OWNING team's Gitea team gets this repository
+	// too (2026-12-02), or the team's members could not reach their own code.
+	rest := strings.Replace(strings.Replace(script, grant, "", 1), `-X PUT "$API/teams/$OWN_ID/repos/$ORG/$REPO"`, "", 1)
 	if strings.Contains(rest, "DELETE") || strings.Contains(rest, "-X PUT") || strings.Contains(rest, "-X PATCH") {
 		t.Error("the script changes or deletes something that exists; it may only create what is missing")
 	}

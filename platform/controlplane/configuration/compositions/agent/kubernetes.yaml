@@ -53,7 +53,13 @@ spec:
             {{- $sa := "agent" -}}
             {{- $sub := printf "system:serviceaccount:%s:%s" $ns $sa -}}
             {{- $owner := dig "owner" "" $p -}}
-            {{- $org := dig "organisation" "adhar" $p -}}
+            {{- /* The organisation is the XR NAMESPACE's (label adhar.io/organisation, set by
+                   the platform), as in every tenant-facing composition; the parameter only
+                   where that namespace has none (adhar-system). It labels the budget alerts,
+                   which Alertmanager routes per organisation (design 0030). */ -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
             {{- $team := dig "team" "platform" $p -}}
             {{- $project := dig "project" "adhar" $p -}}
             {{- $models := dig "models" "allow" (list) $p -}}
@@ -94,6 +100,17 @@ spec:
             {{- range $tools }}{{ $quoted = append $quoted (printf "\"%s\"" .) }}{{ end -}}
             {{- $toolRule = printf "default(jwt.sub, \"\") == \"%s\" && default(mcp.tool.target, \"\") in [%s]" $sub (join ", " $quoted) -}}
             {{- end -}}
+            {{- /* One alert rule per XR: named by the XR's namespace and name, so two
+                   AgentWorkloads can never write the same PrometheusRule. */ -}}
+            {{- $ruleName := printf "agent-%s-%s" (trunc 8 (sha256sum (printf "%s/%s" $xr.metadata.namespace $xr.metadata.name))) $ns | trunc 63 | trimSuffix "-" }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              tenantNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $xr.metadata.namespace | quote }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -366,7 +383,12 @@ spec:
                             matchExpressions:
                               - '{{ $toolRule }}'
             ---
-            # Budget alerts, from the gateway's per-agent labelled metrics.
+            # Budget alerts, from the gateway's per-agent labelled metrics. In
+            # adhar-system, beside the gateway series they read: Prometheus enforces
+            # the namespace label on every rule namespace except adhar-system (design
+            # 0030), so a rule in the team's namespace could only ever see that
+            # namespace's series and would never fire. `organisation` on each alert
+            # is what routes it to the tenant.
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
             metadata:
@@ -381,13 +403,14 @@ spec:
                   apiVersion: monitoring.coreos.com/v1
                   kind: PrometheusRule
                   metadata:
-                    name: agent-{{ $ns }}
+                    name: {{ $ruleName | quote }}
                     namespace: adhar-system
                     labels:
                       app.kubernetes.io/part-of: adhar
                       adhar.io/component: ai
                       adhar.io/agent: {{ $name | quote }}
                       adhar.io/environment: {{ $env | quote }}
+                      adhar.io/organisation: {{ $org | quote }}
                   spec:
                     groups:
                       - name: adhar.agent.{{ $ns }}
@@ -400,6 +423,7 @@ spec:
                               severity: warning
                               adhar_agent: {{ $name | quote }}
                               adhar_environment: {{ $env | quote }}
+                              organisation: {{ $org | quote }}
                             annotations:
                               summary: "Agent {{ $name }} ({{ $env }}) exceeded its declared token budget"
                               description: "{{ "{{ $value | humanize }}" }} tokens in the last hour against a declared budget of {{ $tph }}/h (AgentWorkload {{ $xr.metadata.name }})."
@@ -411,6 +435,7 @@ spec:
                               severity: warning
                               adhar_agent: {{ $name | quote }}
                               adhar_environment: {{ $env | quote }}
+                              organisation: {{ $org | quote }}
                             annotations:
                               summary: "Agent {{ $name }} ({{ $env }}) is being rate-limited by the AI gateway"
                               description: "The gateway has answered 429 for ten minutes. Either the agent is looping or its environment tier is too small for its workload; its declared rate is {{ $rpm }}/min."
@@ -422,6 +447,7 @@ spec:
                               severity: warning
                               adhar_agent: {{ $name | quote }}
                               adhar_environment: {{ $env | quote }}
+                              organisation: {{ $org | quote }}
                             annotations:
                               summary: "Agent {{ $name }} ({{ $env }}) is calling a model or tool it is not allowed"
                               description: "403s from the gateway mean the agent asked for something outside models.allow / tools.allow on its AgentWorkload. Widen the allow-list deliberately or fix the agent."

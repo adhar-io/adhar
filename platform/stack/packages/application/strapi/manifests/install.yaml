@@ -210,7 +210,7 @@ spec:
             # anyone with an email address). platform-viewer is absent on
             # purpose: Strapi's lowest role, Author, can still publish.
             - name: ADHAR_SSO_ROLE_MAP
-              value: "platform-admin=strapi-super-admin,platform-engineer=strapi-editor,application-admin=strapi-editor,platform-developer=strapi-author"
+              value: "platform-admin=strapi-super-admin,platform-engineer=strapi-editor,application-admin=strapi-editor,platform-developer=strapi-author,application-developer=strapi-author"
             # Strapi's admin refresh-session lifetimes, aligned with the realm's
             # SSO session (idle 8 h, max 10 h; keycloak-config.yaml) instead of
             # Strapi's 14 days idle / 30 days max: a Strapi session should not

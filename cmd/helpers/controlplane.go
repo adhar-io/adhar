@@ -106,6 +106,31 @@ func NewXR(kind, name, namespace, feature string, discriminators map[string]stri
 	}}
 }
 
+// NewDefaultXR constructs a namespaced composite resource that names NO
+// composition, so Crossplane uses the XRD's defaultCompositionRef. It is the
+// constructor for kinds with a single implementation on every platform
+// (Bucket, Cache, Repository, Release): NewXR's selector carries
+// ActiveProvider, and on a cloud platform `provider: aws` matches no
+// composition of a kind that only has a `local` one, so the request would be
+// accepted and compose nothing.
+func NewDefaultXR(kind, name, namespace string, spec map[string]interface{}) *unstructured.Unstructured {
+	if spec == nil {
+		spec = map[string]interface{}{}
+	}
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": XRGroup + "/" + XRVersion,
+		"kind":       kind,
+		"metadata": map[string]interface{}{
+			"name":      name,
+			"namespace": namespace,
+			"labels": map[string]interface{}{
+				"adhar.io/managed-by": "adhar-cli",
+			},
+		},
+		"spec": spec,
+	}}
+}
+
 // DynamicClient builds a dynamic client from the standard kubeconfig, used to
 // apply composite resources to the control plane.
 func DynamicClient() (dynamic.Interface, error) {

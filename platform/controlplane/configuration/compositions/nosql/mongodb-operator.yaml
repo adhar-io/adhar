@@ -85,7 +85,14 @@ spec:
             {{- $uploadImage := dig "backup" "uploadImage" "amazon/aws-cli:2.22.35" $p -}}
             {{- $netpol := dig "networkPolicy" "enabled" true $p -}}
             {{- $allowedNs := dig "networkPolicy" "allowedNamespaces" (list "adhar-system") $p -}}
-            {{- $org := dig "organisation" "adhar" $p -}}
+            {{- /* The organisation is the NAMESPACE's (label adhar.io/organisation, set by the
+                   platform; a team cannot change it), so a resource cannot claim another
+                   organisation's credentials and a missing parameter does not fall back to
+                   `adhar`. The parameter is used only where the namespace carries no label.
+                   The namespace arrives as an extra resource on the function's second call. */ -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
             {{- /* Tenant backups use the ORGANISATION's own object-store identity, which
                    may write only adhar-backups/<org>/ (2026-11-29), so a tenant's dumps live
                    under that prefix; platform namespaces keep the root credential and the
@@ -137,6 +144,14 @@ spec:
             {{- else if $mdbPhase -}}
               {{- $phase = "Creating" -}}{{- $message = printf "Replica set phase: %s" $mdbPhase -}}
             {{- end -}}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              tenantNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $xr.metadata.namespace | quote }}
             ---
             # The application user's password. Minted once; see the header.
             apiVersion: generators.external-secrets.io/v1alpha1

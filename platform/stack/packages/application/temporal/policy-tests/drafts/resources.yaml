@@ -1,0 +1,170 @@
+# P2 fixtures (adhar-durableworkflow-drafts-dev-only). Fixed dates: a date within a week of
+# 2026-12-02 stays 'at most a week ahead' forever; 2099 stays too far.
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: release-check-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-12-05T09:15:00Z"}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: stale-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-01-01T00:00:00Z"}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: release-check
+  namespace: shop-dev
+  labels: {}
+  annotations: {}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: release-check-draft-bob
+  namespace: shop-test
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-12-05T09:15:00Z"}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: yes-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "yes"}
+  annotations: {adhar.io/draft-expires: "2026-12-05T09:15:00Z"}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: release-check-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-12-05T09:15:00Z"}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: forever-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: longlived-draft-alice
+  namespace: shop-dev
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2099-01-01T00:00:00Z"}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}

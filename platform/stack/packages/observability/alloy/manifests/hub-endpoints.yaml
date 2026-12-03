@@ -29,8 +29,13 @@ data:
   # which is every push Alloy makes. The gateway's nginx injects the tenant
   # (the same path Grafana's datasource uses), so scraped and OTLP metrics
   # actually land. Verified 2026-09-24: with the distributor URL not one sample
-  # Alloy shipped had ever been accepted.
+  # Alloy shipped had ever been accepted. Since design 0030 the gateway's push
+  # path is mimir-tenant-router, which sets the tenant PER SERIES from the
+  # adhar_organisation label Alloy stamps (one tenant per organisation).
   HUB_MIMIR_URL: http://mimir-gateway.adhar-system.svc.cluster.local:8080/api/v1/push
   HUB_LOKI_URL: http://loki.adhar-system.svc.cluster.local:3100/loki/api/v1/push
-  HUB_TEMPO_URL: http://tempo.adhar-system.svc.cluster.local:4318
+  # tempo-tenant-router (observability/mimir observability-tenants): Tempo
+  # takes one tenant per push, and this engine mixes every organisation's
+  # spans; the router splits them by adhar.organisation (design 0030 §10).
+  HUB_TEMPO_URL: http://tempo-tenant-router.adhar-system.svc.cluster.local:4318
   HUB_CLUSTER_NAME: management

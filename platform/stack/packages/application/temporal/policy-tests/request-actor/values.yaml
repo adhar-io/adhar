@@ -1,0 +1,8 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata: {name: request-actor}
+namespaceSelector:
+  - name: shop-dev
+    labels: {adhar.io/plane: workload, adhar.io/organisation: acme, adhar.io/project: shop, adhar.io/tier: dev}
+  - name: shop-prod
+    labels: {adhar.io/plane: workload, adhar.io/organisation: acme, adhar.io/project: shop, adhar.io/tier: prod}

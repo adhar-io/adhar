@@ -1,0 +1,2 @@
+adhar-durable-request-actor:
+  shop-prod/prod-terminate-by-alice: "DurableRunAction prod-terminate-by-alice: spec.actor.username must be the caller"

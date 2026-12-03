@@ -1,0 +1,118 @@
+# The package's Keycloak identities (docs/design/0029 §4.4, §5.5).
+#
+#   temporal-ui           the native UI's OIDC client AND its SSO gate's (both
+#                         redirect URIs below). Provisioned by the keycloak
+#                         package's client reconciler from the labelled ConfigMap;
+#                         its secret arrives as TEMPORAL_UI_CLIENT_SECRET in
+#                         keycloak-clients. The realm wiring that makes its tokens
+#                         carry `permissions` and the right audiences — client
+#                         `temporal`, client scope `temporal`, the platform groups'
+#                         temporal-system:read — is the `temporal` block of
+#                         security/keycloak/manifests/keycloak-config.yaml, which
+#                         runs while ConfigMap/adhar-temporal (descriptor.yaml) exists.
+#   temporal-provisioner  holds temporal-system:admin. Its secret is minted HERE
+#                         into a dedicated Secret and registered from it by that
+#                         block; it is never in keycloak-clients, which a dozen
+#                         ExternalSecrets read (TestProvisionerSecretIsNotInKeycloakClients).
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-ui-keycloak-client
+  namespace: adhar-system
+  labels:
+    adhar.io/keycloak-client: "true"
+    app.kubernetes.io/name: temporal-ui-keycloak-client
+    app.kubernetes.io/part-of: temporal
+  # Wave 0: healthy instantly; the earlier it exists, the sooner the reconciler
+  # exports the secret the wave-4/5 consumers wait on.
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+data:
+  # Keep "description" under 255 chars (Keycloak varchar).
+  client.json: |
+    {
+      "protocol": "openid-connect",
+      "clientId": "temporal-ui",
+      "name": "Temporal UI",
+      "description": "Temporal native UI and its SSO gate (platform staff only)",
+      "publicClient": false,
+      "authorizationServicesEnabled": false,
+      "serviceAccountsEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "standardFlowEnabled": true,
+      "frontchannelLogout": true,
+      "redirectUris": [
+        "https://temporal.adhar.localtest.me:8443/oauth2/callback",
+        "https://temporal.adhar.localtest.me:8443/auth/sso/callback"
+      ],
+      "webOrigins": ["https://temporal.adhar.localtest.me:8443"]
+    }
+---
+# The UI's own OIDC secret (web.additionalEnv TEMPORAL_AUTH_CLIENT_SECRET).
+# Wave 4: before the web Deployment (5).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: temporal-ui-oidc
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: web}
+  annotations: {argocd.argoproj.io/sync-wave: "4"}
+spec:
+  refreshInterval: 30s
+  secretStoreRef: {name: keycloak, kind: ClusterSecretStore}
+  target:
+    name: temporal-ui-oidc
+    template:
+      engineVersion: v2
+      data:
+        clientSecret: "{{ .TEMPORAL_UI_CLIENT_SECRET }}"
+  data:
+    - secretKey: TEMPORAL_UI_CLIENT_SECRET
+      remoteRef: {key: keycloak-clients, property: TEMPORAL_UI_CLIENT_SECRET}
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: temporal-provisioner
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-provisioner}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  length: 40
+  digits: 8
+  symbols: 0
+  noUpper: false
+  allowRepeat: true
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: temporal-provisioner
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-provisioner}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  # Minted once; rotation is T6-13 (new secret → Keycloak → consumers).
+  refreshInterval: "0"
+  refreshPolicy: CreatedOnce
+  target:
+    name: temporal-provisioner
+    template:
+      engineVersion: v2
+      data:
+        clientId: temporal-provisioner
+        clientSecret: "{{ .PASSWORD }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: temporal-provisioner
+      rewrite:
+        - transform:
+            template: PASSWORD

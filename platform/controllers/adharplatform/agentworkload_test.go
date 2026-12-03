@@ -75,7 +75,8 @@ func TestAgentWorkloadXRDAndCompositionAgree(t *testing.T) {
 	seen := map[string]bool{}
 	for _, m := range digs {
 		key := m[1]
-		if key == "spec" || seen[key] {
+		// `dig "resource" …` reads an extra resource (the XR's namespace), not a parameter.
+		if key == "spec" || key == "resource" || seen[key] {
 			continue
 		}
 		seen[key] = true

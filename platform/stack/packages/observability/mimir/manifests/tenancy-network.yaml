@@ -1,0 +1,80 @@
+# The network boundary of design 0030 (D11): one tenant per organisation means
+# nothing unless a tenant's pod cannot reach the backend and pick its own
+# X-Scope-OrgID, post an alert, or read the install-wide Prometheus. Tenant
+# namespaces carry ingress policies only (compositions/env/local.yaml), so the
+# backends admit, here, only:
+#   - endpoints in adhar-system (ADR-0011: every platform client lives there —
+#     Alloy, Grafana, the console, the oauth2-proxies behind the public routes,
+#     Kargo's and Argo Rollouts' analysis, the components talking to each other);
+#   - the kube-apiserver entity (the API server's service proxy: `adhar cost`);
+#   - the host entity (kubelet probes).
+# A CiliumNetworkPolicy, not a Kubernetes NetworkPolicy, because only Cilium can
+# name the kube-apiserver and host entities. Guard:
+# TestObservabilityBackendsAdmitOnlyThePlatformNamespace.
+---
+# Every Mimir component: the gateway and distributor trust X-Scope-OrgID.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tenancy-mimir
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  labels:
+    adhar.io/component: observability-tenancy
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: mimir
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: adhar-system
+    - fromEntities:
+        - kube-apiserver
+        - host
+---
+# The router believes the adhar_organisation label of what it is sent.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tenancy-mimir-tenant-router
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  labels:
+    adhar.io/component: observability-tenancy
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: mimir-tenant-router
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: adhar-system
+    - fromEntities:
+        - kube-apiserver
+        - host
+---
+# The trace router (tempo-tenant-router) believes the adhar.organisation of the
+# spans it is sent: only the platform namespace may send them.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tenancy-observability-tenants
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  labels:
+    adhar.io/component: observability-tenancy
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: observability-tenants
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: adhar-system
+    - fromEntities:
+        - kube-apiserver
+        - host

@@ -115,16 +115,10 @@ rules:
   - list
   - update
   - patch
-- apiGroups:
-  - argoproj.io
-  resources:
-  - appprojects
-  verbs:
-  - create
-  - get
-  - list
-  - update
-  - patch
+# No appprojects write: an Argo CD AppProject is composed by the Project XR
+# (named after the project), and one the console made first under that name
+# would be refused by the composition and hold the project unready forever
+# (console repo, tenant-provisioner.ts; 2026-12-02). `read-all` still reads them.
 - apiGroups:
   - argoproj.io
   resources:
@@ -166,6 +160,10 @@ rules:
   # Kargo promotion from it (ADR-0026). The console used to POST a raw Argo CD
   # Application into `default` instead — no promotion, wrong namespace.
   - applications
+  # A new organisation's default project, and every project created in
+  # Settings → Projects, is a Project XR (named `<org>-<project>`; the
+  # composition refuses names another organisation holds).
+  - projects
   verbs:
   - create
   - get
@@ -184,8 +182,54 @@ rules:
   - platform.adhar.io
   resources:
   - teams
+  # Deleting a project in Settings → Projects (or giving back an organisation
+  # whose provisioning failed) deletes its console-declared Project XR — only
+  # one the console declared for that (organisation, project).
+  - projects
   verbs:
   - delete
+---
+# Settings → Email (platform admins) stores the platform's SMTP server in the
+# Secret adhar-system/adhar-smtp — the contract Keycloak's realm smtpServer
+# follows too (console repo apps/console/app/server/smtp-config.ts). `create`
+# cannot be limited by resourceName in Kubernetes; get/update/patch are
+# limited to that one Secret.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-smtp
+  namespace: adhar-system
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - secrets
+  verbs:
+  - create
+- apiGroups:
+  - ''
+  resources:
+  - secrets
+  resourceNames:
+  - adhar-smtp
+  verbs:
+  - get
+  - update
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-smtp
+  namespace: adhar-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-smtp
+subjects:
+- kind: ServiceAccount
+  name: console
+  namespace: adhar-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -285,6 +329,7 @@ rules:
   - compliancepolicies
   - costtrackers
   - databases
+  - durableworkers
   - environments
   - functions
   - gitops
@@ -311,6 +356,7 @@ rules:
   - storages
   - tables
   - teams
+  - temporalnamespaces
   - topics
   - traces
   - vectors
@@ -618,7 +664,7 @@ spec:
           readOnly: true
       containers:
       - name: adhar-console
-        image: ghcr.io/adhar-io/adhar-console:0.1.191
+        image: ghcr.io/adhar-io/adhar-console:0.1.196
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 3000
@@ -706,8 +752,12 @@ spec:
               name: prometheus-grafana
               key: admin-password
               optional: true
+        # The platform organisation's Mimir tenant (adhar design 0030). The
+        # console's proxy sets X-Scope-OrgID per caller; this is only what its
+        # server-side readers send. `anonymous` is the legacy tenant holding
+        # every organisation's pre-split history.
         - name: MIMIR_TENANT
-          value: anonymous
+          value: adhar
         - name: PROMETHEUS_URL
           value: http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090
         - name: LOKI_URL

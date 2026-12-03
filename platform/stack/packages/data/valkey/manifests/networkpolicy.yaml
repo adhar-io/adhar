@@ -1,0 +1,35 @@
+# Who may connect to the platform's shared cache, adhar-cache (2026-12-01).
+#
+# adhar-cache is anonymous by design (valkey-cache.yaml): every platform package
+# reaches it at adhar-cache.adhar-system.svc.cluster.local without a credential,
+# and that is safe only while nobody else can connect. Nothing stopped a tenant
+# pod from doing so — and reading or overwriting whatever the platform keeps
+# there (sessions, rate-limit counters, caches of other tenants' data). No tenant
+# needs it: a team's `Cache` composes its own Valkey, and Dapr in an environment
+# uses `dapr-state` (application/dapr), not this cache.
+#
+# A CiliumNetworkPolicy (the house pattern, see argo-workflows/networkpolicy.yaml):
+# selecting the cache's pods makes their ingress default-deny except what is
+# listed — every pod in adhar-system (the consumers, the operator, Prometheus,
+# valkey-admin) on any port, and the node itself for kubelet probes and
+# `kubectl port-forward`. Guard: TestTheSharedCacheAdmitsOnlyThePlatform.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: adhar-cache-platform-only
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: adhar
+    app.kubernetes.io/component: cache
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: valkey
+      app.kubernetes.io/instance: adhar-cache
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: adhar-system
+    - fromEntities: [host]

@@ -79,6 +79,18 @@ mimir:
     # evaluates (Mimir's notifier speaks the Alertmanager v2 API).
     ruler:
       alertmanager_url: http://prometheus-kube-prometheus-alertmanager.adhar-system.svc.cluster.local:9093
+      # Design 0030 D7/D9: a rule group evaluates against the tenant it is
+      # loaded into and NOTHING else. With this on, a PrometheusRule annotated
+      # monitoring.grafana.com/source_tenants (which mimir.rules.kubernetes
+      # honours) would read any organisation's series from its own tenant.
+      tenant_federation:
+        enabled: false
+    # One tenant per organisation (design 0030 D1): staff read across them with
+    # a federated X-Scope-OrgID (`adhar|anonymous|acme|…`), which the console
+    # and the reconciler-written Grafana datasources send. Queriers only; the
+    # ruler's federation stays off (above).
+    tenant_federation:
+      enabled: true
 
 ingester:
   replicas: 1

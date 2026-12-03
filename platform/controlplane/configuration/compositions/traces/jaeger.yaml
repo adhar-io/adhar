@@ -28,8 +28,8 @@ spec:
                 kind = "ConfigMap"
                 metadata = {name = "${spec.name}-config"}
                 data = {
-                    "sampling.rate" = str(spec.get("sampling", {}).get("rate", 1.0))
-                    "backend" = spec.backend
+                    "sampling.rate" = str((spec.sampling or {}).rate or 1.0)
+                    "backend" = spec.backend or "tempo"
                 }
             }
             {apiVersion = "krm.kcl.dev/v1alpha1", kind = "ResourceList", items = [jaegerConfig]}

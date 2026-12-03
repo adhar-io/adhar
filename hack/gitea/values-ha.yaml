@@ -458,6 +458,11 @@ gitea:
     # API route this does not cover.
     service:
       REQUIRE_SIGNIN_VIEW: true
+      # Only the platform creates Gitea organisations (the Organisation
+      # composition's setup Job, as admin). Gitea's default lets any signed-in
+      # user create one, so a tenant could take a future tenant's slug first
+      # (2026-12-02).
+      DEFAULT_ALLOW_CREATE_ORGANIZATION: false
     server:
       # Served behind the Cilium Gateway under /gitea — ROOT_URL must carry the
       # sub-path so Gitea emits assets/redirects/clone URLs under /gitea/. See
@@ -488,7 +493,14 @@ gitea:
     oauth2_client:
       ENABLE_AUTO_REGISTRATION: true
       USERNAME: preferred_username
-      ACCOUNT_LINKING: auto
+      # `login`, not `auto`: auto links a Keycloak sign-in to ANY existing local
+      # account with the same email or username, so before verified email a
+      # self-registered `gitea@local.domain` signed in as Gitea's admin, and a
+      # registration named after a bot (delivery-<org>, adhar-ai-bot) took the
+      # bot (2026-12-02). People have no local Gitea account — first SSO
+      # sign-in still auto-registers — so `login` only ever asks for a local
+      # password when a sign-in collides with an admin or bot account.
+      ACCOUNT_LINKING: login
       UPDATE_AVATAR: false
     # HA database is the CNPG-managed `gitea-db` cluster (roadmap P1.2b), NOT the
     # chart-bundled PostgreSQL — the two must not both own the same database

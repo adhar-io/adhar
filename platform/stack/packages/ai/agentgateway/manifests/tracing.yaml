@@ -7,8 +7,10 @@
 # counts and the realized cost as attributes, so a slow Anthropic call and a slow
 # MCP tool are distinguishable in one trace view.
 #
-# Backend: `tempo.adhar-system.svc.cluster.local:4317` — the OTLP/gRPC receiver
-# on the platform's Tempo Service (observability/tempo). A `backendRef` (not a
+# Backend: `tempo-tenant-router.adhar-system.svc.cluster.local:4317` — the
+# OTLP/gRPC receiver that files spans under their organisation's Tempo tenant
+# (observability/mimir observability-tenants, adhar design 0030 §10); it
+# pushes to the platform's Tempo Service (observability/tempo). A `backendRef` (not a
 # URL) is used so the proxy gets real endpoint health from the Service rather
 # than resolving a name per request; Tempo is a hard dependency of this package's
 # observability story and is always present when it is, so there is no fail-soft
@@ -35,10 +37,14 @@ spec:
   frontend:
     tracing:
       protocol: GRPC
+      # tempo-tenant-router, not Tempo: Tempo keeps one tenant per
+      # organisation (adhar design 0030 §10) and refuses a push that names
+      # none, and this exporter cannot set X-Scope-OrgID. The router files
+      # these spans (no adhar.organisation) under the platform's tenant.
       backendRef:
         group: ""
         kind: Service
-        name: tempo
+        name: tempo-tenant-router
         namespace: adhar-system
         port: 4317
       # Sample everything. AI traffic is low-volume and high-value — a platform

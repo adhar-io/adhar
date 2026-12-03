@@ -1,0 +1,2 @@
+adhar-temporal-tenancy-origin:
+  shop-dev/steal-prod: "TemporalNamespace steal-prod must live in adhar-system"

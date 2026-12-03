@@ -173,37 +173,47 @@ func obsAlloyBlock(config, component string) string {
 	return ""
 }
 
-// The loader selects exactly the rules Prometheus leaves out, reaches the ruler
-// through the gateway (which supplies the tenant and routes the ruler API), owns a
-// Mimir namespace prefix per cluster (it deletes every group under its prefix that
-// its cluster does not declare, so a shared prefix would have hub and spokes
-// deleting each other's rules), and pins every query to its own cluster's series.
+// The loaders select exactly the rules Prometheus leaves out, reach the ruler
+// through the gateway (which routes the ruler API), own a Mimir namespace prefix
+// per cluster (a loader deletes every group under its prefix that it does not
+// declare, so a shared prefix would have hub and spokes deleting each other's
+// rules), and pin every query to their own cluster's series. Since design 0030
+// they run in the observability-tenants Deployment, one per organisation, each
+// into that organisation's tenant (observability_tenancy_test.go holds the
+// tenancy half); the DaemonSet loads nothing.
 func TestAlloyLoadsTheMimirTargetedRulesIntoTheRuler(t *testing.T) {
 	cm := obsDocNamed(t, obsDocs(t, alloyInstall), "ConfigMap", "alloy")
-	config, _ := obsDig(cm, "data", "config.alloy").(string)
+	if config, _ := obsDig(cm, "data", "config.alloy").(string); strings.Contains(config, "mimir.rules.kubernetes") {
+		t.Error("the Alloy DaemonSet loads PrometheusRules into Mimir again: every organisation's rules would share one tenant (design 0030 D9)")
+	}
+	loader := obsDocNamed(t, obsDocs(t, observabilityTenants), "ConfigMap", "observability-tenants-loader")
+	config, _ := obsDig(loader, "data", "config.alloy").(string)
 	block := obsAlloyBlock(config, "mimir.rules.kubernetes")
 	if block == "" {
-		t.Fatal("config.alloy declares no mimir.rules.kubernetes component")
+		t.Fatal("the rules loader declares no mimir.rules.kubernetes component")
 	}
+	cluster := `coalesce(sys.env("HUB_CLUSTER_NAME"), "management")`
 	flat := regexp.MustCompile(`\s+`).ReplaceAllString(block, " ")
 	for what, want := range map[string]string{
 		"the rule selector":     `rule_selector { match_labels = { "` + rulesTargetLabel + `" = "` + rulesTargetMimir + `", } }`,
-		"the ruler address":     `address = string.trim_suffix(sys.env("HUB_MIMIR_URL"), "/api/v1/push")`,
-		"a per-cluster prefix":  `mimir_namespace_prefix = string.format("adhar-%s", sys.env("HUB_CLUSTER_NAME"))`,
-		"the cluster query pin": `matcher { name = "cluster" match_type = "=" value = sys.env("HUB_CLUSTER_NAME") }`,
+		"the ruler address":     `address = "http://mimir-gateway.adhar-system.svc.cluster.local:8080"`,
+		"a per-cluster prefix":  `mimir_namespace_prefix = string.format("adhar-%s-unowned", ` + cluster + `)`,
+		"the cluster query pin": `matcher { name = "cluster" match_type = "=" value = ` + cluster + ` }`,
 	} {
 		if !strings.Contains(flat, want) {
-			t.Errorf("mimir.rules.kubernetes lacks %s: want %q in\n%s", what, want, flat)
+			t.Errorf("the platform loader lacks %s: want %q in\n%s", what, want, flat)
 		}
 	}
-	if strings.Contains(flat, "rule_namespace_selector") {
-		t.Error("mimir.rules.kubernetes narrows the namespaces: a PrometheusRule labelled for Mimir in any namespace must load")
-	}
-	// The trimmed address only reaches the ruler if HUB_MIMIR_URL is the gateway's
-	// push path and the gateway routes the ruler API.
-	hub := obsDocNamed(t, obsDocs(t, alloyHubEndpoints), "ConfigMap", "observability-hub")
-	if u, _ := obsDig(hub, "data", "HUB_MIMIR_URL").(string); !strings.HasPrefix(u, "http://mimir-gateway.") || !strings.HasSuffix(u, "/api/v1/push") {
-		t.Errorf("HUB_MIMIR_URL %q is not the mimir-gateway push path the loader trims", u)
+	// Every organisation's loaders carry the same three, from the module.
+	module := readStackFile(t, observabilityTenantsScript)
+	for what, want := range map[string]string{
+		"the rule selector":     `"adhar.io/rules-target" = "mimir"`,
+		"a per-cluster prefix":  `string.format("adhar-%s-`,
+		"the cluster query pin": `value      = argument.cluster.value`,
+	} {
+		if !strings.Contains(module, want) {
+			t.Errorf("the per-organisation loaders lack %s: want %q in %s", what, want, observabilityTenantsScript)
+		}
 	}
 	if !regexp.MustCompile(`location /prometheus/config/v1/rules \{\s*set \$ruler mimir-ruler\.`).MatchString(readStackFile(t, mimirInstall)) {
 		t.Error("the mimir gateway does not route /prometheus/config/v1/rules to mimir-ruler")

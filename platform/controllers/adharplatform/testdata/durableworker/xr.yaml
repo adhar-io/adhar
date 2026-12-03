@@ -1,0 +1,21 @@
+# A team's code-first worker as a template would declare it (crossplane render
+# fixture; temporal_namespace_render_test.go).
+apiVersion: platform.adhar.io/v1alpha1
+kind: DurableWorker
+metadata:
+  name: orders-worker
+  namespace: shop-dev
+  uid: 5b0a3c3e-0000-4000-8000-00000000dw01
+spec:
+  parameters:
+    application: orders
+    mode: worker
+    taskQueue: orders
+    workflowTypes:
+      - name: OrderSaga
+        description: Reserve, charge, ship with compensation
+        input: {$ref: "#/schemas/OrderRequest"}
+        signals: [{name: cancel}]
+        updates: [{name: approveRefund}]
+    schemas:
+      OrderRequest: {type: object, properties: {orderId: {type: string}}, required: [orderId]}

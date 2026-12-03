@@ -146,6 +146,11 @@ func TestHierarchyLabelsAreUniform(t *testing.T) {
 			if end := strings.Index(block, "\n            ---"); end > 0 {
 				block = block[:end]
 			}
+			// A required-resource SELECTOR (ExtraResources: kind + matchName or
+			// matchLabels on the next line) reads a namespace; it composes none.
+			if next, _, _ := strings.Cut(block, "\n"); strings.Contains(next, "matchName:") || strings.Contains(next, "matchLabels:") {
+				continue
+			}
 			// Either spelled out, or stamped from the file's shared $labels dict.
 			viaDict := strings.Contains(block, "range $k, $v := $labels") && strings.Contains(s, `"adhar.io/organisation" $org`)
 			if !strings.Contains(block, "adhar.io/organisation") && !viaDict {

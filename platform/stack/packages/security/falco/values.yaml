@@ -156,12 +156,22 @@ customRules:
 # --- Falcosidekick: the fan-out ------------------------------------------------
 falcosidekick:
   enabled: true
+  # One replica: the platform runs one copy of every component by default and
+  # scales where a cluster asks for HA (enableHAMode), not by shipping three.
+  # (A hand-edit of manifests/install.yaml until 2026-12-02, which the
+  # regeneration for design 0030 reverted to the chart's 2.)
+  replicaCount: 1
   config:
     # Every event, as a log line Grafana Explore and the Console can search.
     # Labels are kept to the low-cardinality fields; the full output and the
     # output_fields stay in the line body.
     loki:
       hostport: http://loki.adhar-system.svc.cluster.local:3100
+      # One Loki tenant per organisation (design 0030): runtime threat events
+      # are the platform's, so they go to the platform organisation's tenant
+      # (staff-only). Loki refuses a push that names no tenant once
+      # auth_enabled is on (TestLokiAuthFlipsWhenEveryClientNamesATenant).
+      tenant: adhar
       format: json
       extralabels: "k8s.ns.name,k8s.pod.name"
       # The chart's own "Falco logs" Grafana dashboard is off: its panels are part of

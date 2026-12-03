@@ -102,6 +102,13 @@ packages:
     namespace: adhar-system
     category: application
     manifestPath: application/argo-workflows
+  # temporal: the durable workflow engine (docs/design/0029); off until T1
+  # acceptance (D-30).
+  - name: temporal
+    enabled: false
+    namespace: adhar-system
+    category: application
+    manifestPath: application/temporal
   - name: argo-events
     enabled: true
     namespace: adhar-system

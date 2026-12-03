@@ -1,0 +1,111 @@
+# Persistence (docs/design/0029 §5.4, D-8): ONE CNPG cluster holding both stores,
+# `temporal` (executions) and `temporal_visibility` (SQL visibility), owned by the
+# `temporal` role, asked for as a `Database` the control plane composes
+# (compositions/database/local-cnpg.yaml) — the argo-workflows archive-db.yaml shape.
+#
+# INV-T11: disabling the package must never destroy histories, so the Database
+# AND the credential it was bootstrapped with carry Delete=false,Prune=false.
+# Keeping one without the other is worse than losing both: a re-enable would mint
+# a fresh password for a database that only knows the old one.
+#
+# Verified in T0 V-1 (2026-12-02, Kind, CNPG 1.30.2 → postgresql:18.7-system-
+# trixie): the chart's schema Job runs setup-schema + update-schema for both stores
+# over TLS with host verification against `temporal-db-ca`, `btree_gin` is created
+# by the non-superuser owner (trusted in PG 18), and the schemas land at 1.19 /
+# 1.14. So no `imageName` pin: the operator's default is the platform's image.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: temporal-db
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  length: 32
+  digits: 6
+  symbols: 0
+  noUpper: false
+  allowRepeat: true
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: temporal-db-credentials
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Delete=false,Prune=false
+spec:
+  # Minted once: a refresh would rotate the password under a running database.
+  refreshInterval: "0"
+  refreshPolicy: CreatedOnce
+  target:
+    name: temporal-db-credentials
+    template:
+      type: kubernetes.io/basic-auth
+      engineVersion: v2
+      metadata:
+        labels:
+          adhar.io/package-name: temporal
+      data:
+        username: temporal
+        password: "{{ .PASSWORD }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: temporal-db
+      # A Password generator emits one key, `password`; the template reads
+      # PASSWORD (TestGeneratorBackedTemplatesOnlyReadKeysTheyAreGiven).
+      rewrite:
+        - transform:
+            template: PASSWORD
+---
+# Wave -5: the schema hook (wave -2) and the server (wave 0) need it Ready; Argo
+# CD reads a Database's health from its composite Ready condition.
+#
+# replicas: 1 → two instances (CNPG streaming replication). The default
+# StorageClass is node-local, so a single instance loses its volume with its node;
+# two make a node loss a failover, not a restore. Barman backups go to
+# s3://adhar-backups/cnpg/temporal-db (the composition's default).
+#
+# max_connections 200: five server services each hold up to 20 + 10 pooled
+# connections (values.yaml maxConns), which is 150 before CNPG's own and the
+# schema Job's — the default 100 would refuse the history service under load.
+apiVersion: platform.adhar.io/v1alpha1
+kind: Database
+metadata:
+  name: temporal-db
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: temporal-db
+    adhar.io/component: temporal
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Delete=false,Prune=false
+spec:
+  parameters:
+    databaseName: temporal
+    credentials:
+      masterUsername: temporal
+    credentialsSecret: temporal-db-credentials
+    additionalDatabases:
+      - name: temporal_visibility
+    storageSize: 10Gi
+    replicas: 1
+    component: temporal
+    backupSchedule: 0 50 3 * * *
+    postgresqlParameters:
+      max_connections: "200"
+    resources:
+      cpu: 100m
+      memory: 256Mi
+      memoryLimit: 768Mi

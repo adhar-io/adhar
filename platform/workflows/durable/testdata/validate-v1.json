@@ -1,0 +1,900 @@
+{
+ "comment": "Shared vectors for the durable workflow validator (Go: validate.go, TestValidateMatchesTheSharedVectors; console: model/temporal/validate_test.ts). ok + error substrings per document; specHash = sha256 of the canonical JSON (keys sorted, no whitespace, no HTML escaping).",
+ "ruleSet": 1,
+ "validate": [
+  {
+   "name": "minimal dag",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "depends grammar",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        },
+        {
+         "name": "b",
+         "template": "step",
+         "depends": "a.Failed || a.Succeeded"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "unknown contract",
+   "spec": {
+    "contract": 2,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "contract 2 is not supported"
+   ]
+  },
+  {
+   "name": "missing entrypoint",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "nope",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "entrypoint \"nope\""
+   ]
+  },
+  {
+   "name": "cycle",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step",
+         "depends": "b"
+        },
+        {
+         "name": "b",
+         "template": "step",
+         "depends": "a"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "cycle"
+   ]
+  },
+  {
+   "name": "dangling depends",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step",
+         "depends": "zz"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "does not exist in this DAG"
+   ]
+  },
+  {
+   "name": "argo only: steps",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "steps": [
+       [
+        {
+         "name": "a",
+         "template": "x"
+        }
+       ]
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only: steps templates"
+   ]
+  },
+  {
+   "name": "argo only: serviceAccountName",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "serviceAccountName": "x"
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "choosing a service account"
+   ]
+  },
+  {
+   "name": "no requests",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "container": {
+       "image": "x",
+       "command": [
+        "x"
+       ],
+       "resources": {}
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "resources.requests are required"
+   ]
+  },
+  {
+   "name": "literal secret",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "container": {
+       "image": "x",
+       "command": [
+        "x"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "1m"
+        }
+       },
+       "env": [
+        {
+         "name": "DB_PASSWORD",
+         "value": "hunter2"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "named like a secret"
+   ]
+  },
+  {
+   "name": "script splice",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "arguments": {
+     "parameters": [
+      {
+       "name": "x",
+       "value": "1"
+      }
+     ]
+    },
+    "templates": [
+     {
+      "name": "main",
+      "script": {
+       "image": "x",
+       "source": "echo {{workflow.parameters.x}}",
+       "resources": {
+        "requests": {
+         "cpu": "1m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "never spliced into its source"
+   ]
+  },
+  {
+   "name": "when is CEL",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        },
+        {
+         "name": "b",
+         "template": "step",
+         "depends": "a",
+         "when": "tasks['a'].phase == 'Succeeded'"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "when with tokens",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        },
+        {
+         "name": "b",
+         "template": "step",
+         "depends": "a",
+         "when": "{{tasks.a.outputs.result}} == ok"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "not {{"
+   ]
+  },
+  {
+   "name": "approval without approvers",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "templateRef": {
+          "name": "adhar-steps",
+          "template": "approval",
+          "clusterScope": true
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "names its approvers"
+   ]
+  },
+  {
+   "name": "unknown catalogue step",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "templateRef": {
+          "name": "adhar-steps",
+          "template": "k6",
+          "clusterScope": true
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "one catalogue step"
+   ]
+  },
+  {
+   "name": "undeclared signal",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "signal": {
+       "name": "hold"
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "not declared in spec.signals"
+   ]
+  },
+  {
+   "name": "fan-out over cap",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step",
+         "withItems": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100
+         ]
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "fan-out cap is 100"
+   ]
+  },
+  {
+   "name": "task reads a non-ancestor",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        },
+        {
+         "name": "b",
+         "template": "echo",
+         "arguments": {
+          "parameters": [
+           {
+            "name": "v",
+            "value": "{{tasks.a.outputs.result}}"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     },
+     {
+      "name": "echo",
+      "inputs": {
+       "parameters": [
+        {
+         "name": "v"
+        }
+       ]
+      },
+      "container": {
+       "image": "x",
+       "command": [
+        "echo",
+        "{{inputs.parameters.v}}"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "1m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "does not depend on"
+   ]
+  },
+  {
+   "name": "unknown field",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "flavour": "x"
+   },
+   "ok": false,
+   "errors": [
+    "unknown field \"flavour\""
+   ]
+  },
+  {
+   "name": "maxParallel over cap",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "maxParallel": 101,
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "maxParallel: must be between"
+   ]
+  }
+ ],
+ "specHash": [
+  {
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "suspend": {
+       "duration": "1s"
+      }
+     }
+    ]
+   },
+   "canonical": "{\"contract\":1,\"entrypoint\":\"main\",\"templates\":[{\"name\":\"main\",\"suspend\":{\"duration\":\"1s\"}}]}",
+   "hash": "sha256:e4088f17462c60257e8648069d907a1f0c7d5ec0da781c438113816fd248139d"
+  },
+  {
+   "spec": {
+    "templates": [
+     {
+      "name": "é<&>",
+      "container": {
+       "args": [
+        "b",
+        "a"
+       ]
+      }
+     }
+    ],
+    "entrypoint": "main",
+    "contract": 1
+   },
+   "canonical": "{\"contract\":1,\"entrypoint\":\"main\",\"templates\":[{\"container\":{\"args\":[\"b\",\"a\"]},\"name\":\"é<&>\"}]}",
+   "hash": "sha256:fdc822c11c42fbe012c6980f35a43e6779d5641cb81f02ba0c434091c853d74d"
+  }
+ ]
+}

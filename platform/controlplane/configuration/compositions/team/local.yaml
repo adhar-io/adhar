@@ -124,54 +124,95 @@ spec:
                 matchName: {{ get $leaves $t | quote }}
               {{- end }}
               {{- end }}
+            {{- /*
+              The Gitea team. Its name is the team's slug, so two slugs are reserved
+              in every organisation: `owners` is Gitea's own Owners team (org
+              admins, mapped from org-<org>-admin), `members` holds every member
+              (org-<org>, no repositories), and `delivery` is the
+              organisation's delivery bot team (compositions/organisation), which
+              must hold nothing but the repositories Repositories grant it — a
+              people team of that name would put people in the bot's seat.
+            */ -}}
+            {{- if has (lower $name) (list "owners" "delivery" "members") -}}
+            {{-   fail (printf "team %q is reserved in every organisation's Gitea (Owners = the organisation's admins, members = all its members, delivery = its delivery bot); choose another name" $name) -}}
+            {{- end -}}
+            {{- $teamPayload := dict "name" $name "description" (dig "description" "" $p) "permission" $perm "includes_all_repositories" false "can_create_org_repo" true "units" (list "repo.code" "repo.issues" "repo.pulls" "repo.releases" "repo.wiki" "repo.actions") -}}
+            {{- $gdecl := dict "org" $org "payload" $teamPayload "v" 2 -}}
+            {{- $ghash := trunc 8 (sha256sum (toJson $gdecl)) -}}
+            {{- $gres := printf "gitea-team-%s" $ghash -}}
+            {{- $gjob := printf "%s-%s" (printf "team-%s-%s-gitea" $org $name | trunc 53 | trimSuffix "-") $ghash -}}
+            {{- $gObs := dig $gres "resource" "status" "atProvider" "manifest" "status" (dict) $observed -}}
+            {{- $gDone := gt (int (default 0 (get $gObs "succeeded"))) 0 -}}
+            {{- $gFailed := gt (int (default 0 (get $gObs "failed"))) 0 }}
             ---
-            # Gitea team in the organisation (idempotent: 422 = already there).
+            # Gitea team in the organisation (idempotent: 409/422 = already there).
             # Units are the repository features the team may use; `includes_all_
-            # repositories` stays false so a repository is granted explicitly.
-            apiVersion: batch/v1
-            kind: Job
+            # repositories` stays false so a repository is granted explicitly (each
+            # Repository grants its owning team). Wrapped in an Object, named by a
+            # hash of the declaration and never TTL-deleted (2026-12-02): the raw
+            # Job it replaces was deleted ten minutes after it finished, recreated
+            # and re-run, so the Team flapped unready every ten minutes, and a Job
+            # that ran out of retries left it unready with no reason anyone could
+            # read. GiteaTeamReady below says which.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
             metadata:
-              name: team-{{ $org }}-{{ $name }}-gitea
-              namespace: adhar-system
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: gitea-team
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $gres }}
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $gDone | quote }}
               labels:
                 adhar.io/organisation: {{ $org | quote }}
                 adhar.io/team: {{ $name | quote }}
             spec:
-              backoffLimit: 4
-              ttlSecondsAfterFinished: 600
-              template:
-                spec:
-                  restartPolicy: OnFailure
-                  containers:
-                    - name: create-team
-                      image: curlimages/curl:8.10.1
-                      env:
-                        - name: GITEA_USER
-                          valueFrom: { secretKeyRef: { name: gitea-credential, key: username } }
-                        - name: GITEA_PASSWORD
-                          valueFrom: { secretKeyRef: { name: gitea-credential, key: password } }
-                        # Payload as an environment variable, never spliced into the shell
-                        # string (an apostrophe in a description is an unterminated quote).
-                        - name: TEAM_PAYLOAD
-                          value: {{ dict "name" $name "description" (dig "description" "" $p) "permission" $perm "includes_all_repositories" false "can_create_org_repo" true "units" (list "repo.code" "repo.issues" "repo.pulls" "repo.releases" "repo.wiki" "repo.actions") | toJson | quote }}
-                      command: ["/bin/sh", "-c"]
-                      args:
-                        - |
-                          set -e
-                          AUTH="-u $GITEA_USER:$GITEA_PASSWORD -H Content-Type:application/json"
-                          API="http://{{ $giteaHost }}/api/v1"
-                          # The organisation must exist first; Organisation creates it.
-                          ocode=$(curl -s -o /dev/null -w "%{http_code}" $AUTH "$API/orgs/{{ $org }}")
-                          [ "$ocode" = "200" ] || { echo "organisation {{ $org }} not in Gitea yet ($ocode)"; exit 1; }
-                          code=$(curl -s -o /tmp/team -w "%{http_code}" $AUTH -X POST "$API/orgs/{{ $org }}/teams" -d "$TEAM_PAYLOAD")
-                          echo "team create -> $code"; cat /tmp/team 2>/dev/null || true; echo
-                          case "$code" in 201|409|422) echo "gitea team {{ $org }}/{{ $name }} ready"; exit 0 ;; esac
-                          echo "unexpected status $code"; exit 1
-                      resources:
-                        requests: { cpu: 10m, memory: 32Mi }
-                        limits: { memory: 64Mi }
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: batch/v1
+                  kind: Job
+                  metadata:
+                    name: {{ $gjob | quote }}
+                    namespace: adhar-system
+                    labels:
+                      adhar.io/organisation: {{ $org | quote }}
+                      adhar.io/team: {{ $name | quote }}
+                  spec:
+                    # Runs once per declaration, so it must outlast an organisation
+                    # that is still being set up (its Gitea org comes first).
+                    backoffLimit: 20
+                    template:
+                      spec:
+                        restartPolicy: OnFailure
+                        enableServiceLinks: false
+                        containers:
+                          - name: create-team
+                            image: curlimages/curl:8.10.1
+                            env:
+                              - name: GITEA_USER
+                                valueFrom: { secretKeyRef: { name: gitea-credential, key: username } }
+                              - name: GITEA_PASSWORD
+                                valueFrom: { secretKeyRef: { name: gitea-credential, key: password } }
+                              - { name: ORG, value: {{ $org | quote }} }
+                              # Payload as an environment variable, never spliced into the shell
+                              # string (an apostrophe in a description is an unterminated quote).
+                              - name: TEAM_PAYLOAD
+                                value: {{ $teamPayload | toJson | quote }}
+                            command: ["/bin/sh", "-c"]
+                            args:
+                              - |
+                                set -e
+                                AUTH="-u $GITEA_USER:$GITEA_PASSWORD -H Content-Type:application/json"
+                                API="http://{{ $giteaHost }}/api/v1"
+                                # The organisation must exist first; Organisation creates it.
+                                ocode=$(curl -s -o /dev/null -w "%{http_code}" $AUTH "$API/orgs/$ORG")
+                                [ "$ocode" = "200" ] || { echo "organisation $ORG not in Gitea yet ($ocode; will retry)"; exit 1; }
+                                code=$(curl -s -o /tmp/team -w "%{http_code}" $AUTH -X POST "$API/orgs/$ORG/teams" -d "$TEAM_PAYLOAD")
+                                echo "team create -> $code"
+                                case "$code" in 201|409|422) echo "gitea team $ORG/{{ $name }} ready"; exit 0 ;; esac
+                                cat /tmp/team 2>/dev/null || true; echo
+                                echo "unexpected status $code"; exit 1
+                            resources:
+                              requests: { cpu: 10m, memory: 32Mi }
+                              limits: { memory: 64Mi }
             {{- /* ---- Batch queues (design 0025 §4.3) ---- */ -}}
             {{- $queueCond := dict "status" "True" "reason" "NativeScheduler" "message" (printf "Volcano is not installed (no ConfigMap %s/adhar-batch-scheduler or no Queue CRD): batch runs on the native path, which has no queues" $platformNS) -}}
             {{- if and (gt (len $descItems) 0) (gt (len $crdItems) 0) (ne $scheduler "volcano") -}}
@@ -206,7 +247,15 @@ spec:
             {{-     $quotas := dict -}}
             {{-     range (default (list) (getExtraResources $ "tenantQuotas")) }}{{ $quotas = dig "resource" "data" (dict) . }}{{ end -}}
             {{-     $allowanceRaw := "" -}}
-            {{-     if hasKey $quotas $name }}{{ $allowanceRaw = get $quotas $name }}{{ else if hasKey $quotas "default" }}{{ $allowanceRaw = get $quotas "default" }}{{ end -}}
+            {{- /* The team's entry is `<organisation>.<team>`; the legacy bare `<team>` is the
+                   PLATFORM organisation's only; then `default` — platform/webhooks
+                   AllowanceKeys, in the same order (2026-12-01). Keyed by the bare slug,
+                   a tenant team called `platform` took the platform team's allowance. */ -}}
+            {{-     $allowanceKeys := list (printf "%s.%s" $org $name) -}}
+            {{-     if eq $org "adhar" }}{{ $allowanceKeys = append $allowanceKeys $name }}{{ end -}}
+            {{-     $allowanceKeys = append $allowanceKeys "default" -}}
+            {{-     $allowanceFound := false -}}
+            {{-     range $allowanceKeys }}{{ if and (not $allowanceFound) (hasKey $quotas .) }}{{ $allowanceRaw = get $quotas . }}{{ $allowanceFound = true }}{{ end }}{{ end -}}
             {{- /* A descriptor without the prod share (one seeded before the seed rendered
                    it) falls back to D17's floor, the largest gang the design's examples
                    use (platform/config BatchGangFloorCPU/Memory), never to a share no
@@ -412,6 +461,21 @@ spec:
             apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
             kind: ClaimConditions
             conditions:
+              - type: GiteaTeamReady
+                target: Composite
+                {{- if $gDone }}
+                status: "True"
+                reason: Created
+                message: {{ printf "Gitea team %s/%s exists; members of Keycloak group %s reach it on their next Gitea sign-in" $org $name $group | quote }}
+                {{- else if $gFailed }}
+                status: "False"
+                reason: Retrying
+                message: {{ printf "Job adhar-system/%s has failed attempts (most often: the organisation's Gitea org is not there yet); read its logs" $gjob | quote }}
+                {{- else }}
+                status: "False"
+                reason: Creating
+                message: {{ printf "Job adhar-system/%s is creating Gitea team %s/%s" $gjob $org $name | quote }}
+                {{- end }}
               - type: BatchQueuesReady
                 status: {{ get $queueCond "status" | quote }}
                 reason: {{ get $queueCond "reason" | quote }}
@@ -427,7 +491,7 @@ spec:
               {{- if $composed }}
               batchQueues: {{ $composed | toJson }}
               {{- end }}
-              phase: Provisioned
+              phase: {{ ternary "Provisioned" "Provisioning" $gDone }}
     - step: ready
       functionRef:
         name: function-auto-ready

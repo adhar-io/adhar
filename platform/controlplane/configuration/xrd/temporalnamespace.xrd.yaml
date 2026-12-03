@@ -1,0 +1,127 @@
+# TemporalNamespace — the Temporal side of ONE Kubernetes namespace a Project
+# owns (docs/design/0029 §6.2, ADR-0029).
+#
+# Each Kubernetes namespace <ns> a Project owns (its home and each
+# `<project>-<env>`) gets TWO Temporal namespaces: `<ns>` for the team's
+# code-first workers and `<ns>.adhar` for the platform interpreter, which is the
+# ONLY writer there (D-36). A dot cannot occur in a Kubernetes namespace name, so
+# `<ns>.adhar` can never be another project's `<ns>`.
+#
+# NOT a self-service kind. Only the Project composition declares one, in
+# adhar-system: admission policy P6 (`adhar-temporal-tenancy-origin`, fail-closed,
+# temporal package) refuses any other creator or namespace, and the composition
+# re-derives every identity it acts on from the owning Project and the target
+# Namespace's labels — the parameters below are HINTS, never trusted (§6.2,
+# Appendix A #1). A tenant that commits one to its app repository is refused at
+# admission.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: temporalnamespaces.platform.adhar.io
+spec:
+  group: platform.adhar.io
+  scope: Namespaced
+  names:
+    kind: TemporalNamespace
+    plural: temporalnamespaces
+    shortNames: [tns]
+  defaultCompositionRef:
+    name: temporalnamespace-local
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: NAMESPACE
+          type: string
+          jsonPath: .spec.parameters.namespace
+        - name: PROVISIONED
+          type: boolean
+          jsonPath: .status.provisioned
+        - name: INTERPRETER
+          type: boolean
+          jsonPath: .status.interpreter.deployed
+        - name: READY
+          type: string
+          jsonPath: .status.conditions[?(@.type=='Ready')].status
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [parameters]
+              properties:
+                parameters:
+                  type: object
+                  required: [namespace, project, projectUID, organisation, team, tier]
+                  properties:
+                    namespace:
+                      type: string
+                      maxLength: 63
+                      pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                      description: >-
+                        The Kubernetes namespace. A hint: the composition refuses
+                        unless the Namespace carries this project's labels.
+                    project: { type: string }
+                    projectUID:
+                      type: string
+                      description: metadata.uid of the owning Project; recorded in the Temporal namespaces' data (T-11).
+                    organisation: { type: string }
+                    team: { type: string }
+                    environment:
+                      type: string
+                      default: ''
+                      description: The environment name; empty for the project's home namespace.
+                    tier:
+                      type: string
+                      enum: [dev, test, prod]
+                    access:
+                      type: string
+                      enum: [admin, edit, view]
+                      default: admin
+                      description: >-
+                        The team's Kubernetes access to the namespace (INV-T3: any
+                        of these means Temporal `read`, never more).
+                    approverGroups:
+                      type: array
+                      items: { type: string }
+                      description: >-
+                        Keycloak groups (bare names, no `oidc:`) bound to
+                        ClusterRole adhar-durable-approver in the namespace.
+                    retention:
+                      type: string
+                      pattern: '^[0-9]+h$'
+                      description: Workflow retention, hours; default by tier (72h, 168h, 720h); minimum 1h.
+                    archival:
+                      type: boolean
+                      description: History and visibility archival; default on in prod (only if the descriptor says it is available).
+                    rps:
+                      type: object
+                      properties:
+                        frontend: { type: integer, minimum: 1 }
+                        visibility: { type: integer, minimum: 1 }
+                    interpreter:
+                      type: string
+                      enum: [auto, "on", "off"]
+                      default: auto
+                      description: >-
+                        auto: deployed once the namespace holds a DurableWorkflow
+                        or a DurableWorker, and kept from then on (sticky); off
+                        removes it.
+            status:
+              type: object
+              properties:
+                temporalNamespaces:
+                  type: object
+                  properties:
+                    code: { type: string }
+                    canvas: { type: string }
+                provisioned: { type: boolean }
+                interpreter:
+                  type: object
+                  properties:
+                    deployed: { type: boolean }
+                    client: { type: string }
+                    blockedBy: { type: string }
+                message: { type: string }

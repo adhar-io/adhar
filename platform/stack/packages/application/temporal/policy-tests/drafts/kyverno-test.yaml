@@ -1,0 +1,23 @@
+# P2: drafts only in dev, labelled "true", named <definition>-draft-<user>, with an
+# expiry at most a week ahead.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: durable-drafts}
+policies: [../../manifests/platform/policies.yaml]
+resources: [resources.yaml]
+variables: values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-durableworkflow-drafts-dev-only
+  kind: DurableWorkflow
+  resources: [shop-dev/release-check-draft-alice, shop-dev/stale-draft-alice]
+  result: pass
+- policy: adhar-durableworkflow-drafts-dev-only
+  kind: DurableWorkflow
+  resources: [shop-dev/release-check]
+  result: skip
+- policy: adhar-durableworkflow-drafts-dev-only
+  kind: DurableWorkflow
+  resources: [shop-test/release-check-draft-bob, shop-dev/yes-draft-alice, shop-dev/release-check-alice,
+    shop-dev/forever-draft-alice, shop-dev/longlived-draft-alice]
+  result: fail

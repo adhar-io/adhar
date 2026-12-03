@@ -1,0 +1,54 @@
+# Admission for the Temporal tenancy requests that temporal-tenancy.yaml's
+# reconciler carries out (docs/design/0029 §13.3.1, "V-9 consequence"). In its own
+# file so `make policy-test` can load it (policy-tests/temporal-tenancy-request-origin).
+# A tenancy request ConfigMap asks the realm admin for Temporal roles and
+# clients, so only the control plane may write one: provider-kubernetes, applying
+# the Objects the TemporalNamespace and DurableWorker compositions compose. FAIL
+# CLOSED (a Kyverno outage blocks only these ConfigMaps: the webhook's
+# objectSelector means no other ConfigMap ever reaches it —
+# TestTemporalFailClosedPoliciesMatchOnlyTheirKinds). UPDATE matches when either
+# the old or the new object carries the label, so the label cannot be added to,
+# or stripped from, a ConfigMap by anyone else either.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-temporal-tenancy-request-origin
+  labels:
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "8"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Only the control plane requests Temporal roles
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: ConfigMap
+    policies.kyverno.io/description: >-
+      A ConfigMap labelled adhar.io/temporal-tenancy-request may be created,
+      changed or deleted only by provider-kubernetes, and only in adhar-system.
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    objectSelector:
+      matchLabels:
+        adhar.io/temporal-tenancy-request: "true"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps]
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:adhar-system:provider-kubernetes'
+      messageExpression: >-
+        'ConfigMap ' + request.name + ' is a Temporal tenancy request; only the control plane'
+        + ' (provider-kubernetes) may write one, not ' + request.userInfo.username
+    - expression: >-
+        request.namespace == 'adhar-system'
+      messageExpression: >-
+        'ConfigMap ' + request.name + ': Temporal tenancy requests live in adhar-system, not ' + request.namespace

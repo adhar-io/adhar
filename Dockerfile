@@ -40,12 +40,16 @@ RUN go generate ./platform/stack/
 # the docker BUILDPLATFORM arg will be linux/arm64 when for Apple x86 it will be linux/amd64. Therefore,
 # by leaving it empty we can ensure that the container and binary shipped on it will have the same platform.
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -ldflags "-X main.version=${VERSION} -X main.gitCommit=${GIT_COMMIT} -X main.buildDate=${BUILD_DATE}" -a -o adhar ./cmd
+# The durable workflow step binary (docs/design/0029 §7.11): copied by an init
+# container into every step pod, so it is small and separate from /adhar.
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -ldflags "-s -w" -o adhar-step ./cmd/adhar-step
 
 # Use distroless as minimal base image to package the manager binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
 FROM gcr.io/distroless/static:nonroot
 WORKDIR /
 COPY --from=builder /workspace/adhar .
+COPY --from=builder /workspace/adhar-step .
 USER 65532:65532
 
 ENTRYPOINT ["/adhar"]

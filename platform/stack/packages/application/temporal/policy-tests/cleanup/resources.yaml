@@ -1,0 +1,58 @@
+# Objects as the cleanup controller finds them (manifests/platform/cleanup.yaml).
+# A row that passes is DELETED; one that fails is kept. Fixed dates: past stays
+# past, 2099 stays ahead.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: expired-draft-alice
+  namespace: shop-dev
+  creationTimestamp: "2026-10-28T09:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-11-01T00:00:00Z"}
+spec: {contract: 1, entrypoint: main, templates: []}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: busy-draft-alice
+  namespace: shop-dev
+  creationTimestamp: "2026-10-28T09:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2099-01-01T00:00:00Z"}
+spec: {contract: 1, entrypoint: main, templates: []}
+---
+# Draft-labelled in prod: it came from Git while Kyverno was down; Argo CD's.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata:
+  name: expired-draft-in-prod
+  namespace: shop-prod
+  creationTimestamp: "2026-10-28T09:00:00Z"
+  labels: {adhar.io/workflow-draft: "true"}
+  annotations: {adhar.io/draft-expires: "2026-11-01T00:00:00Z"}
+spec: {contract: 1, entrypoint: main, templates: []}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRun
+metadata: {name: settled-long-ago, namespace: shop-dev, creationTimestamp: "2026-10-01T00:00:00Z"}
+spec: {actor: {username: alice}, definition: {name: release-check, specHash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}}
+status: {phase: Done, settledAt: "2026-10-02T00:00:00Z"}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableApproval
+metadata: {name: refused-long-ago, namespace: shop-prod, creationTimestamp: "2026-10-01T00:00:00Z"}
+spec: {actor: {username: alice}, run: {workflowId: w}, node: approve, decision: approve}
+status: {phase: Refused, settledAt: "2026-10-02T00:00:00Z"}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRunAction
+metadata: {name: settled-yesterday-forever, namespace: shop-dev, creationTimestamp: "2026-10-01T00:00:00Z"}
+spec: {actor: {username: alice}, run: {workflowId: w}, action: cancel}
+status: {phase: Done, settledAt: "2099-01-01T00:00:00Z"}
+---
+# Never settled: the interpreter has not carried it out; it is never deleted.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableRun
+metadata: {name: pending-for-months, namespace: shop-dev, creationTimestamp: "2026-01-01T00:00:00Z"}
+spec: {actor: {username: alice}, definition: {name: release-check, specHash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}}
+status: {phase: Pending}

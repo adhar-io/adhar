@@ -1,0 +1,13 @@
+# What the Project composition emits (in adhar-system, by Crossplane) and what a
+# tenant might commit to its app repository.
+apiVersion: platform.adhar.io/v1alpha1
+kind: TemporalNamespace
+metadata: {name: shop-temporal-dev, namespace: adhar-system}
+spec:
+  parameters: {namespace: shop-dev, project: shop, projectUID: 0d6c3f1e, organisation: acme, team: shop, environment: dev, tier: dev, access: admin}
+---
+apiVersion: platform.adhar.io/v1alpha1
+kind: TemporalNamespace
+metadata: {name: steal-prod, namespace: shop-dev}
+spec:
+  parameters: {namespace: other-prod, project: other, projectUID: 99, organisation: other, team: other, environment: prod, tier: prod, access: admin}

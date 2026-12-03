@@ -122,9 +122,33 @@ spec:
             {{- $ens := default (printf "%s-%s" $name $en) (get $e "namespace") -}}
             {{- $auto := ternary (get $e "autoPromote") (ne $en "prod") (hasKey $e "autoPromote") -}}
             {{- $access := default (ternary "view" "admin" (eq $en "prod")) (get $e "access") -}}
-            {{- $resolved = append $resolved (dict "name" $en "tier" $et "namespace" $ens "autoPromote" $auto "access" $access "cpu" (default $cpu (get $e "cpuQuota")) "mem" (default $mem (get $e "memoryQuota")) "pods" (default $pods (get $e "podQuota"))) -}}
+            {{- $resolved = append $resolved (dict "name" $en "tier" $et "namespace" $ens "autoPromote" $auto "access" $access "cpu" (default $cpu (get $e "cpuQuota")) "mem" (default $mem (get $e "memoryQuota")) "pods" (default $pods (get $e "podQuota")) "approverGroups" (default (list) (get $e "approverGroups"))) -}}
             {{- end -}}
             {{- $labels := dict "platform.adhar.io/self-service" "true" "adhar.io/organisation" $org "adhar.io/team" $team "adhar.io/project" $name -}}
+            {{- /*
+              Temporal (docs/design/0029 §6.1, §6.4). Every Kubernetes namespace this
+              project owns — home and each environment — gets a TemporalNamespace XR,
+              which provisions TWO Temporal namespaces there (<ns> for the team's code,
+              <ns>.adhar for the platform interpreter). Only once the temporal package
+              is installed (its descriptor ConfigMap adhar-system/adhar-temporal), and
+              only for a Project in adhar-system: admission policy P6 admits a
+              TemporalNamespace nowhere else. STICKY: once composed, they are composed
+              for good, read back from this XR's own observed resources, so a disabled
+              package, a re-sync or a missed ExtraResources read never deletes tenant
+              wiring (the silent-gate class; INV-T11, TestTemporalGateIsSticky).
+              Namespaces carry the project's uid (adhar.io/project-uid) whatever the
+              gate says: the TemporalNamespace composition and its provisioner check
+              ownership against it (T-11, §6.2).
+            */ -}}
+            {{- $uid := toString (default "" $xr.metadata.uid) -}}
+            {{- $temporalDescriptor := gt (len (default (list) (getExtraResources . "temporalDescriptor"))) 0 -}}
+            {{- $temporalHad := false -}}
+            {{- range $k, $_ := (default (dict) .observed.resources) }}{{ if hasPrefix "temporal-ns-" $k }}{{ $temporalHad = true }}{{ end }}{{ end -}}
+            {{- $temporalWanted := or $temporalDescriptor $temporalHad -}}
+            {{- $temporalOn := and (eq $xrns "adhar-system") $temporalWanted -}}
+            {{- /* Q-12: a prod-tier namespace with no approvers named is approved by the
+                   organisation's admins, never by the team by default. */ -}}
+            {{- $orgAdmins := list (printf "org-%s-admin" $org) -}}
             {{- /* Argo Workflows runs project automation and game days in the HOME namespace
                    (docs/design/0026 §4.3, §5.6), as the same adhar-workflow identity each
                    Environment composes for itself. Only where the engine runs: its
@@ -160,6 +184,127 @@ spec:
             {{-     if $found }}{{ $_ := set $smokeByEnv $re.name $found }}{{ $smokeAny = true }}{{ end -}}
             {{-   end -}}
             {{- end -}}
+            {{- /*
+              ── Whose names these are (2026-12-01) ─────────────────────────────
+
+              A project takes cluster-wide names: its home namespace and Kargo
+              Project `<project>`, one namespace per environment (`<project>-<env>`
+              or an explicit `namespace:`), and the Argo CD AppProject `<project>`
+              in adhar-system. None of them carries the organisation, so before
+              this an organisation could create a project named after ANOTHER
+              organisation's namespace — or an environment pinned to `dev` — and
+              adopt it: the provider-kubernetes Objects would relabel it as its
+              own (so the other tenant's store and RBAC moved with it), add its
+              team as admin, list it as a destination of its AppProject, and
+              delete it with the project.
+
+              The rule: a project may take a name that is FREE, or one its own
+              organisation already holds — the object carries
+              adhar.io/organisation (the console's fallback path writes
+              adhar.io/org or adhar.io/tenant) naming it, and no other project
+              (adhar.io/project). An existing namespace or AppProject with no
+              owner at all may be adopted only by the platform organisation:
+              `adhar up` creates dev, test and prod unlabelled for Project/adhar to
+              adopt, and anything else unlabelled (cilium-secrets, a namespace an
+              operator made) is not a tenant's to take. System names are refused
+              outright, whoever asks. A project named after its organisation lives
+              in the organisation's own namespace (see below), which needs no check.
+
+              Refused with `fail`, as the Organisation refuses a reserved name:
+              the XR reports the reason and nothing is applied, so nothing is
+              adopted. The objects are read as required resources; on the first
+              pass none has arrived yet and nothing is refused.
+
+              A Project XR in a namespace the platform labelled for an organisation
+              (a tenant's GitOps can create one there) must belong to THAT
+              organisation, or it could declare another tenant's name and have
+              its namespaces served by that tenant's credential store.
+            */ -}}
+            {{- $platformOrg := "adhar" -}}
+            {{- $reservedNS := list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "local-path-storage" "adhar-environments" -}}
+            {{- $xrNSLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "projectNamespace")) }}{{ $xrNSLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $xrNSOrg := get $xrNSLabels "adhar.io/organisation" -}}
+            {{- if and (ne $xrns "adhar-system") $xrNSOrg (ne $xrNSOrg $org) -}}
+            {{-   fail (printf "project %q declares organisation %q but its namespace %q belongs to organisation %q; a project is created in its own organisation's namespace or by the platform in adhar-system" $name $org $xrns $xrNSOrg) -}}
+            {{- end -}}
+            {{- $claims := list -}}
+            {{- if ne $name $org }}{{ $claims = append $claims (dict "key" "namespace-home" "name" $name "what" "home namespace") }}{{ end -}}
+            {{- range $resolved }}{{ $claims = append $claims (dict "key" (printf "namespace-env-%s" .name) "name" .namespace "what" (printf "%s environment namespace" .name)) }}{{ end -}}
+            {{- range $c := $claims -}}
+            {{-   if or (has $c.name $reservedNS) (hasPrefix "kube-" $c.name) -}}
+            {{-     fail (printf "project %q cannot use %q as its %s: it is a reserved system namespace, and a project composes and OWNS its namespaces" $name $c.name $c.what) -}}
+            {{-   end -}}
+            {{-   range (default (list) (getExtraResources $ $c.key)) -}}
+            {{-     $l := dig "resource" "metadata" "labels" (dict) . -}}
+            {{-     $owner := get $l "adhar.io/organisation" | default (get $l "adhar.io/org") | default (get $l "adhar.io/tenant") -}}
+            {{-     if and $owner (ne $owner $org) -}}
+            {{-       fail (printf "project %q of organisation %q cannot use namespace %q as its %s: it belongs to organisation %q" $name $org $c.name $c.what $owner) -}}
+            {{-     else if and (not $owner) (ne $org $platformOrg) -}}
+            {{-       fail (printf "project %q of organisation %q cannot use namespace %q as its %s: it already exists and is not an Adhar namespace of this organisation, and a project would adopt it and delete it with the project" $name $org $c.name $c.what) -}}
+            {{-     else if and (get $l "adhar.io/project") (ne (get $l "adhar.io/project") $name) -}}
+            {{-       fail (printf "project %q cannot use namespace %q as its %s: it belongs to project %q of the same organisation" $name $c.name $c.what (get $l "adhar.io/project")) -}}
+            {{-     end -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- if eq $name "default" -}}
+            {{-   fail (printf "project %q would compose the Argo CD AppProject %q, which is Argo CD's own" $name $name) -}}
+            {{- end -}}
+            {{- range (default (list) (getExtraResources . "appProject")) -}}
+            {{-   $l := dig "resource" "metadata" "labels" (dict) . -}}
+            {{-   $owner := get $l "adhar.io/organisation" | default (get $l "adhar.io/tenant") -}}
+            {{-   $why := "" -}}
+            {{-   if and $owner (ne $owner $org) }}{{ $why = printf "organisation %q" $owner }}
+            {{-   else if and (not $owner) (ne $org $platformOrg) }}{{ $why = "the platform, not to this organisation" }}
+            {{-   else if and (get $l "adhar.io/project") (ne (get $l "adhar.io/project") $name) }}{{ $why = printf "project %q" (get $l "adhar.io/project") }}{{ end -}}
+            {{-   if $why -}}
+            {{-     fail (printf "project %q of organisation %q cannot compose the Argo CD AppProject %q: one of that name already exists and belongs to %s" $name $org $name $why) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- /*
+              The project's organisation and team must EXIST, and the team must be
+              of that organisation (2026-12-01). The composition binds
+              ws-team-<org>.<team> and org-<org>-admin by convention, so a project
+              naming a team its organisation does not have composed a full set of
+              namespaces bound to a group nobody is in, and read as Ready.
+              Organisations and Teams are the platform's (the console and the
+              default tenancy create them in adhar-system), so only those count: a
+              Team a tenant's GitOps created elsewhere is not a team. Until both
+              resolve the project is held unready (its AppProject reads not ready)
+              with TenancyReady=False saying which is missing; nothing is withheld,
+              so a project created a moment before its team just waits.
+            */ -}}
+            {{- $orgFound := false -}}
+            {{- range (default (list) (getExtraResources . "organisations")) -}}
+            {{-   if and (eq (dig "resource" "spec" "parameters" "name" (dig "resource" "metadata" "name" "" .) .) $org) (eq (dig "resource" "metadata" "namespace" "" .) "adhar-system") }}{{ $orgFound = true }}{{ end -}}
+            {{- end -}}
+            {{- $teamFound := false -}}
+            {{- $teamElsewhere := list -}}
+            {{- range (default (list) (getExtraResources . "teams")) -}}
+            {{-   if and (eq (dig "resource" "spec" "parameters" "name" (dig "resource" "metadata" "name" "" .) .) $team) (eq (dig "resource" "metadata" "namespace" "" .) "adhar-system") -}}
+            {{-     $to := dig "resource" "spec" "parameters" "organisation" "" . -}}
+            {{-     if eq $to $org }}{{ $teamFound = true }}{{ else }}{{ $teamElsewhere = append $teamElsewhere $to }}{{ end -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- $tenancyCond := dict "status" "True" "reason" "Resolved" "message" (printf "organisation %s and its team %s exist" $org $team) -}}
+            {{- if not $orgFound -}}
+            {{-   $tenancyCond = dict "status" "False" "reason" "OrganisationNotFound" "message" (printf "no Organisation %q in adhar-system; the project is held unready until it exists" $org) -}}
+            {{- else if not $teamFound -}}
+            {{-   $tenancyCond = dict "status" "False" "reason" "TeamNotFound" "message" (printf "organisation %q has no Team %q in adhar-system%s; the project is held unready until it does" $org $team (ternary (printf " (a team of that name belongs to %s)" (join ", " (uniq $teamElsewhere))) "" (gt (len $teamElsewhere) 0))) -}}
+            {{- end -}}
+            {{- $tenancyOK := eq (get $tenancyCond "status") "True" -}}
+            {{- /* The organisation's PUBLIC Gitea URL, for the AppProject's sourceRepos:
+                   Gitea's ROOT_URL is https://gitea.<host><port suffix>, the same host
+                   and suffix as argocd-cm's `url` (https://argocd.<host><port suffix>,
+                   templated from the platform spec on every provider; read as in
+                   compositions/function/local-knative.yaml). Unknown → no entry. */ -}}
+            {{- $platformURL := "" -}}
+            {{- range (default (list) (getExtraResources . "platformURL")) }}{{ $platformURL = dig "resource" "data" "url" "" . }}{{ end -}}
+            {{- $authority := regexReplaceAll "/.*$" (regexReplaceAll "^[a-zA-Z][a-zA-Z0-9+.-]*://" $platformURL "") "" -}}
+            {{- $platformHost := regexReplaceAll ":[0-9]+$" $authority "" -}}
+            {{- $portSuffix := trimPrefix $platformHost $authority -}}
+            {{- $publicGitea := "" -}}
+            {{- if hasPrefix "argocd." $platformHost }}{{ $publicGitea = printf "https://gitea.%s%s" (trimPrefix "argocd." $platformHost) $portSuffix }}{{ end -}}
             {{- /*
               A project named after its ORGANISATION shares the organisation's
               home namespace, so composing these three objects here would be a
@@ -206,6 +351,12 @@ spec:
                       adhar.io/plane: workload
                       adhar.io/tier: {{ $tier | quote }}
                       kargo.akuity.io/project: "true"
+                      {{- if $uid }}
+                      adhar.io/project-uid: {{ $uid | quote }}
+                      {{- end }}
+                      {{- if $temporalOn }}
+                      adhar.io/temporal-namespace: {{ $name | quote }}
+                      {{- end }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -390,6 +541,55 @@ spec:
                 memoryQuota: {{ .mem }}
                 podQuota: {{ .pods }}
                 enableNetworkPolicy: true
+                {{- if or $uid $temporalOn }}
+                # Stamped on the environment's Namespace by the Environment composition.
+                labels:
+                  {{- if $uid }}
+                  adhar.io/project-uid: {{ $uid | quote }}
+                  {{- end }}
+                  {{- if $temporalOn }}
+                  adhar.io/temporal-namespace: {{ .namespace | quote }}
+                  {{- end }}
+                {{- end }}
+            {{- end }}
+            {{- if $temporalOn }}
+            {{- $temporalTargets := list (dict "res" "temporal-ns-home" "xr" (printf "%s-temporal" $name) "namespace" $name "environment" "" "tier" $tier "access" "admin" "approverGroups" (list)) -}}
+            {{- range $resolved }}{{ $temporalTargets = append $temporalTargets (dict "res" (printf "temporal-ns-%s" .name) "xr" (printf "%s-temporal-%s" $name .name) "namespace" .namespace "environment" .name "tier" .tier "access" .access "approverGroups" .approverGroups) }}{{ end -}}
+            {{- range $temporalTargets }}
+            ---
+            # The Temporal namespaces of {{ .namespace }} (docs/design/0029 §6.4).
+            apiVersion: platform.adhar.io/v1alpha1
+            kind: TemporalNamespace
+            metadata:
+              name: {{ .xr }}
+              namespace: {{ $xrns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ .res }}
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+                {{- if .environment }}
+                adhar.io/environment: {{ .environment | quote }}
+                {{- end }}
+            spec:
+              parameters:
+                namespace: {{ .namespace }}
+                project: {{ $name }}
+                projectUID: {{ $uid | quote }}
+                organisation: {{ $org }}
+                team: {{ $team }}
+                environment: {{ .environment | quote }}
+                tier: {{ .tier }}
+                access: {{ .access }}
+                {{- $approvers := .approverGroups }}
+                {{- if and (not $approvers) (eq .tier "prod") }}{{ $approvers = $orgAdmins }}{{ end }}
+                approverGroups:
+                  {{- range $approvers }}
+                  - {{ . | quote }}
+                  {{- else }} []
+                  {{- end }}
+            {{- end }}
             {{- end }}
             ---
             # The project's applications: Crossplane fetches them and calls this
@@ -401,11 +601,53 @@ spec:
                 apiVersion: platform.adhar.io/v1alpha1
                 kind: Application
                 matchLabels: {}
+              {{- if eq $xrns "adhar-system" }}
+              # Whether Temporal is installed: its descriptor (the Temporal gate above).
+              temporalDescriptor:
+                apiVersion: v1
+                kind: ConfigMap
+                matchName: adhar-temporal
+                namespace: adhar-system
+              {{- end }}
               # Whether Argo Workflows runs here (the executor identity above).
               argoWorkflowsCRD:
                 apiVersion: apiextensions.k8s.io/v1
                 kind: CustomResourceDefinition
                 matchName: workflows.argoproj.io
+              # Whose names these are (see "Whose names these are" above): the XR's own
+              # namespace, every namespace the project would take, and its AppProject.
+              projectNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $xrns | quote }}
+              {{- range $claims }}
+              {{ .key }}:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ .name | quote }}
+              {{- end }}
+              appProject:
+                apiVersion: argoproj.io/v1alpha1
+                kind: AppProject
+                matchName: {{ $name | quote }}
+                namespace: adhar-system
+              # The project's organisation and team (TenancyReady).
+              organisations:
+                apiVersion: platform.adhar.io/v1alpha1
+                kind: Organisation
+                matchLabels: {}
+                namespace: adhar-system
+              teams:
+                apiVersion: platform.adhar.io/v1alpha1
+                kind: Team
+                matchLabels: {}
+                namespace: adhar-system
+              # The platform's published address, for the public Gitea URL.
+              platformURL:
+                apiVersion: v1
+                kind: ConfigMap
+                matchName: argocd-cm
+                namespace: adhar-system
               {{- $testEnvs := list }}
               {{- range $resolved }}{{ if eq .tier "test" }}{{ $testEnvs = append $testEnvs . }}{{ end }}{{ end }}
               {{- if and $verifyApps $testEnvs }}
@@ -746,12 +988,16 @@ spec:
             ---
             # Argo CD AppProject — deployment guardrails scoped to this project:
             # only the organisation's repositories, only into this project's
-            # namespaces.
+            # namespaces. It also holds the project unready while its
+            # organisation or team does not resolve (TenancyReady).
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
             metadata:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: appproject
+                {{- if not $tenancyOK }}
+                gotemplating.fn.crossplane.io/ready: "False"
+                {{- end }}
             spec:
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
@@ -769,9 +1015,17 @@ spec:
                     description: {{ printf "%s / %s / %s%s" $org $team $name (ternary (printf " — %s" $desc) "" (ne $desc "")) | quote }}
                     sourceRepos:
                       - {{ printf "http://%s/%s/*" $giteaHost $org | quote }}
-                      # The public host is the platform's seed-time convention; the
-                      # controller rewrites it to the real domain when the stack is seeded.
-                      - {{ printf "https://gitea.adhar.localtest.me:8443/%s/*" $org | quote }}
+                      {{- /* The same repositories by their PUBLIC URL, which the console
+                             hands the single-environment Application compositions (the
+                             multi-environment one rewrites it to the in-cluster host).
+                             This was a literal https://gitea.adhar.localtest.me:8443/…,
+                             under a comment promising a seed-time rewrite that never
+                             reaches compositions — the control-plane configuration is
+                             applied verbatim — so on every cloud it named the laptop's
+                             host. Derived from argocd-cm's url above; none if unknown. */}}
+                      {{- if $publicGitea }}
+                      - {{ printf "%s/%s/*" $publicGitea $org | quote }}
+                      {{- end }}
                       {{- range $extraRepos }}
                       - {{ . | quote }}
                       {{- end }}
@@ -786,6 +1040,47 @@ spec:
                     namespaceResourceWhitelist:
                       - group: "*"
                         kind: "*"
+                    {{- /* Who may see and operate the project's applications in Argo CD
+                           (2026-12-01). argocd-rbac-cm maps only the platform groups, and
+                           its default policy is empty, so a tenant signed in to Argo CD saw
+                           nothing of its own. Project roles are the tenant-scoped grant:
+                           Argo CD matches `groups` against the OIDC groups claim, which
+                           Keycloak emits as bare names (full.path false) — the same groups
+                           the Kubernetes RoleBindings name with the apiserver's `oidc:`
+                           prefix. Every policy object is `<project>/…`, so a role reaches
+                           this project's applications and nothing else (Argo CD refuses a
+                           project role naming another project). What each role may do
+                           follows its Kubernetes access: the team syncs and runs actions
+                           only in environments where it is admin or edit (dev and test by
+                           default; prod changes arrive through a Release), the
+                           organisation's admins everywhere, members only look. The
+                           multi-environment Applications are `<project>-<app>-<env>`. */}}
+                    roles:
+                      - name: team
+                        description: {{ printf "Team %s of %s: view every application of the project, sync and act where the team may change the environment" $team $org | quote }}
+                        groups: [{{ printf "ws-team-%s.%s" $org $team | quote }}]
+                        policies:
+                          - {{ printf "p, proj:%s:team, applications, get, %s/*, allow" $name $name | quote }}
+                          - {{ printf "p, proj:%s:team, logs, get, %s/*, allow" $name $name | quote }}
+                          {{- range $resolved }}
+                          {{- if has .access (list "admin" "edit") }}
+                          - {{ printf "p, proj:%s:team, applications, sync, %s/%s-*-%s, allow" $name $name $name .name | quote }}
+                          - {{ printf "p, proj:%s:team, applications, action/*, %s/%s-*-%s, allow" $name $name $name .name | quote }}
+                          {{- end }}
+                          {{- end }}
+                      - name: org-admin
+                        description: {{ printf "Administrators of %s: view, sync and act on every application of the project" $org | quote }}
+                        groups: [{{ printf "org-%s-admin" $org | quote }}]
+                        policies:
+                          - {{ printf "p, proj:%s:org-admin, applications, get, %s/*, allow" $name $name | quote }}
+                          - {{ printf "p, proj:%s:org-admin, applications, sync, %s/*, allow" $name $name | quote }}
+                          - {{ printf "p, proj:%s:org-admin, applications, action/*, %s/*, allow" $name $name | quote }}
+                          - {{ printf "p, proj:%s:org-admin, logs, get, %s/*, allow" $name $name | quote }}
+                      - name: member
+                        description: {{ printf "Members of %s: view the project's applications" $org | quote }}
+                        groups: [{{ printf "org-%s" $org | quote }}]
+                        policies:
+                          - {{ printf "p, proj:%s:member, applications, get, %s/*, allow" $name $name | quote }}
             {{- /*
               Promotion chain — ONE per project, shared by every application in it.
 
@@ -1397,6 +1692,31 @@ spec:
                         requests: { cpu: 10m, memory: 32Mi }
                         limits: { memory: 64Mi }
             {{- end }}
+            ---
+            # Whether the project's organisation and team exist and agree (see
+            # "The project's organisation and team must EXIST" above).
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ClaimConditions
+            conditions:
+              - type: TenancyReady
+                status: {{ get $tenancyCond "status" | quote }}
+                reason: {{ get $tenancyCond "reason" | quote }}
+                message: {{ get $tenancyCond "message" | quote }}
+                target: Composite
+              {{- if $temporalWanted }}
+              # Whether this project's namespaces got their Temporal namespaces (§6.4).
+              - type: TemporalReady
+                {{- if $temporalOn }}
+                status: "True"
+                reason: Composed
+                message: {{ printf "one TemporalNamespace per namespace of the project (%d)" (add1 (len $resolved)) | quote }}
+                {{- else }}
+                status: "False"
+                reason: NotInAdharSystem
+                message: {{ printf "Temporal namespaces are composed only for Projects in adhar-system (admission policy P6); this Project is in %s" $xrns | quote }}
+                {{- end }}
+                target: Composite
+              {{- end }}
             ---
             apiVersion: platform.adhar.io/v1alpha1
             kind: Project

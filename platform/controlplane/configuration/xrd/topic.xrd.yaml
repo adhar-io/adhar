@@ -8,7 +8,9 @@
 # Strimzi's topic operator watches KafkaTopic objects in the cluster's own
 # namespace, so the composed object lands there with the `strimzi.io/cluster`
 # label; the connection Secret lands in the REQUESTER's namespace, which is
-# where the workload reads it from.
+# where the workload reads it from — with the organisation's own Kafka identity
+# (`org-<organisation>`, SASL SCRAM-SHA-512 on port 9094), whose ACLs reach the
+# organisation's `<organisation>.` topics and consumer groups only.
 apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
 metadata:
@@ -50,13 +52,21 @@ spec:
                       type: string
                       description: >-
                         The topic as Kafka sees it. Defaults to the object's own
-                        name; set it when the wire name has to differ (a dotted
-                        name like `payments.captured` is a perfectly good topic
-                        name and a perfectly bad Kubernetes object name).
+                        name; set it when the wire name has to differ. Outside
+                        adhar-system the topic belongs to the namespace's
+                        organisation and is named `<organisation>.<name>`: a name
+                        that already starts with that prefix is kept (so
+                        `acme.payments.captured` is fine for organisation acme),
+                        an undotted one gets the prefix, and any other dotted
+                        name is refused — the organisation's Kafka identity can
+                        reach `<organisation>.` topics only.
                     cluster:
                       type: string
                       default: adhar-kafka
-                      description: The Strimzi Kafka cluster to create the topic on.
+                      description: >-
+                        The Strimzi Kafka cluster to create the topic on. A
+                        tenant topic must use the shared adhar-kafka, the only
+                        cluster its organisation's identity is a user of.
                     partitions:
                       type: integer
                       default: 3
@@ -96,7 +106,12 @@ spec:
                       type: object
                       additionalProperties: { type: string }
                       description: Extra topic-level Kafka settings, verbatim.
-                    organisation: { type: string, default: adhar }
+                    organisation:
+                      type: string
+                      default: adhar
+                      description: >-
+                        Used only in a namespace the platform has not labelled with
+                        an organisation; otherwise the namespace's organisation wins.
                     team: { type: string, default: platform }
                     project: { type: string, default: "" }
                     environment:

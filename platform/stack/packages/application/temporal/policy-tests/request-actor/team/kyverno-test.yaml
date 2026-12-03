@@ -1,0 +1,35 @@
+# P5 as a team member (alice): her own requests pass, forgeries of actor or
+# groups fail, and a prod terminate/reset fails while a prod cancel and a dev
+# terminate pass.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: request-actor-team}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-durable-request-actor
+  kind: DurableRun
+  resources: [shop-dev/run-by-alice]
+  result: pass
+- policy: adhar-durable-request-actor
+  kind: DurableApproval
+  resources: [shop-prod/approval-by-alice]
+  result: pass
+- policy: adhar-durable-request-actor
+  kind: DurableRunAction
+  resources: [shop-prod/prod-cancel-by-alice, shop-dev/dev-terminate-by-alice]
+  result: pass
+- policy: adhar-durable-request-actor
+  kind: DurableApproval
+  resources: [shop-prod/approval-as-bob, shop-prod/approval-extra-group]
+  result: fail
+- policy: adhar-durable-request-actor
+  kind: DurableRun
+  resources: [shop-dev/run-fewer-groups]
+  result: fail
+- policy: adhar-durable-request-actor
+  kind: DurableRunAction
+  resources: [shop-dev/action-no-actor, shop-prod/prod-terminate-by-alice, shop-prod/prod-reset-by-alice]
+  result: fail

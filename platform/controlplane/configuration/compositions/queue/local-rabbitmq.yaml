@@ -12,14 +12,14 @@
 # a poison message forever or drops it silently, and both are discovered in
 # production.
 #
-# The broker's credential (design 0025 §18 R15, resolved 2026-11-21) is key
-# rabbitmq-password of Secret `rabbitmq`, which exists in adhar-system only, and a
-# pod reads Secrets of its own namespace only. So a Queue anywhere else composes
-# ExternalSecret `<name>-broker`, projecting that one key beside itself through
-# ClusterSecretStore platform-messaging (security/external-secrets; it serves
-# namespaces labelled adhar.io/plane workload or preview, an environment namespace
-# is), and the declare Job and the published `passwordSecret` both name
-# `<name>-broker`. Per Queue, not per namespace: a chunked BatchJob needs two
+# Credentials (R15 2026-11-21, R16 resolved 2026-11-29). A Queue outside
+# adhar-system lives in its ORGANISATION's RabbitMQ virtual host and is declared
+# and used with the organisation's own user `org-<org>` (the Organisation
+# composition creates both; the user is permitted on that vhost only). Its
+# password reaches the Queue's namespace as ExternalSecret `<name>-broker`,
+# through the organisation's own store `tenant-<org>`, and the declare Job and
+# the published `passwordSecret` both name `<name>-broker`. The broker's admin
+# credential (Secret `rabbitmq`) never leaves adhar-system. Per Queue, not per namespace: a chunked BatchJob needs two
 # Queues in one namespace, and two XRs must never compose the same object. A Queue
 # in adhar-system itself (plane control, which the store does not serve) composes
 # no ExternalSecret and reads `rabbitmq` where it already is.
@@ -51,7 +51,30 @@ spec:
             {{- $ns := $xr.metadata.namespace -}}
             {{- $p := dig "spec" "parameters" dict $xr -}}
             {{- $queue := dig "queueName" $name $p -}}
-            {{- $vhost := dig "vhost" "/" $p -}}
+            {{- /* The organisation is the NAMESPACE's (label adhar.io/organisation, set by the
+                   platform; a team cannot change it), so a resource cannot claim another
+                   organisation's credentials and a missing parameter does not fall back to
+                   `adhar`. The parameter is used only where the namespace carries no label.
+                   The namespace arrives as an extra resource on the function's second call. */ -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
+            {{- $inPlatform := eq $ns "adhar-system" -}}
+            {{- /* A tenant Queue lives in its ORGANISATION's virtual host and is declared and
+                   used with the organisation's own RabbitMQ user (2026-11-29): RabbitMQ's
+                   tenancy boundary is the vhost, and that user is permitted on its own
+                   vhost only. A platform Queue keeps the shared "/" and the admin. */ -}}
+            {{- $vhost := ternary (dig "vhost" "/" $p) $org $inPlatform -}}
+            {{- /* Judged once the namespace is known (the function's second call), and "/"
+                   counts as "not chosen": it is the XRD's DEFAULT, so the API server writes
+                   it into every Queue that names none, and refusing it refused every tenant
+                   Queue ever created (2026-12-02). The vhost used is the organisation's
+                   either way; only a DIFFERENT explicit vhost is a request to refuse. */ -}}
+            {{- $nsKnown := or (hasKey (default (dict) .extraResources) "tenantNamespace") (hasKey (default (dict) .requiredResources) "tenantNamespace") -}}
+            {{- if and $nsKnown (not $inPlatform) (not (has (toString (dig "vhost" $org $p)) (list $org "/"))) -}}
+            {{- fail (printf "Queue %s/%s asks for vhost %q; a tenant queue lives in its organisation's vhost %q, the only one its credential reaches" $ns $name (dig "vhost" "" $p) $org) -}}
+            {{- end -}}
+            {{- $mqUser := ternary "admin" (printf "org-%s" $org) $inPlatform -}}
             {{- $durable := dig "durable" true $p -}}
             {{- $autoDelete := dig "autoDelete" false $p -}}
             {{- $quorum := dig "quorum" false $p -}}
@@ -66,8 +89,15 @@ spec:
             {{- $maxLen := dig "maxLength" 0 $p -}}
             {{- $host := "rabbitmq.adhar-system.svc.cluster.local" -}}
             {{- /* R15: where the declare Job and the Queue's consumers read the password. */ -}}
-            {{- $inPlatform := eq $ns "adhar-system" -}}
             {{- $brokerSecret := ternary "rabbitmq" (printf "%s-broker" $name) $inPlatform -}}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              tenantNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $xr.metadata.namespace | quote }}
             ---
             apiVersion: batch/v1
             kind: Job
@@ -96,7 +126,7 @@ spec:
                       image: curlimages/curl:8.10.1
                       env:
                         - name: RABBIT_USER
-                          value: "admin"
+                          value: {{ $mqUser | quote }}
                         - name: RABBIT_PASS
                           valueFrom:
                             secretKeyRef: { name: {{ $brokerSecret }}, key: rabbitmq-password }
@@ -172,20 +202,19 @@ spec:
               {{- if $dlEnabled }}
               deadLetterQueue: {{ $dlQueue | quote }}
               {{- end }}
-              # The credential is the broker's, key rabbitmq-password of the
-              # Secret named here: <name>-broker, projected from adhar-system's
-              # `rabbitmq` by the ExternalSecret below (`rabbitmq` itself in
-              # adhar-system) — referenced, not copied into this Secret, so the
-              # broker's Secret stays the one thing to rotate.
-              username: "admin"
+              # The credential, key rabbitmq-password of the Secret named here:
+              # for a tenant Queue the ORGANISATION's user, projected as
+              # <name>-broker by the ExternalSecret below; in adhar-system the
+              # broker's own `rabbitmq` — referenced, not copied into this Secret.
+              username: {{ $mqUser | quote }}
               passwordSecret: "{{ $brokerSecret }}"
               passwordKey: "rabbitmq-password"
             {{- if not $inPlatform }}
             ---
-            # R15: the broker's password beside the Queue, from ClusterSecretStore
-            # platform-messaging, which can read Secret `rabbitmq` in adhar-system and
-            # nothing else. It IS the broker's admin credential (design 0025 R16): a
-            # broker is one team's until per-queue users exist.
+            # The organisation's RabbitMQ password beside the Queue, through the
+            # organisation's own store tenant-<org> (design 0025 R16, resolved
+            # 2026-11-29: the broker's admin credential no longer leaves adhar-system;
+            # the organisation's user reaches only its own vhost).
             apiVersion: external-secrets.io/v1
             kind: ExternalSecret
             metadata:
@@ -197,13 +226,13 @@ spec:
                 platform.adhar.io/queue: {{ $name }}
             spec:
               refreshInterval: 1h
-              secretStoreRef: {kind: ClusterSecretStore, name: platform-messaging}
+              secretStoreRef: {kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }}}
               target:
                 name: {{ $name }}-broker
                 creationPolicy: Owner
               data:
                 - secretKey: rabbitmq-password
-                  remoteRef: {key: rabbitmq, property: rabbitmq-password}
+                  remoteRef: {key: {{ printf "tenant-%s-delivery" $org | quote }}, property: rabbitmqPassword}
             {{- end }}
             ---
             apiVersion: platform.adhar.io/v1alpha1

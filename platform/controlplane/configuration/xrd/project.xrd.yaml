@@ -137,6 +137,14 @@ spec:
                           type: string
                         podQuota:
                           type: integer
+                        approverGroups:
+                          type: array
+                          items:
+                            type: string
+                          description: "Keycloak groups (bare names) that may APPROVE durable workflow steps\
+                            \ in this environment, besides holders of edit/admin there (docs/design/0029 \xA74.3).\
+                            \ Empty in a prod-tier environment means the organisation's admins (org-<org>-admin),\
+                            \ never the team by default (Q-12)."
                   allowedSourceRepos:
                     type: array
                     items:

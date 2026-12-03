@@ -17,9 +17,10 @@
 #      "dapr-metrics" (9090, or whatever dapr.io/metrics-port says: Knative
 #      functions use 9095 because the queue-proxy holds 9090). Pods live in any
 #      namespace, so the PodMonitor selects cluster-wide.
-#   3. dapr-state: the redis_exporter beside the store every environment's
-#      state, locks, configuration and (without Kafka) pub/sub live in. It puts
-#      the store on the Data / Valkey dashboard and feeds DaprStateStore* alerts.
+#   3. dapr-state and every organisation's dapr-state-<org> (composed by the
+#      Organisation, 2026-12-02): the redis_exporter beside each store. The
+#      job is the Service's name, so each store is its own target on the
+#      Data / Valkey dashboard and its own series in the DaprStateStore* alerts.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -108,7 +109,8 @@ spec:
       - adhar-system
   selector:
     matchLabels:
-      app.kubernetes.io/name: dapr-state
+      app.kubernetes.io/part-of: dapr
+      app.kubernetes.io/component: state-store
   endpoints:
     - port: metrics
       path: /metrics

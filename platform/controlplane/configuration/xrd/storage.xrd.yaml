@@ -9,6 +9,10 @@ spec:
   names:
     kind: Storage
     plural: storages
+  # Without a default Crossplane picks among matching compositions at random
+  # when a request names none (2026-12-02). Default: a volume: object storage is the Bucket kind (`adhar bucket`); the object composition stays only for Storage requests an older `adhar bucket` made.
+  defaultCompositionRef:
+    name: storage-pv
   versions:
   - name: v1alpha1
     served: true

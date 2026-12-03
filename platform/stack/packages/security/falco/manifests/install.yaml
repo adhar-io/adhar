@@ -16,6 +16,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: ui
   annotations:
+
 ---
 # Source: falco/charts/falcosidekick/templates/rbac.yaml
 apiVersion: v1
@@ -23,6 +24,7 @@ kind: ServiceAccount
 metadata:
   name: falco-falcosidekick
   namespace: adhar-system
+
 ---
 # Source: falco/charts/k8s-metacollector/templates/serviceaccount.yaml
 apiVersion: v1
@@ -37,6 +39,7 @@ metadata:
     app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: "metadata-collector"
+
 ---
 # Source: falco/templates/serviceaccount.yaml
 apiVersion: v1
@@ -50,6 +53,7 @@ metadata:
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "0.44.1"
     app.kubernetes.io/managed-by: Helm
+
 ---
 # Source: falco/charts/falcosidekick/templates/secrets-ui.yaml
 apiVersion: v1
@@ -69,6 +73,7 @@ metadata:
 type: Opaque
 data:
   FALCOSIDEKICK_UI_USER: "YWRtaW46YWRtaW4="
+
 ---
 # Source: falco/charts/falcosidekick/templates/secrets-ui.yaml
 apiVersion: v1
@@ -87,6 +92,7 @@ metadata:
   annotations:
 type: Opaque
 data:
+
 ---
 # Source: falco/charts/falcosidekick/templates/secrets.yaml
 apiVersion: v1
@@ -281,7 +287,7 @@ data:
   LOKI_ENDPOINT: "L2xva2kvYXBpL3YxL3B1c2g="
   LOKI_USER: ""
   LOKI_APIKEY: ""
-  LOKI_TENANT: ""
+  LOKI_TENANT: "YWRoYXI="
   LOKI_FORMAT: "anNvbg=="
   LOKI_EXTRALABELS: "azhzLm5zLm5hbWUsazhzLnBvZC5uYW1l"
   LOKI_CUSTOMHEADERS: ""
@@ -637,6 +643,7 @@ data:
       sleep 3
     done
     exit 1
+
 ---
 # Source: falco/templates/configmap.yaml
 apiVersion: v1
@@ -808,6 +815,7 @@ data:
       ssl_certificate: /etc/falco/falco.pem
       ssl_enabled: false
       threadiness: 0
+
 ---
 # Source: falco/templates/falcoctl-configmap.yaml
 apiVersion: v1
@@ -847,6 +855,7 @@ data:
     indexes:
     - name: falcosecurity
       url: https://falcosecurity.github.io/falcoctl/index.yaml
+
 ---
 # Source: falco/templates/rules-configmap.yaml
 apiVersion: v1
@@ -975,6 +984,7 @@ rules:
       - get
       - list
       - watch
+
 ---
 # Source: falco/charts/k8s-metacollector/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -996,6 +1006,7 @@ subjects:
   - kind: ServiceAccount
     name: falco-k8s-metacollector
     namespace: adhar-system
+
 ---
 # Source: falco/charts/falcosidekick/templates/rbac-ui.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1013,6 +1024,7 @@ metadata:
     app.kubernetes.io/component: ui
   annotations:
 rules: []
+
 ---
 # Source: falco/charts/falcosidekick/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1036,6 +1048,7 @@ rules:
     - endpoints
   verbs:
     - get
+
 ---
 # Source: falco/charts/falcosidekick/templates/rbac-ui.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1058,6 +1071,7 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: falco-falcosidekick-ui
+
 ---
 # Source: falco/charts/falcosidekick/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1080,6 +1094,7 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: falco-falcosidekick
+
 ---
 # Source: falco/charts/falcosidekick/templates/service-ui.yaml
 apiVersion: v1
@@ -1107,6 +1122,7 @@ spec:
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/component: ui
+
 ---
 # Source: falco/charts/falcosidekick/templates/service-ui.yaml
 apiVersion: v1
@@ -1133,6 +1149,7 @@ spec:
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/component: ui-redis
+
 ---
 # Source: falco/charts/falcosidekick/templates/service.yaml
 apiVersion: v1
@@ -1165,6 +1182,7 @@ spec:
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/component: core
+
 ---
 # Source: falco/charts/k8s-metacollector/templates/service.yaml
 apiVersion: v1
@@ -1197,6 +1215,7 @@ spec:
   selector:
     app.kubernetes.io/name: k8s-metacollector
     app.kubernetes.io/instance: falco
+
 ---
 # Source: falco/templates/service.yaml
 apiVersion: v1
@@ -1221,6 +1240,7 @@ spec:
   selector:
     app.kubernetes.io/name: falco
     app.kubernetes.io/instance: falco
+
 ---
 # Source: falco/templates/daemonset.yaml
 apiVersion: apps/v1
@@ -1440,6 +1460,7 @@ spec:
             name: falco-rules
   updateStrategy:
     type: RollingUpdate
+
 ---
 # Source: falco/charts/falcosidekick/templates/deployment-ui.yaml
 apiVersion: apps/v1
@@ -1533,6 +1554,7 @@ spec:
             items:
               - key: ping-redis.sh
                 path: ping-redis.sh
+
 ---
 # Source: falco/charts/falcosidekick/templates/deployment.yaml
 apiVersion: apps/v1
@@ -1550,8 +1572,6 @@ metadata:
     app.kubernetes.io/component: core
   annotations:
 spec:
-  # One replica: the platform runs one copy of every component by default and
-  # scales where a cluster asks for HA (enableHAMode), not by shipping three.
   replicas: 1
   selector:
     matchLabels:
@@ -1569,7 +1589,7 @@ spec:
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/component: core
       annotations:
-        checksum/config: 39e699b870ed2887c811e98d8a20ca5b96e9d0bff3da5eeda54fc05b58456bd4
+        checksum/config: 9498550172220831c4097aa4a0a09aec529ca0f153b96298c6846896562ad9f7
     spec:
       serviceAccountName: falco-falcosidekick
       securityContext:
@@ -1623,6 +1643,7 @@ spec:
               value: ""
           resources:
             {}
+
 ---
 # Source: falco/charts/k8s-metacollector/templates/deployment.yaml
 apiVersion: apps/v1
@@ -1693,6 +1714,7 @@ spec:
             timeoutSeconds: 5
           resources:
             {}
+
 ---
 # Source: falco/charts/falcosidekick/templates/deployment-ui.yaml
 apiVersion: apps/v1
@@ -1790,3 +1812,4 @@ spec:
       command: ['curl']
       args:  ["-X", "POST", 'falco-falcosidekick:2801/ping']
   restartPolicy: Never
+

@@ -1,0 +1,217 @@
+# Temporal tenancy in Keycloak (docs/design/0029 §6.3 step 1, §13.3.1 "V-9
+# consequence").
+#
+# Keycloak FGAP v2 cannot confine a provisioner to the Temporal roles and
+# clients (T0 V-9, refuted), so the temporal provisioner holds NO Keycloak power.
+# Instead the control plane writes REQUESTS — ConfigMaps in adhar-system
+# labelled adhar.io/temporal-tenancy-request=true, composed by the
+# TemporalNamespace and DurableWorker compositions — and this reconciler, which
+# already holds the realm admin, carries them out. It is sourced by the `temporal`
+# block of configure.sh (keycloak-config.yaml), so it runs on every full sync and
+# every 5 minutes with the client CronJob, and only while the temporal package is
+# installed.
+#
+# What a request may cause, and nothing else (INV-T2, INV-T3, INV-T16):
+#   namespace request {namespace, organisation, team, ...}
+#     * client `temporal` roles `<ns>:read` and `<ns>.adhar:read` — READ only;
+#     * those two as composites of the container roles `team.<org>.<team>` and
+#       `orgadmin.<org>`, mapped onto groups ws-team-<org>.<team> and
+#       org-<org>-admin when those exist (people get read where they get view+);
+#     * with `interpreter: true`, client `temporal-w-<ns>-interpreter` whose
+#       tokens carry the hard-coded `permissions` ["<ns>.adhar:write", "<ns>:write"]
+#       — the ONLY writer of <ns>.adhar (INV-T4) — secret from the request's Secret
+#       in adhar-system, which must be named temporal-w-<sha256(ns)[:10]>-interp;
+#   worker request {namespace, worker, secretName}
+#     * client `temporal-w-<ns>-<worker>` with ["<ns>:write"] ONLY, secret read
+#       from Secret temporal-w-<worker> in the worker's own namespace (the
+#       DurableWorker composition grants this job `get` on exactly that one), and
+#       only where a namespace request for <ns> exists.
+# Refused, whatever a request says: a reserved or malformed namespace
+# (temporal-system, default, temporal-*, adhar-system, kube-*), a worker named
+# interpreter, and any name that would not match the frontend's bounded
+# permissions regex. No role or claim this writes ever names temporal-system, and
+# no human group ever receives a write role.
+#
+# Worker clients carry their permissions as a hard-coded claim (accepted by the
+# frontend, T0 V-5 run) instead of role mappings on a service-account user, so
+# this never manages users. `fullScopeAllowed: false` (Keycloak 26.8 deprecates
+# the full scope; the client needs none of the realm's roles in its tokens).
+#
+# Removal (D-23, D-39): a `<ns>:read`/`<ns>.adhar:read` role or a `temporal-w-*`
+# client no request asks for is deleted only after it has been missing on TWO
+# consecutive runs (state in ConfigMap keycloak-temporal-tenancy-state), and never
+# when the request list could not be read or came back empty while such objects
+# exist ("could not ask" is not "nothing exists").
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-temporal-tenancy
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: keycloak-config
+    app.kubernetes.io/component: temporal-tenancy
+data:
+  tenancy.sh: |
+    # Sourced by configure.sh's `temporal` block (needs kc, client_uuid,
+    # REALM_URL, kubectl, jq). Runs in a subshell with errexit off: a failure
+    # here is logged and retried on the next run, never fatal to the job.
+    TT_STATE_CM=keycloak-temporal-tenancy-state
+    tt_valid_name() { printf '%s' "$1" | grep -Eq '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$' && [ "${#1}" -le "${2:-63}" ]; }
+    tt_reserved() { case "$1" in default|adhar-system|temporal-*|kube-*) return 0 ;; esac; return 1; }
+    tt_group_id() {
+      kc "${REALM_URL}/groups?search=$1&exact=true" | jq -r --arg n "$1" '[.. | objects | select(.name? == $n) | .id] | first // empty'
+    }
+    tt_ensure_role() {
+      local tid="$1" r="$2"
+      if [ -z "$(kc "${REALM_URL}/clients/${tid}/roles" | jq -r --arg n "$r" '.[] | select(.name==$n) | .id')" ]; then
+        kc -X POST --data "$(jq -cn --arg n "$r" '{name:$n}')" "${REALM_URL}/clients/${tid}/roles" >/dev/null
+      fi
+    }
+    tt_role_rep() { kc "${REALM_URL}/clients/$1/roles" | jq -c --argjson want "$2" '[.[] | select(.name as $n | $want | index($n))]'; }
+    # A client role (container) whose composites are exactly the namespace read
+    # roles in $3 (JSON array), among the namespace read roles it holds.
+    tt_ensure_container() {
+      local tid="$1" name="$2" want="$3" group="$4" have extra add gid crep
+      tt_ensure_role "$tid" "$name"
+      have=$(kc "${REALM_URL}/clients/${tid}/roles/${name}/composites" | jq -c '[.[]? | .name]')
+      add=$(jq -cn --argjson w "$want" --argjson h "${have:-[]}" '$w - $h')
+      [ "$add" != "[]" ] && kc -X POST --data "$(tt_role_rep "$tid" "$add")" "${REALM_URL}/clients/${tid}/roles/${name}/composites" >/dev/null
+      # Remove a namespace read role this container no longer owns (a project
+      # moved to another team, an environment removed). Never anything else.
+      extra=$(jq -cn --argjson w "$want" --argjson h "${have:-[]}" '[$h[] | select(test("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.adhar)?:read$"))] - $w')
+      [ "$extra" != "[]" ] && kc -X DELETE --data "$(tt_role_rep "$tid" "$extra")" "${REALM_URL}/clients/${tid}/roles/${name}/composites" >/dev/null
+      gid=$(tt_group_id "$group")
+      if [ -n "$gid" ]; then
+        crep=$(tt_role_rep "$tid" "$(jq -cn --arg n "$name" '[$n]')")
+        kc -X POST --data "$crep" "${REALM_URL}/groups/${gid}/role-mappings/clients/${tid}" >/dev/null
+      fi
+    }
+    # A worker client: confidential, service account (client_credentials), no
+    # browser flows, a 300 s token, the hard-coded permissions and the audience.
+    tt_ensure_worker_client() {
+      local clientId="$1" perms="$2" secret_ns="$3" secret_name="$4" sec cid m mid
+      sec=$(kubectl -n "$secret_ns" get secret "$secret_name" -o jsonpath='{.data.clientSecret}' 2>/dev/null | base64 -d 2>/dev/null)
+      if [ -z "$sec" ]; then echo "temporal tenancy: ${secret_ns}/${secret_name} not minted yet; ${clientId} next run"; return 0; fi
+      jq -n --arg c "$clientId" --arg s "$sec" '{clientId:$c,name:$c,description:"Temporal worker (adhar temporal tenancy)",protocol:"openid-connect",publicClient:false,bearerOnly:false,standardFlowEnabled:false,implicitFlowEnabled:false,directAccessGrantsEnabled:false,serviceAccountsEnabled:true,fullScopeAllowed:false,clientAuthenticatorType:"client-secret",secret:$s,attributes:{"access.token.lifespan":"300"}}' > "${TMPDIR:-/tmp}/temporal-worker-client.json"
+      unset sec
+      cid=$(client_uuid "$clientId")
+      if [ -z "$cid" ]; then
+        kc -X POST --data @"${TMPDIR:-/tmp}/temporal-worker-client.json" "${REALM_URL}/clients" >/dev/null
+        cid=$(client_uuid "$clientId")
+      else
+        kc -X PUT --data @"${TMPDIR:-/tmp}/temporal-worker-client.json" "${REALM_URL}/clients/${cid}" >/dev/null
+      fi
+      rm -f "${TMPDIR:-/tmp}/temporal-worker-client.json"
+      [ -n "$cid" ] || { echo "WARNING: temporal tenancy: client ${clientId} could not be created"; return 0; }
+      for m in \
+        "$(jq -cn --arg v "$perms" '{name:"temporal-permissions",protocol:"openid-connect",protocolMapper:"oidc-hardcoded-claim-mapper",config:{"claim.name":"permissions","claim.value":$v,"jsonType.label":"JSON","access.token.claim":"true","id.token.claim":"false","userinfo.token.claim":"false","introspection.token.claim":"true"}}')" \
+        '{"name":"temporal-audience","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.client.audience":"temporal","access.token.claim":"true","id.token.claim":"false","introspection.token.claim":"true"}}'; do
+        mid=$(kc "${REALM_URL}/clients/${cid}/protocol-mappers/models" | jq -r --arg n "$(printf '%s' "$m" | jq -r .name)" '.[]? | select(.name==$n) | .id')
+        if [ -z "$mid" ]; then
+          kc -X POST --data "$m" "${REALM_URL}/clients/${cid}/protocol-mappers/models" >/dev/null
+        else
+          kc -X PUT --data "$(printf '%s' "$m" | jq -c --arg id "$mid" '. + {id: $id}')" "${REALM_URL}/clients/${cid}/protocol-mappers/models/${mid}" >/dev/null
+        fi
+      done
+    }
+    reconcile_temporal_tenancy() (
+      set +e
+      tid="$1"
+      [ -n "$tid" ] || return 0
+      if ! raw=$(kubectl -n adhar-system get configmaps -l adhar.io/temporal-tenancy-request=true -o json 2>/dev/null) || [ -z "$raw" ]; then
+        echo "WARNING: temporal tenancy: the request list could not be read; nothing granted or removed this run"
+        return 0
+      fi
+      reqs=$(printf '%s' "$raw" | jq -c '[.items[]? | (.data["request.json"] // "" | fromjson?) // empty]')
+      [ -n "$reqs" ] || reqs='[]'
+      roles='[]'; clients='[]'; containers='{}'; nsreq='[]'
+      for r in $(printf '%s' "$reqs" | jq -c '.[] | select(.kind=="namespace")' | jq -r '@base64'); do
+        q=$(printf '%s' "$r" | base64 -d)
+        ns=$(printf '%s' "$q" | jq -r '.namespace // ""'); org=$(printf '%s' "$q" | jq -r '.organisation // ""'); team=$(printf '%s' "$q" | jq -r '.team // ""')
+        if ! tt_valid_name "$ns" || tt_reserved "$ns" || ! tt_valid_name "$org" || ! tt_valid_name "$team"; then
+          echo "temporal tenancy: REFUSED namespace request ns=${ns} org=${org} team=${team} (reserved or malformed)"; continue
+        fi
+        nsreq=$(jq -cn --argjson a "$nsreq" --arg n "$ns" '$a + [$n]')
+        roles=$(jq -cn --argjson a "$roles" --arg n "$ns" '$a + [$n + ":read", $n + ".adhar:read"]')
+        containers=$(jq -cn --argjson c "$containers" --arg t "team.${org}.${team}" --arg o "orgadmin.${org}" --arg tg "$(printf 'ws-team-%s.%s' "$org" "$team")" --arg og "$(printf 'org-%s-admin' "$org")" --arg n "$ns" \
+          '$c | .[$t].group = $tg | .[$t].roles += [$n + ":read", $n + ".adhar:read"] | .[$o].group = $og | .[$o].roles += [$n + ":read", $n + ".adhar:read"]')
+        if [ "$(printf '%s' "$q" | jq -r '.interpreter // false')" = "true" ]; then
+          want_secret="temporal-w-$(printf '%s' "$ns" | sha256sum | cut -c1-10)-interp"
+          if [ "$(printf '%s' "$q" | jq -r '.interpreterSecret // ""')" != "$want_secret" ]; then
+            echo "temporal tenancy: REFUSED interpreter for ${ns}: its secret must be ${want_secret}"
+          else
+            clients=$(jq -cn --argjson a "$clients" --arg c "temporal-w-${ns}-interpreter" --arg p "[\"${ns}.adhar:write\",\"${ns}:write\"]" --arg s "$want_secret" '$a + [{id:$c, perms:$p, sns:"adhar-system", sname:$s}]')
+          fi
+        fi
+      done
+      for r in $(printf '%s' "$reqs" | jq -c '.[] | select(.kind=="worker")' | jq -r '@base64'); do
+        q=$(printf '%s' "$r" | base64 -d)
+        ns=$(printf '%s' "$q" | jq -r '.namespace // ""'); w=$(printf '%s' "$q" | jq -r '.worker // ""')
+        if ! tt_valid_name "$ns" || tt_reserved "$ns" || ! tt_valid_name "$w" 50 || [ "$w" = interpreter ]; then
+          echo "temporal tenancy: REFUSED worker request ns=${ns} worker=${w} (reserved or malformed)"; continue
+        fi
+        if ! printf '%s' "$nsreq" | jq -e --arg n "$ns" 'index($n)' >/dev/null; then
+          echo "temporal tenancy: worker ${w} in ${ns} waits: ${ns} has no Temporal namespaces"; continue
+        fi
+        # <ns>:write ONLY — never <ns>.adhar (D-36).
+        clients=$(jq -cn --argjson a "$clients" --arg c "temporal-w-${ns}-${w}" --arg p "[\"${ns}:write\"]" --arg n "$ns" --arg s "temporal-w-${w}" '$a + [{id:$c, perms:$p, sns:$n, sname:$s}]')
+      done
+      roles=$(printf '%s' "$roles" | jq -c 'unique')
+      for r in $(printf '%s' "$roles" | jq -r '.[]'); do tt_ensure_role "$tid" "$r"; done
+      for k in $(printf '%s' "$containers" | jq -r 'keys[]'); do
+        tt_ensure_container "$tid" "$k" "$(printf '%s' "$containers" | jq -c --arg k "$k" '.[$k].roles | unique')" "$(printf '%s' "$containers" | jq -r --arg k "$k" '.[$k].group')"
+      done
+      for c in $(printf '%s' "$clients" | jq -r '.[] | @base64'); do
+        c=$(printf '%s' "$c" | base64 -d)
+        tt_ensure_worker_client "$(printf '%s' "$c" | jq -r .id)" "$(printf '%s' "$c" | jq -r .perms)" "$(printf '%s' "$c" | jq -r .sns)" "$(printf '%s' "$c" | jq -r .sname)"
+      done
+      # Removal: what Keycloak holds that no request asks for, after two runs.
+      owned_roles=$(kc "${REALM_URL}/clients/${tid}/roles" | jq -c '[.[]? | .name | select(test("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.adhar)?:read$")) | select(startswith("temporal-system") | not)]')
+      owned_clients=$(kc "${REALM_URL}/clients?clientId=temporal-w-&search=true&max=1000" | jq -c '[.[]? | .clientId | select(startswith("temporal-w-"))]')
+      wanted_clients=$(printf '%s' "$clients" | jq -c '[.[].id]')
+      gone=$(jq -cn --argjson orl "${owned_roles:-[]}" --argjson oc "${owned_clients:-[]}" --argjson wr "$roles" --argjson wc "$wanted_clients" \
+        '[($orl - $wr)[] | "role:" + .] + [($oc - $wc)[] | "client:" + .]')
+      if [ "$(printf '%s' "$reqs" | jq 'length')" = 0 ] && [ "$gone" != "[]" ]; then
+        echo "WARNING: temporal tenancy: REFUSED to remove $(printf '%s' "$gone" | jq 'length') Temporal roles/clients: no request exists at all while they do (could not ask is not nothing exists; delete them by hand if every project is really gone)"
+        return 0
+      fi
+      prev=$(kubectl -n adhar-system get configmap "$TT_STATE_CM" -o jsonpath='{.data.absent\.json}' 2>/dev/null)
+      [ -n "$prev" ] || prev='{}'
+      next=$(jq -cn --argjson p "$prev" --argjson g "$gone" 'reduce $g[] as $x ({}; .[$x] = (($p[$x] // 0) + 1))')
+      for x in $(printf '%s' "$next" | jq -r 'to_entries[] | select(.value >= 2) | .key'); do
+        case "$x" in
+          role:*)
+            r="${x#role:}"
+            kc -X DELETE "${REALM_URL}/clients/${tid}/roles/${r}" >/dev/null && echo "temporal tenancy: removed role ${r} (no request for two runs)" ;;
+          client:temporal-w-*)
+            c="${x#client:}"; cid=$(client_uuid "$c")
+            [ -n "$cid" ] && kc -X DELETE "${REALM_URL}/clients/${cid}" >/dev/null && echo "temporal tenancy: removed client ${c} (no request for two runs)" ;;
+        esac
+        next=$(printf '%s' "$next" | jq -c --arg k "$x" 'del(.[$k])')
+      done
+      kubectl -n adhar-system create configmap "$TT_STATE_CM" --from-literal=absent.json="$next" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+      echo "temporal tenancy: $(printf '%s' "$roles" | jq 'length') read roles, $(printf '%s' "$clients" | jq 'length') worker clients reconciled"
+    )
+---
+# The reconciler's own state (two-run removal) — the keycloak-config Role grants
+# ConfigMap update only on keycloak-directory.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: keycloak-temporal-tenancy
+  namespace: adhar-system
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [keycloak-temporal-tenancy-state]
+    verbs: [get, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: keycloak-temporal-tenancy
+  namespace: adhar-system
+subjects:
+  - {kind: ServiceAccount, name: keycloak-config, namespace: adhar-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: keycloak-temporal-tenancy}

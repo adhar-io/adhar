@@ -1,0 +1,51 @@
+# P1 (adhar-durableworkflow-gitops-only): the same definition in dev, test and prod.
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata: {name: release-check, namespace: shop-dev}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata: {name: release-check, namespace: shop-test}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata: {name: release-check, namespace: shop-prod}
+spec:
+  contract: 1
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - {name: hello, template: hello}
+    - name: hello
+      container:
+        image: docker.io/library/busybox:1.36
+        command: [echo, hi]
+        resources: {requests: {cpu: 10m, memory: 16Mi}}

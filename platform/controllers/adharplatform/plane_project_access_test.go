@@ -115,7 +115,7 @@ func TestPlaneAdminsAndTheConsoleKeyReachEveryProject(t *testing.T) {
 	for _, want := range []struct{ needle, why string }{
 		{"wm.role == ADMIN", "every workspace admin (Keycloak platform-admin) must be a target"},
 		{"key.user_id", "the console key's user must be a target"},
-		{"ADMIN, MEMBER = 20, 15", "Plane's admin role is 20; it refuses a workspace admin a lower project role"},
+		{"ADMIN, MEMBER, GUEST = 20, 15, 5", "Plane's admin role is 20; it refuses a workspace admin a lower project role"},
 		// Plane's own add-member path. ProjectMember.save() inserts a second
 		// ProjectUserProperty and violates its unique constraint for anyone
 		// whose earlier membership was soft-deleted.

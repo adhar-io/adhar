@@ -1,0 +1,17 @@
+# P5 as the organisation's admin (carol): a prod terminate passes.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: request-actor-org-admin}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-durable-request-actor
+  kind: DurableRunAction
+  resources: [shop-prod/prod-terminate-by-carol]
+  result: pass
+- policy: adhar-durable-request-actor
+  kind: DurableRunAction
+  resources: [shop-prod/prod-terminate-by-alice]
+  result: fail

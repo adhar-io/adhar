@@ -1,0 +1,360 @@
+# Admission for the Temporal integration (docs/design/0029 §5.10) — P5 and P6,
+# shipped in T0 so that they are in force BEFORE the first object of their kinds
+# can exist (T1 adds the four workflows.adhar.io CRDs and the TemporalNamespace
+# XRD; until then each matches nothing). P1-P3 (T1-2) are at the end of this file;
+# P4 is cleanup.yaml. Verified live on Kyverno 1.20.0 (T0, Kind): both report Ready while the
+# kinds do not exist, their webhook rules are registered up front, and once a CRD
+# appears a forged actor / a non-Crossplane TemporalNamespace is refused.
+#
+# Both FAIL CLOSED (T-21, INV-T5): if Kyverno is down, nobody can start, approve
+# or act on a durable run, and no TemporalNamespace can be declared — the safe
+# direction. They are on the DEC-4 list in kyverno_failure_policy_test.go, and
+# each webhook matches ONLY its own kinds (three request kinds; TemporalNamespace),
+# never a Pod or anything else, so a Kyverno outage blocks only those
+# (TestTemporalFailClosedPoliciesMatchOnlyTheirKinds).
+#
+# Kyverno 1.20 CEL types only (TestNoLegacyKyvernoPolicyShips). Neither reads
+# another object (no resource.Get/List), so neither needs an aggregated read
+# grant for the admission controller.
+---
+# P5 (INV-T5, D-35): a human action is a Kubernetes object, and the actor it
+# names is the caller the API server authenticated — never a claim the client
+# makes. The console gateway and the CLI copy `SelfSubjectReview.status.userInfo`
+# into `spec.actor`; this refuses any other value, so a team cannot start or
+# approve AS someone else and separation of duties holds at the interpreter.
+# In a prod-tier namespace, terminate and reset — the two actions that destroy a
+# run's progress — are further limited to platform staff and the organisation's
+# admins (§4.3).
+#
+# failurePolicy: Fail (see the header).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-durable-request-actor
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "8"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: A durable request names its real creator (P5)
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: DurableRun, DurableApproval, DurableRunAction
+    policies.kyverno.io/description: >-
+      spec.actor of a DurableRun, DurableApproval or DurableRunAction must equal
+      the authenticated caller (username and the set of groups); in a prod-tier
+      namespace only platform staff or the organisation's admins may terminate
+      or reset a run.
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [workflows.adhar.io]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [durableruns, durableapprovals, durablerunactions]
+  variables:
+    - name: actor
+      expression: object.?spec.?actor.orValue({})
+    - name: callerGroups
+      expression: request.userInfo.?groups.orValue([])
+    - name: actorGroups
+      expression: variables.actor.?groups.orValue([])
+    - name: nsLabels
+      expression: namespaceObject.?metadata.?labels.orValue({})
+    - name: org
+      expression: >-
+        'adhar.io/organisation' in variables.nsLabels ? variables.nsLabels['adhar.io/organisation'] : ''
+    - name: prod
+      expression: >-
+        'adhar.io/tier' in variables.nsLabels && variables.nsLabels['adhar.io/tier'] == 'prod'
+    - name: destructive
+      expression: >-
+        request.kind.kind == 'DurableRunAction'
+        && object.?spec.?action.orValue('') in ['terminate', 'reset']
+    - name: staffOrOrgAdmin
+      expression: >-
+        variables.callerGroups.exists(g, g in ['oidc:platform-admin', 'oidc:platform-engineer']
+          || (variables.org != '' && g == 'oidc:org-' + variables.org + '-admin'))
+  validations:
+    - expression: >-
+        variables.actor.?username.orValue('') == request.userInfo.username
+      messageExpression: >-
+        request.kind.kind + ' ' + object.metadata.name + ': spec.actor.username must be the caller ('
+        + request.userInfo.username + '); a request names its real creator'
+    - expression: >-
+        variables.actorGroups.all(g, g in variables.callerGroups)
+        && variables.callerGroups.all(g, g in variables.actorGroups)
+      messageExpression: >-
+        request.kind.kind + ' ' + object.metadata.name
+        + ": spec.actor.groups must be exactly the caller's groups"
+    - expression: >-
+        !(variables.prod && variables.destructive) || variables.staffOrOrgAdmin
+      messageExpression: >-
+        'DurableRunAction ' + object.metadata.name + ': in a prod namespace only platform staff or the'
+        + " organisation's admins may terminate or reset a run"
+---
+# P6 (T-18, Appendix A #1): a TemporalNamespace grants Temporal roles on a
+# Kubernetes namespace, so only the control plane may declare one — Crossplane,
+# composing it from a Project in adhar-system. A team that commits one to its app
+# repository (whose AppProject allows every namespaced kind) is refused at
+# admission, and the composition re-checks ownership besides (§6.2).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-temporal-tenancy-origin
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "8"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Only the control plane declares a TemporalNamespace (P6)
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: TemporalNamespace
+    policies.kyverno.io/description: >-
+      A TemporalNamespace may be created or changed only by Crossplane's service
+      account and only in adhar-system.
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [platform.adhar.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [temporalnamespaces]
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:adhar-system:crossplane'
+      messageExpression: >-
+        'TemporalNamespace ' + object.metadata.name + ' may only be composed by the control plane (from a'
+        + ' Project); ' + request.userInfo.username + ' may not declare one'
+    - expression: >-
+        object.metadata.namespace == 'adhar-system'
+      messageExpression: >-
+        'TemporalNamespace ' + object.metadata.name + ' must live in adhar-system, not '
+        + object.metadata.namespace
+---
+# P1 (T-4): in test and prod a definition comes from Git — Argo CD syncs it (or
+# Crossplane composes it); nobody applies, edits or deletes one by hand there.
+# Drafts and hand edits belong to dev (P2). The namespace controller and the
+# garbage collector may still delete one, so a namespace can be torn down.
+# `durableworkflows/status`, which the interpreter writes, is a different
+# resource and is not matched.
+#
+# failurePolicy Ignore, as every 0026 workflow policy: a Kyverno outage must not
+# stop Argo CD from syncing definitions (P5/P6 are the fail-closed ones).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-durableworkflow-gitops-only
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "8"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Durable workflows in test and prod come from Git (P1)
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: DurableWorkflow
+    policies.kyverno.io/description: >-
+      In a namespace labelled adhar.io/tier test or prod, a DurableWorkflow may be
+      created, changed or deleted only by Argo CD's application controller or by
+      Crossplane.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [workflows.adhar.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [durableworkflows]
+    namespaceSelector:
+      matchExpressions:
+        - {key: adhar.io/tier, operator: In, values: [test, prod]}
+  variables:
+    - name: tier
+      expression: namespaceObject.?metadata.?labels[?'adhar.io/tier'].orValue('')
+  validations:
+    - expression: >-
+        !(variables.tier in ['test', 'prod'])
+        || request.userInfo.username in [
+          'system:serviceaccount:adhar-system:argocd-application-controller',
+          'system:serviceaccount:adhar-system:crossplane',
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector']
+      messageExpression: >-
+        'DurableWorkflow ' + request.name + ': in a ' + variables.tier + ' namespace a
+        definition comes from Git (Argo CD); ' + request.userInfo.username + ' may not '
+        + request.operation.lowerAscii() + ' it here. Publish it from the designer, which opens a pull request.'
+---
+# P2: a designer draft is a DurableWorkflow labelled adhar.io/workflow-draft
+# "true", only in a dev-tier namespace, named <definition>-draft-<user slug>, with
+# an RFC 3339 adhar.io/draft-expires at most seven days ahead (the 0026 W2 rule,
+# for this engine). P4 deletes it when it expires.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-durableworkflow-drafts-dev-only
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "8"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Durable workflow drafts live only in dev, for at most a week (P2)
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: DurableWorkflow
+    policies.kyverno.io/description: >-
+      A DurableWorkflow labelled adhar.io/workflow-draft is admitted only with the
+      value "true", only in a namespace labelled adhar.io/tier dev, only with a
+      name ending -draft-<slug>, and only with an adhar.io/draft-expires time at
+      most seven days ahead.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [workflows.adhar.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [durableworkflows]
+    objectSelector:
+      matchExpressions:
+        - {key: adhar.io/workflow-draft, operator: Exists}
+  matchConditions:
+    - name: the-new-object-is-a-draft
+      expression: "'adhar.io/workflow-draft' in object.metadata.?labels.orValue({})"
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    - name: expires
+      expression: object.metadata.?annotations[?'adhar.io/draft-expires'].orValue('')
+    - name: readable
+      expression: >-
+        variables.expires.matches(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$')
+  validations:
+    - expression: >-
+        namespaceObject != null
+        && namespaceObject.metadata.?labels[?'adhar.io/tier'].orValue('') == 'dev'
+      messageExpression: >-
+        'DurableWorkflow ' + object.metadata.name + ' is a draft (adhar.io/workflow-draft),
+        and drafts are test-run only in a dev namespace (adhar.io/tier: dev). Publish it
+        from the designer, which opens a pull request.'
+    - expression: object.metadata.labels['adhar.io/workflow-draft'] == 'true'
+      messageExpression: >-
+        'DurableWorkflow ' + object.metadata.name + ' sets adhar.io/workflow-draft to
+        something other than "true".'
+    - expression: object.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?-draft-[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+      messageExpression: >-
+        'Draft DurableWorkflow ' + object.metadata.name + ' must be named
+        <definition>-draft-<user>, so no draft replaces another person\'s.'
+    - expression: >-
+        variables.readable
+        && !(timestamp(variables.expires) > time.truncate(time.now(), duration('1s')) + duration('168h5m'))
+      messageExpression: >-
+        'Draft DurableWorkflow ' + object.metadata.name + ' must carry
+        adhar.io/draft-expires, an RFC 3339 time at most seven days from now.'
+---
+# P3 (INV-T8, level B of §8.5): structural caps the API server can check before
+# the interpreter ever sees a definition. The start activity runs the full Go
+# Validate (level C) on every start regardless — these are the cheap, early
+# refusals that keep an unbounded document out of etcd. Things P3 cannot see
+# (nesting depth across workflowRef, the event estimate, a request's input size)
+# are refused by the start activity with a reason in the run's history.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-durable-bounds
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "8"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Durable workflow documents are bounded (P3)
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: DurableWorkflow
+    policies.kyverno.io/description: >-
+      A DurableWorkflow names a supported contract, has at most 200 tasks per DAG
+      and maxParallel at most 100, keeps script sources under 64 KiB, gives every
+      container and script resource requests, and never puts a literal value on an
+      environment variable whose name says it is a secret.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [workflows.adhar.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [durableworkflows]
+  matchConditions:
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    - name: templates
+      expression: object.spec.?templates.orValue([])
+    - name: secretName
+      expression: "'(?i)(secret|token|passw(or)?d|api[_-]?key|credential|private[_-]?key)'"
+  validations:
+    - expression: object.spec.?contract.orValue(0) == 1
+      messageExpression: >-
+        'DurableWorkflow ' + object.metadata.name + ': contract '
+        + string(object.spec.?contract.orValue(0)) + ' is not supported; this platform runs contract 1'
+    - expression: >-
+        variables.templates.all(t, size(t.?dag.?tasks.orValue([])) <= 200)
+      messageExpression: >-
+        'DurableWorkflow ' + object.metadata.name + ': a DAG has more than 200 tasks; split it
+        into sub-flows'
+    - expression: >-
+        variables.templates.all(t, int(t.?dag.?maxParallel.orValue(10)) >= 1 && int(t.?dag.?maxParallel.orValue(10)) <= 100)
+      messageExpression: >-
+        'DurableWorkflow ' + object.metadata.name + ': dag.maxParallel must be between 1 and 100'
+    - expression: >-
+        variables.templates.all(t, size(string(t.?script.?source.orValue(''))) <= 65536)
+      messageExpression: >-
+        'DurableWorkflow ' + object.metadata.name + ': a script source is larger than 64 KiB'
+    - expression: >-
+        variables.templates.all(t,
+          (!has(t.container) || t.container.?resources.?requests.hasValue())
+          && (!has(t.script) || t.script.?resources.?requests.hasValue()))
+      messageExpression: >-
+        'DurableWorkflow ' + object.metadata.name + ': every container and script step
+        declares resources.requests (the platform applies no defaults to step pods)'
+    - expression: >-
+        variables.templates.all(t,
+          t.?container.?env.orValue([]).all(e, !has(e.value) || !string(e.name).matches(variables.secretName))
+          && t.?script.?env.orValue([]).all(e, !has(e.value) || !string(e.name).matches(variables.secretName)))
+      messageExpression: >-
+        'DurableWorkflow ' + object.metadata.name + ': an environment variable named like a
+        secret carries a literal value; reference it with valueFrom.secretKeyRef, so the
+        value never enters the definition or the run history'

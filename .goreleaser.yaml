@@ -45,9 +45,20 @@ builds:
       - -w
       - -s
     binary: adhar
+  # The durable workflow step binary (docs/design/0029 §7.11): only in the
+  # container image, where an init container copies it into each step pod.
+  - id: adhar-step
+    env:
+      - CGO_ENABLED=0
+    main: ./cmd/adhar-step
+    goos: [linux]
+    goarch: [amd64, arm64]
+    ldflags: [-w, -s]
+    binary: adhar-step
 
 archives:
-  - formats: [tar.gz]
+  - ids: [adhar]
+    formats: [tar.gz]
     name_template: >-
       {{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}
     format_overrides:

@@ -258,29 +258,35 @@ func TestTeamQueueCapabilityIsTheSmallerOfAllowanceAndCeiling(t *testing.T) {
 			`{"cpu":"22","memory":"24Gi"}`, `{"cpu":"2","memory":"4Gi"}`},
 		{"only a default entry applies to a team without its own", quotas(map[string]any{"default": "cpu: \"32\"\nmemory: 512Mi\n"}), nil,
 			`{"cpu":"22","memory":"512Mi"}`, `{"cpu":"2","memory":"512Mi"}`},
-		{"the team's entry wins over default", quotas(map[string]any{"default": "cpu: 1\n", "payments": "cpu: 4\n"}), nil,
+		{"the team's entry wins over default", quotas(map[string]any{"default": "cpu: 1\n", "acme.payments": "cpu: 4\n"}), nil,
 			`{"cpu":"4","memory":"24Gi"}`, `{"cpu":"2","memory":"4Gi"}`},
-		{"zero is unlimited, as the webhook reads it", quotas(map[string]any{"payments": "cpu: 0\nmemory: \"0\"\n"}), nil,
+		// The entry is `<organisation>.<team>` (2026-12-01): a bare slug is the
+		// PLATFORM organisation's team only, so acme/payments does not take it.
+		{"a bare team entry is not a tenant team's", quotas(map[string]any{"default": "cpu: 1\n", "payments": "cpu: 4\n"}), nil,
+			`{"cpu":"1","memory":"24Gi"}`, `{"cpu":"1","memory":"4Gi"}`},
+		{"the organisation-qualified entry wins over a bare one", quotas(map[string]any{"payments": "cpu: 1\n", "acme.payments": "cpu: 4\n"}), nil,
+			`{"cpu":"4","memory":"24Gi"}`, `{"cpu":"2","memory":"4Gi"}`},
+		{"zero is unlimited, as the webhook reads it", quotas(map[string]any{"acme.payments": "cpu: 0\nmemory: \"0\"\n"}), nil,
 			`{"cpu":"22","memory":"24Gi"}`, `{"cpu":"2","memory":"4Gi"}`},
-		{"units are compared, not strings", quotas(map[string]any{"payments": "cpu: 21500m\nmemory: 20480Mi\n"}), nil,
+		{"units are compared, not strings", quotas(map[string]any{"acme.payments": "cpu: 21500m\nmemory: 20480Mi\n"}), nil,
 			`{"cpu":"21500m","memory":"20480Mi"}`, `{"cpu":"2","memory":"4Gi"}`},
-		{"decimal and binary suffixes", quotas(map[string]any{"payments": "cpu: \"1.5\"\nmemory: 25G\n"}), nil,
+		{"decimal and binary suffixes", quotas(map[string]any{"acme.payments": "cpu: \"1.5\"\nmemory: 25G\n"}), nil,
 			`{"cpu":"1.5","memory":"25G"}`, `{"cpu":"1.5","memory":"4Gi"}`},
-		{"an equal allowance keeps the ceiling's spelling", quotas(map[string]any{"payments": "memory: 25769803776\n"}), nil,
+		{"an equal allowance keeps the ceiling's spelling", quotas(map[string]any{"acme.payments": "memory: 25769803776\n"}), nil,
 			`{"cpu":"22","memory":"24Gi"}`, `{"cpu":"2","memory":"4Gi"}`},
-		{"an unreadable allowance never undercuts the ceiling", quotas(map[string]any{"payments": "cpu: lots\nmemory: 2Zi\n"}), nil,
+		{"an unreadable allowance never undercuts the ceiling", quotas(map[string]any{"acme.payments": "cpu: lots\nmemory: 2Zi\n"}), nil,
 			`{"cpu":"22","memory":"24Gi"}`, `{"cpu":"2","memory":"4Gi"}`},
 		{"a numeric ceiling (protojson numbers) and other axes pass through", nil, root(map[string]any{"cpu": float64(16), "memory": "32Gi", "nvidia.com/gpu": float64(2)}),
 			`{"cpu":16,"memory":"32Gi","nvidia.com/gpu":2}`, `{"cpu":"2","memory":"4Gi"}`},
 		// A bare byte count arrives as a float64 that toString spells in e-notation;
 		// read as unreadable, it handed the leaf the whole ceiling (2026-11-14).
-		{"a numeric ceiling of a million or more still yields to the allowance", quotas(map[string]any{"payments": "cpu: 4\nmemory: 6Gi\n"}), root(map[string]any{"cpu": float64(22), "memory": float64(25769803776)}),
+		{"a numeric ceiling of a million or more still yields to the allowance", quotas(map[string]any{"acme.payments": "cpu: 4\nmemory: 6Gi\n"}), root(map[string]any{"cpu": float64(22), "memory": float64(25769803776)}),
 			`{"cpu":"4","memory":"6Gi"}`, `{"cpu":"2","memory":"4Gi"}`},
 		{"prod's deserved is clamped to a numeric ceiling", nil, root(map[string]any{"cpu": float64(22), "memory": float64(2147483648)}),
 			`{"cpu":22,"memory":2147483648}`, `{"cpu":"2","memory":2147483648}`},
-		{"a ceiling without a memory axis takes the allowance's", quotas(map[string]any{"payments": "memory: 6Gi\n"}), root(map[string]any{"cpu": "10"}),
+		{"a ceiling without a memory axis takes the allowance's", quotas(map[string]any{"acme.payments": "memory: 6Gi\n"}), root(map[string]any{"cpu": "10"}),
 			`{"cpu":"10","memory":"6Gi"}`, `{"cpu":"2","memory":"4Gi"}`},
-		{"prod's deserved is clamped to the capability", quotas(map[string]any{"payments": "cpu: 500m\nmemory: 1Gi\n"}), nil,
+		{"prod's deserved is clamped to the capability", quotas(map[string]any{"acme.payments": "cpu: 500m\nmemory: 1Gi\n"}), nil,
 			`{"cpu":"500m","memory":"1Gi"}`, `{"cpu":"500m","memory":"1Gi"}`},
 	} {
 		without := []string{"adhar-tenant-quotas"}
@@ -357,7 +363,7 @@ func TestTeamQueueQuantitiesCompareAsKubernetesComparesThem(t *testing.T) {
 		}
 		quotas := map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
 			"metadata": map[string]any{"name": "adhar-tenant-quotas", "namespace": "adhar-system"},
-			"data":     map[string]any{"payments": fmt.Sprintf("cpu: %q\nmemory: %q\n", p[0], p[0])}}
+			"data":     map[string]any{"acme.payments": fmt.Sprintf("cpu: %q\nmemory: %q\n", p[0], p[0])}}
 		root := map[string]any{"apiVersion": "scheduling.volcano.sh/v1beta1", "kind": "Queue",
 			"metadata": map[string]any{"name": "adhar-batch"},
 			"spec":     map[string]any{"capability": map[string]any{"cpu": p[1], "memory": p[1]}}}
@@ -375,7 +381,7 @@ func TestTeamQueueQuantitiesCompareAsKubernetesComparesThem(t *testing.T) {
 	// negative, never the wrapped value.
 	quotas := map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
 		"metadata": map[string]any{"name": "adhar-tenant-quotas", "namespace": "adhar-system"},
-		"data":     map[string]any{"payments": "memory: 0.5Ei\n"}}
+		"data":     map[string]any{"acme.payments": "memory: 0.5Ei\n"}}
 	root := map[string]any{"apiVersion": "scheduling.volcano.sh/v1beta1", "kind": "Queue",
 		"metadata": map[string]any{"name": "adhar-batch"},
 		"spec":     map[string]any{"capability": map[string]any{"cpu": "22", "memory": "1Ei"}}}

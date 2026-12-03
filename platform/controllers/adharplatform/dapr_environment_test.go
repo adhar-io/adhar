@@ -33,12 +33,17 @@ import (
 
 const (
 	daprEnvComposition = "compositions/env/local.yaml"
-	daprKafkaBrokers   = "adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9092"
-	daprOTLPEndpoint   = "alloy.adhar-system.svc.cluster.local:4317"
+	// The authenticated `scram` listener (2026-12-02): environments publish as
+	// their organisation's own KafkaUser, never anonymously.
+	daprKafkaBrokers = "adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094"
+	// daprEnvXR's organisation is adhar: its own state store (2026-12-02).
+	daprOrgStateHost = "dapr-state-adhar.adhar-system.svc.cluster.local:6379"
+	daprCredentials  = "adhar-dapr-credentials"
+	daprOTLPEndpoint = "alloy.adhar-system.svc.cluster.local:4317"
 )
 
 // The Dapr objects every environment gets, by composition resource name.
-var daprEnvResources = []string{"dapr-configstore", "dapr-configuration", "dapr-lockstore", "dapr-pubsub",
+var daprEnvResources = []string{"dapr-configstore", "dapr-configuration", "dapr-credentials", "dapr-lockstore", "dapr-pubsub",
 	"dapr-resiliency", "dapr-secret-reader", "dapr-secretstore", "dapr-statestore"}
 
 func daprEnvXR(tier string, dapr map[string]any) map[string]any {
@@ -196,6 +201,19 @@ func daprEnvStatus(t *testing.T, docs []map[string]any) map[string]any {
 	return nil
 }
 
+// daprSecretRef is "<secret>/<key>" of a Component metadata item's secretKeyRef.
+func daprSecretRef(c map[string]any, item string) string {
+	for _, it := range toSlice(dig(c, "spec", "metadata")) {
+		m, _ := it.(map[string]any)
+		if m["name"] == item {
+			if r, ok := m["secretKeyRef"].(map[string]any); ok {
+				return fmt.Sprint(r["name"]) + "/" + fmt.Sprint(r["key"])
+			}
+		}
+	}
+	return ""
+}
+
 func daprResourceNames(objs map[string]map[string]any) []string {
 	var out []string
 	for n := range objs {
@@ -250,9 +268,11 @@ func TestEnvironmentComposesTheDaprContract(t *testing.T) {
 			t.Errorf("%s does not carry adhar.io/environment", res)
 		}
 		if m["kind"] == "Component" {
-			md, secret := daprComponentMetadata(t, m)
-			if secret {
-				t.Errorf("%s reads a Secret; the environment's stores are credential-less", res)
+			md, _ := daprComponentMetadata(t, m)
+			// Every store on the organisation's dapr-state authenticates, with the
+			// password the organisation's store projects (dapr-credentials).
+			if md["redisHost"] != "" && daprSecretRef(m, "redisPassword") != daprCredentials+"/statePassword" {
+				t.Errorf("%s reaches %s without the organisation's password (redisPassword from %s/statePassword)", res, md["redisHost"], daprCredentials)
 			}
 			if md["actorStateStore"] == "true" {
 				actorStores++
@@ -264,8 +284,18 @@ func TestEnvironmentComposesTheDaprContract(t *testing.T) {
 	}
 
 	ps, _ := daprComponentMetadata(t, objs["dapr-pubsub"])
-	if dig(objs["dapr-pubsub"], "spec", "type") != "pubsub.kafka" || ps["brokers"] != daprKafkaBrokers || ps["authType"] != "none" {
-		t.Errorf("with Kafka running, pubsub must be pubsub.kafka on %s with authType none (the plain listener): %v", daprKafkaBrokers, ps)
+	if dig(objs["dapr-pubsub"], "spec", "type") != "pubsub.kafka" || ps["brokers"] != daprKafkaBrokers || ps["authType"] != "password" ||
+		ps["saslUsername"] != "org-adhar" || ps["saslMechanism"] != "SHA-512" || daprSecretRef(objs["dapr-pubsub"], "saslPassword") != daprCredentials+"/kafkaPassword" {
+		t.Errorf("with Kafka running, pubsub must be pubsub.kafka on %s as the organisation's KafkaUser org-adhar (SCRAM SHA-512, password from %s/kafkaPassword): %v", daprKafkaBrokers, daprCredentials, ps)
+	}
+	es := objs["dapr-credentials"]
+	if es["kind"] != "ExternalSecret" || dig(es, "metadata", "name") != daprCredentials || dig(es, "spec", "secretStoreRef", "name") != "tenant-adhar" {
+		t.Errorf("dapr-credentials is %v %v through %v; it must be ExternalSecret %s through the organisation's own store tenant-adhar", es["kind"], dig(es, "metadata", "name"), dig(es, "spec", "secretStoreRef", "name"), daprCredentials)
+	}
+	for _, d := range toSlice(dig(es, "spec", "data")) {
+		if k := dig(d.(map[string]any), "remoteRef", "key"); k != "tenant-adhar-delivery" {
+			t.Errorf("dapr-credentials reads %v; only the organisation's own credential Secret", k)
+		}
 	}
 	// Dapr defaults the protocol version to 2.0.0; Kafka 4 accepts nothing
 	// below 2.1 (KIP-896) and the platform's cluster runs 4.x.
@@ -277,15 +307,15 @@ func TestEnvironmentComposesTheDaprContract(t *testing.T) {
 	}
 
 	ss, _ := daprComponentMetadata(t, objs["dapr-statestore"])
-	if dig(objs["dapr-statestore"], "spec", "type") != "state.redis" || ss["redisHost"] != daprStateHost || ss["keyPrefix"] != "namespace" || ss["actorStateStore"] != "true" {
+	if dig(objs["dapr-statestore"], "spec", "type") != "state.redis" || ss["redisHost"] != daprOrgStateHost || ss["keyPrefix"] != "namespace" || ss["actorStateStore"] != "true" {
 		t.Errorf("statestore must be state.redis on dapr-state, keyPrefix namespace, the actor store: %v", ss)
 	}
 	ls, _ := daprComponentMetadata(t, objs["dapr-lockstore"])
-	if dig(objs["dapr-lockstore"], "spec", "type") != "lock.redis" || ls["redisHost"] != daprStateHost || !strings.Contains(ls["keyPrefix"], "{namespace}") {
+	if dig(objs["dapr-lockstore"], "spec", "type") != "lock.redis" || ls["redisHost"] != daprOrgStateHost || !strings.Contains(ls["keyPrefix"], "{namespace}") {
 		t.Errorf("lockstore must be lock.redis on dapr-state with a {namespace} keyPrefix (Dapr's default prefix is the app-id alone): %v", ls)
 	}
 	cs, _ := daprComponentMetadata(t, objs["dapr-configstore"])
-	if dig(objs["dapr-configstore"], "spec", "type") != "configuration.redis" || cs["redisHost"] != daprStateHost || cs["redisDB"] == ss["redisDB"] {
+	if dig(objs["dapr-configstore"], "spec", "type") != "configuration.redis" || cs["redisHost"] != daprOrgStateHost || cs["redisDB"] == ss["redisDB"] {
 		t.Errorf("configstore must be configuration.redis on dapr-state in a database apart from state (a Get-all is KEYS *): %v vs state %v", cs, ss["redisDB"])
 	}
 	if dig(objs["dapr-secretstore"], "spec", "type") != "secretstores.kubernetes" {
@@ -357,7 +387,7 @@ func TestEnvironmentDaprPubsubFollowsTheClusterUnlessPinned(t *testing.T) {
 			if !strings.Contains(md["consumerID"], "{namespace}") {
 				t.Errorf("pubsub consumerID = %q; topics must be namespaced on every broker", md["consumerID"])
 			}
-			if tc.want == "redis" && (md["redisHost"] != daprStateHost || md["maxLenApprox"] == "") {
+			if tc.want == "redis" && (md["redisHost"] != daprOrgStateHost || md["maxLenApprox"] == "") {
 				t.Errorf("Redis-streams pubsub must use dapr-state and cap its streams (they share the store's maxmemory with state): %v", md)
 			}
 			if s := daprEnvStatus(t, docs); s["pubsub"] != tc.want {
@@ -499,16 +529,28 @@ func TestDaprPathPatternsRegisterLikeDaprRegistersThem(t *testing.T) {
 }
 
 // What a sidecar in an environment namespace must reach, and what must reach
-// it: dapr-state admits the environments' plane, the environment admits the
-// platform namespace (Prometheus scrapes daprd there), and nothing restricts
-// the environment's egress (dapr-state, Kafka, sentry/placement/scheduler/
-// operator and Alloy all live in adhar-system). The Kafka listener the
-// component dials is the open, PLAINTEXT one authType none assumes, and Alloy
-// serves OTLP gRPC where the Configuration sends traces.
+// it: its ORGANISATION's dapr-state admits the organisation's namespaces
+// (2026-12-02; the shared dapr-state admits adhar-system only), the environment
+// admits the platform namespace (Prometheus scrapes daprd there), and nothing
+// restricts the environment's egress (the stores, Kafka, sentry/placement/
+// scheduler/operator and Alloy all live in adhar-system). The Kafka listener
+// the component dials authenticates with SCRAM-SHA-512, which is what
+// authType password + saslMechanism SHA-512 speak, and Alloy serves OTLP gRPC
+// where the Configuration sends traces.
 func TestDaprStoresAreReachableFromEnvironmentNamespaces(t *testing.T) {
 	objs := daprEnvManifests(daprEnvRender(t, daprEnvXR("prod", nil), daprCluster(true, true)))
-	plane, _ := dig(objs["namespace"], "metadata", "labels", "adhar.io/plane").(string)
-	np := daprFind(t, daprDocs(t, "manifests/state-store.yaml"), "NetworkPolicy", "dapr-state")
+	nsOrg, _ := dig(objs["namespace"], "metadata", "labels", "adhar.io/organisation").(string)
+	org := renderGoTemplate(t, map[string]any{
+		"observed": map[string]any{"composite": map[string]any{"resource": map[string]any{
+			"apiVersion": "platform.adhar.io/v1alpha1", "kind": "Organisation",
+			"metadata": map[string]any{"name": nsOrg}, "spec": map[string]any{"parameters": map[string]any{"name": nsOrg}},
+		}}},
+		"requiredResources": map[string]any{"daprComponentsCRD": map[string]any{"items": []any{map[string]any{"resource": daprCluster(true, false)[0]}}}},
+	}, "compositions", "organisation", "local.yaml")
+	np := composedManifest(org, "NetworkPolicy", "dapr-state-"+nsOrg)
+	if np == nil {
+		t.Fatalf("organisation %q composes no NetworkPolicy for its dapr-state", nsOrg)
+	}
 	admitted := false
 	for _, r := range dig(np, "spec", "ingress").([]any) {
 		rule := r.(map[string]any)
@@ -517,18 +559,13 @@ func TestDaprStoresAreReachableFromEnvironmentNamespaces(t *testing.T) {
 			continue
 		}
 		for _, f := range rule["from"].([]any) {
-			exprs, _ := dig(f.(map[string]any), "namespaceSelector", "matchExpressions").([]any)
-			for _, e := range exprs {
-				m := e.(map[string]any)
-				vals, _ := json.Marshal(m["values"])
-				if m["key"] == "adhar.io/plane" && m["operator"] == "In" && strings.Contains(string(vals), `"`+plane+`"`) {
-					admitted = true
-				}
+			if dig(f.(map[string]any), "namespaceSelector", "matchLabels", "adhar.io/organisation") == nsOrg {
+				admitted = true
 			}
 		}
 	}
-	if plane == "" || !admitted {
-		t.Errorf("an environment namespace (adhar.io/plane=%q) cannot reach dapr-state on 6379: its NetworkPolicy does not admit that plane", plane)
+	if nsOrg == "" || !admitted {
+		t.Errorf("an environment namespace of organisation %q cannot reach its organisation's dapr-state on 6379", nsOrg)
 	}
 	netpol := objs["netpol"]
 	if types, _ := json.Marshal(dig(netpol, "spec", "policyTypes")); string(types) != `["Ingress"]` {
@@ -547,15 +584,15 @@ func TestDaprStoresAreReachableFromEnvironmentNamespaces(t *testing.T) {
 	if kafka == nil {
 		t.Fatal("no Kafka adhar-kafka in data/kafka-operator")
 	}
-	plain := false
+	scram := false
 	for _, l := range dig(kafka, "spec", "kafka", "listeners").([]any) {
 		m := l.(map[string]any)
-		if m["port"] == float64(9092) {
-			plain = m["tls"] == false && m["authentication"] == nil && m["networkPolicyPeers"] == nil
+		if m["port"] == float64(9094) {
+			scram = m["tls"] == false && dig(m, "authentication", "type") == "scram-sha-512" && m["networkPolicyPeers"] == nil
 		}
 	}
-	if !plain {
-		t.Error("adhar-kafka's 9092 listener is no longer PLAINTEXT, unauthenticated and open to every namespace: the environments' pubsub (authType none) cannot connect")
+	if !scram {
+		t.Error("adhar-kafka's 9094 listener is no longer SASL_PLAINTEXT SCRAM-SHA-512 open to every namespace: the environments' pubsub cannot connect")
 	}
 
 	alloy := false
@@ -595,7 +632,7 @@ func TestProviderKubernetesMayComposeTheDaprContract(t *testing.T) {
 			}
 		}
 	}
-	plural := map[string]string{"Component": "components", "Configuration": "configurations", "Resiliency": "resiliencies", "Role": "roles"}
+	plural := map[string]string{"Component": "components", "Configuration": "configurations", "Resiliency": "resiliencies", "Role": "roles", "ExternalSecret": "externalsecrets"}
 	objs := daprEnvManifests(daprEnvRender(t, daprEnvXR("dev", nil), daprCluster(true, true)))
 	for _, name := range daprEnvResources {
 		m := objs[name]

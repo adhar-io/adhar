@@ -121,8 +121,31 @@ alloy:
       		source_labels = ["__meta_kubernetes_pod_name"]
       		target_label  = "pod"
       	}
+      	// The organisation that owns the series (design 0030 D2/D3): the
+      	// NAMESPACE label, which only the control plane writes, defaulting to
+      	// the platform organisation. The default is stamped too, so a scraped
+      	// metric that names its own adhar_organisation is renamed
+      	// exported_adhar_organisation (honor_labels is off) and can never pick
+      	// its tenant. mimir-tenant-router reads this label, removes it, and
+      	// pushes the series under X-Scope-OrgID: <organisation>.
+      	rule {
+      		target_label = "adhar_organisation"
+      		replacement  = "adhar"
+      	}
+      	rule {
+      		source_labels = ["__meta_kubernetes_namespace_label_adhar_io_organisation"]
+      		regex         = "(.+)"
+      		target_label  = "adhar_organisation"
+      	}
+      	// The console's own provisioner labels adhar.io/org; it wins, as in
+      	// the console's orgOfLabels, so both sides agree on a namespace.
+      	rule {
+      		source_labels = ["__meta_kubernetes_namespace_label_adhar_io_org"]
+      		regex         = "(.+)"
+      		target_label  = "adhar_organisation"
+      	}
       }
-      
+
       prometheus.remote_write "hub" {
       	endpoint {
       		url = sys.env("HUB_MIMIR_URL")
@@ -228,11 +251,29 @@ alloy:
       		regex         = "workload;(.+)"
       		target_label  = "adhar_project"
       	}
+      	// The stream's organisation, from the namespace (design 0030 D2):
+      	// loki.process "tenant" turns it into the Loki tenant and drops it.
+      	rule {
+      		target_label = "adhar_organisation"
+      		replacement  = "adhar"
+      	}
+      	rule {
+      		source_labels = ["__meta_kubernetes_namespace_label_adhar_io_organisation"]
+      		regex         = "(.+)"
+      		target_label  = "adhar_organisation"
+      	}
+      	// The console's own provisioner labels adhar.io/org; it wins, as in
+      	// the console's orgOfLabels, so both sides agree on a namespace.
+      	rule {
+      		source_labels = ["__meta_kubernetes_namespace_label_adhar_io_org"]
+      		regex         = "(.+)"
+      		target_label  = "adhar_organisation"
+      	}
       }
-      
+
       loki.source.kubernetes "pods" {
       	targets    = discovery.relabel.pod_logs.output
-      	forward_to = [loki.write.hub.receiver]
+      	forward_to = [loki.process.tenant.receiver]
       
       	// Each tailed container is a follow stream THROUGH the API server.
       	// Without clustering every agent tailed every container in the
@@ -242,7 +283,27 @@ alloy:
       		enabled = true
       	}
       }
-      
+
+      // One Loki tenant per organisation (design 0030 D5). Every stream that
+      // reaches loki.write passes here: the platform organisation unless the
+      // stream carries adhar_organisation, which only the namespace relabel
+      // above and the OpenTelemetry Engine's k8s_attributes (by connection,
+      // after it deleted whatever the sender claimed) can set. loki.write
+      // sends each tenant's batch with its own X-Scope-OrgID.
+      loki.process "tenant" {
+      	forward_to = [loki.write.hub.receiver]
+
+      	stage.tenant {
+      		value = "adhar"
+      	}
+      	stage.tenant {
+      		label = "adhar_organisation"
+      	}
+      	stage.label_drop {
+      		values = ["adhar_organisation"]
+      	}
+      }
+
       loki.write "hub" {
       	endpoint {
       		url = sys.env("HUB_LOKI_URL")
@@ -273,45 +334,20 @@ alloy:
       	}
       }
 
-      // OTLP logs → Loki, same stream labels as the pod-log tailer.
+      // OTLP logs → Loki, same stream labels as the pod-log tailer. The
+      // engine set the loki.resource.labels hint itself (resource/loki-hints),
+      // so adhar.organisation arrives as the adhar_organisation stream label
+      // that loki.process "tenant" routes on.
       otelcol.exporter.loki "otel_engine_logs" {
-      	forward_to = [loki.write.hub.receiver]
+      	forward_to = [loki.process.tenant.receiver]
       }
 
-      // ---------------------------------------------------------------
-      // Rules that must be evaluated where the series live (design 0025
-      // section 11.3, PLAT-3.5). The in-cluster Prometheus evaluates every
-      // PrometheusRule except those labelled adhar.io/rules-target: mimir
-      // (kube-prometheus ruleSelector); this loads exactly those into the
-      // hub's Mimir ruler, because their series (the OTLP metrics batch
-      // runs push, which reach Mimir only) never exist in Prometheus. One
-      // agent of the cluster syncs (the component honours clustering), every
-      // sync_interval and on every PrometheusRule change.
-      //
-      // The ruler API sits behind the same gateway as the push endpoint
-      // (HUB_MIMIR_URL), which supplies the tenant. Each cluster owns its own
-      // Mimir rule namespaces (prefix adhar-<cluster>), because the loader
-      // deletes every rule group under its prefix that its cluster does not
-      // declare, and every query is pinned to that cluster's series.
-      // ---------------------------------------------------------------
-      mimir.rules.kubernetes "hub" {
-      	address                = string.trim_suffix(sys.env("HUB_MIMIR_URL"), "/api/v1/push")
-      	mimir_namespace_prefix = string.format("adhar-%s", sys.env("HUB_CLUSTER_NAME"))
-
-      	rule_selector {
-      		match_labels = {
-      			"adhar.io/rules-target" = "mimir",
-      		}
-      	}
-
-      	extra_query_matchers {
-      		matcher {
-      			name       = "cluster"
-      			match_type = "="
-      			value      = sys.env("HUB_CLUSTER_NAME")
-      		}
-      	}
-      }
+      // Rules labelled adhar.io/rules-target: mimir are NOT loaded here any
+      // more. They are loaded per organisation, each into its own Mimir
+      // tenant, by the observability-tenants Deployment (observability/mimir,
+      // design 0030 D9): one loader here loaded every organisation's rules
+      // into ONE tenant, where a rule could query any organisation's series
+      // and label its alert with any namespace.
   # Hub endpoints for the shipping pipelines in config.alloy (roadmap P2.3).
   envFrom:
     - configMapRef:
@@ -489,6 +525,66 @@ extraObjects:
             check_interval: 1s
             limit_percentage: 80
             spike_limit_percentage: 25
+          # Design 0030 D4: the organisation a signal belongs to is decided
+          # HERE, by connection, never by what the sender wrote. First every
+          # sender-supplied spelling that would become the adhar_organisation
+          # label (remote write turns any non-alphanumeric run into `_`) is
+          # deleted from resources, data points and log records, with every
+          # loki.* hint (loki.tenant / loki.attribute.labels would otherwise let
+          # a log record name its own tenant or stream labels).
+          transform/untrusted:
+            error_mode: ignore
+            trace_statements:
+              - delete_matching_keys(resource.attributes, "^adhar[^a-zA-Z0-9]+org(anisation)?$")
+            metric_statements:
+              - delete_matching_keys(resource.attributes, "^adhar[^a-zA-Z0-9]+org(anisation)?$")
+              - delete_matching_keys(datapoint.attributes, "^adhar[^a-zA-Z0-9]+org(anisation)?$")
+            log_statements:
+              - delete_matching_keys(resource.attributes, "^adhar[^a-zA-Z0-9]+org(anisation)?$")
+              - delete_matching_keys(resource.attributes, "^loki\\.")
+              - delete_matching_keys(log.attributes, "^adhar[^a-zA-Z0-9]+org(anisation)?$")
+              - delete_matching_keys(log.attributes, "^loki\\.")
+          # ...then the sending pod is looked up by the connection's source
+          # address (the only association: a resource's k8s.pod.ip or
+          # k8s.pod.uid is the sender's claim) and its NAMESPACE's
+          # adhar.io/organisation label becomes adhar.organisation, which
+          # mimir-tenant-router (metrics) and loki.process "tenant" (logs)
+          # route on. A sender that cannot be associated (hostNetwork) keeps no
+          # organisation and lands in the platform's tenant. Only
+          # k8s.namespace.name is extracted, and only where the sender did not
+          # set it, so existing series keep their label sets.
+          k8s_attributes:
+            auth_type: serviceAccount
+            passthrough: false
+            pod_association:
+              - sources:
+                  - from: connection
+            extract:
+              metadata:
+                - k8s.namespace.name
+              labels:
+                - tag_name: adhar.organisation
+                  key: adhar.io/organisation
+                  from: namespace
+                - tag_name: adhar.org
+                  key: adhar.io/org
+                  from: namespace
+          # The console's provisioner labels adhar.io/org, and it wins (the
+          # console's orgOfLabels; Alloy's relabels do the same).
+          transform/organisation:
+            error_mode: ignore
+            trace_statements: &organisation
+              - set(resource.attributes["adhar.organisation"], resource.attributes["adhar.org"]) where resource.attributes["adhar.org"] != nil
+              - delete_key(resource.attributes, "adhar.org")
+            metric_statements: *organisation
+            log_statements: *organisation
+          # Loki: carry adhar.organisation as a stream label. The engine sets
+          # the hint itself after transform/untrusted deleted any sender's.
+          resource/loki-hints:
+            attributes:
+              - key: loki.resource.labels
+                value: adhar.organisation
+                action: upsert
           # Traces carry no cluster label of their own; on the hub they come
           # from every data plane.
           resource/cluster:
@@ -503,8 +599,10 @@ extraObjects:
             endpoint: ${env:HUB_TEMPO_URL}
             tls:
               insecure_skip_verify: true
-          # Through mimir-gateway (HUB_MIMIR_URL), which sets X-Scope-OrgID:
-          # the distributor answers 401 "no org id" to a bare push. Every
+          # Through mimir-gateway (HUB_MIMIR_URL), whose push path is
+          # mimir-tenant-router: it sets X-Scope-OrgID per series from the
+          # adhar_organisation label (design 0030 D3); the distributor answers
+          # 401 "no org id" to a bare push. Every
           # resource attribute becomes a label (k8s_namespace_name,
           # service_name: what the app dashboards key on) plus target_info;
           # the cluster label matches the default engine's scrapes.
@@ -539,17 +637,19 @@ extraObjects:
                         host: 0.0.0.0
                         port: 8888
           pipelines:
+            # transform/untrusted then k8s_attributes, both BEFORE batch: the
+            # connection's address is lost once batch regroups the data.
             traces:
               receivers: [otlp]
-              processors: [memory_limiter, resource/cluster, batch]
+              processors: [memory_limiter, transform/untrusted, k8s_attributes, transform/organisation, resource/cluster, batch]
               exporters: [otlp_http/tempo]
             metrics:
               receivers: [otlp]
-              processors: [memory_limiter, batch]
+              processors: [memory_limiter, transform/untrusted, k8s_attributes, transform/organisation, batch]
               exporters: [prometheus_remote_write/mimir]
             logs:
               receivers: [otlp]
-              processors: [memory_limiter, batch]
+              processors: [memory_limiter, transform/untrusted, k8s_attributes, transform/organisation, resource/loki-hints, batch]
               exporters: [otlp_grpc/default_engine]
 
 ingress:

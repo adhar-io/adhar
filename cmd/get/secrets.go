@@ -57,6 +57,79 @@ const (
 	keycloakUser2Secret = "keycloak-user2"
 )
 
+// The test users exist only on a cluster running the LOCAL profile (2026-12-01):
+// security/keycloak's config Job creates them there and, on any other cluster,
+// disables an account an earlier release created while it still holds its
+// seeded password. Their passwords stay in keycloak-config / keycloak-user2
+// everywhere (the generators cannot be split without rotating the Keycloak
+// admin and database passwords too), so this command must decide on its own
+// whether to print them — by the same rule, read from the same object, as the
+// Job's seed_test_users_wanted: the platform ApplicationSet's name.
+func localProfileApplicationSets(names []string) bool {
+	local := false
+	for _, n := range names {
+		if strings.HasSuffix(n, "-production") {
+			return false
+		}
+		if strings.HasSuffix(n, "-local") {
+			local = true
+		}
+	}
+	return local
+}
+
+func isSeedUserEntry(e SecretEntry) bool {
+	return e.Username == keycloakSeedUser1 || e.Username == keycloakSeedUser2
+}
+
+// hideAbsentSeedUsers drops the test users' rows unless the cluster runs the
+// local profile. Anything it cannot read counts as production, like the Job: a
+// row too few locally is a nuisance, a printed platform-admin credential for an
+// account that should not exist is not.
+func hideAbsentSeedUsers(clientset kubernetes.Interface, entries []SecretEntry) []SecretEntry {
+	has := false
+	for _, e := range entries {
+		has = has || isSeedUserEntry(e)
+	}
+	if !has || localProfileApplicationSets(platformApplicationSetNames(clientset)) {
+		return entries
+	}
+	out := make([]SecretEntry, 0, len(entries))
+	for _, e := range entries {
+		if !isSeedUserEntry(e) {
+			out = append(out, e)
+		}
+	}
+	logger.Info("Keycloak test users (user1/user2) exist only on the local profile; sign in with a real account, or as the Keycloak admin to create one")
+	return out
+}
+
+func platformApplicationSetNames(clientset kubernetes.Interface) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	raw, err := clientset.CoreV1().RESTClient().Get().
+		AbsPath("/apis/argoproj.io/v1alpha1/namespaces", globals.AdharSystemNamespace, "applicationsets").
+		DoRaw(ctx)
+	if err != nil {
+		return nil
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	names := make([]string, 0, len(list.Items))
+	for _, it := range list.Items {
+		names = append(names, it.Metadata.Name)
+	}
+	return names
+}
+
 // secretsCmd represents the secrets command
 var secretsCmd = &cobra.Command{
 	Use:   "secrets",
@@ -71,7 +144,8 @@ This command retrieves and displays:
 • API tokens and keys
 
 By default only the credentials needed to sign in to the platform are shown
-(ArgoCD, Gitea and the Keycloak admin + seed users). Pass --all for every
+(ArgoCD, Gitea, the Keycloak admin and, on the local profile only, the
+Keycloak test users). Pass --all for every
 credential in the cluster, including each package's databases and API tokens.
 
 Examples:
@@ -103,7 +177,7 @@ type providerConfig struct {
 
 // essentialProviders are shown by default with `adhar get secrets`
 // The console has no password of its own: users log in through Keycloak SSO
-// (user1/user2 above), so its OIDC client secret is not listed by default —
+// (user1/user2 above on the local profile), so its OIDC client secret is not listed by default —
 // `-p adhar-console` shows it for operators who need the client credential.
 var essentialProviders = []string{"argocd", "gitea", "keycloak-admin", "keycloak-user"}
 
@@ -182,7 +256,7 @@ func getProviderSecrets(clientset *kubernetes.Clientset, providerName string) er
 	if providerName == "keycloak" {
 		names = []string{"keycloak-admin", "keycloak-user", "keycloak"}
 	}
-	entries := resolveSecrets(clientset, names)
+	entries := hideAbsentSeedUsers(clientset, resolveSecrets(clientset, names))
 
 	if len(entries) == 0 {
 		logger.Info(fmt.Sprintf("No secrets found for provider: %s", providerName))
@@ -214,6 +288,7 @@ func getAllPlatformSecrets(clientset *kubernetes.Clientset) error {
 		}
 		entries = append(entries, discoveredCredentialEntries(clientset, seen)...)
 	}
+	entries = hideAbsentSeedUsers(clientset, entries)
 
 	if len(entries) == 0 {
 		logger.Info("No platform secrets found")

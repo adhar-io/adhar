@@ -2,14 +2,36 @@
 # Topic — a Kafka topic on the platform's shared Strimzi cluster.
 #
 # Two namespaces on purpose. The KafkaTopic goes to the CLUSTER's namespace
-# because Strimzi's topic operator only watches there (a KafkaTopic in a team
-# namespace is silently ignored — it exists, it is never created on the broker,
-# and nothing reports why), while the connection Secret goes to the requester's
-# namespace, which is where the workload mounts it from.
+# (adhar-system) because Strimzi's topic operator only watches there, so it is
+# composed through a provider-kubernetes Object: a namespaced XR composes only
+# into its own namespace, and a KafkaTopic in a team namespace exists, is never
+# created on the broker, and nothing reports why. The connection Secret goes to
+# the requester's namespace, which is where the workload mounts it from.
 #
 # The topic's Kubernetes object is named `<xr>-<namespace>` so two teams can both
-# ask for `events` without colliding in the shared namespace; the topic on the
-# WIRE is whatever was asked for.
+# ask for `events` without colliding in the shared namespace.
+#
+# Tenancy (2026-12-02). The shared cluster authenticates every client and
+# authorises it by ACL (data/kafka-operator/manifests/kafka-cluster.yaml). An
+# organisation's identity is KafkaUser `org-<org>` (compositions/organisation),
+# whose ACLs reach topics and groups `<org>.` only. So a Topic outside
+# adhar-system:
+#   • takes its organisation from its NAMESPACE (label adhar.io/organisation,
+#     set by the platform; a team cannot change it), never from a parameter;
+#   • is named `<org>.<name>` on the wire. A name that already starts with
+#     `<org>.` is kept; any other dotted name is REFUSED (it is someone else's
+#     prefix, or a name the organisation's identity could never use), and so is
+#     a name of the platform's event bus (`adhar.<domain>`, which the platform
+#     organisation's prefix would otherwise cover);
+#   • lives on adhar-kafka only — another cluster's topics are not this
+#     identity's to create;
+#   • hands its workload the organisation's credential: the connection Secret
+#     carries the address, the SASL settings and the username, and names
+#     `<name>-kafka`, which an ExternalSecret fills from the organisation's own
+#     store `tenant-<org>` (the same Secret the KafkaUser takes its password
+#     from). No platform credential is read.
+# A Topic in adhar-system is the platform's: named as asked, and its clients
+# bring their own KafkaUser (data/kafka-operator/manifests/users.yaml).
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -37,8 +59,39 @@ spec:
             {{- $name := $xr.metadata.name -}}
             {{- $ns := $xr.metadata.namespace -}}
             {{- $p := dig "spec" "parameters" dict $xr -}}
-            {{- $topic := dig "topicName" $name $p -}}
+            {{- $inPlatform := eq $ns "adhar-system" -}}
+            {{- /* The organisation is the NAMESPACE's (see the header); the parameter only
+                   where the namespace carries no label. The namespace arrives as an extra
+                   resource on the function's second call. */ -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
+            {{- $prefix := printf "%s." $org -}}
+            {{- $asked := toString (dig "topicName" $name $p) -}}
             {{- $cluster := dig "cluster" "adhar-kafka" $p -}}
+            {{- $eventTopics := list "adhar.platform" "adhar.cluster" "adhar.tenancy" "adhar.delivery" "adhar.ai" "adhar.batch" -}}
+            {{- $topic := $asked -}}
+            {{- /* Judged only once the namespace is known (the function's second call): on
+                   the first the organisation is still the parameter's, and refusing then
+                   would refuse a valid name before its namespace was read. */ -}}
+            {{- $nsKnown := or (hasKey (default (dict) .extraResources) "tenantNamespace") (hasKey (default (dict) .requiredResources) "tenantNamespace") -}}
+            {{- if and (not $inPlatform) $nsKnown -}}
+            {{-   if ne $cluster "adhar-kafka" -}}
+            {{-     fail (printf "Topic %s/%s asks for cluster %q; a tenant topic lives on the shared adhar-kafka, the only cluster its organisation's identity reaches" $ns $name $cluster) -}}
+            {{-   end -}}
+            {{-   if hasPrefix $prefix $asked -}}
+            {{-     $topic = $asked -}}
+            {{-   else if contains "." $asked -}}
+            {{-     fail (printf "Topic %s/%s asks for %q; a tenant topic is named %q followed by the name, and a dotted name outside that prefix belongs to someone else" $ns $name $asked $prefix) -}}
+            {{-   else -}}
+            {{-     $topic = printf "%s%s" $prefix $asked -}}
+            {{-   end -}}
+            {{-   if has $topic $eventTopics -}}
+            {{-     fail (printf "Topic %s/%s would be %q, a topic of the platform's event bus" $ns $name $topic) -}}
+            {{-   end -}}
+            {{- else if not $inPlatform -}}
+            {{-   $topic = ternary $asked (printf "%s%s" $prefix $asked) (hasPrefix $prefix $asked) -}}
+            {{- end -}}
             {{- $partitions := dig "partitions" 3 $p -}}
             {{- $replicas := dig "replicas" 1 $p -}}
             {{- $retentionMs := mul (dig "retentionHours" 168 $p) 3600000 -}}
@@ -46,39 +99,57 @@ spec:
             {{- $cleanup := dig "cleanupPolicy" "delete" $p -}}
             {{- $minIsr := dig "minInsyncReplicas" 1 $p -}}
             {{- $extra := dig "config" dict $p -}}
-            {{- $bootstrap := printf "%s-kafka-bootstrap.adhar-system.svc.cluster.local:9092" $cluster -}}
+            {{- /* The authenticated `scram` listener (SASL_PLAINTEXT, SCRAM-SHA-512). */ -}}
+            {{- $bootstrap := printf "%s-kafka-bootstrap.adhar-system.svc.cluster.local:9094" $cluster -}}
+            {{- $kafkaUser := printf "org-%s" $org -}}
+            {{- $credSecret := printf "%s-kafka" $name -}}
             ---
-            apiVersion: kafka.strimzi.io/v1beta2
-            kind: KafkaTopic
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              tenantNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $ns | quote }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
             metadata:
-              name: {{ printf "%s-%s" $name $ns }}
-              namespace: adhar-system
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: topic
-              labels:
-                # The label the topic operator selects on. Without it the object
-                # is inert.
-                strimzi.io/cluster: {{ $cluster }}
-                platform.adhar.io/topic: {{ $name }}
-                adhar.io/organisation: {{ dig "organisation" "adhar" $p | quote }}
-                adhar.io/team: {{ dig "team" "platform" $p | quote }}
-                {{- if dig "project" "" $p }}
-                adhar.io/project: {{ dig "project" "" $p | quote }}
-                {{- end }}
-                adhar.io/environment: {{ dig "environment" "dev" $p | quote }}
-                adhar.io/plane: workload
             spec:
-              topicName: {{ $topic | quote }}
-              partitions: {{ $partitions }}
-              replicas: {{ $replicas }}
-              config:
-                retention.ms: "{{ $retentionMs }}"
-                retention.bytes: "{{ $retentionBytes }}"
-                cleanup.policy: {{ $cleanup | quote }}
-                min.insync.replicas: "{{ $minIsr }}"
-                {{- range $k, $v := $extra }}
-                {{ $k }}: {{ $v | quote }}
-                {{- end }}
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: kafka.strimzi.io/v1
+                  kind: KafkaTopic
+                  metadata:
+                    name: {{ printf "%s-%s" $name $ns }}
+                    namespace: adhar-system
+                    labels:
+                      # The label the topic operator selects on. Without it the object
+                      # is inert.
+                      strimzi.io/cluster: {{ $cluster }}
+                      platform.adhar.io/topic: {{ $name }}
+                      adhar.io/organisation: {{ $org | quote }}
+                      adhar.io/team: {{ dig "team" "platform" $p | quote }}
+                      {{- if dig "project" "" $p }}
+                      adhar.io/project: {{ dig "project" "" $p | quote }}
+                      {{- end }}
+                      adhar.io/environment: {{ dig "environment" "dev" $p | quote }}
+                      adhar.io/plane: workload
+                  spec:
+                    topicName: {{ $topic | quote }}
+                    partitions: {{ $partitions }}
+                    replicas: {{ $replicas }}
+                    config:
+                      retention.ms: "{{ $retentionMs }}"
+                      retention.bytes: "{{ $retentionBytes }}"
+                      cleanup.policy: {{ $cleanup | quote }}
+                      min.insync.replicas: "{{ $minIsr }}"
+                      {{- range $k, $v := $extra }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
             ---
             apiVersion: v1
             kind: Secret
@@ -92,10 +163,48 @@ spec:
             stringData:
               bootstrapServers: "{{ $bootstrap }}"
               topic: {{ $topic | quote }}
-              # The shared cluster's adhar-controlplane listener is PLAINTEXT, reachable
-              # only through the cluster network; TLS/SCRAM listeners are a
-              # cluster-level decision, not a per-topic one.
-              securityProtocol: "PLAINTEXT"
+              securityProtocol: "SASL_PLAINTEXT"
+              saslMechanism: "SCRAM-SHA-512"
+              {{- if not $inPlatform }}
+              # The organisation's identity. Its password is key `password` of the
+              # Secret named here (filled by the ExternalSecret below), together with
+              # a ready `sasl.jaas.config`; consumer groups must start with
+              # groupPrefix, the only groups the identity may join.
+              username: {{ $kafkaUser | quote }}
+              passwordSecret: {{ $credSecret | quote }}
+              passwordKey: "password"
+              groupPrefix: {{ $prefix | quote }}
+              {{- end }}
+            {{- if not $inPlatform }}
+            ---
+            # The organisation's Kafka password beside the Topic, through the
+            # organisation's own store (the Queue's pattern). Per Topic, not per
+            # namespace: two XRs must never compose the same object.
+            apiVersion: external-secrets.io/v1
+            kind: ExternalSecret
+            metadata:
+              name: {{ $credSecret }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: topic-credential
+              labels:
+                platform.adhar.io/topic: {{ $name }}
+            spec:
+              refreshInterval: 1h
+              secretStoreRef: {kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }}}
+              target:
+                name: {{ $credSecret }}
+                creationPolicy: Owner
+                template:
+                  engineVersion: v2
+                  data:
+                    username: {{ $kafkaUser | quote }}
+                    password: '{{ "{{ .password }}" }}'
+                    sasl.jaas.config: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="{{ $kafkaUser }}" password="{{ "{{ .password }}" }}";'
+              data:
+                - secretKey: password
+                  remoteRef: {key: {{ printf "tenant-%s-delivery" $org | quote }}, property: kafkaPassword}
+            {{- end }}
             ---
             apiVersion: platform.adhar.io/v1alpha1
             kind: Topic

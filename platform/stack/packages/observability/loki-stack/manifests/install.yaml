@@ -13,6 +13,7 @@ metadata:
     app.kubernetes.io/instance: loki
     app.kubernetes.io/version: "3.6.11"
 automountServiceAccountToken: true
+
 ---
 # Source: loki/templates/config.yaml
 apiVersion: v1
@@ -28,7 +29,7 @@ metadata:
 data:
   config.yaml: |
     
-    auth_enabled: false
+    auth_enabled: true
     bloom_build:
       builder:
         planner_address: ""
@@ -78,6 +79,8 @@ data:
       - loki-memberlist.adhar-system.svc.cluster.local
     pattern_ingester:
       enabled: false
+    querier:
+      multi_tenant_queries_enabled: true
     query_range:
       align_queries_with_step: true
     ruler:
@@ -125,6 +128,7 @@ data:
       use_thanos_objstore: false
     tracing:
       enabled: false
+
 ---
 # Source: loki/templates/runtime-configmap.yaml
 apiVersion: v1
@@ -140,6 +144,7 @@ metadata:
 data:
   runtime-config.yaml: |
     {}
+
 ---
 # Source: loki/templates/backend/clusterrole.yaml
 kind: ClusterRole
@@ -152,6 +157,7 @@ metadata:
     app.kubernetes.io/version: "3.6.11"
   name: loki-clusterrole
 rules: []
+
 ---
 # Source: loki/templates/backend/clusterrolebinding.yaml
 kind: ClusterRoleBinding
@@ -196,6 +202,7 @@ spec:
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
     app.kubernetes.io/part-of: memberlist
+
 ---
 # Source: loki/templates/single-binary/service-headless.yaml
 apiVersion: v1
@@ -221,6 +228,7 @@ spec:
   selector:
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
+
 ---
 # Source: loki/templates/single-binary/service.yaml
 apiVersion: v1
@@ -249,6 +257,7 @@ spec:
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
     app.kubernetes.io/component: single-binary
+
 ---
 # Source: loki/templates/single-binary/statefulset.yaml
 apiVersion: apps/v1
@@ -283,8 +292,8 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: c2693430383fa148385b7bb684ae581def7fe77c0bdfc147387ba2afc14cadc2
-        storage/size: "10Gi"
+        checksum/config: 858e06cc517f472d5aef0cf042115a38a5b50b6ca77d296078a217d14a1643d9
+        storage/size: "50Gi"
         kubectl.kubernetes.io/default-container: "loki"
       labels:
         app.kubernetes.io/name: loki

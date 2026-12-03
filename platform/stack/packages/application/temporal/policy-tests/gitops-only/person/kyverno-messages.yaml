@@ -1,0 +1,3 @@
+adhar-durableworkflow-gitops-only:
+  shop-test/release-check: 'DurableWorkflow release-check: in a test namespace a definition comes from Git'
+  shop-prod/release-check: 'DurableWorkflow release-check: in a prod namespace a definition comes from Git'

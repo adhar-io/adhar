@@ -120,7 +120,13 @@ func TestVolcanoRunIntegrityCoversVolcanoRunsOnly(t *testing.T) {
 func TestEveryFailClosedPolicyHasAFailOpenAlert(t *testing.T) {
 	matcher := regexp.MustCompile(`apiserver_admission_webhook_fail_open_count\{[^}]*name=~"([^"]+)"`)
 	var patterns []string
-	for _, doc := range yamlDocs(t, filepath.Join(queuePolicyDir(t), "manifests", "alerts.yaml")) {
+	// Each fail-closed policy's package carries its alert (design 0029 P5/P6: application/temporal rules.yaml).
+	var docs []map[string]any
+	for _, f := range []string{filepath.Join(queuePolicyDir(t), "manifests", "alerts.yaml"),
+		filepath.Join(stackPackagesDir(t), "application", "temporal", "manifests", "platform", "rules.yaml")} {
+		docs = append(docs, yamlDocs(t, f)...)
+	}
+	for _, doc := range docs {
 		for _, g := range toSlice(dig(doc, "spec", "groups")) {
 			for _, r := range toSlice(g.(map[string]any)["rules"]) {
 				if m := matcher.FindStringSubmatch(toString(r.(map[string]any)["expr"])); m != nil {

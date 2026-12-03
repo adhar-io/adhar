@@ -29,7 +29,7 @@ spec:
                 metadata = {name = spec.name}
                 data = {
                     "endpoint" = spec.endpoint
-                    "events" = ",".join(spec.get("events", []))
+                    "events" = ",".join(spec.events or [])
                 }
             }
             {apiVersion = "krm.kcl.dev/v1alpha1", kind = "ResourceList", items = [webhookConfig]}

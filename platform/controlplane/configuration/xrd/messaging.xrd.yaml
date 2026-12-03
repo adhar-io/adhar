@@ -14,6 +14,10 @@ spec:
   names:
     kind: Messaging
     plural: messagings
+  # Without a default Crossplane picks among matching compositions at random
+  # when a request names none (2026-12-02). Default: its only composition.
+  defaultCompositionRef:
+    name: messaging-local-strimzi
   versions:
     - name: v1alpha1
       served: true

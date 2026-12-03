@@ -1,0 +1,45 @@
+# The descriptor (docs/design/0029 §5.1, §6.1): how the rest of the platform
+# finds Temporal, and the SIGNAL that the package is installed.
+#
+#   * the Project composition's gate (T1): a Project composes its
+#     TemporalNamespace XRs once this exists, and keeps composing them after it
+#     disappears (the sticky gate) — so it carries Delete=false,Prune=false
+#     (INV-T11): disabling the package never pulls tenant wiring;
+#   * the `temporal` block of the keycloak package's configure.sh runs only while
+#     this exists;
+#   * the console (T2) and the interpreters (T1) read the addresses and the CA.
+#
+# Wave 6: after the server (0) and the UI (5) — a gate that opens before the
+# frontend answers would send the first provisioner Job at nothing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adhar-temporal
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: descriptor
+    adhar.io/component: temporal
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+data:
+  version: "1.32.2"
+  # gRPC and HTTP of the PUBLIC frontend; both TLS, both authorised by JWT.
+  address: temporal-frontend.adhar-system.svc.cluster.local:7233
+  httpAddress: https://temporal-frontend.adhar-system.svc.cluster.local:7243
+  tlsServerName: temporal-frontend.adhar-system.svc
+  # ca.crt only (manifests/platform/tls.yaml); never the serving Secret.
+  caSecret: temporal-frontend-ca
+  caKey: ca.crt
+  # Tokens: audience `temporal`, claim `permissions` (keycloak `temporal` scope).
+  audience: temporal
+  # IMMUTABLE after the first install (T0 V-6).
+  numHistoryShards: "128"
+  # Archival (T0 V-4): available, URI fixed at namespace creation (F-10).
+  archivalAvailable: "true"
+  archivalURI: s3://temporal-archive
+  # Retention by tier (D-23; minimum 1h).
+  retentionDev: 72h
+  retentionTest: 168h
+  retentionProd: 720h

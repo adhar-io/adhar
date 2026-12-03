@@ -1,0 +1,25 @@
+# A team's code-first Temporal worker (docs/design/0029 §6.5). It lives beside the
+# application in an environment namespace that its Project wired for Temporal, and
+# gets its own Keycloak client holding `<namespace>:write` and nothing else. The
+# app's Deployment envFroms ConfigMap `orders-worker-temporal`.
+apiVersion: platform.adhar.io/v1alpha1
+kind: DurableWorker
+metadata:
+  name: orders-worker
+  namespace: dev
+spec:
+  parameters:
+    application: orders
+    mode: worker                    # client: the app only starts, signals and queries
+    taskQueue: orders
+    workflowTypes:                  # the catalogue the console and the canvas offer
+      - name: OrderSaga
+        description: Reserve, charge, ship — with compensation
+        input: {$ref: "#/schemas/OrderRequest"}
+        signals: [{name: cancel}]
+        updates: [{name: approveRefund}]
+    schemas:
+      OrderRequest:
+        type: object
+        properties: {orderId: {type: string}}
+        required: [orderId]

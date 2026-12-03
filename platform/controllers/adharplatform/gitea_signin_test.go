@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,7 +42,7 @@ func TestGiteaRequiresSignInAndEveryReaderAuthenticates(t *testing.T) {
 				continue
 			}
 			found = true
-			if s.StringData["service"] != "REQUIRE_SIGNIN_VIEW=true" {
+			if !slices.Contains(strings.Split(s.StringData["service"], "\n"), "REQUIRE_SIGNIN_VIEW=true") {
 				t.Errorf("%s: [service] is %q; anonymous visitors can read every repository", f, s.StringData["service"])
 			}
 			if !strings.HasPrefix(s.StringData["session"], "PROVIDER=redis") {
