@@ -534,8 +534,13 @@ spec:
         # suite) waited indefinitely for a browser pod it did not need, signing
         # never ran, and Kyverno refused the unsigned image in every
         # environment.
+        # A plain glob, not `compgen -G`: this script has no shebang, so Tekton
+        # runs it with the image's /bin/sh (busybox), which has no compgen —
+        # it printed "compgen: not found" and every build skipped its e2e suite.
         e2e=false
-        compgen -G "e2e/playwright.config.*" >/dev/null && e2e=true
+        for f in e2e/playwright.config.*; do
+          if [ -e "$f" ]; then e2e=true; fi
+        done
         echo "e2e=$e2e"
         printf '%s' "$e2e" > "$(results.e2e.path)"
 
