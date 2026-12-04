@@ -116,6 +116,15 @@ func createProductionCluster(ctx context.Context, cmd *cobra.Command, args []str
 		Recreate:    recreateCluster,
 		ClusterName: clusterName,
 		OnPhase:     trackPhases(tracker, clusterTarget),
+		OnModelPool: trackModelPool(tracker, envConfig),
+	}
+
+	// The model catalog is checked against Hugging Face before anything is
+	// built (gated without a token, missing repository, too big for the pool).
+	if err := preflightAIModels(ctx, cfg, envConfig); err != nil {
+		tracker.Fail(0)
+		provisionFailed = true
+		return fmt.Errorf("environment %s: %w", environment, err)
 	}
 
 	// Stages 0-2 are advanced by OnPhase as provisioning reports each milestone.
@@ -555,8 +564,16 @@ func provisionCompletePlatformNew(ctx context.Context, providerManager *pfactory
 			envConfig.ResolvedProvider, envConfig.ResolvedRegion, verbose,
 			len(environmentsToProvision) > 1)
 		tracker.Activate(0)
+		provisionOpts.OnModelPool = trackModelPool(tracker, envConfig)
 		provisionOpts.OnPhase = trackPhases(tracker,
 			clusterTargetLabel(resolvedName, envConfig.ResolvedProvider, envConfig.ResolvedRegion))
+		if err := preflightAIModels(ctx, cfg, envConfig); err != nil {
+			tracker.Fail(0)
+			restoreProgress(true)
+			fmt.Printf("  %s %s: %s\n", helpers.ErrorStyle.Render(helpers.IconFailed), envName, liveFailureLine(err))
+			envFailures = append(envFailures, envFailure{envName, err})
+			continue
+		}
 		result, err := providerManager.ProvisionEnvironment(ctx, envConfig, provisionOpts)
 		if err != nil {
 			tracker.Fail(1)

@@ -109,6 +109,12 @@ func (p *Provider) agentPoolProfile(ng *types.NodeGroupSpec, system bool) *armco
 	for _, t := range ng.Taints {
 		profile.NodeTaints = append(profile.NodeTaints, to.Ptr(fmt.Sprintf("%s=%s:%s", t.Key, t.Value, t.Effect)))
 	}
+	// A group with its own disk (the models pool) keeps it; an AKS GPU pool
+	// gets the NVIDIA driver from AKS, the device plugin from `adhar up`.
+	if ng.DiskSizeGB > 0 {
+		profile.OSDiskSizeGB = to.Ptr(ng.DiskSizeGB)
+		profile.OSDiskType = to.Ptr(armcontainerservice.OSDiskTypeManaged)
+	}
 	if ng.AutoScaling.MaxReplicas > 0 {
 		minCount := ng.AutoScaling.MinReplicas
 		if minCount <= 0 {
@@ -312,6 +318,7 @@ func (p *Provider) managedAddNodeGroup(ctx context.Context, clusterID string, ng
 	pool := armcontainerservice.AgentPool{Properties: &armcontainerservice.ManagedClusterAgentPoolProfileProperties{
 		Count: profile.Count, VMSize: profile.VMSize, Mode: profile.Mode, OSType: profile.OSType, Type: profile.Type,
 		NodeLabels: profile.NodeLabels, NodeTaints: profile.NodeTaints,
+		OSDiskSizeGB: profile.OSDiskSizeGB, OSDiskType: profile.OSDiskType,
 		EnableAutoScaling: profile.EnableAutoScaling, MinCount: profile.MinCount, MaxCount: profile.MaxCount,
 	}}
 	poller, err := p.agentPoolsClient.BeginCreateOrUpdate(ctx, p.resourceGroupFor(clusterID), extractClusterName(clusterID), *profile.Name, pool, nil)

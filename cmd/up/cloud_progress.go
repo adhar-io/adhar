@@ -62,6 +62,8 @@ func cloudStages(clusterName, providerName, region string) []helpers.StageDef {
 		{Label: "GitOps repos", Detail: "packages, environments"},
 		{Label: "Crossplane", Detail: "control plane + providers"},
 		{Label: "GitOps sync - platform stack", Detail: "platform apps via ArgoCD"},
+		// ── after the controller: see cloudModelsStage ──
+		{Label: "Models node", Detail: "CPU or GPU, decided at preflight"},
 	}
 }
 

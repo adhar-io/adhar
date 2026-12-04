@@ -82,6 +82,14 @@ spec:
   params:
     - {name: repo-name, type: string}
     - {name: revision, type: string}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_REPO_NAME, value: "$(params.repo-name)"}
+      - {name: PARAM_REVISION, value: "$(params.revision)"}
   steps:
     - name: writeback
       image: alpine/git:2.45.2
@@ -91,8 +99,8 @@ spec:
       script: |
         #!/bin/sh
         set -e
-        REPO="$(params.repo-name)"
-        REV="$(params.revision)"
+        REPO="${PARAM_REPO_NAME}"
+        REV="${PARAM_REVISION}"
         # Basic auth as a header, not in the URL: a rotated password can hold
         # any byte, and alpine/git has nothing to URL-encode it with.
         AUTH=$(printf '%s:%s' "$GIT_USER" "$GIT_PASS" | base64 | tr -d '\n')
@@ -538,6 +546,26 @@ metadata:
   annotations: {argocd.argoproj.io/sync-wave: "4"}
 spec:
   serviceAccountName: app-ci
+  # One listener pod, like every platform workload (HA is the cluster's
+  # choice), so no PodDisruptionBudget: on one replica it would block every
+  # drain. The preferred anti-affinity costs nothing at one pod and spreads the
+  # pods across nodes when a cluster runs more; tekton-triggers-core-interceptors
+  # gets the same in application/tekton/generate-manifests.sh. A push lost while
+  # the listener or the interceptors are down is re-fired by app-ci-catchup
+  # (76-app-ci-catchup.yaml).
+  resources:
+    kubernetesResource:
+      spec:
+        template:
+          spec:
+            affinity:
+              podAntiAffinity:
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    podAffinityTerm:
+                      topologyKey: kubernetes.io/hostname
+                      labelSelector:
+                        matchLabels: {eventlistener: app-ci}
   triggers:
     - name: app-push
       interceptors:

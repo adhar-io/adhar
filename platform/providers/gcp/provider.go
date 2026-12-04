@@ -94,7 +94,10 @@ type NodeInfo struct {
 	PrivateIP    string
 	PublicIP     string
 	MachineType  string
-	Role         string // "master" or "worker"
+	// DiskType is the boot-disk type the instance was created with (its
+	// adhar-boot-disk label); "" when unrecorded.
+	DiskType string
+	Role     string // "master" or "worker"
 	// CreatedAt is the instance's creation time as GCP reports it; zero when
 	// unknown (state written before it was recorded). A scale decision never
 	// discards a worker it cannot date.
@@ -234,6 +237,8 @@ func parseProviderConfig(config map[string]interface{}) (*Config, error) {
 	gcpConfig.WorkerMachineType = provider.ConfigString(config, provider.KeyWorkerMachineType)
 	// The batch pool's own type, for a scale path that finds the pool empty.
 	gcpConfig.BatchMachineType = provider.ConfigString(config, provider.KeyBatchMachineType)
+	// The models pool's type, likewise (provider.KeyModelMachineType).
+	gcpConfig.ModelMachineType = provider.ConfigString(config, provider.KeyModelMachineType)
 
 	// Machine configuration
 	if machineType, ok := config["machineType"].(string); ok {
@@ -329,6 +334,9 @@ type Provider struct {
 	imageClient            *compute.ImagesClient
 	instanceClient         *compute.InstancesClient
 	snapshotClient         *compute.SnapshotsClient
+	// machineTypesClient answers whether the zone sells a GPU type (the
+	// models pool's quota probe); nil = unknown.
+	machineTypesClient *compute.MachineTypesClient
 
 	// containerService drives the managed (GKE) mode.
 	containerService *container.Service
@@ -418,8 +426,16 @@ type Config struct {
 	// (environments[].batchPool.machineType, provider.KeyBatchMachineType): what
 	// a scale path gives a pool node when the pool has no member to copy.
 	BatchMachineType string `json:"batchMachineType,omitempty"`
+	// ModelMachineType is the models node pool's machine type
+	// (provider.KeyModelMachineType), for a scale path that finds it empty.
+	ModelMachineType string `json:"modelMachineType,omitempty"`
 	DiskSize         int32  `json:"diskSize"`
-	DiskType         string `json:"diskType"`
+	// DiskType is the boot disk: pd-standard, pd-balanced, pd-ssd… or `auto`
+	// (the default), resolved at create time against SSD_TOTAL_GB (disk_auto.go).
+	DiskType string `json:"diskType"`
+	// resolvedCPDiskType / resolvedWorkerDiskType are what `auto` resolved to
+	// (or a scale path inherited from the cluster's workers).
+	resolvedCPDiskType, resolvedWorkerDiskType string
 	ImageFamily      string `json:"imageFamily"`
 	ImageProject     string `json:"imageProject"`
 }
@@ -446,7 +462,8 @@ func NewProvider(config *Config) (*Provider, error) {
 		config.DiskSize = provider.MachineDefaultsFor("gcp").DiskSizeGB
 	}
 	if config.DiskType == "" {
-		config.DiskType = provider.MachineDefaultsFor("gcp").DiskType
+		// auto, not the table's pd-standard: see disk_auto.go.
+		config.DiskType = DiskTypeAuto
 	}
 	if config.ImageFamily == "" {
 		config.ImageFamily = "ubuntu-2204-lts"
@@ -578,6 +595,10 @@ func NewProvider(config *Config) (*Provider, error) {
 	if projectsErr != nil {
 		log.Printf("WARNING: project quota preflight unavailable: %v", projectsErr)
 	}
+	machineTypesClient, mtErr := compute.NewMachineTypesRESTClient(ctx, opts...)
+	if mtErr != nil {
+		log.Printf("WARNING: GPU machine-type probe unavailable: %v", mtErr)
+	}
 	// Target pools back the load balancers the cloud controller manager creates.
 	targetPoolsClient, tpErr := compute.NewTargetPoolsRESTClient(ctx, opts...)
 	if tpErr != nil {
@@ -659,6 +680,7 @@ func NewProvider(config *Config) (*Provider, error) {
 		networkClient:          networkClient,
 		subnetClient:           subnetClient,
 		regionsClient:          regionsClient,
+		machineTypesClient:     machineTypesClient,
 		projectsClient:         projectsClient,
 		targetPoolsClient:      targetPoolsClient,
 		firewallClient:         firewallClient,
@@ -831,6 +853,10 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	// with QUOTA_EXCEEDED — leaving a half-built cluster billing and needing a
 	// teardown. The limit that bites is not the obvious one: pd-balanced and
 	// pd-ssd count against SSD_TOTAL_GB (250 GB by default), not DISKS_TOTAL_GB.
+	//
+	// `disk_type: auto` is resolved first, against the same SSD_TOTAL_GB the
+	// check below then counts the resolved disks against.
+	p.resolveAutoDiskType(ctx, spec)
 	if err := p.checkRegionalQuota(ctx, spec); err != nil {
 		return nil, err
 	}
@@ -982,7 +1008,33 @@ func (c *Config) scaleWorkerSize(nodeGroup, groupType, membersType string) strin
 	if groupType == "" {
 		groupType = provider.EmptyBatchGroupType(nodeGroup, membersType, c.BatchMachineType)
 	}
+	if groupType == "" {
+		groupType = provider.EmptyModelGroupType(nodeGroup, membersType, c.ModelMachineType)
+	}
 	return c.workerSize(groupType, membersType, false)
+}
+
+// regionalCPUs is the part of plannedCPUs that counts against the regional
+// CPUS metric (gcpCountsAgainstRegionalCPUS).
+func (c *Config) regionalCPUs(spec *types.ClusterSpec) int64 {
+	var total int64
+	cp := spec.ControlPlane.Replicas
+	if cp <= 0 {
+		cp = 1
+	}
+	if t := c.controlPlaneSize(spec); gcpCountsAgainstRegionalCPUS(t) {
+		n, _ := machineTypeCPUs(t)
+		total += int64(cp) * n
+	}
+	for _, g := range spec.NodeGroups {
+		t := c.workerSize(g.InstanceType, "", false)
+		if g.Replicas <= 0 || !gcpCountsAgainstRegionalCPUS(t) {
+			continue
+		}
+		n, _ := machineTypeCPUs(t)
+		total += int64(g.Replicas) * n
+	}
+	return total
 }
 
 // plannedCPUs is the vCPU total of a spec with each node at its own size; ok is
@@ -1514,8 +1566,23 @@ func (p *Provider) discoverUntrackedClusters(ctx context.Context) []*types.Clust
 // requested cluster. It reports the metric, the limit and what the cluster needs,
 // because "QUOTA_EXCEEDED" halfway through a build is expensive to diagnose.
 func (p *Provider) checkRegionalQuota(ctx context.Context, spec *types.ClusterSpec) error {
-	if p.regionsClient == nil {
+	limits, usage, ok := p.readQuotas(ctx)
+	if !ok {
 		return nil
+	}
+	problems := p.config.quotaProblems(spec, limits, usage)
+	if len(problems) > 0 {
+		return fmt.Errorf("region %s cannot hold this cluster, so nothing was created:\n  - %s",
+			p.config.Region, strings.Join(problems, "\n  - "))
+	}
+	return nil
+}
+
+// readQuotas reads the region's and the project's quotas by metric; ok is
+// false when the region's could not be read (no check is then possible).
+func (p *Provider) readQuotas(ctx context.Context) (limits, usage map[string]float64, ok bool) {
+	if p.regionsClient == nil {
+		return nil, nil, false
 	}
 	region, err := p.regionsClient.Get(ctx, &computepb.GetRegionRequest{
 		Project: p.config.ProjectID,
@@ -1523,32 +1590,10 @@ func (p *Provider) checkRegionalQuota(ctx context.Context, spec *types.ClusterSp
 	})
 	if err != nil {
 		log.Printf("WARNING: could not read quota for region %s (%v); continuing", p.config.Region, err)
-		return nil
+		return nil, nil, false
 	}
-
-	nodes := int64(spec.ControlPlane.Replicas)
-	for _, group := range spec.NodeGroups {
-		nodes += int64(group.Replicas)
-	}
-	if nodes <= 0 {
-		return nil
-	}
-
-	diskPerNode := int64(p.config.DiskSize)
-	if diskPerNode <= 0 {
-		diskPerNode = 50
-	}
-	diskNeeded := nodes * diskPerNode
-
-	// Which disk quota applies depends on the type, and this is the trap: only
-	// pd-standard counts against DISKS_TOTAL_GB. Everything else is SSD.
-	diskMetric := "SSD_TOTAL_GB"
-	if p.config.DiskType == "" || p.config.DiskType == "pd-standard" {
-		diskMetric = "DISKS_TOTAL_GB"
-	}
-
-	limits := map[string]float64{}
-	usage := map[string]float64{}
+	limits = map[string]float64{}
+	usage = map[string]float64{}
 	for _, q := range region.GetQuotas() {
 		limits[q.GetMetric()] = q.GetLimit()
 		usage[q.GetMetric()] = q.GetUsage()
@@ -1568,21 +1613,55 @@ func (p *Provider) checkRegionalQuota(ctx context.Context, spec *types.ClusterSp
 			log.Printf("WARNING: could not read project-wide quota (%v); continuing", perr)
 		}
 	}
+	return limits, usage, true
+}
+
+// quotaProblems is the quota arithmetic of a spec against read limits and
+// usage: one line per metric the cluster would exceed (have vs need), none
+// when it fits. Pure, so the models pool's skip decision and the create-time
+// check are the same sum.
+func (c *Config) quotaProblems(spec *types.ClusterSpec, limits, usage map[string]float64) []string {
+	nodes := int64(spec.ControlPlane.Replicas)
+	for _, group := range spec.NodeGroups {
+		nodes += int64(group.Replicas)
+	}
+	if nodes <= 0 {
+		return nil
+	}
+
+	diskPerNode := int64(c.DiskSize)
+	if diskPerNode <= 0 {
+		diskPerNode = 50
+	}
+	// Which disk quota applies depends on the type, and this is the trap: only
+	// pd-standard counts against DISKS_TOTAL_GB. Everything else is SSD — and
+	// a node group may carry its own disk (the models pool's pd-balanced), so
+	// the need is summed per metric, group by group (gcpDiskNeeds).
+	diskNeeds := gcpDiskNeeds(spec, diskPerNode, c.controlPlaneDiskType(), c.workerDiskType())
 
 	var problems []string
-	if limit, ok := limits[diskMetric]; ok {
+	for _, diskMetric := range []string{"DISKS_TOTAL_GB", "SSD_TOTAL_GB"} {
+		diskNeeded, ok := diskNeeds[diskMetric]
+		if !ok {
+			continue
+		}
+		limit, ok := limits[diskMetric]
+		if !ok {
+			continue
+		}
 		if available := limit - usage[diskMetric]; float64(diskNeeded) > available {
 			problems = append(problems, fmt.Sprintf(
-				"%s: need %d GB (%d nodes x %d GB), %.0f GB available of %.0f GB limit — lower disk_size_gb, or use disk_type: pd-standard which counts against DISKS_TOTAL_GB instead, or request a quota increase",
-				diskMetric, diskNeeded, nodes, diskPerNode, available, limit))
+				"%s: need %d GB (%s), %.0f GB available of %.0f GB limit — lower disk_size_gb, or use disk_type: pd-standard which counts against DISKS_TOTAL_GB instead, or request a quota increase",
+				diskMetric, diskNeeded, gcpDiskShape(spec, diskPerNode, c.controlPlaneDiskType(), c.workerDiskType(), diskMetric), available, limit))
 		}
 	}
 
 	// Each node at its OWN size: this multiplied every node by the provider-wide
 	// machine type, so a cluster with a small control plane and large workers
 	// (or the reverse) was measured as something nobody was building.
-	if cpus, shape, ok := p.config.plannedCPUs(spec); ok {
+	if cpus, shape, ok := c.plannedCPUs(spec); ok {
 		cpusNeeded := float64(cpus)
+		regionalNeeded := float64(c.regionalCPUs(spec))
 		// CPUS is the regional quota. CPUS_ALL_REGIONS is a separate PROJECT-WIDE
 		// cap that defaults to 12 on a new project, and it is the one that
 		// actually stops a first deployment: the regional limit was 100 while the
@@ -1594,7 +1673,11 @@ func (p *Provider) checkRegionalQuota(ctx context.Context, spec *types.ClusterSp
 				continue
 			}
 			available := limit - usage[metric]
-			if cpusNeeded <= available {
+			need := cpusNeeded
+			if metric == "CPUS" {
+				need = regionalNeeded
+			}
+			if need <= available {
 				continue
 			}
 			scope := "in this region"
@@ -1603,15 +1686,30 @@ func (p *Provider) checkRegionalQuota(ctx context.Context, spec *types.ClusterSp
 			}
 			problems = append(problems, fmt.Sprintf(
 				"%s: need %.0f vCPU (%s), %.0f available of %.0f limit %s — use a smaller machine type, fewer nodes, or request a quota increase",
-				metric, cpusNeeded, shape, available, limit, scope))
+				metric, need, shape, available, limit, scope))
+		}
+		// The machine families with a regional quota of their own (the models
+		// pool's n2-highmem-8 counts against N2_CPUS, not CPUS).
+		family := c.familyCPUs(spec)
+		metrics := make([]string, 0, len(family))
+		for m := range family {
+			metrics = append(metrics, m)
+		}
+		sort.Strings(metrics)
+		for _, metric := range metrics {
+			need := family[metric]
+			limit, ok := limits[metric]
+			if !ok {
+				continue
+			}
+			if available := limit - usage[metric]; float64(need) > available {
+				problems = append(problems, fmt.Sprintf(
+					"%s: need %d vCPU, %.0f available of %.0f limit in this region — request a quota increase or use another machine family",
+					metric, need, available, limit))
+			}
 		}
 	}
-
-	if len(problems) > 0 {
-		return fmt.Errorf("region %s cannot hold this cluster, so nothing was created:\n  - %s",
-			p.config.Region, strings.Join(problems, "\n  - "))
-	}
-	return nil
+	return problems
 }
 
 // listClusterWorkers lists a cluster's worker instances in a zone.
@@ -1645,6 +1743,7 @@ func workerNodesFromInstances(clusterName, zone string, insts []*computepb.Insta
 		if mt := inst.GetMachineType(); mt != "" {
 			n.MachineType = mt[strings.LastIndex(mt, "/")+1:]
 		}
+		n.DiskType = inst.GetLabels()[bootDiskLabel]
 		if nics := inst.GetNetworkInterfaces(); len(nics) > 0 {
 			n.PrivateIP = nics[0].GetNetworkIP()
 			if acs := nics[0].GetAccessConfigs(); len(acs) > 0 {
@@ -1672,6 +1771,11 @@ func workersMachineType(nodes []NodeInfo, prefix string) string {
 // as e2-standard-4 or n2-highmem-16. Custom and unrecognised names return false,
 // and the CPU check is then skipped rather than guessed at.
 func machineTypeCPUs(machineType string) (int64, bool) {
+	// Accelerator-optimised types (a2-ultragpu-1g) end in a GPU count, not a
+	// vCPU count: the models-pool table knows them.
+	if m, ok := provider.ModelMachineFor("gcp", machineType); ok && m.VCPU > 0 {
+		return int64(m.VCPU), true
+	}
 	parts := strings.Split(machineType, "-")
 	if len(parts) < 3 {
 		return 0, false
@@ -2323,9 +2427,15 @@ func (p *Provider) createComputeInstance(ctx context.Context, clusterName, insta
 	if diskSizeGb <= 0 {
 		diskSizeGb = int64(provider.MachineDefaultsFor("gcp").DiskSizeGB)
 	}
-	diskTypeName := p.config.DiskType
-	if diskTypeName == "" {
-		diskTypeName = provider.MachineDefaultsFor("gcp").DiskType
+	diskTypeName := p.config.workerDiskType()
+	if isMaster {
+		diskTypeName = p.config.controlPlaneDiskType()
+	}
+	// A models-pool node gets the pool's SSD-class disk whatever the general
+	// workers use: on pd-standard (the default) a model's weights load at
+	// ~14 MB/s (provider.ModelPoolDisk).
+	if size, dt, ok := gcpModelPoolDisk(instanceName); ok {
+		diskSizeGb, diskTypeName = int64(size), dt
 	}
 	diskType := fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", p.config.ProjectID, p.config.Zone, diskTypeName)
 	autoDelete := true
@@ -2379,6 +2489,9 @@ func (p *Provider) createComputeInstance(ctx context.Context, clusterName, insta
 			Tags: &computepb.Tags{
 				Items: []string{instanceTag(clusterName)},
 			},
+			// The boot-disk type, read back by the scale paths so a scaled
+			// worker gets the disk its cluster runs (disk_auto.go).
+			Labels: map[string]string{bootDiskLabel: diskTypeName},
 			// Nodes carried NO service account, so the adhar-controlplane GCP controllers
 			// had no identity: the cloud-controller-manager crash-looped and the
 			// Gateway's LoadBalancer Service never received an address, and the
@@ -2386,6 +2499,9 @@ func (p *Provider) createComputeInstance(ctx context.Context, clusterName, insta
 			// those controllers need; IAM on the service account itself is what
 			// actually bounds what they can do.
 			ServiceAccounts: nodeServiceAccounts(p.config.NodeServiceAccount),
+			// A VM with a GPU cannot live-migrate: GCE refuses it unless host
+			// maintenance terminates (and restarts) it.
+			Scheduling: gcpGPUScheduling(machineType),
 		},
 	}
 
@@ -2435,6 +2551,7 @@ func (p *Provider) createComputeInstance(ctx context.Context, clusterName, insta
 		PrivateIP:    privateIP,
 		PublicIP:     publicIP,
 		MachineType:  machineType,
+		DiskType:     diskTypeName,
 		Role:         role,
 		CreatedAt:    gcpCreationTime(instance.GetCreationTimestamp()),
 	}
@@ -2917,6 +3034,7 @@ func (p *Provider) UpdateCluster(ctx context.Context, clusterID string, spec *ty
 			}
 		}
 		machineType := p.config.workerSize(groupType, workersMachineType(cluster.WorkerNodes, ""), false)
+		p.config.inheritAutoDiskType(cluster.WorkerNodes, "")
 
 		switch {
 		case desiredWorkers > currentWorkers:
@@ -3379,6 +3497,9 @@ func (p *Provider) scaleWorkers(ctx context.Context, clusterID, nodeGroupName, m
 		// e2-standard-4 ones.
 		// An EMPTY batch pool takes the pool's own type (scaleWorkerSize).
 		machineType = p.config.scaleWorkerSize(nodeGroupName, machineType, workersMachineType(infra.WorkerNodes, prefix))
+		// Under `disk_type: auto` the disk its workers already run, never a
+		// fresh resolution (disk_auto.go).
+		p.config.inheritAutoDiskType(infra.WorkerNodes, prefix)
 		for _, name := range plan.Add {
 			nodeInfo, err := p.createComputeInstance(ctx, clusterName, name, subnetURL, machineType, false, sshPubKey, startupScript)
 			if err != nil {

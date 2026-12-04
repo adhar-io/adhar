@@ -33,10 +33,17 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  targetRefs:
+  # Every route that carries model traffic, by label: agentgateway-llm
+  # (llm-routes.yaml), the unknown-model fallback (llm-fallback.yaml.tmpl) and
+  # the route each platform Model composes (compositions/model/serving.yaml).
+  # This targeted agentgateway-llm by name until those routes existed; by name a
+  # `local/*` request to a platform Model skipped every guard. (targetRefs and
+  # targetSelectors are mutually exclusive in agentgateway v1.5.)
+  targetSelectors:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
-      name: agentgateway-llm
+      matchLabels:
+        adhar.io/llm-route: "true"
   backend:
     ai:
       promptGuard:
@@ -105,10 +112,17 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  targetRefs:
+  # Every route that carries model traffic, by label: agentgateway-llm
+  # (llm-routes.yaml), the unknown-model fallback (llm-fallback.yaml.tmpl) and
+  # the route each platform Model composes (compositions/model/serving.yaml).
+  # This targeted agentgateway-llm by name until those routes existed; by name a
+  # `local/*` request to a platform Model skipped every guard. (targetRefs and
+  # targetSelectors are mutually exclusive in agentgateway v1.5.)
+  targetSelectors:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
-      name: agentgateway-llm
+      matchLabels:
+        adhar.io/llm-route: "true"
   backend:
     ai:
       promptGuard:
@@ -155,10 +169,17 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  targetRefs:
+  # Every route that carries model traffic, by label: agentgateway-llm
+  # (llm-routes.yaml), the unknown-model fallback (llm-fallback.yaml.tmpl) and
+  # the route each platform Model composes (compositions/model/serving.yaml).
+  # This targeted agentgateway-llm by name until those routes existed; by name a
+  # `local/*` request to a platform Model skipped every guard. (targetRefs and
+  # targetSelectors are mutually exclusive in agentgateway v1.5.)
+  targetSelectors:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
-      name: agentgateway-llm
+      matchLabels:
+        adhar.io/llm-route: "true"
   traffic:
     rateLimit:
       # PER-CONSUMER-CLASS, enforced locally in the proxy. `conditional` entries

@@ -184,6 +184,8 @@ func parseProviderConfig(config map[string]interface{}) (*Config, error) {
 	awsConfig.WorkerInstanceType = provider.ConfigString(config, provider.KeyWorkerMachineType, "workerInstanceType")
 	// The batch pool's own type, for a scale path that finds the pool empty.
 	awsConfig.BatchInstanceType = provider.ConfigString(config, provider.KeyBatchMachineType)
+	// The models pool's type, likewise (provider.KeyModelMachineType).
+	awsConfig.ModelInstanceType = provider.ConfigString(config, provider.KeyModelMachineType)
 
 	// Network. These were hardcoded (10.0.0.0/16 with 10.0.1.0/24 and
 	// 10.0.2.0/24, in the region's first two zones) while the shipped configs
@@ -347,6 +349,9 @@ type Config struct {
 	// (environments[].batchPool.machineType, provider.KeyBatchMachineType): what
 	// a scale path gives a pool node when the pool has no member to copy.
 	BatchInstanceType string `json:"batchInstanceType,omitempty"`
+	// ModelInstanceType is the models node pool's instance type
+	// (provider.KeyModelMachineType), for a scale path that finds it empty.
+	ModelInstanceType string `json:"modelInstanceType,omitempty"`
 
 	// Node image. All four are optional; together they replace what used to be a
 	// hardcoded Ubuntu 22.04 lookup that no configuration could reach — so a
@@ -449,11 +454,15 @@ func (c *Config) workerType(groupType, membersType string, managed bool) string 
 // node of a group: the size its members run, else — for the batch pool, when it
 // is empty — the pool's configured type, else the configured/default worker size.
 func (c *Config) scaleWorkerType(nodeGroup, membersType string) string {
-	batch := ""
+	batch, model := "", ""
 	if c != nil {
-		batch = c.BatchInstanceType
+		batch, model = c.BatchInstanceType, c.ModelInstanceType
 	}
-	return c.workerType(provider.EmptyBatchGroupType(nodeGroup, membersType, batch), membersType, false)
+	groupType := provider.EmptyBatchGroupType(nodeGroup, membersType, batch)
+	if groupType == "" {
+		groupType = provider.EmptyModelGroupType(nodeGroup, membersType, model)
+	}
+	return c.workerType(groupType, membersType, false)
 }
 
 // NewProvider creates a new AWS provider instance

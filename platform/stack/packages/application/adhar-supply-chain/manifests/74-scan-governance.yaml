@@ -546,6 +546,13 @@ spec:
   volumes:
     - name: buildpack-exceptions
       configMap: {name: trivy-buildpack-exceptions, optional: true}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_REPO_NAME, value: "$(params.repo-name)"}
   steps:
     - name: resolve
       image: alpine/k8s:1.31.1
@@ -554,7 +561,7 @@ spec:
       script: |
         #!/bin/bash
         set -uo pipefail
-        APP="$(params.repo-name)"
+        APP="${PARAM_REPO_NAME}"
         OUT="$(workspaces.source.path)/.git/adhar-scan"
         mkdir -p "$OUT"
 
@@ -703,6 +710,15 @@ spec:
         items: [{key: .dockerconfigjson, path: config.json}]
     - name: adhar-ca
       configMap: {name: adhar-ca-bundle}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_APP, value: "$(params.app)"}
+      - {name: PARAM_IMAGE_REF, value: "$(params.image-ref)"}
+      - {name: PARAM_PIPELINERUN, value: "$(params.pipelinerun)"}
   steps:
     - name: predicates
       image: alpine/k8s:1.31.1
@@ -717,17 +733,17 @@ spec:
         [ -s "$REPORT" ] || { echo "no image report at $REPORT — did the scan run with the reports workspace?" >&2; exit 1; }
         META="$OUT/image.meta.json"; [ -s "$META" ] || echo '{}' > "$META"
         NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-        RUN="$(params.pipelinerun)"; [ -n "$RUN" ] || RUN=$(jq -r '.taskRun // "unknown"' "$META")
+        RUN="${PARAM_PIPELINERUN}"; [ -n "$RUN" ] || RUN=$(jq -r '.taskRun // "unknown"' "$META")
         jq --arg started "$(jq -r --arg d "$NOW" '.started // $d' "$META")" \
            --arg finished "$(jq -r --arg d "$NOW" '.finished // $d' "$META")" \
            --arg version "$(jq -r '.trivyVersion // "unknown"' "$META")" --arg run "$RUN" \
            -f /lib/adhar-scan/vuln-predicate.jq "$REPORT" > /work/vuln.json
         # pkg:oci purl of the digest that was scanned
         DIGEST=$(jq -r '(.Metadata.RepoDigests // [])[0] // ""' "$REPORT" | sed 's/.*@//')
-        REPO="$(params.image-ref)"; REPO="${REPO%@*}"; REPO="${REPO%:*}"
-        PRODUCT="pkg:oci/$(params.app)${DIGEST:+@${DIGEST/:/%3A}}?repository_url=${REPO}"
+        REPO="${PARAM_IMAGE_REF}"; REPO="${REPO%@*}"; REPO="${REPO%:*}"
+        PRODUCT="pkg:oci/${PARAM_APP}${DIGEST:+@${DIGEST/:/%3A}}?repository_url=${REPO}"
         WAIVERS="$OUT/waivers.json"; [ -s "$WAIVERS" ] || echo '[]' > "$WAIVERS"
-        jq --slurpfile wf "$WAIVERS" --arg app "$(params.app)" --arg run "$RUN" --arg now "$NOW" \
+        jq --slurpfile wf "$WAIVERS" --arg app "${PARAM_APP}" --arg run "$RUN" --arg now "$NOW" \
            --arg product "$PRODUCT" -f /lib/adhar-scan/openvex.jq "$REPORT" > /work/vex.json
         echo "vuln predicate: $(wc -c < /work/vuln.json) bytes; OpenVEX: $(jq '.statements | length' /work/vex.json) statement(s) for ${PRODUCT}"
         chmod 0644 /work/*.json
@@ -797,6 +813,18 @@ spec:
   volumes:
     - name: scan-lib
       configMap: {name: adhar-scan-lib}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_APPROVAL_TIMEOUT_MINUTES, value: "$(params.approvalTimeoutMinutes)"}
+      - {name: PARAM_IMAGE_VERDICT, value: "$(params.imageVerdict)"}
+      - {name: PARAM_MANUAL_APPROVAL, value: "$(params.manualApproval)"}
+      - {name: PARAM_MODE, value: "$(params.mode)"}
+      - {name: PARAM_PIPELINERUN, value: "$(params.pipelinerun)"}
+      - {name: PARAM_SOURCE_VERDICT, value: "$(params.sourceVerdict)"}
   steps:
     # Its own step, BEFORE the decision: results travel in a step's termination
     # message (4 KiB each), and the gate step may exit 1.
@@ -836,9 +864,9 @@ spec:
       script: |
         #!/bin/bash
         set -uo pipefail
-        PR="$(params.pipelinerun)"
+        PR="${PARAM_PIPELINERUN}"
         OUT="$(workspaces.source.path)/.git/adhar-scan"; mkdir -p "$OUT"
-        MODE="$(params.mode)"; MANUAL="$(params.manualApproval)"; MINUTES="$(params.approvalTimeoutMinutes)"
+        MODE="${PARAM_MODE}"; MANUAL="${PARAM_MANUAL_APPROVAL}"; MINUTES="${PARAM_APPROVAL_TIMEOUT_MINUTES}"
         case "$MINUTES" in ''|*[!0-9]*) MINUTES=720 ;; esac
 
         annotate() { kubectl annotate --overwrite pipelinerun "$PR" -n adhar-system "$@" >/dev/null; }
@@ -859,8 +887,8 @@ spec:
         }
 
         failed=""
-        [ "$(params.imageVerdict)" = pass ]  || failed="image ($(params.imageVerdict))"
-        [ "$(params.sourceVerdict)" = pass ] || failed="${failed:+$failed, }source ($(params.sourceVerdict))"
+        [ "${PARAM_IMAGE_VERDICT}" = pass ]  || failed="image (${PARAM_IMAGE_VERDICT})"
+        [ "${PARAM_SOURCE_VERDICT}" = pass ] || failed="${failed:+$failed, }source (${PARAM_SOURCE_VERDICT})"
 
         if [ -z "$failed" ]; then
           echo "scan gate: every scanner passed"; publish pass; exit 0
@@ -924,6 +952,13 @@ spec:
   volumes:
     - name: scan-lib
       configMap: {name: adhar-scan-lib}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_PIPELINERUN, value: "$(params.pipelinerun)"}
   steps:
     - name: report
       image: alpine/k8s:1.31.1
@@ -932,7 +967,7 @@ spec:
       script: |
         #!/bin/bash
         set -uo pipefail
-        PR="$(params.pipelinerun)"
+        PR="${PARAM_PIPELINERUN}"
         OUT="$(workspaces.source.path)/.git/adhar-scan"
         sf() { [ -s "$1" ] && echo "$1" || echo /dev/null; }
         if [ "$(kubectl get pipelinerun "$PR" -n adhar-system -o 'jsonpath={.metadata.annotations.adhar\.io/scan-approval}' 2>/dev/null)" = pending ]; then

@@ -24,6 +24,11 @@ spec:
   description: Run a Deno command in the cloned source (adhar-ui builds, tests and lints with Deno).
   params:
     - {name: command, type: string, description: "e.g. 'task build', 'task test', 'lint'"}
+    # "true" records a failing command in the log and passes the stage. This
+    # was `command: "lint || true"`, which worked only because Tekton pasted
+    # the param into the script for the shell to parse; it arrives as an env
+    # value now, where `||` would be two literal arguments to deno.
+    - {name: report-only, type: string, default: "false"}
   workspaces:
     - {name: source}
   # Satisfy the `restricted` Pod Security profile for this Task's OWN step
@@ -34,6 +39,13 @@ spec:
   # adhar-libraries Degraded. Node and Deno need no privileges here: they read
   # the workspace and write into it.
   stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_COMMAND, value: "$(params.command)"}
+      - {name: PARAM_REPORT_ONLY, value: "$(params.report-only)"}
     securityContext:
       allowPrivilegeEscalation: false
       runAsNonRoot: true
@@ -89,7 +101,14 @@ spec:
           attempt=$((attempt + 1))
         done
 
-        deno $(params.command)
+        # The command is split into words on purpose (`task build` is two), and
+        # never globbed or shell-parsed.
+        set -f
+        if [ "${PARAM_REPORT_ONLY}" = "true" ]; then
+          deno ${PARAM_COMMAND} || echo "deno ${PARAM_COMMAND} failed; report-only, the stage passes" >&2
+        else
+          deno ${PARAM_COMMAND}
+        fi
 ---
 apiVersion: tekton.dev/v1
 kind: Task
@@ -111,6 +130,12 @@ spec:
   # adhar-libraries Degraded. Node and Deno need no privileges here: they read
   # the workspace and write into it.
   stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_SCOPE, value: "$(params.scope)"}
     securityContext:
       allowPrivilegeEscalation: false
       runAsNonRoot: true
@@ -148,7 +173,7 @@ spec:
         # .npmrc, so the setting has to live here.
         cat > .npmrc <<EOF
         registry=$NPM_PROXY
-        $(params.scope):registry=$NPM_HOSTED
+        ${PARAM_SCOPE}:registry=$NPM_HOSTED
         //${HOST}/repository/npm-hosted/:_auth=$AUTH
         //${HOST}/repository/npm-registry/:_auth=$AUTH
         always-auth=true
@@ -175,7 +200,7 @@ spec:
         # re-publish of an unchanged package is a no-op, not an error).
         pnpm -r --filter './packages/*' --no-git-checks publish --registry "$NPM_HOSTED" || \
           echo "some packages are already published at this version"
-        echo "published $(params.scope)/* to $NPM_HOSTED (resolved via $NPM_PROXY)"
+        echo "published ${PARAM_SCOPE}/* to $NPM_HOSTED (resolved via $NPM_PROXY)"
 ---
 apiVersion: tekton.dev/v1
 kind: Pipeline
@@ -217,9 +242,9 @@ spec:
       # Report-only: `deno lint` on adhar-ui main currently reports tens of
       # thousands of findings, so a blocking lint stage could never pass and
       # would hide real build/test/scan failures behind it. The findings are
-      # printed in full in this stage's log; make it blocking (drop `|| true`)
+      # printed in full in this stage's log; make it blocking (drop report-only)
       # once the repository's lint debt is paid down.
-      params: [{name: command, value: "lint || true"}]
+      params: [{name: command, value: lint}, {name: report-only, value: "true"}]
       workspaces: [{name: source, workspace: shared}]
     - name: scan
       retries: 2

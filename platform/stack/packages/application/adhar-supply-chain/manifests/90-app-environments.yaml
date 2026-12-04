@@ -63,6 +63,15 @@ spec:
     - {name: repo-name, type: string}
     - {name: port, type: string, default: "8080"}
     - {name: project, type: string, default: "adhar", description: "The Project the application belongs to; its status.environments decides the overlay namespaces."}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_PORT, value: "$(params.port)"}
+      - {name: PARAM_PROJECT, value: "$(params.project)"}
+      - {name: PARAM_REPO_NAME, value: "$(params.repo-name)"}
   steps:
     - name: scaffold
       # alpine/k8s carries git AND kubectl: the namespaces are read off the project.
@@ -73,9 +82,9 @@ spec:
       script: |
         #!/bin/sh
         set -eu
-        APP="$(params.repo-name)"
-        PORT="$(params.port)"
-        PROJECT="$(params.project)"
+        APP="${PARAM_REPO_NAME}"
+        PORT="${PARAM_PORT}"
+        PROJECT="${PARAM_PROJECT}"
         # Where each environment lives is the project's call, published on its
         # status by the control plane. Refuse to guess: a wrong namespace here is
         # an overlay that Argo CD can never deploy under the project's AppProject.
@@ -282,14 +291,22 @@ spec:
   params:
     - {name: repo-name, type: string}
     - {name: project, type: string, default: "adhar"}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_PROJECT, value: "$(params.project)"}
+      - {name: PARAM_REPO_NAME, value: "$(params.repo-name)"}
   steps:
     - name: register
       image: alpine/k8s:1.31.1
       script: |
         #!/bin/bash
         set -euo pipefail
-        APP="$(params.repo-name)"
-        PROJECT="$(params.project)"
+        APP="${PARAM_REPO_NAME}"
+        PROJECT="${PARAM_PROJECT}"
         GITEA="http://gitea-http.adhar-system.svc.cluster.local:3000/adhar/${APP}"
         kubectl get project "${PROJECT}" -n adhar-system >/dev/null
         kubectl apply -f - <<YAML

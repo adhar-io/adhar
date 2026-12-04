@@ -74,6 +74,10 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 		cfg = &llmConfig{}
 	} else {
 		switch {
+		case cfg.ModelsEnabled && !cfg.Keyed:
+			// The platform's own models are primary; a key is optional (the
+			// external provider is only the secondary).
+			add("Provider key", "ready", "none needed: the platform serves its own models (an external key would be the secondary)")
 		case !cfg.SecretPresent:
 			add("Provider key", "absent", "Secret "+llmSecret+" not projected — run `adhar ai key set`")
 		case !cfg.Keyed && cfg.Provider == "local":
@@ -123,27 +127,29 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 		add("MCP tool servers", "ready", fmt.Sprintf("%d/%d ready · federated at /mcp", mcpUp, mcpTotal))
 	}
 
-	// 5. In-cluster inference, which is what makes `local/*` models answerable
-	// with no external key at all.
-	// llm-d's model server is the `llm-d-decode` Deployment (the vLLM pods),
-	// fronted by `llm-d-epp` (the endpoint picker the gateway routes to). The
-	// check used to look for a "llm-d-inference-gateway" Deployment the package
-	// never creates, and reported "no local/* models" beside a serving cluster.
-	llmdReady, _, llmdFound := p.deploymentReady(ctx, "llm-d-decode")
-	eppReady, _, _ := p.deploymentReady(ctx, "llm-d-epp")
-	vllmReady, _, vllmFound := p.deploymentReady(ctx, "vllm")
-	switch {
-	case llmdFound && llmdReady > 0 && eppReady > 0:
-		add("In-cluster inference", "ready", "llm-d serving local/* models")
-	case llmdFound && llmdReady > 0:
-		add("In-cluster inference", "degraded", "llm-d model server up but its endpoint picker (llm-d-epp) has no ready replica")
-	case vllmFound && vllmReady > 0:
-		add("In-cluster inference", "ready", "vLLM serving local/* models")
-	case llmdFound || vllmFound:
-		add("In-cluster inference", "degraded", "installed but no ready replica")
-	default:
-		add("In-cluster inference", "absent", "no local/* models; completions go to the configured provider")
+	// 5. The platform's own models (Model XRs, globalSettings.ai.models), which
+	// is what makes `local/*` answerable with no external key at all. The
+	// opt-in llm-d / vLLM packages are reported when no Model exists.
+	items, _ := p.listModels(ctx)
+	state, detail := modelReadiness(modelRows(items))
+	if state == "absent" {
+		llmdReady, _, llmdFound := p.deploymentReady(ctx, "llm-d-decode")
+		eppReady, _, _ := p.deploymentReady(ctx, "llm-d-epp")
+		vllmReady, _, vllmFound := p.deploymentReady(ctx, "vllm")
+		switch {
+		case llmdFound && llmdReady > 0 && eppReady > 0:
+			state, detail = "ready", "llm-d serving local/* models"
+		case llmdFound && llmdReady > 0:
+			state, detail = "degraded", "llm-d model server up but its endpoint picker (llm-d-epp) has no ready replica"
+		case vllmFound && vllmReady > 0:
+			state, detail = "ready", "vLLM serving local/* models"
+		case llmdFound || vllmFound:
+			state, detail = "degraded", "installed but no ready replica"
+		}
 	}
+	add("Platform models", state, detail)
+	pos := explainPosture(cfg)
+	add("Primary / secondary", stateFor(pos.Primary != ""), fmt.Sprintf("%s / %s", orDash(pos.Primary), orDash(pos.Secondary)))
 
 	// 6. Autonomy ceiling, read from the cluster's own config so the CLI reports
 	// the authority it will actually run with rather than its own default.
@@ -180,7 +186,7 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	case comps[0].State == "absent":
 		hint("Enable the AI stack: set ai/agentgateway (and ai/adhar-ai) enabled in")
 		hint("platform/stack/environments/<env>/config.yaml, then run `adhar upgrade`.")
-	case !cfg.Keyed && cfg.Provider != "local":
+	case !cfg.Keyed && cfg.Provider != "local" && !cfg.ModelsEnabled:
 		hint("Give the platform its key:  adhar ai key set")
 	case user == "":
 		hint("Log in so the data plane accepts your calls:  adhar auth login <username>")
@@ -190,6 +196,34 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	}
 	fmt.Println()
 	return nil
+}
+
+// modelReadiness summarises the platform's Models: ready when every one is,
+// degraded naming the ones that are not, absent when there are none.
+func modelReadiness(rows []modelRow) (state, detail string) {
+	if len(rows) == 0 {
+		return "absent", "no Models — completions go to the external provider (globalSettings.ai.models)"
+	}
+	var ready, notReady []string
+	for _, r := range rows {
+		label := strings.Join(r.Served, ", ")
+		if label == "" {
+			label = r.Name
+		}
+		if r.Status == "Ready" {
+			ready = append(ready, label)
+			continue
+		}
+		w := r.Name + " " + strings.ToLower(r.Status)
+		if r.Waiting != "" {
+			w += " (" + r.Waiting + ")"
+		}
+		notReady = append(notReady, w)
+	}
+	if len(notReady) == 0 {
+		return "ready", fmt.Sprintf("%d/%d ready · %s", len(ready), len(rows), strings.Join(ready, " · "))
+	}
+	return "degraded", fmt.Sprintf("%d/%d ready · %s", len(ready), len(rows), strings.Join(notReady, "; "))
 }
 
 // mcpDomains are the seven per-domain MCP servers the adhar-ai package installs.

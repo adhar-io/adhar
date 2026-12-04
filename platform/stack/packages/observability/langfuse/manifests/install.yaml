@@ -1,0 +1,597 @@
+# LANGFUSE INSTALL RESOURCES
+# This file is auto-generated with 'platform/stack/packages/observability/langfuse/generate-manifests.sh'
+# chart langfuse/langfuse 2.3.2, app 4.88.0. Do not edit: change values.yaml.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: langfuse
+  namespace: adhar-system
+  labels:
+    helm.sh/chart: langfuse-2.3.2
+    app.kubernetes.io/name: langfuse
+    app.kubernetes.io/instance: langfuse
+    app.kubernetes.io/version: 4.88.0
+    app.kubernetes.io/managed-by: Helm
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: langfuse-web
+  namespace: adhar-system
+  labels:
+    helm.sh/chart: langfuse-2.3.2
+    app.kubernetes.io/name: langfuse
+    app.kubernetes.io/instance: langfuse
+    app.kubernetes.io/version: 4.88.0
+    app.kubernetes.io/managed-by: Helm
+spec:
+  type: ClusterIP
+  ports:
+  - port: 3000
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    app.kubernetes.io/name: langfuse
+    app.kubernetes.io/instance: langfuse
+    app: web
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: langfuse-web
+  namespace: adhar-system
+  labels:
+    helm.sh/chart: langfuse-2.3.2
+    app.kubernetes.io/name: langfuse
+    app.kubernetes.io/instance: langfuse
+    app.kubernetes.io/version: 4.88.0
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: web
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: langfuse
+      app.kubernetes.io/instance: langfuse
+      app: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: langfuse
+        app.kubernetes.io/instance: langfuse
+        app.kubernetes.io/component: web
+        app: web
+    spec:
+      serviceAccountName: langfuse
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: adhar-ca
+        secret:
+          items:
+          - key: tls.crt
+            path: adhar-gateway.crt
+          optional: true
+          secretName: adhar-cert
+      containers:
+      - name: langfuse-web
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        image: docker.io/langfuse/langfuse:4.88.0
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: NODE_ENV
+          value: production
+        - name: LANGFUSE_LOG_LEVEL
+          value: info
+        - name: LANGFUSE_LOG_FORMAT
+          value: json
+        - name: SALT
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: salt
+        - name: ENCRYPTION_KEY
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: encryption-key
+        - name: TELEMETRY_ENABLED
+          value: "false"
+        - name: AUTH_DISABLE_SIGNUP
+          value: "false"
+        - name: ENABLE_EXPERIMENTAL_FEATURES
+          value: "false"
+        - name: LANGFUSE_ALLOWED_ORGANIZATION_CREATORS
+          value: nobody@adhar.invalid
+        - name: NEXTAUTH_URL
+          value: https://langfuse.adhar.localtest.me:8443
+        - name: NEXTAUTH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: nextauth-secret
+        - name: AUTH_DISABLE_USERNAME_PASSWORD
+          value: "true"
+        - name: DATABASE_HOST
+          value: langfuse-db-rw.adhar-system.svc.cluster.local
+        - name: DATABASE_PORT
+          value: "5432"
+        - name: DATABASE_USERNAME
+          value: langfuse
+        - name: DATABASE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-db-credentials
+              key: password
+        - name: DATABASE_NAME
+          value: langfuse
+        - name: DATABASE_ARGS
+          value: sslmode=require
+        - name: LANGFUSE_AUTO_POSTGRES_MIGRATION_DISABLED
+          value: "false"
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-cache
+              key: password
+        - name: REDIS_CLUSTER_ENABLED
+          value: "true"
+        - name: REDIS_CLUSTER_NODES
+          value: langfuse-cache.adhar-system.svc.cluster.local:6379
+        - name: REDIS_AUTH
+          value: $(REDIS_PASSWORD)
+        - name: REDIS_TLS_ENABLED
+          value: "false"
+        - name: CLICKHOUSE_MIGRATION_URL
+          value: clickhouse://langfuse-clickhouse.adhar-system.svc.cluster.local:9000
+        - name: CLICKHOUSE_MIGRATION_SSL
+          value: "false"
+        - name: CLICKHOUSE_URL
+          value: http://langfuse-clickhouse.adhar-system.svc.cluster.local:8123
+        - name: CLICKHOUSE_DB
+          value: langfuse
+        - name: CLICKHOUSE_USER
+          value: langfuse
+        - name: CLICKHOUSE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-clickhouse-users
+              key: langfuse-password
+        - name: CLICKHOUSE_CLUSTER_ENABLED
+          value: "false"
+        - name: LANGFUSE_AUTO_CLICKHOUSE_MIGRATION_DISABLED
+          value: "false"
+        - name: LANGFUSE_S3_EVENT_UPLOAD_BUCKET
+          value: langfuse
+        - name: LANGFUSE_S3_EVENT_UPLOAD_PREFIX
+          value: events/
+        - name: LANGFUSE_S3_EVENT_UPLOAD_REGION
+          value: us-east-1
+        - name: LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT
+          value: http://rustfs.adhar-system.svc.cluster.local:9000
+        - name: LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: accessKey
+        - name: LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: secretKey
+        - name: LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE
+          value: "true"
+        - name: LANGFUSE_S3_BATCH_EXPORT_ENABLED
+          value: "true"
+        - name: LANGFUSE_S3_BATCH_EXPORT_BUCKET
+          value: langfuse
+        - name: LANGFUSE_S3_BATCH_EXPORT_PREFIX
+          value: exports/
+        - name: LANGFUSE_S3_BATCH_EXPORT_REGION
+          value: us-east-1
+        - name: LANGFUSE_S3_BATCH_EXPORT_ENDPOINT
+          value: http://rustfs.adhar-system.svc.cluster.local:9000
+        - name: LANGFUSE_S3_BATCH_EXPORT_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: accessKey
+        - name: LANGFUSE_S3_BATCH_EXPORT_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: secretKey
+        - name: LANGFUSE_S3_BATCH_EXPORT_FORCE_PATH_STYLE
+          value: "true"
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_BUCKET
+          value: langfuse
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_PREFIX
+          value: media/
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_REGION
+          value: us-east-1
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT
+          value: http://rustfs.adhar-system.svc.cluster.local:9000
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: accessKey
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: secretKey
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE
+          value: "true"
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_MAX_CONTENT_LENGTH
+          value: "1e+09"
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_DOWNLOAD_URL_EXPIRY_SECONDS
+          value: "3600"
+        - name: LANGFUSE_S3_CONCURRENT_READS
+          value: "50"
+        - name: LANGFUSE_S3_CONCURRENT_WRITES
+          value: "50"
+        - name: PORT
+          value: "3000"
+        - name: LANGFUSE_AI_GATEWAY_DEPLOYED
+          value: "false"
+        - name: HOSTNAME
+          value: 0.0.0.0
+        - name: LANGFUSE_INIT_ORG_ID
+          value: adhar
+        - name: LANGFUSE_INIT_ORG_NAME
+          value: Adhar
+        - name: LANGFUSE_INIT_PROJECT_ID
+          value: adhar-platform
+        - name: LANGFUSE_INIT_PROJECT_NAME
+          value: Platform AI
+        - name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
+          valueFrom:
+            secretKeyRef:
+              key: public-key
+              name: langfuse-project-keys
+        - name: LANGFUSE_INIT_PROJECT_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              key: secret-key
+              name: langfuse-project-keys
+        - name: LANGFUSE_DEFAULT_ORG_ID
+          value: adhar
+        - name: LANGFUSE_DEFAULT_ORG_ROLE
+          value: ADMIN
+        - name: AUTH_KEYCLOAK_NAME
+          value: Adhar
+        - name: REDIS_KEY_PREFIX
+          value: langfuse
+        - name: QUEUE_CONSUMER_V4_LEGACY_API_USAGE_QUEUE_IS_ENABLED
+          value: "false"
+        - name: NODE_EXTRA_CA_CERTS
+          value: /etc/adhar-ca/adhar-gateway.crt
+        envFrom:
+        - secretRef:
+            name: langfuse-oidc
+            optional: true
+        ports:
+        - name: http
+          containerPort: 3000
+          protocol: TCP
+        livenessProbe:
+          httpGet:
+            path: /api/public/health
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 6
+        readinessProbe:
+          httpGet:
+            path: /api/public/ready
+            port: http
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 3
+        resources:
+          limits:
+            memory: 2Gi
+          requests:
+            cpu: 200m
+            memory: 768Mi
+        volumeMounts:
+        - mountPath: /etc/adhar-ca
+          name: adhar-ca
+          readOnly: true
+      priorityClassName: adhar-node-bound
+      enableServiceLinks: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: langfuse-worker
+  namespace: adhar-system
+  labels:
+    helm.sh/chart: langfuse-2.3.2
+    app.kubernetes.io/name: langfuse
+    app.kubernetes.io/instance: langfuse
+    app.kubernetes.io/version: 4.88.0
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: langfuse
+      app.kubernetes.io/instance: langfuse
+      app: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: langfuse
+        app.kubernetes.io/instance: langfuse
+        app.kubernetes.io/component: worker
+        app: worker
+    spec:
+      serviceAccountName: langfuse
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: adhar-ca
+        secret:
+          items:
+          - key: tls.crt
+            path: adhar-gateway.crt
+          optional: true
+          secretName: adhar-cert
+      containers:
+      - name: langfuse-worker
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        image: docker.io/langfuse/langfuse-worker:4.88.0
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: NODE_ENV
+          value: production
+        - name: LANGFUSE_LOG_LEVEL
+          value: info
+        - name: LANGFUSE_LOG_FORMAT
+          value: json
+        - name: SALT
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: salt
+        - name: ENCRYPTION_KEY
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: encryption-key
+        - name: TELEMETRY_ENABLED
+          value: "false"
+        - name: AUTH_DISABLE_SIGNUP
+          value: "false"
+        - name: ENABLE_EXPERIMENTAL_FEATURES
+          value: "false"
+        - name: LANGFUSE_ALLOWED_ORGANIZATION_CREATORS
+          value: nobody@adhar.invalid
+        - name: NEXTAUTH_URL
+          value: https://langfuse.adhar.localtest.me:8443
+        - name: NEXTAUTH_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-secrets
+              key: nextauth-secret
+        - name: AUTH_DISABLE_USERNAME_PASSWORD
+          value: "true"
+        - name: DATABASE_HOST
+          value: langfuse-db-rw.adhar-system.svc.cluster.local
+        - name: DATABASE_PORT
+          value: "5432"
+        - name: DATABASE_USERNAME
+          value: langfuse
+        - name: DATABASE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-db-credentials
+              key: password
+        - name: DATABASE_NAME
+          value: langfuse
+        - name: DATABASE_ARGS
+          value: sslmode=require
+        - name: LANGFUSE_AUTO_POSTGRES_MIGRATION_DISABLED
+          value: "false"
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-cache
+              key: password
+        - name: REDIS_CLUSTER_ENABLED
+          value: "true"
+        - name: REDIS_CLUSTER_NODES
+          value: langfuse-cache.adhar-system.svc.cluster.local:6379
+        - name: REDIS_AUTH
+          value: $(REDIS_PASSWORD)
+        - name: REDIS_TLS_ENABLED
+          value: "false"
+        - name: CLICKHOUSE_MIGRATION_URL
+          value: clickhouse://langfuse-clickhouse.adhar-system.svc.cluster.local:9000
+        - name: CLICKHOUSE_MIGRATION_SSL
+          value: "false"
+        - name: CLICKHOUSE_URL
+          value: http://langfuse-clickhouse.adhar-system.svc.cluster.local:8123
+        - name: CLICKHOUSE_DB
+          value: langfuse
+        - name: CLICKHOUSE_USER
+          value: langfuse
+        - name: CLICKHOUSE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-clickhouse-users
+              key: langfuse-password
+        - name: CLICKHOUSE_CLUSTER_ENABLED
+          value: "false"
+        - name: LANGFUSE_AUTO_CLICKHOUSE_MIGRATION_DISABLED
+          value: "false"
+        - name: LANGFUSE_S3_EVENT_UPLOAD_BUCKET
+          value: langfuse
+        - name: LANGFUSE_S3_EVENT_UPLOAD_PREFIX
+          value: events/
+        - name: LANGFUSE_S3_EVENT_UPLOAD_REGION
+          value: us-east-1
+        - name: LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT
+          value: http://rustfs.adhar-system.svc.cluster.local:9000
+        - name: LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: accessKey
+        - name: LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: secretKey
+        - name: LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE
+          value: "true"
+        - name: LANGFUSE_S3_BATCH_EXPORT_ENABLED
+          value: "true"
+        - name: LANGFUSE_S3_BATCH_EXPORT_BUCKET
+          value: langfuse
+        - name: LANGFUSE_S3_BATCH_EXPORT_PREFIX
+          value: exports/
+        - name: LANGFUSE_S3_BATCH_EXPORT_REGION
+          value: us-east-1
+        - name: LANGFUSE_S3_BATCH_EXPORT_ENDPOINT
+          value: http://rustfs.adhar-system.svc.cluster.local:9000
+        - name: LANGFUSE_S3_BATCH_EXPORT_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: accessKey
+        - name: LANGFUSE_S3_BATCH_EXPORT_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: secretKey
+        - name: LANGFUSE_S3_BATCH_EXPORT_FORCE_PATH_STYLE
+          value: "true"
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_BUCKET
+          value: langfuse
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_PREFIX
+          value: media/
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_REGION
+          value: us-east-1
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT
+          value: http://rustfs.adhar-system.svc.cluster.local:9000
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: accessKey
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: langfuse-s3
+              key: secretKey
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE
+          value: "true"
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_MAX_CONTENT_LENGTH
+          value: "1e+09"
+        - name: LANGFUSE_S3_MEDIA_UPLOAD_DOWNLOAD_URL_EXPIRY_SECONDS
+          value: "3600"
+        - name: LANGFUSE_S3_CONCURRENT_READS
+          value: "50"
+        - name: LANGFUSE_S3_CONCURRENT_WRITES
+          value: "50"
+        - name: HOSTNAME
+          value: 0.0.0.0
+        - name: LANGFUSE_INIT_ORG_ID
+          value: adhar
+        - name: LANGFUSE_INIT_ORG_NAME
+          value: Adhar
+        - name: LANGFUSE_INIT_PROJECT_ID
+          value: adhar-platform
+        - name: LANGFUSE_INIT_PROJECT_NAME
+          value: Platform AI
+        - name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
+          valueFrom:
+            secretKeyRef:
+              key: public-key
+              name: langfuse-project-keys
+        - name: LANGFUSE_INIT_PROJECT_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              key: secret-key
+              name: langfuse-project-keys
+        - name: LANGFUSE_DEFAULT_ORG_ID
+          value: adhar
+        - name: LANGFUSE_DEFAULT_ORG_ROLE
+          value: ADMIN
+        - name: AUTH_KEYCLOAK_NAME
+          value: Adhar
+        - name: REDIS_KEY_PREFIX
+          value: langfuse
+        - name: QUEUE_CONSUMER_V4_LEGACY_API_USAGE_QUEUE_IS_ENABLED
+          value: "false"
+        - name: NODE_EXTRA_CA_CERTS
+          value: /etc/adhar-ca/adhar-gateway.crt
+        envFrom:
+        - secretRef:
+            name: langfuse-oidc
+            optional: true
+        ports:
+        - name: http
+          containerPort: 3030
+          protocol: TCP
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 6
+        readinessProbe:
+          httpGet:
+            path: /api/ready
+            port: http
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 3
+        resources:
+          limits:
+            memory: 2Gi
+          requests:
+            cpu: 200m
+            memory: 768Mi
+        volumeMounts:
+        - mountPath: /etc/adhar-ca
+          name: adhar-ca
+          readOnly: true
+      priorityClassName: adhar-node-bound
+      enableServiceLinks: false

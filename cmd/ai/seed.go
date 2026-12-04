@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"adhar-io/adhar/platform/config"
 )
 
 // Seeding the LLM credential at bring-up time.
@@ -86,10 +88,27 @@ func (s LLMSeed) Fields() map[string]string {
 //	ADHAR_AI_LLM_MODEL     model id; a per-provider default is used when absent
 //	ADHAR_AI_LLM_ENDPOINT  base URL, for openai-compatible / self-hosted
 func LLMSeedFromEnvironment() (*LLMSeed, error) {
-	key := strings.TrimSpace(os.Getenv("ADHAR_AI_LLM_API_KEY"))
-	provider := strings.TrimSpace(os.Getenv("ADHAR_AI_LLM_PROVIDER"))
-	model := strings.TrimSpace(os.Getenv("ADHAR_AI_LLM_MODEL"))
-	endpoint := strings.TrimSpace(os.Getenv("ADHAR_AI_LLM_ENDPOINT"))
+	return seedFrom(llmEnv(os.Getenv), false)
+}
+
+// llmEnvironment is the four ADHAR_AI_LLM_* variables, trimmed.
+type llmEnvironment struct{ key, provider, model, endpoint string }
+
+func llmEnv(getenv func(string) string) llmEnvironment {
+	return llmEnvironment{
+		key:      strings.TrimSpace(getenv("ADHAR_AI_LLM_API_KEY")),
+		provider: strings.TrimSpace(getenv("ADHAR_AI_LLM_PROVIDER")),
+		model:    strings.TrimSpace(getenv("ADHAR_AI_LLM_MODEL")),
+		endpoint: strings.TrimSpace(getenv("ADHAR_AI_LLM_ENDPOINT")),
+	}
+}
+
+// seedFrom builds a seed from resolved values. keyMayFollow is true when the
+// configuration enabled the provider: a missing key is then not an error —
+// the provider and model are staged and `adhar ai key set` adds the key —
+// whereas a provider named only in the environment with no key is a mistake.
+func seedFrom(e llmEnvironment, keyMayFollow bool) (*LLMSeed, error) {
+	key, provider, model, endpoint := e.key, e.provider, e.model, e.endpoint
 
 	// "Nothing supplied" means exactly that: no key AND no provider. If the
 	// operator named a provider, they meant to key the platform, and a missing key
@@ -116,7 +135,7 @@ func LLMSeedFromEnvironment() (*LLMSeed, error) {
 	if err != nil {
 		return nil, err
 	}
-	if prof.needsKey && key == "" {
+	if prof.needsKey && key == "" && !keyMayFollow {
 		return nil, fmt.Errorf("ADHAR_AI_LLM_PROVIDER=%s needs ADHAR_AI_LLM_API_KEY", provider)
 	}
 	return &LLMSeed{
@@ -143,4 +162,113 @@ func (s LLMSeed) Describe() string {
 		slots = append(slots, "none (adhar-controlplane inference)")
 	}
 	return fmt.Sprintf("provider=%s model=%s slots=[%s]", s.Provider, s.Model, strings.Join(slots, ", "))
+}
+
+// SeedPlan is what `adhar up` does about AI for one platform: whether it serves
+// its own models, whether the external provider is on, and what (if anything)
+// it stages for the OpenBao bootstrap Job to import.
+type SeedPlan struct {
+	// Seed is the staged entry; nil stages nothing.
+	Seed *LLMSeed
+	// ModelsEnabled and ExternalEnabled are recorded on the platform spec and
+	// rendered into the AI packages at seed time.
+	ModelsEnabled   bool
+	ExternalEnabled bool
+	// Notes are for the bring-up output. They never contain the key.
+	Notes []string
+}
+
+// PlanLLMSeed decides the AI posture of a platform from globalSettings.ai and the
+// ADHAR_AI_LLM_* environment. providerType is the environment's provider
+// ("kind", "aws", …).
+//
+// WHETHER THE EXTERNAL PROVIDER IS ON:
+//
+//	globalSettings.ai.external present    → its `enabled`, whatever the environment says
+//	absent, ADHAR_AI_LLM_API_KEY/_PROVIDER → on (how every platform was keyed before
+//	                                          globalSettings.ai existed; nothing to migrate)
+//	absent, nothing in the environment     → on when models are OFF (today's behaviour:
+//	                                          unkeyed until `adhar ai key set`), off when
+//	                                          models are on (the platform's own models
+//	                                          answer; unknown model names route to
+//	                                          local/default)
+//
+// PROVIDER, MODEL AND ENDPOINT: the configuration wins over ADHAR_AI_LLM_*, field
+// by field. The configuration is the reviewed, declared intent of this platform;
+// an environment variable is whatever the operator's shell last exported. A
+// field the configuration leaves empty falls back to the environment, then to
+// the provider's default. The KEY is never configuration: environment only.
+//
+// WHAT IS STAGED: with the external provider on and a provider known, that
+// provider (with the key when one is given — `adhar ai key set` adds it later
+// otherwise). With models on and nothing external, a keyless `local` entry: the
+// adhar-ai-llm ExternalSecret reads a path that only exists once something
+// writes it, and without it no Secret carries PRIMARY_MODEL.
+func PlanLLMSeed(aiCfg *config.AIConfig, providerType, clusterMode string, getenv func(string) string) (SeedPlan, error) {
+	e := llmEnv(getenv)
+	envSupplied := e.key != "" || e.provider != ""
+	plan := SeedPlan{ModelsEnabled: aiCfg.ModelsEnabled(providerType, clusterMode)}
+	explicit := aiCfg != nil && aiCfg.External != nil
+
+	switch {
+	case explicit:
+		plan.ExternalEnabled = aiCfg.External.Enabled
+	case envSupplied:
+		plan.ExternalEnabled = true
+		if plan.ModelsEnabled {
+			plan.Notes = append(plan.Notes, "ADHAR_AI_LLM_API_KEY keys the external provider as the SECONDARY model; the platform's own local/default is primary (declare globalSettings.ai.external to state this in configuration)")
+		}
+	default:
+		plan.ExternalEnabled = !plan.ModelsEnabled
+	}
+
+	localSeed := func() *LLMSeed {
+		return &LLMSeed{Provider: "local", Model: "local/default"}
+	}
+
+	if !plan.ExternalEnabled {
+		if envSupplied {
+			plan.Notes = append(plan.Notes, "ADHAR_AI_LLM_* is set but globalSettings.ai.external.enabled is false: the key is NOT staged")
+		}
+		if plan.ModelsEnabled {
+			plan.Seed = localSeed()
+		}
+		return plan, nil
+	}
+
+	resolved := e
+	keyMayFollow := false
+	if explicit {
+		x := aiCfg.External
+		resolved.provider = firstNonBlank(x.Provider, e.provider)
+		resolved.model = firstNonBlank(x.Model, e.model)
+		resolved.endpoint = firstNonBlank(x.Endpoint, e.endpoint)
+		keyMayFollow = true
+	}
+	seed, err := seedFrom(resolved, keyMayFollow)
+	if err != nil {
+		return plan, err
+	}
+	if seed != nil && seed.APIKey == "" && seed.Provider != "local" {
+		plan.Notes = append(plan.Notes, fmt.Sprintf("the external provider (%s) is enabled but ADHAR_AI_LLM_API_KEY is not set: run `adhar ai key set --provider %s` once the platform is up", seed.Provider, resolved.provider))
+	}
+	if seed == nil {
+		if explicit {
+			plan.Notes = append(plan.Notes, "globalSettings.ai.external.enabled is true but names no provider and no key is set: run `adhar ai key set` once the platform is up")
+		}
+		if plan.ModelsEnabled {
+			seed = localSeed()
+		}
+	}
+	plan.Seed = seed
+	return plan, nil
+}
+
+func firstNonBlank(vals ...string) string {
+	for _, v := range vals {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
 }

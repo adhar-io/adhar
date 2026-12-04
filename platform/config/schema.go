@@ -61,6 +61,9 @@ func (v *SchemaValidator) ValidateConfig(config *Config) error {
 	for _, e := range ValidateBatchSettings(config.GlobalSettings.Batch) {
 		v.addError(e.field, e.value, e.msg)
 	}
+	for _, e := range ValidateAIConfig(config.GlobalSettings.AI) {
+		v.addError(e.field, e.value, e.msg)
+	}
 
 	if len(v.errors) > 0 {
 		return v.errors

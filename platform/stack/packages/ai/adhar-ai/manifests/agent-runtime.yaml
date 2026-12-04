@@ -275,7 +275,7 @@ spec:
             #
             # Read from the SAME Secret the gateway backends are keyed from —
             # `adhar-ai-llm`, projected from the secrets backend by
-            # llm-secret-external.yaml and written by hack/seed-adhar-ai-llm.sh.
+            # llm-secret-external.yaml.tmpl and written by hack/seed-adhar-ai-llm.sh.
             # That script sets MODEL and the provider key together, so whatever
             # model the platform is keyed for is the model the runtime asks for.
             #
@@ -290,24 +290,75 @@ spec:
             # runtime then falls back to its library default and fails on the
             # first run instead of at start-up, which is the failure the seed
             # script's own docs describe.
+            #
+            # PRIMARY_MODEL, not MODEL (2026-12-05): with the platform's own
+            # models on, the primary is `local/default` and MODEL is the
+            # external model the key is for — now the SECONDARY. The
+            # ExternalSecret computes both (llm-secret-external.yaml.tmpl);
+            # with models off PRIMARY_MODEL equals MODEL, as before.
             - name: ADHAR_AI_LLM_MODEL
               valueFrom:
                 secretKeyRef:
                   name: adhar-ai-llm
-                  key: MODEL
+                  key: PRIMARY_MODEL
                   optional: true
-            # The SECONDARY model: the self-hosted one. When a completion on the
-            # primary fails after its retries — provider down, 5xx, the
-            # gateway unkeyed — the runtime names this instead, so every
-            # agentic feature (chat, tasks, chores, journeys, rerank, rewrite)
-            # keeps answering from inside the cluster. `local/default` is the
-            # alias BOTH llm-d model-server profiles serve (ai/llm-d: Qwen2.5
-            # on CPU, Qwen3.6-27B-FP8 on one GPU), so this does not change
-            # when the profile does. A budget (429) or policy refusal is never
-            # retried here. With llm-d disabled the fallback simply fails too,
-            # and /healthz `llm.fallbacks.secondary_failed` says so.
+            # The SECONDARY model, named when a completion on the primary
+            # fails after its retries — provider down, 5xx, the gateway
+            # unkeyed — so every agentic feature (chat, tasks, chores,
+            # journeys, rerank, rewrite) keeps answering. From the SAME Secret
+            # (key SECONDARY_MODEL), computed by the ExternalSecret from
+            # globalSettings.ai: with models on, the keyed external model, else
+            # `local/fast`; with models off, EMPTY — the runtime's own default,
+            # which means no fallback (a fallback that always fails is noise).
+            # A budget (429) or policy refusal is never retried here.
             - name: ADHAR_AI_LLM_SECONDARY_MODEL
-              value: "local/default"
+              valueFrom:
+                secretKeyRef:
+                  name: adhar-ai-llm
+                  key: SECONDARY_MODEL
+                  optional: true
+            # The platform's own models (globalSettings.ai.models), from the same
+            # Secret, computed by the ExternalSecret per models on/off:
+            #   ADHAR_AI_FAST_MODEL       query rewrite, rerank, summaries,
+            #                             titles: local/fast; "" = the primary
+            #   ADHAR_AI_EMBEDDING_MODEL  the `model` on /v1/embeddings:
+            #                             local/embedding; "" = omitted (today).
+            #                             Qwen3-Embedding is 1024-d; the runtime
+            #                             zero-pads into the 1536-d collection
+            #                             (stores.yaml), which keeps cosine
+            #                             exact, and re-embeds on a model change.
+            #   ADHAR_AI_MODELS_ENABLED   "true" / "false"
+            # knowledge-reindex.yaml carries the same embedding model.
+            - name: ADHAR_AI_FAST_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: adhar-ai-llm
+                  key: FAST_MODEL
+                  optional: true
+            - name: ADHAR_AI_EMBEDDING_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: adhar-ai-llm
+                  key: EMBEDDING_MODEL
+                  optional: true
+            - name: ADHAR_AI_MODELS_ENABLED
+              valueFrom:
+                secretKeyRef:
+                  name: adhar-ai-llm
+                  key: MODELS_ENABLED
+                  optional: true
+            # The runtime's GenAI spans (gen_ai.request.model, token counts,
+            # tool calls) go where agentgateway's go (agentgateway/manifests/
+            # tracing.yaml): Alloy's OTLP door, the platform's one telemetry
+            # fan-out — every span to Tempo, and the spans naming a model on to
+            # Langfuse (traces/genai). One path, not a second
+            # Langfuse exporter here, so a trace is never counted twice and a
+            # Langfuse key never has to reach this pod. gRPC, the runtime's
+            # default protocol; a no-op in an image without the `tracing` extra.
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://alloy.adhar-system.svc.cluster.local:4317"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
             # The runtime KEEPS its OIDC settings: it publishes its own hostname
             # (httproute.yaml) so /chat is reached directly, not through the AI
             # gateway, and it exchanges the caller's token for a short-lived

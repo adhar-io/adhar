@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
 
 	"adhar-io/adhar/globals"
+	"adhar-io/adhar/platform/models"
 )
 
 // Config represents the main Adhar configuration
@@ -39,6 +41,44 @@ type GlobalSettingsConfig struct {
 	NonProductionProvider string `mapstructure:"nonProductionProvider" json:"nonProductionProvider"`
 	// Batch sizes what batch may hold when Volcano schedules it (batch.go).
 	Batch *BatchSettings `mapstructure:"batch" json:"batch,omitempty"`
+	// AI is model hosting (self-hosted models, on by default on a cloud) and
+	// the external provider kept as a SECONDARY option (ai.go). The external
+	// API key never lives here: it comes from ADHAR_AI_LLM_API_KEY or
+	// `adhar ai key set`.
+	AI *AIConfig `mapstructure:"ai" json:"ai,omitempty" yaml:"ai,omitempty"`
+}
+
+// AIConfig is globalSettings.ai. Resolvers are in ai.go.
+type AIConfig struct {
+	Models   *AIModelsConfig   `mapstructure:"models" json:"models,omitempty" yaml:"models,omitempty"`
+	External *AIExternalConfig `mapstructure:"external" json:"external,omitempty" yaml:"external,omitempty"`
+}
+
+// AIModelsConfig is globalSettings.ai.models: the platform's self-hosted models.
+type AIModelsConfig struct {
+	Enabled        *bool  `mapstructure:"enabled" json:"enabled,omitempty" yaml:"enabled,omitempty"`             // nil = true on cloud, false on kind
+	Placement      string `mapstructure:"placement" json:"placement,omitempty" yaml:"placement,omitempty"`       // auto (default) | gpu | cpu
+	MachineType    string `mapstructure:"machineType" json:"machineType,omitempty" yaml:"machineType,omitempty"` // CPU pool override
+	GPUMachineType string `mapstructure:"gpuMachineType" json:"gpuMachineType,omitempty" yaml:"gpuMachineType,omitempty"`
+	// Nodes is the models pool size (0 = the default, 1).
+	Nodes int `mapstructure:"nodes" json:"nodes,omitempty" yaml:"nodes,omitempty"`
+	// Default is the catalog entry that ALSO answers local/default
+	// ("" = qwen4 when listed, else the first chat model).
+	Default string `mapstructure:"default" json:"default,omitempty" yaml:"default,omitempty"`
+	// Catalog is the models to serve; each item is a built-in name or an
+	// object (platform/models.Entry). Empty = the built-in catalog
+	// [qwen4, fast, embedding].
+	Catalog []models.Entry `mapstructure:"catalog" json:"catalog,omitempty" yaml:"catalog,omitempty"`
+}
+
+// AIExternalConfig is globalSettings.ai.external: an external LLM provider,
+// the SECONDARY model when self-hosted models are on and the primary when
+// they are off. The key is never configuration.
+type AIExternalConfig struct {
+	Enabled  bool   `mapstructure:"enabled" json:"enabled" yaml:"enabled"`
+	Provider string `mapstructure:"provider" json:"provider,omitempty" yaml:"provider,omitempty"` // anthropic|openai|openrouter|openai-compatible
+	Model    string `mapstructure:"model" json:"model,omitempty" yaml:"model,omitempty"`
+	Endpoint string `mapstructure:"endpoint" json:"endpoint,omitempty" yaml:"endpoint,omitempty"`
 }
 
 // ConfigProviderConfig holds provider-specific configuration
@@ -353,6 +393,8 @@ type GlobalSettings struct {
 	DNSProvider string `json:"dnsProvider,omitempty"`
 	// Batch is globalSettings.batch (batch.go).
 	Batch *BatchSettings `json:"batch,omitempty"`
+	// AI is globalSettings.ai (ai.go).
+	AI *AIConfig `json:"ai,omitempty"`
 }
 
 // ClusterConfig represents a key-value cluster configuration
@@ -407,7 +449,7 @@ func LoadConfig(configFile string) (*Config, error) {
 
 	// Unmarshal to struct
 	var config Config
-	if err := v.Unmarshal(&config); err != nil {
+	if err := v.Unmarshal(&config, configDecodeHooks()); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 
@@ -449,6 +491,17 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("providers.kind.region", "local")
 	v.SetDefault("providers.kind.config.kind_path", "kind")
 	v.SetDefault("providers.kind.config.kubectl_path", "kubectl")
+}
+
+// configDecodeHooks are the decode hooks every config load uses:
+// models.EntryDecodeHook reads a catalog item written as a bare name or as an
+// object; the other two are viper's own defaults, kept.
+func configDecodeHooks() viper.DecoderConfigOption {
+	return viper.DecodeHook(mapstructure.ComposeDecodeHookFunc(
+		models.EntryDecodeHook,
+		mapstructure.StringToTimeDurationHookFunc(),
+		mapstructure.StringToSliceHookFunc(","),
+	))
 }
 
 // SaveConfig saves the configuration to file
@@ -927,6 +980,7 @@ func (c *Config) resolveEnvironment(envName string, envConfig EnvironmentConfig)
 		EnableHAMode: c.GlobalSettings.EnableHAMode,
 		Email:        c.GlobalSettings.Email,
 		Batch:        c.GlobalSettings.Batch,
+		AI:           c.GlobalSettings.AI,
 	}
 
 	return resolved, nil

@@ -358,6 +358,10 @@ func neededVCPUs(spec *types.ClusterSpec) int {
 		if count == 0 {
 			count = 1
 		}
+		// Only what Running On-Demand Standard meters (awsStandardFamily).
+		if !awsStandardFamily(ng.InstanceType) {
+			continue
+		}
 		total += count * vcpusForInstanceType(ng.InstanceType)
 	}
 	return total

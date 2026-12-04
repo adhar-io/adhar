@@ -76,6 +76,8 @@ func parseProviderConfig(config map[string]interface{}) (*Config, error) {
 	civoConfig.WorkerSize = provider.ConfigString(config, provider.KeyWorkerMachineType)
 	// The batch pool's own size, for a scale path that finds the pool empty.
 	civoConfig.BatchSize = provider.ConfigString(config, provider.KeyBatchMachineType)
+	// The models pool's size, likewise (provider.KeyModelMachineType).
+	civoConfig.ModelSize = provider.ConfigString(config, provider.KeyModelMachineType)
 
 	// Parse configuration section
 	if configSection, ok := config["config"].(map[string]interface{}); ok {
@@ -214,6 +216,7 @@ type Config struct {
 	// (environments[].batchPool.machineType, provider.KeyBatchMachineType): what
 	// a compute scale path gives a pool node when the pool has no member to copy.
 	BatchSize            string               `json:"batchSize,omitempty"`
+	ModelSize            string               `json:"modelSize,omitempty"` // the models pool's (provider.KeyModelMachineType)
 	ComputeImage         string               `json:"computeImage,omitempty"`
 	DiskImage            string               `json:"diskImage"`
 	DefaultNodeCount     int                  `json:"defaultNodeCount"`
@@ -503,7 +506,11 @@ func (c *Config) workerSize(groupSize, membersSize string, managed bool) string 
 // group: the size its members run, else — for the batch pool, when it is empty —
 // the pool's configured size, else the configured/default worker size.
 func (c *Config) scaleWorkerSize(nodeGroup, membersSize string) string {
-	return c.workerSize(provider.EmptyBatchGroupType(nodeGroup, membersSize, c.BatchSize), membersSize, false)
+	groupSize := provider.EmptyBatchGroupType(nodeGroup, membersSize, c.BatchSize)
+	if groupSize == "" {
+		groupSize = provider.EmptyModelGroupType(nodeGroup, membersSize, c.ModelSize)
+	}
+	return c.workerSize(groupSize, membersSize, false)
 }
 
 func (p *Provider) buildCivoPools(spec *types.ClusterSpec) []civogo.KubernetesClusterPoolConfig {

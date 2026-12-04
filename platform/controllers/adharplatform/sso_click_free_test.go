@@ -36,6 +36,7 @@ func TestEveryExposedUIHasAKeycloakSignInPath(t *testing.T) {
 		"faro-cors":          "CORS front of the browser telemetry collector (no UI)",
 		"harbor":             "Harbor oidc_auth with primary_auth_mode: the UI goes straight to /c/oidc/login",
 		"headlamp":           "Headlamp OIDC with -oidc-auto-login=true",
+		"langfuse-web":       "Langfuse native Keycloak sign-in; the route sends it ONLY /api/public/ (project-key SDK + OTLP ingestion, no UI) — every page goes through the staff-only langfuse-oauth2-proxy",
 		"kargo-api":          "Kargo OIDC (PKCE in the browser); click-free via adhar-sso-start, which bare loads of / and /login are sent to",
 		"keycloak":           "the identity provider itself",
 		"libredb-studio":     "LibreDB OIDC; the route redirects /login into its OIDC start",

@@ -1,0 +1,66 @@
+# A team's own open-weights model, served inside its namespace.
+#
+# The composition downloads the pinned weights ONCE into a cache volume (the
+# `download` init container; `kubectl logs deploy/model-<name> -c download`
+# shows the progress), runs the engine on the models node pool and publishes an
+# OpenAI-compatible endpoint at Service model-<name>:8000/v1, with a
+# ServiceMonitor and alerts. status.endpoint, status.engine and status.node say
+# where and how it runs.
+#
+# `engine: auto` serves `source.huggingface` with vLLM when the models pool has a
+# GPU node, and `source.gguf` with llama.cpp on CPU otherwise — give both and the
+# cluster decides. Revisions are commit SHAs: a branch would change the weights
+# under a running model.
+#
+# A Model in a team namespace is reached at its own Service. Only the platform's
+# Models (adhar-system, ai/adhar-models, `adhar ai models add`) are registered on
+# the AI gateway, because a team must not be able to answer a platform model name.
+#
+# Equivalent config.yaml catalog entry (globalSettings.ai.models.catalog): the
+# same fields, with `name:` beside them.
+apiVersion: platform.adhar.io/v1alpha1
+kind: Model
+metadata:
+  name: support-assistant
+  namespace: team-payments
+spec:
+  parameters:
+    displayName: Support assistant (Qwen3.5 4B)
+    license: apache-2.0
+    task: chat                       # chat | embedding | rerank
+    servedNames:
+      - local/support-assistant
+    engine: auto                     # auto | vllm | llamacpp
+    source:
+      huggingface:                   # what vLLM serves on a GPU node
+        repo: Qwen/Qwen3.5-4B
+        revision: 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
+        # Gated repositories (Llama) need a token; the default is the
+        # platform Secret adhar-hf-token, key HF_TOKEN.
+        # tokenSecret: {name: my-hf-token, key: HF_TOKEN}
+      gguf:                          # what llama.cpp serves on CPU
+        repo: ggml-org/Qwen3.5-4B-GGUF
+        file: Qwen3.5-4B-Q4_K_M.gguf
+        revision: 8d43d974efc48399cb58957ad49c8b26bf5a109c
+    contextLength: 32768
+    parallel: 4                      # concurrent requests
+    replicas: 1
+    # gpus: 1                        # vLLM --tensor-parallel-size; default 1 on vLLM, 0 on llama.cpp
+    trustRemoteCode: false           # runs code from the model repository; only when a model requires it
+    toolCallParser: qwen3_coder      # vLLM parser; llama.cpp takes tools from the chat template
+    reasoningParser: qwen3
+    minMemory: 6Gi                   # weights × 1.2 + KV headroom (CPU)
+    minGPUMemory: 13Gi
+    cacheSize: 20Gi
+    placement: models-pool           # models-pool | any
+    resources:
+      requests: {cpu: "2", memory: 6Gi}
+      limits: {memory: 8Gi}
+    # Extra engine flags, appended last. Never --host/--port/--api-key or a
+    # flag a field above owns; never a shell metacharacter.
+    engineArgs:
+      vllm: [--enable-prefix-caching]
+      llamacpp: [--cache-reuse, "256"]
+    organisation: acme
+    team: payments
+    environment: prod

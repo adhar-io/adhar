@@ -86,11 +86,18 @@ func TestStageStackRendersTemplates(t *testing.T) {
 // reaches Argo intact (design 0026 §5.7, 0025 §12.1).
 var argoVariable = regexp.MustCompile(`^\{\{(=|(inputs|outputs|workflow|steps|tasks|item|pod|node|retries|lastRetry)[.}])`)
 
+// esoTemplate is a `{{…}}` an External Secrets template is MEANT to carry after
+// seeding (ai/adhar-ai/manifests/llm-secret-external.yaml.tmpl escapes them as
+// {{`{{ .provider }}`}}): ESO's data keys are lowerCamel (`.provider`,
+// `.password`), where the platform spec's fields are Capitalised, plus the
+// control words around them.
+var esoTemplate = regexp.MustCompile(`^\{\{-?\s*(\.[a-z]|(if|else|end|or|and|not)\b)`)
+
 // survivingDirective returns the first `{{…}}` in rendered that is not an Argo
-// variable, or "".
+// variable or an ESO template, or "".
 func survivingDirective(rendered string) string {
 	for _, m := range regexp.MustCompile(`\{\{[^}]*\}?\}?`).FindAllString(rendered, -1) {
-		if !argoVariable.MatchString(m) {
+		if !argoVariable.MatchString(m) && !esoTemplate.MatchString(m) {
 			return m
 		}
 	}

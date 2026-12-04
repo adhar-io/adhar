@@ -348,31 +348,40 @@ func (p *Provider) preflightQuota(ctx context.Context, spec *types.ClusterSpec) 
 	}
 
 	// The tightest of the limits that apply is what actually stops a create.
+	// The worker family holds the cluster minus the nodes another family
+	// meters (the models pool's GPU VM, otherFamilyVCPUs); the regional total
+	// holds everything.
+	familyNeed := need - p.otherFamilyVCPUs(ctx, spec)
 	var limit int64 = -1
 	var limiting string
+	limitNeed := need
 	for _, u := range usages {
 		if u == nil || u.Name == nil || u.Name.LocalizedValue == nil || u.Limit == nil {
 			continue
 		}
 		name := *u.Name.LocalizedValue
-		relevant := strings.Contains(name, "Total Regional vCPUs") ||
-			(vmSizeFamilyQuotaName(size) != "" && strings.EqualFold(name, vmSizeFamilyQuotaName(size)))
-		if !relevant {
+		regional := strings.Contains(name, "Total Regional vCPUs")
+		family := vmSizeFamilyQuotaName(size) != "" && strings.EqualFold(name, vmSizeFamilyQuotaName(size))
+		if !regional && !family {
 			continue
 		}
-		if limit < 0 || *u.Limit < limit {
-			limit = *u.Limit
-			limiting = name
+		n := need
+		if !regional {
+			n = familyNeed
+		}
+		// Tightest = least headroom against what THIS limit must hold.
+		if limit < 0 || *u.Limit-int64(n) < limit-int64(limitNeed) {
+			limit, limiting, limitNeed = *u.Limit, name, n
 		}
 	}
 	if limit < 0 {
 		return provider.QuotaCheck("vCPU quota", 0, float64(need), "vCPU", raise)
 	}
-	c := provider.QuotaCheck("vCPU quota", float64(limit), float64(need), "vCPU", raise)
+	c := provider.QuotaCheck("vCPU quota", float64(limit), float64(limitNeed), "vCPU", raise)
 	c.Name = "vCPU quota (" + limiting + ")"
 	c.Detail = fmt.Sprintf("%s: limit %d, cluster needs %d at full size (%s)",
-		limiting, limit, need, detail)
-	if limit < int64(need) {
+		limiting, limit, limitNeed, detail)
+	if limit < int64(limitNeed) {
 		c.Status = provider.CheckFail
 		if hint := p.quotaFitHint(ctx, spec, float64(limit)); hint != "" {
 			c.Fix += " " + hint

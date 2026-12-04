@@ -21,7 +21,7 @@ func TestCloudControllerStageBasePointsAtTheFirstControllerStage(t *testing.T) {
 func TestCloudStagesTailMatchesThePollOrder(t *testing.T) {
 	want := []string{"Cilium & Gateway", "ArgoCD", "Gitea", "GitOps repos", "Crossplane", "GitOps sync - platform stack"}
 	stages := cloudStages("adhar", "aws", "ap-southeast-1")
-	tail := stages[cloudControllerStageBase:]
+	tail := stages[cloudControllerStageBase : cloudControllerStageBase+ControllerStageCount]
 	if len(tail) != len(want) {
 		t.Fatalf("controller-driven tail has %d stages, want %d", len(tail), len(want))
 	}

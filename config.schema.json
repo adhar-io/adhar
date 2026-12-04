@@ -58,6 +58,78 @@
             }
           },
           "additionalProperties": false
+        },
+        "ai": {
+          "type": "object",
+          "description": "Model hosting. The platform serves its own models (primary) and can use an external LLM provider as the secondary. The external API key is NEVER configuration: it comes from ADHAR_AI_LLM_API_KEY or `adhar ai key set`.",
+          "properties": {
+            "models": {
+              "type": "object",
+              "description": "Self-hosted models on a dedicated `models` node pool (GPU node when the account has GPU quota, else a high-memory CPU node).",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Serve models on this platform. Unset = true on every cloud, false on kind."
+                },
+                "placement": {
+                  "type": "string",
+                  "enum": ["auto", "gpu", "cpu"],
+                  "default": "auto",
+                  "description": "auto: a GPU node when GPU quota allows (vLLM, FP8), else a high-memory CPU node (llama.cpp, GGUF ~4-bit). gpu / cpu force one."
+                },
+                "nodes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Models pool size (0 or unset = 1)."
+                },
+                "default": {
+                  "type": "string",
+                  "description": "The catalog entry that ALSO answers local/default (unset = qwen4 when listed, else the first chat model). Must be a chat model."
+                },
+                "catalog": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/aiModelEntry"
+                  },
+                  "description": "Models to serve. Unset = the built-in catalog [qwen4, fast, embedding] (local/qwen4 + local/default, local/fast, local/embedding). An item is a built-in name or preset (qwen4, fast, embedding, llama, deepseek, kimi, ...), an object naming one with fields to override, or an object with a new name and every field given (task, servedNames, source). Any open model on Hugging Face deploys; `adhar up` checks each against its public metadata."
+                },
+                "machineType": {
+                  "type": "string",
+                  "description": "CPU models-pool machine type override (else the provider's high-memory default)."
+                },
+                "gpuMachineType": {
+                  "type": "string",
+                  "description": "GPU models-pool machine type override (else the provider's GPU default)."
+                }
+              },
+              "additionalProperties": false
+            },
+            "external": {
+              "type": "object",
+              "description": "An external LLM provider: the SECONDARY model when models are on, the primary when they are off. The key comes from ADHAR_AI_LLM_API_KEY or `adhar ai key set`, never from here. provider/model/endpoint here win over the ADHAR_AI_LLM_* environment variables.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Use the external provider."
+                },
+                "provider": {
+                  "type": "string",
+                  "enum": ["anthropic", "openai", "openrouter", "openai-compatible"],
+                  "description": "Unset = ADHAR_AI_LLM_PROVIDER, else inferred from the key's prefix."
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Model id at the provider. Unset = ADHAR_AI_LLM_MODEL, else the provider's default."
+                },
+                "endpoint": {
+                  "type": "string",
+                  "description": "Base URL (required for openai-compatible). Unset = ADHAR_AI_LLM_ENDPOINT, else the provider's default."
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -114,6 +186,84 @@
   ],
   "additionalProperties": false,
   "definitions": {
+    "aiModelEntry": {
+      "description": "A catalog item: a built-in name or preset, or a model object (the fields are the Model XRD's spec.parameters, platform/models.Spec).",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+        },
+        {
+          "$ref": "#/definitions/aiModel"
+        }
+      ]
+    },
+    "aiModel": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "Model name (Service model-<name>); a built-in name overrides that entry."},
+        "displayName": {"type": "string"},
+        "license": {"type": "string", "description": "Informational; filled from Hugging Face when unset."},
+        "task": {"type": "string", "enum": ["chat", "embedding", "rerank"]},
+        "servedNames": {"type": "array", "items": {"type": "string", "pattern": "^local/"}, "description": "Names the gateway routes to this model (local/*). Default: local/<name>."},
+        "engine": {"type": "string", "enum": ["auto", "vllm", "llamacpp"], "description": "auto: vLLM on a GPU node, llama.cpp on a CPU node."},
+        "source": {
+          "type": "object",
+          "properties": {
+            "huggingface": {
+              "type": "object",
+              "description": "What vLLM serves (GPU).",
+              "properties": {
+                "repo": {"type": "string"},
+                "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+                "tokenSecret": {"type": "object", "properties": {"name": {"type": "string"}, "key": {"type": "string"}}, "additionalProperties": false}
+              },
+              "additionalProperties": false
+            },
+            "gguf": {
+              "type": "object",
+              "description": "What llama.cpp serves (CPU): one GGUF file (the first shard of a split).",
+              "properties": {
+                "repo": {"type": "string"},
+                "file": {"type": "string"},
+                "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "contextLength": {"type": "integer", "minimum": 0},
+        "parallel": {"type": "integer", "minimum": 0},
+        "replicas": {"type": "integer", "minimum": 0},
+        "gpus": {"type": "integer", "minimum": 0, "maximum": 16, "description": "GPUs per replica (vLLM tensor parallelism). Default 1 on GPU, 0 on CPU."},
+        "trustRemoteCode": {"type": "boolean", "description": "Lets vLLM run Python from the model repository. Default false."},
+        "toolCallParser": {"type": "string"},
+        "reasoningParser": {"type": "string"},
+        "chatTemplate": {"type": "string"},
+        "minMemory": {"type": "string", "description": "Memory the model needs on the CPU node (computed from the weights when unset)."},
+        "minGPUMemory": {"type": "string", "description": "GPU memory the model needs (computed from the weights when unset)."},
+        "cacheSize": {"type": "string"},
+        "cacheStorageClass": {"type": "string"},
+        "placement": {"type": "string", "enum": ["models-pool", "any"]},
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {"type": "object", "properties": {"cpu": {"type": "string"}, "memory": {"type": "string"}}, "additionalProperties": false},
+            "limits": {"type": "object", "properties": {"cpu": {"type": "string"}, "memory": {"type": "string"}}, "additionalProperties": false}
+          },
+          "additionalProperties": false
+        },
+        "images": {"type": "object", "properties": {"vllm": {"type": "string"}, "llamacpp": {"type": "string"}}, "additionalProperties": false},
+        "engineArgs": {"type": "object", "properties": {"vllm": {"type": "array", "items": {"type": "string"}}, "llamacpp": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": false},
+        "organisation": {"type": "string"},
+        "team": {"type": "string"},
+        "project": {"type": "string"},
+        "environment": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
     "batchResources": {
       "type": "object",
       "properties": {

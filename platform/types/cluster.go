@@ -105,6 +105,13 @@ type NodeGroupSpec struct {
 	Taints       []TaintSpec       `json:"taints,omitempty"`
 	Labels       map[string]string `json:"labels,omitempty"`
 	UserData     string            `json:"userData,omitempty"`
+	// DiskSizeGB / DiskType override the provider's OS disk for this group
+	// (the models pool's SSD-class disk; 0 / "" = the provider's).
+	DiskSizeGB int32  `json:"diskSizeGB,omitempty"`
+	DiskType   string `json:"diskType,omitempty"`
+	// GPUs is the GPU count of the group's machine type (0 = none); managed
+	// node pools use it to ask for the cloud's GPU node image and driver.
+	GPUs int `json:"gpus,omitempty"`
 }
 
 // NodeGroup represents a running node group

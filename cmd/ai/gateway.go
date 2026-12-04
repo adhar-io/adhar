@@ -86,6 +86,35 @@ type llmConfig struct {
 	Keyed          bool
 	SecretPresent  bool
 	KeyedProviders []string
+	// What globalSettings.ai made of it (llm-secret-external.yaml.tmpl): the
+	// model every client names by default, the fallback, and whether the
+	// platform serves its own models / uses the external provider. Empty on a
+	// platform from before globalSettings.ai (then Model is the primary).
+	PrimaryModel    string
+	SecondaryModel  string
+	FastModel       string
+	EmbeddingModel  string
+	ModelsEnabled   bool
+	ExternalEnabled bool
+	// Posture says whether the four fields above were published at all.
+	Posture bool
+}
+
+// defaultModel is the model a CLI call names when --model is not given: the
+// platform's PRIMARY model, the keyed model on a platform from before
+// globalSettings.ai, else the platform's own default model when it serves
+// models, else the hosted default.
+func (c *llmConfig) defaultModel() string {
+	switch {
+	case c == nil:
+	case c.PrimaryModel != "":
+		return c.PrimaryModel
+	case c.ModelsEnabled:
+		return "local/default"
+	case c.Model != "":
+		return c.Model
+	}
+	return "claude-opus-4-5-20251101"
 }
 
 // readLLMConfig reports how the platform is keyed, without returning the key.
@@ -131,6 +160,15 @@ func (p *platform) readLLMConfig(ctx context.Context) (*llmConfig, error) {
 	}
 	if get("API_KEY", "apiKey") != "" {
 		cfg.Keyed = true
+	}
+	cfg.PrimaryModel = get("PRIMARY_MODEL", "primaryModel")
+	cfg.SecondaryModel = get("SECONDARY_MODEL", "secondaryModel")
+	cfg.FastModel = get("FAST_MODEL", "fastModel")
+	cfg.EmbeddingModel = get("EMBEDDING_MODEL", "embeddingModel")
+	if m, ok := s.Data["MODELS_ENABLED"]; ok {
+		cfg.Posture = true
+		cfg.ModelsEnabled = strings.TrimSpace(string(m)) == "true"
+		cfg.ExternalEnabled = strings.TrimSpace(string(s.Data["EXTERNAL_ENABLED"])) != "false"
 	}
 	return cfg, nil
 }
@@ -194,16 +232,15 @@ func dial(ctx context.Context, p *platform) (*gwClient, error) {
 	}
 
 	if c.model == "" {
+		// The platform's PRIMARY model (llmConfig.defaultModel): local/default
+		// when it serves its own models, else the keyed external model. The
+		// last resort is the hosted default; any name still routes, so a wrong
+		// guess fails with a provider error rather than a silent misroute.
 		cfg, err := p.readLLMConfig(ctx)
-		if err == nil && cfg.Model != "" {
-			c.model = cfg.Model
+		if err != nil {
+			cfg = nil
 		}
-	}
-	if c.model == "" {
-		// Last resort. Any model name still routes: the gateway's fallback rule
-		// sends an unmatched name to the OpenAI backend, so a wrong guess fails
-		// with a provider error rather than a silent misroute.
-		c.model = "claude-opus-4-5-20251101"
+		c.model = cfg.defaultModel()
 	}
 	return c, nil
 }

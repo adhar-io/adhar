@@ -83,10 +83,16 @@ local-zone = %s
 // the node disk type so both draw on the same GCP quota, and defaults to
 // pd-balanced when nothing is configured (the better choice when SSD quota
 // allows it).
+//
+// Under `disk_type: auto` it stays pd-standard — what adhar-block always was
+// with the old pd-standard default — whatever the boot disks resolved to: the
+// boot-disk resolution counted only boot disks against SSD_TOTAL_GB, and block
+// volumes (RustFS asks for 150 GiB) drawing on the same quota would exhaust it
+// at runtime. CI volumes have their own pd-balanced class (adhar-ci).
 func (p *Provider) persistentVolumeDiskType() string {
-	switch p.config.DiskType {
-	case "":
-		return "pd-balanced"
+	switch {
+	case p.config.isAutoDiskType():
+		return diskPdStandard
 	default:
 		return p.config.DiskType
 	}

@@ -1,0 +1,116 @@
+# Restarts langfuse-web once its Keycloak client exists.
+#
+# Langfuse reads AUTH_KEYCLOAK_* (envFrom Secret langfuse-oidc, optional) at
+# container start. That Secret is written by an ExternalSecret that depends on
+# Keycloak's realm job, which on a fresh cluster finishes minutes AFTER Langfuse
+# is already running — so the running server has no sign-in method at all
+# (password login is off) and nothing restarts it. This PostSync hook WAITS for
+# the Secret (a hook that skipped would never run again on a converged app —
+# the OpenBao lesson), then restarts the Deployment only if the newest web pod
+# started before the Secret was written: idempotent, no restart loop.
+#
+# The application/coder oidc-reload.yaml shape, for one Secret.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: langfuse-oidc-reload
+  namespace: adhar-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: langfuse-oidc-reload
+  namespace: adhar-system
+rules:
+  # By name: one Secret, one Deployment.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["langfuse-oidc"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["langfuse-web"]
+    verbs: ["get", "list", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: langfuse-oidc-reload
+  namespace: adhar-system
+subjects:
+  - kind: ServiceAccount
+    name: langfuse-oidc-reload
+    namespace: adhar-system
+roleRef:
+  kind: Role
+  name: langfuse-oidc-reload
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: langfuse-oidc-reload
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "13"
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      serviceAccountName: langfuse-oidc-reload
+      restartPolicy: Never
+      enableServiceLinks: false
+      containers:
+        - name: kubectl
+          image: docker.io/bitnamilegacy/kubectl:1.31
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -eu -o pipefail
+              NS=adhar-system
+              DEPLOY=langfuse-web
+              SECRET=langfuse-oidc
+
+              # 1. Wait (240 x 10s = 40 min: keycloak-db -> Keycloak -> realm
+              #    job -> ExternalSecret on a cold bootstrap) for the client
+              #    secret. Non-fatal on timeout, but say what it costs.
+              ok=""
+              for i in $(seq 1 240); do
+                if kubectl -n "$NS" get secret "$SECRET" \
+                     -o jsonpath='{.data.AUTH_KEYCLOAK_CLIENT_SECRET}' 2>/dev/null | grep -q .; then
+                  ok=1; break
+                fi
+                echo "waiting for $SECRET ($i)"
+                sleep 10
+              done
+              if [ -z "$ok" ]; then
+                echo "ERROR: $SECRET never appeared; Langfuse offers no sign-in until it is restarted after it does"
+                exit 0
+              fi
+
+              # 2. Restart only if the newest web pod predates the Secret
+              #    (RFC 3339 stamps compared by their digits). A pod list that
+              #    FAILS ends the hook; only a successful empty list restarts.
+              SECRET_TS=$(kubectl -n "$NS" get secret "$SECRET" -o jsonpath='{.metadata.creationTimestamp}')
+              if ! STARTED=$(kubectl -n "$NS" get pods -l app.kubernetes.io/name=langfuse,app.kubernetes.io/component=web \
+                               -o jsonpath='{range .items[*]}{.status.startTime}{"\n"}{end}'); then
+                echo "cannot list the Langfuse web pods; leaving it as-is (retries next sync)"
+                exit 0
+              fi
+              POD_TS=$(printf '%s\n' "$STARTED" | sort | tail -n 1)
+              if [ -n "$POD_TS" ] && [ "${POD_TS//[!0-9]/}" -gt "${SECRET_TS//[!0-9]/}" ]; then
+                echo "langfuse-web ($POD_TS) is newer than $SECRET ($SECRET_TS); nothing to do."
+                exit 0
+              fi
+              echo "Restarting $DEPLOY to load its Keycloak sign-in..."
+              kubectl -n "$NS" rollout restart deployment "$DEPLOY"
+              kubectl -n "$NS" rollout status deployment "$DEPLOY" --timeout=300s || true
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}

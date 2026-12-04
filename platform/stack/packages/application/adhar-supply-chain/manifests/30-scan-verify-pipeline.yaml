@@ -392,6 +392,21 @@ spec:
     - {name: verdict, description: "pass or fail against the severity threshold and licence deny-list"}
     - {name: summary, description: "Counts as compact JSON (adhar-scan-lib evaluate.jq)"}
     - {name: digest, description: "sha256 digest of the image that was scanned"}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: CONTEXT_TASK_RUN_NAME, value: "$(context.taskRun.name)"}
+      - {name: PARAM_BLOCKING, value: "$(params.blocking)"}
+      - {name: PARAM_IGNORE_UNFIXED, value: "$(params.ignoreUnfixed)"}
+      - {name: PARAM_IMAGE, value: "$(params.image)"}
+      - {name: PARAM_LICENSE_DENY, value: "$(params.licenseDeny)"}
+      - {name: PARAM_LICENSE_WARN, value: "$(params.licenseWarn)"}
+      - {name: PARAM_SCANNERS, value: "$(params.scanners)"}
+      - {name: PARAM_SCAN_TIMEOUT, value: "$(params.scanTimeout)"}
+      - {name: PARAM_SEVERITY, value: "$(params.severity)"}
   steps:
     - name: scan
       image: docker.io/aquasec/trivy:0.58.1
@@ -426,16 +441,16 @@ spec:
           IGNORE="$(workspaces.reports.path)/.git/adhar-scan/trivyignore.yaml"
         fi
         UNFIXED=""
-        [ "$(params.ignoreUnfixed)" = "true" ] && UNFIXED="--ignore-unfixed"
-        echo "Scanning $(params.image) ($(params.scanners)); ignore file ${IGNORE}"
+        [ "${PARAM_IGNORE_UNFIXED}" = "true" ] && UNFIXED="--ignore-unfixed"
+        echo "Scanning ${PARAM_IMAGE} (${PARAM_SCANNERS}); ignore file ${IGNORE}"
         date -u +%Y-%m-%dT%H:%M:%SZ > /work/started
         # No --severity and no --exit-code here: the report holds everything,
         # and `evaluate` applies the threshold. A non-zero exit is a Trivy
         # error, which the task's retries exist for.
         # shellcheck disable=SC2086
-        trivy image --scanners "$(params.scanners)" --ignorefile "$IGNORE" --show-suppressed $UNFIXED \
+        trivy image --scanners "${PARAM_SCANNERS}" --ignorefile "$IGNORE" --show-suppressed $UNFIXED \
           --format json --output /work/image.trivy.json \
-          --no-progress --timeout "$(params.scanTimeout)" "$(params.image)"
+          --no-progress --timeout "${PARAM_SCAN_TIMEOUT}" "${PARAM_IMAGE}"
         date -u +%Y-%m-%dT%H:%M:%SZ > /work/finished
         trivy --version | sed -n 's/^Version: //p' > /work/version
       volumeMounts:
@@ -480,15 +495,15 @@ spec:
             echo "WARNING: waivers.json could not be applied; digest-scoped waivers are ignored" >&2
           fi
         fi
-        jq -c -s --arg fail "$(params.severity)" --arg deny "$(params.licenseDeny)" --arg warn "$(params.licenseWarn)" \
+        jq -c -s --arg fail "${PARAM_SEVERITY}" --arg deny "${PARAM_LICENSE_DENY}" --arg warn "${PARAM_LICENSE_WARN}" \
           -f /lib/adhar-scan/evaluate.jq "$R" > /work/image.summary.json
         VERDICT=$(jq -r .verdict /work/image.summary.json)
         printf '%s' "$VERDICT" > "$(results.verdict.path)"
         jq -c 'del(.verdict)' /work/image.summary.json | tr -d '\n' > "$(results.summary.path)"
         echo "summary: $(cat /work/image.summary.json)"
         if [ "$VERDICT" = fail ]; then
-          echo "findings that fail the gate ($(params.severity)$([ -n "$(params.licenseDeny)" ] && echo "; licences denied: $(params.licenseDeny)")):"
-          jq -r -s --arg fail "$(params.severity)" --arg deny "$(params.licenseDeny)" -f /lib/adhar-scan/failing.jq "$R" | sort -u | head -200 || true
+          echo "findings that fail the gate (${PARAM_SEVERITY}$([ -n "${PARAM_LICENSE_DENY}" ] && echo "; licences denied: ${PARAM_LICENSE_DENY}")):"
+          jq -r -s --arg fail "${PARAM_SEVERITY}" --arg deny "${PARAM_LICENSE_DENY}" -f /lib/adhar-scan/failing.jq "$R" | sort -u | head -200 || true
         fi
         # And what was waived, by which rule: excused, never hidden.
         jq -r -s -f /lib/adhar-scan/waived.jq "$R" 2>/dev/null | sort -u > /work/waived.txt || true
@@ -500,14 +515,14 @@ spec:
           OUT="$(workspaces.reports.path)/.git/adhar-scan"; mkdir -p "$OUT"
           cp "$R" /work/image.summary.json "$OUT/"
           jq -n --arg s "$(cat /work/started)" --arg f "$(cat /work/finished)" --arg v "$(cat /work/version)" \
-            --arg run "$(context.taskRun.name)" --arg image "$(params.image)" \
+            --arg run "${CONTEXT_TASK_RUN_NAME}" --arg image "${PARAM_IMAGE}" \
             '{started: $s, finished: $f, trivyVersion: $v, taskRun: $run, image: $image}' > "$OUT/image.meta.json"
         fi
-        if [ "$VERDICT" = fail ] && [ "$(params.blocking)" = "true" ]; then
-          echo "$(params.severity) findings — gate failed." >&2
+        if [ "$VERDICT" = fail ] && [ "${PARAM_BLOCKING}" = "true" ]; then
+          echo "${PARAM_SEVERITY} findings — gate failed." >&2
           exit 1
         fi
-        echo "verdict: ${VERDICT}$([ "$(params.blocking)" = "true" ] || echo " (recorded; scan-gate decides)")"
+        echo "verdict: ${VERDICT}$([ "${PARAM_BLOCKING}" = "true" ] || echo " (recorded; scan-gate decides)")"
       volumeMounts:
         - {name: work, mountPath: /work}
         - {name: scan-lib, mountPath: /lib/adhar-scan, readOnly: true}

@@ -470,6 +470,16 @@ controller:
           readOnly: true
         - name: otel-engine-tmp
           mountPath: /tmp
+        # The Basic credential of Langfuse's platform project, for the GenAI
+        # fan-out (bearertokenauth/langfuse below reads this FILE and re-reads
+        # it when it changes). Optional: absent wherever the langfuse package
+        # is not installed (local, data-plane spokes) and on a fresh cluster
+        # until Langfuse's ExternalSecret has run — the kubelet fills the volume
+        # in when the Secret appears, and the extension retries every 30 s, so
+        # nothing has to restart this DaemonSet.
+        - name: langfuse-otlp
+          mountPath: /etc/langfuse-otlp
+          readOnly: true
   volumes:
     extra:
       - name: otel-engine-config
@@ -478,6 +488,13 @@ controller:
       - name: otel-engine-tmp
         emptyDir:
           sizeLimit: 16Mi
+      - name: langfuse-otlp
+        secret:
+          secretName: langfuse-project-keys
+          optional: true
+          items:
+            - key: otlp-basic-token
+              path: otlp-basic-token
 
 # The OpenTelemetry Engine's configuration: standard OpenTelemetry Collector
 # YAML (component names as `alloy otel components` prints them for v1.21.3).
@@ -501,6 +518,19 @@ extraObjects:
         extensions:
           health_check:
             endpoint: 0.0.0.0:13133
+          # Langfuse's OTLP endpoint takes `Authorization: Basic
+          # base64(<public key>:<secret key>)` of a project. The token is the
+          # langfuse-project-keys Secret's otlp-basic-token, mounted as a file
+          # (optional volume): a missing file is retried every 30 s for as long
+          # as it takes (max_retries 0) and never stops the engine, and a
+          # rotated Secret is picked up through the file watch.
+          bearertokenauth/langfuse:
+            scheme: Basic
+            filename: /etc/langfuse-otlp/otlp-basic-token
+            retry_on_failure:
+              enabled: true
+              max_retries: 0
+              interval: 30s
 
         receivers:
           # The OTLP door for application telemetry: every signal must land
@@ -592,6 +622,22 @@ extraObjects:
               - key: k8s.cluster.name
                 value: ${env:HUB_CLUSTER_NAME}
                 action: upsert
+          # The GenAI fan-out (traces/genai below) keeps a span only when it
+          # (a) names a model - agentgateway stamps gen_ai.request.model on
+          #     every LLM call and leaves it "" on MCP and other traffic - and
+          # (b) belongs to the PLATFORM organisation: adhar.organisation unset
+          #     or `adhar` - the rule tempo-tenant-router's platform pipeline
+          #     keeps. Only k8s_attributes can set it, by connection, after
+          #     transform/untrusted deleted whatever the sender wrote. A tenant's own instrumented app sending GenAI
+          #     spans to this OTLP door must never land in the platform's
+          #     Langfuse project, which platform staff read.
+          # A span matching ANY condition is dropped.
+          filter/genai:
+            error_mode: ignore
+            traces:
+              span:
+                - resource.attributes["adhar.organisation"] != nil and resource.attributes["adhar.organisation"] != "adhar"
+                - attributes["gen_ai.request.model"] == nil or attributes["gen_ai.request.model"] == ""
           batch: {}
 
         exporters:
@@ -622,9 +668,20 @@ extraObjects:
             endpoint: 127.0.0.1:14317
             tls:
               insecure: true
+          # GenAI spans to model monitoring (observability/langfuse), in-cluster
+          # and HTTP; the queue is small because GenAI traffic is a few spans
+          # a second, and a missing Langfuse (a cluster without the package)
+          # costs dropped spans
+          # and a log line, never Tempo's copy - that is a separate pipeline.
+          otlp_http/langfuse:
+            endpoint: http://langfuse-web.adhar-system.svc.cluster.local:3000/api/public/otel
+            auth:
+              authenticator: bearertokenauth/langfuse
+            sending_queue:
+              queue_size: 200
 
         service:
-          extensions: [health_check]
+          extensions: [health_check, bearertokenauth/langfuse]
           telemetry:
             logs:
               level: info
@@ -643,6 +700,14 @@ extraObjects:
               receivers: [otlp]
               processors: [memory_limiter, transform/untrusted, k8s_attributes, transform/organisation, resource/cluster, batch]
               exporters: [otlp_http/tempo]
+            # The SAME spans again (a receiver feeds every pipeline that names
+            # it), narrowed to the platform's GenAI calls and sent to
+            # Langfuse. Tempo keeps every span through the pipeline above;
+            # nothing here can drop or delay it.
+            traces/genai:
+              receivers: [otlp]
+              processors: [memory_limiter, transform/untrusted, k8s_attributes, transform/organisation, filter/genai, batch]
+              exporters: [otlp_http/langfuse]
             metrics:
               receivers: [otlp]
               processors: [memory_limiter, transform/untrusted, k8s_attributes, transform/organisation, batch]

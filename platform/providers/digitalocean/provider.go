@@ -68,6 +68,9 @@ type Config struct {
 	// (environments[].batchPool.machineType, provider.KeyBatchMachineType): what
 	// a scale path gives a pool droplet when the pool has no member to copy.
 	BatchSize string `json:"batchSize,omitempty"`
+	// ModelSize is the models node pool's droplet size
+	// (provider.KeyModelMachineType), for a scale path that finds it empty.
+	ModelSize string `json:"modelSize,omitempty"`
 	Image     string `json:"image"` // Default OS image
 	// PurgeOrphanedVolumes extends cluster deletion to unattached pvc-* volumes
 	// in the region that no other cluster tag claims (pre-tagging leftovers).
@@ -316,6 +319,8 @@ func parseProviderConfig(configMap map[string]interface{}) (*Config, error) {
 	doConfig.WorkerSize = provider.ConfigString(configMap, provider.KeyWorkerMachineType)
 	// The batch pool's own size, for a scale path that finds the pool empty.
 	doConfig.BatchSize = provider.ConfigString(configMap, provider.KeyBatchMachineType)
+	// The models pool's size, likewise (provider.KeyModelMachineType).
+	doConfig.ModelSize = provider.ConfigString(configMap, provider.KeyModelMachineType)
 
 	// Parse configuration section
 	if configSection, ok := configMap["config"].(map[string]interface{}); ok {
@@ -729,7 +734,11 @@ func (c *Config) workerSize(groupSize, membersSize string, managed bool) string 
 // group: the size its members run, else — for the batch pool, when it is empty —
 // the pool's configured size, else the configured/default worker size.
 func (c *Config) scaleWorkerSize(nodeGroup, membersSize string) string {
-	return c.workerSize(provider.EmptyBatchGroupType(nodeGroup, membersSize, c.BatchSize), membersSize, false)
+	groupSize := provider.EmptyBatchGroupType(nodeGroup, membersSize, c.BatchSize)
+	if groupSize == "" {
+		groupSize = provider.EmptyModelGroupType(nodeGroup, membersSize, c.ModelSize)
+	}
+	return c.workerSize(groupSize, membersSize, false)
 }
 
 // tokenFromEnv reads the API token from the environment, accepting both the

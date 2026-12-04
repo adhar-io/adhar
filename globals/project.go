@@ -81,6 +81,23 @@ const (
 	BatchNodePoolValue      = "batch"
 	BatchNodePoolTaintKey   = "adhar.io/batch"
 	BatchNodePoolTaintValue = "true"
+
+	// The models node pool: the node group self-hosted models are served from
+	// (globalSettings.ai.models). Same shape as the batch pool — the shared
+	// adhar.io/node-pool label with its own value, and its own NoSchedule taint
+	// so nothing but a model lands there. ModelNodeGroupName is reserved for the
+	// same reason as BatchNodeGroupName: a compute-mode worker is recognised as a
+	// pool node by its `-models-<index>` machine-name suffix.
+	ModelNodeGroupName      = "models"
+	ModelNodePoolValue      = "models"
+	ModelNodePoolTaintKey   = "adhar.io/models"
+	ModelNodePoolTaintValue = "true"
+	// GPUPresentLabel marks a node with an NVIDIA GPU the device plugin
+	// advertises as GPUResourceName. The Model composition picks vLLM on a
+	// models-pool node carrying it, llama.cpp otherwise.
+	GPUPresentLabel = "nvidia.com/gpu.present"
+	GPUResourceName = "nvidia.com/gpu"
+
 	// and it is NOT KeycloakCLIClientID. A token minted by `adhar auth` carries
 	// `azp: adhar-cli` (the client that asked for it) but `aud: [kubernetes,
 	// account]` — and the API server matches the AUDIENCE. Setting

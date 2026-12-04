@@ -1,0 +1,27 @@
+# A cluster whose models pool has only a CPU node: `engine: auto` resolves to llama.cpp.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: adhar-system
+  labels:
+    kubernetes.io/metadata.name: adhar-system
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop-dev
+  labels:
+    kubernetes.io/metadata.name: shop-dev
+    adhar.io/organisation: acme
+    adhar.io/environment: dev
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: models-1
+  labels:
+    adhar.io/node-pool: models
+status:
+  conditions:
+    - type: Ready
+      status: "True"

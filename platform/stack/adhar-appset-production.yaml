@@ -175,6 +175,15 @@ spec:
             category: "ai"
             plane: "control"
             manifestPath: "ai/llm-d/manifests"
+          # ON in production: the platform's own models (Qwen4 as local/default, fast,
+          # embedding) on the models node pool. Staging sets this element from
+          # globalSettings.ai.models.enabled.
+          - name: "adhar-models"
+            enabled: "true"
+            namespace: "adhar-system"
+            category: "ai"
+            plane: "control"
+            manifestPath: "ai/adhar-models/manifests"
           # The llm-d MODEL SERVER, one profile at a time: "llm-d-cpu" (Qwen2.5-0.5B,
           # any node, the development proof) or "llm-d-gpu" (Qwen3.6-27B-FP8 on ONE
           # GPU — the platform's self-hosted secondary model). Both Deployments are
@@ -739,6 +748,15 @@ spec:
             namespace: "adhar-system"
             category: "observability"
             manifestPath: "observability/tempo/manifests"
+          # Model monitoring (2026-12-05): Langfuse (LLM traces, prompts, evals;
+          # its own CNPG Database, Valkey Cache, RustFS bucket and the AI
+          # ClickHouse). Alloy sends agentgateway's GenAI spans to it. On wherever
+          # self-hosted models are on by default (cloud); off locally.
+          - name: "langfuse"
+            enabled: "true"
+            namespace: "adhar-system"
+            category: "observability"
+            manifestPath: "observability/langfuse/manifests"
           # pyroscope disabled by default: continuous profiling, opt-in per cluster.
           - name: "pyroscope"
             enabled: "false"

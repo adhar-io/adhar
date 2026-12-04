@@ -366,6 +366,22 @@ data:
       fi
     fi
 
+    # Hugging Face token for model downloads (gated repositories need one), staged
+    # by `adhar up` from ADHAR_HF_TOKEN (cmd/up/ai_seed.go) — possibly EMPTY, so
+    # the adhar-hf-token ExternalSecret always has a path to read. Seed-once,
+    # like the LLM credential: `adhar ai key set --provider huggingface` is the
+    # rotation path and must not be overwritten by the next sync. On STDIN.
+    HF_SEED_DIR=/etc/adhar-hf-seed
+    if [ -f "$HF_SEED_DIR/HF_TOKEN" ]; then
+      if bao kv get secret/huggingface >/dev/null 2>&1; then
+        log "Hugging Face token entry already present; leaving it alone"
+      elif printf '{"HF_TOKEN":"%s"}' "$(cat "$HF_SEED_DIR/HF_TOKEN")" | bao kv put secret/huggingface - >/dev/null 2>&1; then
+        log "  wrote secret/huggingface"
+      else
+        log "  WARNING: could not write secret/huggingface; run 'adhar ai key set --provider huggingface'"
+      fi
+    fi
+
     log "bootstrap complete"
   configure-oidc.sh: |
     #!/bin/sh
@@ -466,7 +482,7 @@ data:
     # viewers; an explicit deny overrides the broad secret/* grant. Without
     # this a platform-viewer, whose Kubernetes role cannot read Secrets,
     # could read the bootstrap admin passwords here.
-    PLATFORM_DENY='path "secret/data/adhar/*" { capabilities = ["deny"] }\npath "secret/metadata/adhar/*" { capabilities = ["deny"] }\npath "secret/data/adhar-ai/*" { capabilities = ["deny"] }\npath "secret/metadata/adhar-ai/*" { capabilities = ["deny"] }\npath "secret/data/vllm/*" { capabilities = ["deny"] }\npath "secret/metadata/vllm/*" { capabilities = ["deny"] }\n'
+    PLATFORM_DENY='path "secret/data/adhar/*" { capabilities = ["deny"] }\npath "secret/metadata/adhar/*" { capabilities = ["deny"] }\npath "secret/data/adhar-ai/*" { capabilities = ["deny"] }\npath "secret/metadata/adhar-ai/*" { capabilities = ["deny"] }\npath "secret/data/vllm/*" { capabilities = ["deny"] }\npath "secret/metadata/vllm/*" { capabilities = ["deny"] }\npath "secret/data/huggingface" { capabilities = ["deny"] }\npath "secret/metadata/huggingface" { capabilities = ["deny"] }\n'
     printf "path \"secret/*\" { capabilities = [\"create\",\"read\",\"update\",\"delete\",\"list\",\"patch\"] }\npath \"sys/mounts\" { capabilities = [\"read\",\"list\"] }\npath \"auth/token/lookup-self\" { capabilities = [\"read\"] }\n${PLATFORM_DENY}" \
       | bao policy write platform-developer - >/dev/null 2>&1 || log "ERROR: policy platform-developer write failed"
     printf "path \"secret/*\" { capabilities = [\"read\",\"list\"] }\npath \"sys/mounts\" { capabilities = [\"read\",\"list\"] }\n${PLATFORM_DENY}" \
@@ -564,6 +580,9 @@ spec:
             - name: ai-llm-seed
               mountPath: /etc/adhar-ai-seed
               readOnly: true
+            - name: hf-token-seed
+              mountPath: /etc/adhar-hf-seed
+              readOnly: true
       volumes:
         - name: script
           configMap:
@@ -576,6 +595,12 @@ spec:
         - name: ai-llm-seed
           secret:
             secretName: adhar-ai-llm-seed
+            optional: true
+        # The Hugging Face token `adhar up` stages on a platform that serves its
+        # own models (cmd/up/ai_seed.go, ADHAR_HF_TOKEN). Optional, like the above.
+        - name: hf-token-seed
+          secret:
+            secretName: adhar-hf-token-seed
             optional: true
 ---
 # Keeps the OIDC (Keycloak) sign-in converged — see oidc-reconcile.sh above for

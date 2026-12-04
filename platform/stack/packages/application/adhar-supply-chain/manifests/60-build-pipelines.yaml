@@ -55,6 +55,14 @@ spec:
     - {name: output}
   results:
     - {name: commit, description: "the cloned commit SHA"}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_REVISION, value: "$(params.revision)"}
+      - {name: PARAM_URL, value: "$(params.url)"}
   steps:
     - name: clone
       image: alpine/git:2.45.2
@@ -72,7 +80,7 @@ spec:
         set -e
         DIR="$(workspaces.output.path)"
         rm -rf "${DIR:?}/"* 2>/dev/null || true
-        URL="$(params.url)"
+        URL="${PARAM_URL}"
         AUTH=""
         case "$URL" in
           http://gitea-http.adhar-system.svc.cluster.local:3000/*|http://gitea-http:3000/*|http://gitea-argocd.adhar-system.svc.cluster.local:3000/*)
@@ -81,12 +89,12 @@ spec:
             fi ;;
         esac
         if [ -n "$AUTH" ]; then
-          git -c http.extraHeader="$AUTH" clone --depth 1 -b "$(params.revision)" "$URL" "$DIR"
+          git -c http.extraHeader="$AUTH" clone --depth 1 -b "${PARAM_REVISION}" "$URL" "$DIR"
         else
-          git clone --depth 1 -b "$(params.revision)" "$URL" "$DIR"
+          git clone --depth 1 -b "${PARAM_REVISION}" "$URL" "$DIR"
         fi
         git -C "$DIR" rev-parse HEAD | tr -d '\n' > "$(results.commit.path)"
-        echo "cloned $(params.url)@$(params.revision)"
+        echo "cloned ${PARAM_URL}@${PARAM_REVISION}"
 ---
 # Cloud Native Buildpacks build (creator lifecycle) → push to Harbor. No Dockerfile.
 apiVersion: tekton.dev/v1
@@ -153,17 +161,35 @@ spec:
     # The checkout is mounted HERE, not at Tekton's default /workspace/source:
     # that path belongs to the lifecycle's private copy (see prepare).
     - {name: source, mountPath: /workspace/checkout}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_DEFAULT_JVM_VERSION, value: "$(params.defaultJvmVersion)"}
+      - {name: PARAM_E2E, value: "$(params.e2e)"}
+      - {name: PARAM_EXTRA_TAG, value: "$(params.extra-tag)"}
+      - {name: PARAM_GO_VERSION, value: "$(params.goVersion)"}
+      - {name: PARAM_IMAGE, value: "$(params.image)"}
+      - {name: PARAM_JDK_VERSION, value: "$(params.jdkVersion)"}
+      - {name: PARAM_MAVEN_VERSION, value: "$(params.mavenVersion)"}
+      - {name: PARAM_NODE_VERSION, value: "$(params.nodeVersion)"}
+      - {name: PARAM_PLATFORM_NPM_SCOPES, value: "$(params.platformNpmScopes)"}
+      - {name: PARAM_PYTHON_VERSION, value: "$(params.pythonVersion)"}
+      - {name: PARAM_SUBDIRECTORY, value: "$(params.subdirectory)"}
+      - {name: PARAM_TAG_LATEST, value: "$(params.tag-latest)"}
   steps:
     - name: toolchain
       image: docker.io/library/bash:5.2
       script: |
         #!/usr/bin/env bash
-        printf '%s' "$(params.jdkVersion)"    > "$(results.jdk.path)"
-        printf '%s' "$(params.mavenVersion)"  > "$(results.maven.path)"
-        printf '%s' "$(params.nodeVersion)"   > "$(results.node.path)"
-        printf '%s' "$(params.goVersion)"     > "$(results.go.path)"
-        printf '%s' "$(params.pythonVersion)" > "$(results.python.path)"
-        printf '%s' "$(params.e2e)"           > "$(results.e2e.path)"
+        printf '%s' "${PARAM_JDK_VERSION}"    > "$(results.jdk.path)"
+        printf '%s' "${PARAM_MAVEN_VERSION}"  > "$(results.maven.path)"
+        printf '%s' "${PARAM_NODE_VERSION}"   > "$(results.node.path)"
+        printf '%s' "${PARAM_GO_VERSION}"     > "$(results.go.path)"
+        printf '%s' "${PARAM_PYTHON_VERSION}" > "$(results.python.path)"
+        printf '%s' "${PARAM_E2E}"           > "$(results.e2e.path)"
     # The CNB lifecycle runs as the builder image's `cnb` user, but the workspace
     # PVC arrives owned by whoever cloned into it, so the first thing npm/maven
     # does — creating node_modules or target/ — failed with
@@ -213,7 +239,7 @@ spec:
         APP_ROOT=/workspace/source
         mkdir -p "$APP_ROOT"
         cp -a "$(workspaces.source.path)/." "$APP_ROOT/"
-        APP="$APP_ROOT/$(params.subdirectory)"
+        APP="$APP_ROOT/${PARAM_SUBDIRECTORY}"
         APP="${APP%/}"
         rm -rf "$APP/node_modules"
         chown -R 1001:1000 "$APP_ROOT"
@@ -257,7 +283,7 @@ spec:
           NPMRC="${APPDIR_NPM}/.npmrc"
           touch "$NPMRC"
           NEXUS_HOST="${NEXUS_NPM#*://}"
-          for scope in $(params.platformNpmScopes); do
+          for scope in ${PARAM_PLATFORM_NPM_SCOPES}; do
             # Drop any existing mapping for this scope, whatever it pointed at.
             sed -i "\|^${scope}:registry=|d" "$NPMRC"
             printf '%s:registry=%s\n' "$scope" "$NEXUS_NPM" >> "$NPMRC"
@@ -458,17 +484,17 @@ spec:
           if [ ! -s /platform/env/BP_NODE_VERSION ] && { [ -f "$APP/.nvmrc" ] || [ -f "$APP/.node-version" ] || grep -Eq '"node"[[:space:]]*:' "$APP/package.json"; }; then
             echo "  node: node-engine reads the repository's own .nvmrc / .node-version / engines.node"
           else
-            runtime_default BP_NODE_VERSION "$(params.nodeVersion)" node-engine "$(results.node.path)"
+            runtime_default BP_NODE_VERSION "${PARAM_NODE_VERSION}" node-engine "$(results.node.path)"
           fi
         fi
         # Go and Python: go-dist and cpython read nothing but their BP_*
         # variable, so the image got the buildpack's default (Go 1.26, Python
         # 3.11) whatever go.mod or .python-version said.
         if [ -f "$APP/go.mod" ]; then
-          runtime_default BP_GO_VERSION "$(params.goVersion)" go-dist "$(results.go.path)"
+          runtime_default BP_GO_VERSION "${PARAM_GO_VERSION}" go-dist "$(results.go.path)"
         fi
         if [ -f "$APP/requirements.txt" ] || [ -f "$APP/pyproject.toml" ] || [ -f "$APP/Pipfile" ] || [ -f "$APP/setup.py" ] || [ -f "$APP/.python-version" ] || [ -f "$APP/runtime.txt" ]; then
-          runtime_default BP_CPYTHON_VERSION "$(params.pythonVersion)" cpython "$(results.python.path)"
+          runtime_default BP_CPYTHON_VERSION "${PARAM_PYTHON_VERSION}" cpython "$(results.python.path)"
         fi
 
         # The JDK, for every JVM build — Gradle, and Maven without the platform's
@@ -495,23 +521,23 @@ spec:
         if [ -f "$APP/pom.xml" ] || [ -f "$APP/build.gradle" ] || [ -f "$APP/build.gradle.kts" ] || [ -f "$APP/gradlew" ]; then
           if [ -s /platform/env/BP_JVM_VERSION ]; then
             echo "  BP_JVM_VERSION=$(cat /platform/env/BP_JVM_VERSION) (declared in project.toml)"
-          elif [ -n "$(params.jdkVersion)" ]; then
+          elif [ -n "${PARAM_JDK_VERSION}" ]; then
             # The repository said so elsewhere (.java-version, .sdkmanrc,
             # .tool-versions, the POM's compiler release) — detect-toolchain
             # read it, so it is the project's version, not the pipeline's.
-            printf '%s' "$(params.jdkVersion)" > /platform/env/BP_JVM_VERSION
-            echo "  BP_JVM_VERSION=$(params.jdkVersion) (declared by the repository)"
+            printf '%s' "${PARAM_JDK_VERSION}" > /platform/env/BP_JVM_VERSION
+            echo "  BP_JVM_VERSION=${PARAM_JDK_VERSION} (declared by the repository)"
           else
-            printf '%s' "$(params.defaultJvmVersion)" > /platform/env/BP_JVM_VERSION
-            echo "  BP_JVM_VERSION=$(params.defaultJvmVersion) (platform default: the repository declared no JDK anywhere)"
+            printf '%s' "${PARAM_DEFAULT_JVM_VERSION}" > /platform/env/BP_JVM_VERSION
+            echo "  BP_JVM_VERSION=${PARAM_DEFAULT_JVM_VERSION} (platform default: the repository declared no JDK anywhere)"
           fi
           # A Maven wrapper pins the exact Maven the project builds with; the
           # buildpack must use that one, not its bundled default. Only a full
           # x.y.z is a pin — detect-toolchain's family fallback (3.9) is for
           # image tags, and is not written here.
-          if [ -f "$APP/pom.xml" ] && [ ! -s /platform/env/BP_MAVEN_VERSION ] && printf '%s' "$(params.mavenVersion)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            printf '%s' "$(params.mavenVersion)" > /platform/env/BP_MAVEN_VERSION
-            echo "  BP_MAVEN_VERSION=$(params.mavenVersion) (pinned by the repository's Maven wrapper)"
+          if [ -f "$APP/pom.xml" ] && [ ! -s /platform/env/BP_MAVEN_VERSION ] && printf '%s' "${PARAM_MAVEN_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            printf '%s' "${PARAM_MAVEN_VERSION}" > /platform/env/BP_MAVEN_VERSION
+            echo "  BP_MAVEN_VERSION=${PARAM_MAVEN_VERSION} (pinned by the repository's Maven wrapper)"
           fi
         fi
         # The lifecycle runs as 1001:1000 and only reads these files.
@@ -635,11 +661,11 @@ spec:
       command: ["/bin/bash", "-c"]
       args:
         - >-
-          if [ "$(params.tag-latest)" = "true" ];
-          then set -- "-tag=$(params.image):$(params.extra-tag)" "$(params.image):latest";
-          else set -- "$(params.image):$(params.extra-tag)"; fi;
+          if [ "${PARAM_TAG_LATEST}" = "true" ];
+          then set -- "-tag=${PARAM_IMAGE}:${PARAM_EXTRA_TAG}" "${PARAM_IMAGE}:latest";
+          else set -- "${PARAM_IMAGE}:${PARAM_EXTRA_TAG}"; fi;
           SOURCE_DATE_EPOCH="$(date +%s)" exec /cnb/lifecycle/creator
-          "-app=/workspace/source/$(params.subdirectory)"
+          "-app=/workspace/source/${PARAM_SUBDIRECTORY}"
           "-platform=/platform"
           "$@"
       volumeMounts:

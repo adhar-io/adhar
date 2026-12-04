@@ -1,0 +1,89 @@
+# agentgateway — where a request goes when no named rule claims it: an unknown
+# model name, a body with no `model`, GET /v1/models, ... (see llm-routes.yaml).
+#
+# Rendered at staging (globalSettings.ai, recorded on the AdharPlatform spec):
+#
+#   models on,  external off  -> llm-local-default: the platform's default
+#                                model (Service model-default, composed by the
+#                                Model that answers local/default). An unknown
+#                                name must NOT leave the cluster for a provider
+#                                nobody enabled.
+#   otherwise                 -> llm-openai: the external OpenAI-compatible
+#                                provider (OpenRouter by default), today's
+#                                behaviour — and what a platform staged before
+#                                globalSettings.ai existed renders.
+#
+# A route of its own, with a single rule that has no header match: strictly less
+# specific than every named rule (llm-routes.yaml and each Model's composed
+# route), so it never shadows one, whatever the creation order.
+---
+# The default model, addressed by DNS name like llm-vllm: resolved at request
+# time, so with no model serving the gateway stays Programmed and only the
+# requests that land here fail.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: llm-local-default
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: llm-local-default
+    app.kubernetes.io/part-of: agentgateway
+    adhar.io/component: ai
+    adhar.io/plane: control
+    adhar.io/optional-dependency: adhar-models
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  ai:
+    provider:
+      openai: {}
+      host: model-default.adhar-system.svc.cluster.local
+      port: 8000
+  policies:
+    ai:
+      # Without routes an AI backend parses EVERY path as a chat completion:
+      # /v1/embeddings answered 400 "missing field messages" (agentgateway v1.5.0).
+      routes:
+        /v1/chat/completions: Completions
+        /v1/embeddings: Embeddings
+        /v1/rerank: Rerank
+        "*": Passthrough
+    http:
+      requestTimeout: 600s
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: agentgateway-llm-fallback
+  namespace: adhar-system
+  labels:
+    # Selected by the guardrails and budget policies (guardrails.yaml).
+    adhar.io/llm-route: "true"
+    app.kubernetes.io/name: agentgateway-llm
+    app.kubernetes.io/part-of: agentgateway
+    adhar.io/component: ai
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  parentRefs:
+    - name: adhar-ai-gateway
+      namespace: adhar-system
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+{{- if and .AIModelsEnabled (not .AIExternalEnabled) }}
+        # Models on, external provider off: the default model.
+        - name: llm-local-default
+{{- else }}
+        # It must point at a backend whose credential is actually populated: a
+        # backend whose key is missing is never Accepted, and every request
+        # that falls through answers `500 reason=NotFound service not found` —
+        # which reads as a broken route rather than an unset key.
+        - name: llm-openai
+{{- end }}
+          group: agentgateway.dev
+          kind: AgentgatewayBackend

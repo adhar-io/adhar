@@ -45,8 +45,8 @@ func collectAutoscaling(ctx context.Context) *NodeAutoscalingView {
 
 // autoscalingRows is one row per node group the autoscaler manages: GROUP, NODES,
 // RANGE, SCALED UP, SCALED DOWN, IDLE SINCE, LAST DECISION. Times are relative to
-// now. The batch pool's row appears when the spec declares a pool or the status
-// still reports one.
+// now. Each dedicated pool's row (batch, models) appears when the spec declares
+// the pool or the status still reports one.
 func autoscalingRows(v *NodeAutoscalingView, now time.Time) [][]string {
 	if v == nil {
 		return nil
@@ -72,23 +72,46 @@ func autoscalingRows(v *NodeAutoscalingView, now time.Time) [][]string {
 	}
 	rows := [][]string{{spec.NodeGroup, workers, rng, up, down, idle, reason}}
 
-	var pool *v1alpha1.BatchPoolSpec
+	var batch *poolBounds
 	if v.Spec != nil && v.Spec.BatchPool != nil {
 		p := v.Spec.BatchPool.WithDefaults()
-		pool = &p
+		batch = &poolBounds{p.NodeGroup, p.MinNodes, p.MaxNodes}
 	}
-	var pst *v1alpha1.BatchPoolStatus
+	var models *poolBounds
+	if v.Spec != nil && v.Spec.ModelPool != nil {
+		p := v.Spec.ModelPool.WithDefaults()
+		models = &poolBounds{p.NodeGroup, p.MinNodes, p.MaxNodes}
+	}
+	var batchSt, modelsSt *v1alpha1.BatchPoolStatus
 	if st != nil {
-		pst = st.BatchPool
+		batchSt, modelsSt = st.BatchPool, st.ModelPool
 	}
+	if r := poolRow(v1alpha1.DefaultBatchPoolNodeGroup, "batch pool", batch, batchSt, enabled, now); r != nil {
+		rows = append(rows, r)
+	}
+	if r := poolRow(v1alpha1.DefaultModelPoolNodeGroup, "models pool", models, modelsSt, enabled, now); r != nil {
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+// poolBounds is a dedicated pool's declared group and range.
+type poolBounds struct {
+	group    string
+	min, max int32
+}
+
+// poolRow is a dedicated pool's row, nil when the pool is neither declared nor
+// still reported.
+func poolRow(defaultGroup, what string, pool *poolBounds, pst *v1alpha1.BatchPoolStatus, enabled bool, now time.Time) []string {
 	if pool == nil && pst == nil {
-		return rows
+		return nil
 	}
-	group, prng := v1alpha1.DefaultBatchPoolNodeGroup, "off"
+	group, prng := defaultGroup, "off"
 	if pool != nil {
-		group = pool.NodeGroup
+		group = pool.group
 		if enabled {
-			prng = fmt.Sprintf("%d–%d", pool.MinNodes, pool.MaxNodes)
+			prng = fmt.Sprintf("%d–%d", pool.min, pool.max)
 		}
 	}
 	nodes, pup, pdown, pidle, preason := "-", "never", "never", "-", "no decision yet"
@@ -102,7 +125,7 @@ func autoscalingRows(v *NodeAutoscalingView, now time.Time) [][]string {
 	if pool == nil {
 		preason = "no longer declared: " + preason
 	}
-	return append(rows, []string{group + " (batch pool)", nodes, prng, pup, pdown, pidle, preason})
+	return []string{group + " (" + what + ")", nodes, prng, pup, pdown, pidle, preason}
 }
 
 func ago(t *metav1.Time, now time.Time, none string) string {

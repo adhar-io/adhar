@@ -1,0 +1,49 @@
+# Langfuse at langfuse.<host> through the platform Gateway (adhar-gateway; TLS
+# terminates there with adhar-cert). Templated (.yaml.tmpl, rendered when the
+# stack is staged) so the hostname is the platform's own domain on every cloud.
+#
+# Two doors, by path:
+#   /api/public/  the SDK and OTLP ingestion API (/api/public/otel), plus the
+#                 health endpoints. Machines authenticate with the project's
+#                 key pair (Basic auth), never with a browser session, so this
+#                 goes STRAIGHT to Langfuse — through the edge proxy every SDK
+#                 call would be redirected to Keycloak.
+#   everything else  the UI, its tRPC API and the NextAuth sign-in/callback,
+#                 behind the oauth2-proxy (sso.yaml) that admits platform-admin
+#                 and platform-engineer only. The callback must stay behind it:
+#                 a route that let /api/auth/ bypass the proxy would let anyone
+#                 who can register in Keycloak complete a Langfuse sign-in.
+#
+# Wave 6: after the proxy (wave 5) — a route whose backend Service does not
+# exist yet is Degraded and deadlocks the sync.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: langfuse
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse
+    app.kubernetes.io/part-of: langfuse
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  parentRefs:
+    - name: adhar-gateway
+      namespace: adhar-system
+  hostnames:
+    - langfuse.{{ .Host }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/public/
+      backendRefs:
+        - name: langfuse-web
+          port: 3000
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: langfuse-oauth2-proxy
+          port: 4180

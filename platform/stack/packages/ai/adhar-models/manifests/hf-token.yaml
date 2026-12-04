@@ -1,0 +1,42 @@
+# The Hugging Face token the platform's model downloads use — needed for GATED
+# repositories (Llama, Gemma), harmless for every other one.
+#
+# Git carries a pointer, never the value. `adhar up` stages ADHAR_HF_TOKEN
+# (possibly EMPTY) on a platform that serves models; the OpenBao bootstrap Job
+# imports it once into secret/huggingface; `adhar ai key set --provider
+# huggingface` replaces it. This ExternalSecret projects it as Secret
+# adhar-hf-token, key HF_TOKEN — the default every Model's download mounts
+# (optional: true), platform/models.HFTokenSecret / HFTokenKey.
+#
+# An empty token is "no token" to every downloader. `adhar up` and `adhar ai
+# models add` refuse a gated model while no token is configured, naming
+# ADHAR_HF_TOKEN, so an empty value here never reaches a gated download.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: adhar-hf-token
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: adhar-models
+    adhar.io/component: ai
+    adhar.io/plane: control
+  annotations:
+    # A platform brought up before the token path existed has no entry until
+    # `adhar ai key set --provider huggingface`; models from ungated
+    # repositories do not need it.
+    adhar.io/optional: "true"
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault
+    kind: ClusterSecretStore
+  target:
+    name: adhar-hf-token
+    creationPolicy: Owner
+  data:
+    - secretKey: HF_TOKEN
+      remoteRef:
+        key: huggingface
+        property: HF_TOKEN
+        conversionStrategy: Default

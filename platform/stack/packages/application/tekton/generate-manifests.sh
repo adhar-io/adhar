@@ -176,6 +176,47 @@ if tpl != {"securityContext": {"fsGroup": 1000, "fsGroupChangePolicy": "Always"}
 print("platform settings: config-defaults default-pod-template (fsGroup 1000, Always), feature-flags set-security-context=true")
 PYEOF
 
+# tekton-triggers-core-interceptors: a preferred pod anti-affinity across nodes.
+# Every EventListener trigger calls this one Service for its `cel` interceptor.
+# On GCP (2026-12-04) its one pod sat on a worker that went NotReady, and
+# el-app-ci logged `Post ".../cel": net/http: TLS handshake timeout`, then
+# `connection refused`, for ~12 pushes over three minutes; Gitea delivers a push
+# once, so each of those builds was silently lost. The app-ci catch-up in
+# adhar-supply-chain (76-app-ci-catchup.yaml) is what recovers them.
+#
+# ONE replica stays, as for every package (TestNoPackageWorkloadShipsMoreThanOneReplica:
+# HA is the cluster's choice, not a manifest default), and so no
+# PodDisruptionBudget: on one replica it would block every drain. The
+# anti-affinity costs nothing at one replica and spreads the pods the moment a
+# cluster runs more. More than one is safe: every replica serves the
+# certificate in Secret tekton-triggers-core-interceptors-certs (read per
+# handshake through an informer), and a replica that loses the race to fill an
+# empty Secret gets a conflict on its resourceVersion-guarded Update instead of
+# writing a second CA (triggers v0.37.3 pkg/interceptors/server/server.go
+# createCerts). PREFERRED, not required: on single-node Kind a required rule
+# would leave a second pod Pending. The step stops if the Deployment is not
+# there to patch.
+python3 - ${INSTALL_YAML} <<'PYEOF'
+import sys, yaml
+
+path = sys.argv[1]
+docs = [d for d in yaml.safe_load_all(open(path)) if d]
+NAME = "tekton-triggers-core-interceptors"
+found = [d for d in docs if d.get("kind") == "Deployment" and d["metadata"].get("name") == NAME]
+if len(found) != 1:
+    sys.exit(f"interceptor spread: expected one Deployment/{NAME}, found {len(found)}")
+dep = found[0]
+selector = dep["spec"]["selector"]["matchLabels"]
+dep["spec"]["template"]["spec"]["affinity"] = {"podAntiAffinity": {
+    "preferredDuringSchedulingIgnoredDuringExecution": [{
+        "weight": 100,
+        "podAffinityTerm": {"topologyKey": "kubernetes.io/hostname",
+                            "labelSelector": {"matchLabels": dict(selector)}}}]}}
+with open(path, "w") as fh:
+    yaml.safe_dump_all(docs, fh, default_flow_style=False, sort_keys=False)
+print(f"interceptor spread: Deployment/{NAME} preferred anti-affinity across nodes")
+PYEOF
+
 # Upstream Tekton ships its own Namespace objects (tekton-pipelines,
 # tekton-pipelines-resolvers) labelled pod-security.kubernetes.io/enforce:
 # restricted. Rebased onto adhar-system (ADR-0011) they become the PLATFORM

@@ -26,8 +26,14 @@
 # (its `sub` is this ServiceAccount) and names the single model; it composes
 # with the human and agent rules in ai/agentgateway (Allow rules merge,
 # default-deny). There is no MCP grant, so tools/list for this identity is empty.
-# The model is the platform default (`MODEL` in the adhar-ai-llm Secret); the
-# CR and the rule below must agree — TestK8sGPTUsesOneModelThroughTheGateway.
+# The model is rendered at seed time (this file is a template —
+# BuildCustomizationSpec.AIK8sGPTModel): `local/fast` when the platform serves
+# its own models — k8sgpt runs one short completion per unhealthy object,
+# continuously and in the background, so it takes the small fast model and
+# leaves local/default's capacity to the interactive agents (`local/default`
+# when the catalog serves no fast model); `openai/gpt-4o-mini` through the
+# hosted OpenAI backend when the platform serves none. The CR and the rule
+# below must agree — TestK8sGPTUsesOneModelThroughTheGateway renders both.
 #
 # `anonymized: true`: names, namespaces and labels are masked before the prompt
 # leaves the cluster for a hosted model; k8sgpt un-masks them in the Result.
@@ -142,7 +148,7 @@ spec:
           - >-
             default(jwt.sub, "") == "system:serviceaccount:adhar-system:k8sgpt-gateway"
             && request.path.startsWith("/v1/")
-            && default(request.headers["x-model"], "") == "openai/gpt-4o-mini"
+            && default(request.headers["x-model"], "") == "{{ .AIK8sGPTModel }}"
 ---
 # What the scanner may READ. The operator's dynamicRBAC binds the scanner's
 # ServiceAccount (`k8sgpt-<namespace>`) to a role that misses the cluster-scoped
@@ -198,7 +204,7 @@ spec:
     enabled: true
     backend: openai
     baseUrl: http://adhar-ai-gateway.adhar-system.svc.cluster.local:8080/v1
-    model: openai/gpt-4o-mini
+    model: "{{ .AIK8sGPTModel }}"
     secret:
       name: k8sgpt-gateway-token
       key: api-key

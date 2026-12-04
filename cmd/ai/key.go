@@ -76,13 +76,16 @@ Providers:
   openai      gpt-*, o1-* models
   openrouter  OpenAI-compatible; model ids look like openai/gpt-4o-mini
   local       adhar-controlplane inference; needs no key at all
+  huggingface the token the platform's model downloads use (gated models such
+              as Llama and Gemma); from $ADHAR_HF_TOKEN with --from-env
 
 Other properties of the entry (the provider you are not setting, the budgets) are
 left as they are, so setting a second provider does not erase the first.`,
 	Example: `  adhar ai key set                                     # prompts, Anthropic
   adhar ai key set --provider openrouter --model openai/gpt-4o-mini
   ADHAR_AI_LLM_API_KEY=sk-... adhar ai key set --provider openai --from-env
-  adhar ai key set --provider local                    # no key required`,
+  adhar ai key set --provider local                    # no key required
+  ADHAR_HF_TOKEN=hf_... adhar ai key set --provider huggingface --from-env`,
 	RunE:         runKeySet,
 	SilenceUsage: true,
 }
@@ -95,7 +98,7 @@ var keyStatusCmd = &cobra.Command{
 }
 
 func init() {
-	keySetCmd.Flags().StringVar(&keyProvider, "provider", "anthropic", "Provider: anthropic|openai|openrouter|openai-compatible|local")
+	keySetCmd.Flags().StringVar(&keyProvider, "provider", "anthropic", "Provider: anthropic|openai|openrouter|openai-compatible|local|huggingface")
 	keySetCmd.Flags().StringVar(&keyModel, "model", "", "Default model id (a sensible per-provider default is used)")
 	keySetCmd.Flags().StringVar(&keyEndpoint, "endpoint", "", "Base URL, for openai-compatible or self-hosted providers")
 	keySetCmd.Flags().BoolVar(&keyFromEnv, "from-env", false, "Read the key from $ADHAR_AI_LLM_API_KEY instead of prompting")
@@ -154,6 +157,9 @@ func def(v, fallback string) string {
 
 func runKeySet(cmd *cobra.Command, _ []string) error {
 	ctx := ensureContext(cmd.Context())
+	if strings.EqualFold(keyProvider, "huggingface") || strings.EqualFold(keyProvider, "hf") {
+		return runHFKeySet(ctx)
+	}
 	prof, err := profileFor(keyProvider, keyModel, keyEndpoint)
 	if err != nil {
 		return err
@@ -235,20 +241,75 @@ func runKeySet(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+// hfTokenSecret / hfTokenPath: where the Hugging Face token lives.
+const (
+	hfTokenExternalSecret = "adhar-hf-token"
+	hfTokenPath           = "secret/huggingface"
+)
+
+// runHFKeySet writes the Hugging Face token into OpenBao secret/huggingface
+// (HF_TOKEN), where the adhar-hf-token ExternalSecret projects it for the
+// model downloads. Same discipline as the LLM key: prompt or env, stdin only.
+func runHFKeySet(ctx context.Context) error {
+	p, err := newPlatform()
+	if err != nil {
+		return err
+	}
+	if _, err := p.clients.CoreV1().Pods(p.ns).Get(ctx, openbaoPod, metav1.GetOptions{}); err != nil {
+		return fmt.Errorf("the secrets backend pod %s/%s is not there — is security/openbao installed? %w", p.ns, openbaoPod, err)
+	}
+	token, err := readSecretValue("ADHAR_HF_TOKEN", "Hugging Face token")
+	if err != nil {
+		return err
+	}
+	rootToken, err := p.openbaoRootToken(ctx)
+	if err != nil {
+		return err
+	}
+	script := `
+set -eu
+IFS= read -r BAO_TOKEN
+IFS= read -r K
+export BAO_TOKEN
+bao kv put ` + hfTokenPath + ` "HF_TOKEN=$K" >/dev/null
+echo put
+`
+	cmd := []string{"env", "BAO_ADDR=http://127.0.0.1:8200", "sh", "-c", script}
+	if _, errOut, err := p.exec(ctx, openbaoPod, "", cmd, strings.NewReader(rootToken+"\n"+token+"\n")); err != nil {
+		return fmt.Errorf("writing %s in %s: %w: %s", hfTokenPath, openbaoPod, err, strings.TrimSpace(errOut))
+	}
+	fmt.Printf("\n  wrote %s (HF_TOKEN)\n", hfTokenPath)
+	if p.externalSecretExists(ctx, hfTokenExternalSecret) {
+		if err := p.forceSyncExternalSecret(ctx, hfTokenExternalSecret); err != nil {
+			fmt.Printf("  %s\n", helpers.WarningStyle.Render("could not annotate the ExternalSecret; it will refresh on its own interval: "+err.Error()))
+		}
+	}
+	fmt.Println()
+	hint("A model that failed on a gated repository retries its download on its own; check:  adhar ai models list")
+	fmt.Println()
+	return nil
+}
+
 // readKey obtains the key without it ever reaching argv or a file.
 func readKey() (string, error) {
+	return readSecretValue("ADHAR_AI_LLM_API_KEY", "provider API key")
+}
+
+// readSecretValue reads a secret from envVar (with --from-env) or a prompt
+// with echo off — never argv, never a file.
+func readSecretValue(envVar, what string) (string, error) {
 	if keyFromEnv {
-		k := strings.TrimSpace(os.Getenv("ADHAR_AI_LLM_API_KEY"))
+		k := strings.TrimSpace(os.Getenv(envVar))
 		if k == "" {
-			return "", fmt.Errorf("--from-env was passed but ADHAR_AI_LLM_API_KEY is empty")
+			return "", fmt.Errorf("--from-env was passed but %s is empty", envVar)
 		}
 		return k, nil
 	}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
-		return "", fmt.Errorf("no terminal to prompt on — set ADHAR_AI_LLM_API_KEY and pass --from-env")
+		return "", fmt.Errorf("no terminal to prompt on — set %s and pass --from-env", envVar)
 	}
-	fmt.Print("  provider API key (not echoed): ")
+	fmt.Printf("  %s (not echoed): ", what)
 	b, err := term.ReadPassword(fd)
 	fmt.Println()
 	if err != nil {
@@ -397,13 +458,84 @@ func runKeyStatus(cmd *cobra.Command, _ []string) error {
 	t.Row("OpenAI slot", slotState(cfg, "openai"))
 	fmt.Println(t.Render())
 	fmt.Println()
-	if !cfg.Keyed && cfg.Provider != "local" {
+	pos := explainPosture(cfg)
+	fmt.Println(helpers.SectionHeading("⎔", "Which model answers"))
+	fmt.Println()
+	pt := helpers.NewTable("ROLE", "MODEL", "WHY")
+	pt.Row("Primary", orDash(pos.Primary), pos.PrimaryWhy)
+	pt.Row("Secondary", orDash(pos.Secondary), pos.SecondaryWhy)
+	fmt.Println(pt.Render())
+	fmt.Println()
+	if !cfg.Keyed && cfg.Provider != "local" && !cfg.ModelsEnabled {
 		hint("Set one:  adhar ai key set --provider anthropic")
 	} else {
 		fmt.Println("  Key values are never read back by this CLI.")
 	}
 	fmt.Println()
 	return nil
+}
+
+// posture is which model a platform names first and which it falls back to,
+// with the reason for each, for `adhar ai key status`.
+type posture struct {
+	Primary, PrimaryWhy     string
+	Secondary, SecondaryWhy string
+}
+
+// explainPosture reads the contract's table (globalSettings.ai) back out of
+// what the adhar-ai-llm Secret published.
+func explainPosture(cfg *llmConfig) posture {
+	external := cfg.Model
+	if !cfg.Keyed && cfg.Provider != "local" {
+		external = ""
+	}
+	if !cfg.Posture {
+		// A platform from before globalSettings.ai: the keyed model, no fallback.
+		if cfg.Model == "" {
+			return posture{"", "no model configured — run `adhar ai key set`", "", "none"}
+		}
+		return posture{cfg.Model, "the keyed provider's model (this platform predates globalSettings.ai)", "", "none"}
+	}
+	var p posture
+	switch {
+	case cfg.ModelsEnabled:
+		p.Primary = orDefault(cfg.PrimaryModel, "local/default")
+		p.PrimaryWhy = "the platform serves its own models (globalSettings.ai.models.enabled); local/default is the configured default model"
+	case cfg.ExternalEnabled && cfg.Keyed:
+		p.Primary = orDefault(cfg.PrimaryModel, cfg.Model)
+		p.PrimaryWhy = "the platform serves no models, so the external provider (" + orDash(cfg.Provider) + ") answers"
+	case cfg.ExternalEnabled:
+		p.Primary = ""
+		p.PrimaryWhy = "the platform serves no models and the external provider has no key — run `adhar ai key set`"
+	default:
+		p.PrimaryWhy = "models are off and the external provider is disabled (globalSettings.ai) — nothing answers"
+	}
+	switch {
+	case cfg.SecondaryModel != "" && cfg.SecondaryModel == external:
+		p.Secondary = cfg.SecondaryModel
+		p.SecondaryWhy = "the external provider (globalSettings.ai.external), used when the primary fails"
+	case cfg.SecondaryModel != "":
+		p.Secondary = cfg.SecondaryModel
+		why := "the platform's fast model, used when the primary fails"
+		if cfg.ExternalEnabled && !cfg.Keyed {
+			why += " (the external provider is enabled but has no key yet)"
+		} else if !cfg.ExternalEnabled {
+			why += " (the external provider is disabled)"
+		}
+		p.SecondaryWhy = why
+	case cfg.ModelsEnabled:
+		p.SecondaryWhy = "none: no fast model is served and no external provider is keyed"
+	default:
+		p.SecondaryWhy = "none: with models off there is nothing to fall back to"
+	}
+	return p
+}
+
+func orDefault(v, d string) string {
+	if v != "" {
+		return v
+	}
+	return d
 }
 
 func presence(ok bool) string {

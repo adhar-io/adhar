@@ -66,7 +66,7 @@ spec:
           labels: {severity: warning, source: pr-agent}
           annotations:
             summary: "The AI gateway refuses PR-Agent's model calls (403)"
-            description: "PR-Agent authenticated but no Allow rule admitted the request. Either a repository's .pr_agent.toml asks for a model other than the one ai/pr-agent/manifests/gateway-grant.yaml grants, or the grant and config.yaml disagree. The gateway log line says `authorization failed`."
+            description: "PR-Agent authenticated but no Allow rule admitted the request. Either a repository's .pr_agent.toml asks for a model other than the one ai/pr-agent/manifests/gateway-grant.yaml.tmpl grants, or the grant and config.yaml.tmpl disagree. The gateway log line says `authorization failed`."
         - alert: PRAgentOverBudget
           expr: >-
             sum(increase(agentgateway_requests_total{adhar_agent="system:serviceaccount:adhar-system:pr-agent", status="429"}[30m])) > 0

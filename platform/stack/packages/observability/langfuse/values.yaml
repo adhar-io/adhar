@@ -1,0 +1,256 @@
+# Langfuse — LLM tracing, prompt management and evaluation (MIT core).
+#
+# Values for the pinned langfuse/langfuse chart (generate-manifests.sh). This is
+# the ONLY place a chart knob changes; manifests/install.yaml is generated.
+#
+# Every store is the PLATFORM's, never a bundled subchart (TestLangfuse*):
+#   Postgres    a `Database` XR (manifests/database.yaml) — CNPG, barman backups
+#   Redis       a `Cache` XR of its own (manifests/cache.yaml) — valkey-operator,
+#               which always runs Valkey in CLUSTER mode, so Langfuse runs its
+#               BullMQ queues with hash-tagged prefixes (REDIS_CLUSTER_ENABLED)
+#   S3          RustFS, bucket `langfuse` through a `Bucket` XR and a RustFS user
+#               limited to that bucket (manifests/storage.yaml)
+#   ClickHouse  not a platform service: one StatefulSet of the official image
+#               (manifests/clickhouse.yaml explains why it is not a
+#               ClickHouseInstallation on PostHog's operator)
+fullnameOverride: langfuse
+
+langfuse:
+  logging:
+    level: info
+    format: json
+
+  # Pinned by secretKeyRef so the chart renders NO `langfuse-app` Secret: under
+  # `helm template` its lookup cannot see the cluster, so a chart-generated SALT
+  # or ENCRYPTION_KEY would be re-rolled on every regeneration — and losing
+  # either is unrecoverable (API-key hashes, encrypted columns).
+  salt:
+    secretKeyRef: {name: langfuse-secrets, key: salt}
+  encryptionKey:
+    secretKeyRef: {name: langfuse-secrets, key: encryption-key}
+  nextauth:
+    # Rewritten to the platform's real host and port when the stack is staged.
+    url: https://langfuse.adhar.localtest.me:8443
+    secret:
+      secretKeyRef: {name: langfuse-secrets, key: nextauth-secret}
+
+  features:
+    # No usage pings from a platform component.
+    telemetryEnabled: false
+    # MUST stay false. AUTH_DISABLE_SIGNUP also refuses the account a person's
+    # FIRST Keycloak sign-in creates (web/src/server/auth.ts createUser throws
+    # "Sign up is disabled." for every provider), so it would lock out everyone
+    # SSO is meant to let in. Open sign-up is closed by the three lines below
+    # instead: no password form (disableUsernamePassword), Keycloak the only
+    # method, and the edge proxy (manifests/sso.yaml) admitting only platform
+    # groups to the page that starts a Keycloak sign-in.
+    signUpDisabled: false
+    experimentalFeaturesEnabled: false
+
+  auth:
+    # No email/password sign-in and no sign-up form: Keycloak only.
+    disableUsernamePassword: true
+
+  # Nobody creates organisations by hand: the platform's one organisation is
+  # created headless (LANGFUSE_INIT_* below). The address is in `.invalid`, which
+  # Keycloak refuses to register (docs/ONBOARDING.md), so no account can ever
+  # match it.
+  allowedOrganizationCreators:
+    - nobody@adhar.invalid
+
+  # The node-bound priority class every platform data plane uses.
+  serviceAccount:
+    create: true
+    # Langfuse never calls the Kubernetes API.
+    automountServiceAccountToken: false
+
+  image:
+    pullPolicy: IfNotPresent
+
+  # Read by web AND worker.
+  additionalEnv:
+    # ---- the platform's organisation and project, created headless on every
+    # start (prisma upserts: idempotent). The project's API keys come from a
+    # Secret this package mints once (manifests/secrets.yaml) and is never printed.
+    - name: LANGFUSE_INIT_ORG_ID
+      value: adhar
+    - name: LANGFUSE_INIT_ORG_NAME
+      value: Adhar
+    - name: LANGFUSE_INIT_PROJECT_ID
+      value: adhar-platform
+    - name: LANGFUSE_INIT_PROJECT_NAME
+      value: Platform AI
+    - name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
+      valueFrom:
+        secretKeyRef: {name: langfuse-project-keys, key: public-key}
+    - name: LANGFUSE_INIT_PROJECT_SECRET_KEY
+      valueFrom:
+        secretKeyRef: {name: langfuse-project-keys, key: secret-key}
+    # Everyone the edge proxy lets through (platform-admin, platform-engineer)
+    # joins the platform organisation on their first sign-in. ADMIN, not OWNER:
+    # an admin manages projects, keys and members but cannot delete the org.
+    - name: LANGFUSE_DEFAULT_ORG_ID
+      value: adhar
+    - name: LANGFUSE_DEFAULT_ORG_ROLE
+      value: ADMIN
+    - name: AUTH_KEYCLOAK_NAME
+      value: Adhar
+    # (CLICKHOUSE_CLUSTER_ENABLED=false comes from clickhouse.cluster.enabled
+    # below — declaring it here too renders a duplicate env entry, which
+    # server-side apply rejects for the whole Deployment.)
+    # ---- Redis: the valkey-operator runs every Valkey in cluster mode (even one
+    # node), where a multi-key BullMQ script across slots fails CROSSSLOT.
+    # Cluster mode makes Langfuse hash-tag every queue ({langfuse:<queue>}).
+    - name: REDIS_KEY_PREFIX
+      value: langfuse
+    # A v3 -> v4 migration aid that scans system.query_log for calls to
+    # deprecated APIs. This platform started on v4, so there is nothing to
+    # find, and the langfuse ClickHouse user is not granted the query log.
+    - name: QUEUE_CONSUMER_V4_LEGACY_API_USAGE_QUEUE_IS_ENABLED
+      value: "false"
+    # The platform gateway certificate (self-signed locally, Let's Encrypt on a
+    # cloud with DNS-01) as an EXTRA trust anchor for the Keycloak discovery and
+    # token calls: NODE_EXTRA_CA_CERTS adds to Node's roots, it never replaces
+    # them (the OpenBao lesson: a pinned CA that replaces the set breaks a
+    # publicly trusted IdP).
+    - name: NODE_EXTRA_CA_CERTS
+      value: /etc/adhar-ca/adhar-gateway.crt
+
+  # AUTH_KEYCLOAK_CLIENT_ID / _CLIENT_SECRET / _ISSUER arrive TOGETHER from one
+  # Secret (manifests/keycloak-client.yaml) or not at all: before Keycloak has
+  # registered the client, Langfuse starts with no sign-in method rather than a
+  # half-configured provider; manifests/oidc-reload.yaml restarts web once the
+  # Secret lands.
+  additionalEnvFrom:
+    - secretRef:
+        name: langfuse-oidc
+        optional: true
+
+  extraVolumes:
+    - name: adhar-ca
+      secret:
+        secretName: adhar-cert
+        optional: true
+        items:
+          - key: tls.crt
+            path: adhar-gateway.crt
+  extraVolumeMounts:
+    - name: adhar-ca
+      mountPath: /etc/adhar-ca
+      readOnly: true
+
+  priorityClassName: adhar-node-bound
+
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities: {drop: [ALL]}
+
+  web:
+    image:
+      registry: docker.io
+      repository: langfuse/langfuse
+      tag: "4.88.0"
+    # Measured idle ~450-600 MiB (Next.js server + the OTLP ingestion route).
+    # The chart's guidance is 2 CPU / 4 GiB for heavy ingestion; a platform's
+    # own AI traffic is a few requests a second.
+    resources:
+      requests: {cpu: 200m, memory: 768Mi}
+      limits: {memory: 2Gi}
+    livenessProbe:
+      initialDelaySeconds: 30
+      timeoutSeconds: 5
+      failureThreshold: 6
+    readinessProbe:
+      initialDelaySeconds: 20
+      timeoutSeconds: 5
+    # One replica: a PDB with minAvailable 1 blocks every node drain the
+    # autoscaler starts (it would hold the node forever).
+    pdb:
+      create: false
+
+  worker:
+    image:
+      registry: docker.io
+      repository: langfuse/langfuse-worker
+      tag: "4.88.0"
+    resources:
+      requests: {cpu: 200m, memory: 768Mi}
+      limits: {memory: 2Gi}
+    livenessProbe:
+      initialDelaySeconds: 30
+      timeoutSeconds: 5
+      failureThreshold: 6
+    readinessProbe:
+      timeoutSeconds: 5
+    pdb:
+      create: false
+
+postgresql:
+  deploy: false
+  host: langfuse-db-rw.adhar-system.svc.cluster.local
+  port: 5432
+  auth:
+    username: langfuse
+    database: langfuse
+    existingSecret: langfuse-db-credentials
+    secretKeys:
+      userPasswordKey: password
+  # CNPG serves TLS; Prisma's sslmode.
+  args: "sslmode=require"
+
+redis:
+  deploy: false
+  port: 6379
+  auth:
+    # The operator's generated credential (Cache `password: true`): Secret
+    # langfuse-cache, key password. Valkey's `default` user, no ACL user.
+    username: null
+    existingSecret: langfuse-cache
+    existingSecretPasswordKey: password
+  cluster:
+    enabled: true
+    nodes:
+      - langfuse-cache.adhar-system.svc.cluster.local:6379
+
+clickhouse:
+  deploy: false
+  crdCheck: false
+  host: langfuse-clickhouse.adhar-system.svc.cluster.local
+  httpPort: 8123
+  nativePort: 9000
+  database: langfuse
+  auth:
+    username: langfuse
+    existingSecret: langfuse-clickhouse-users
+    existingSecretKey: langfuse-password
+  migration:
+    ssl: false
+    autoMigrate: true
+  cluster:
+    # ONE node, no Keeper: unclustered migrations (MergeTree, no ON CLUSTER).
+    # The chart's own ClickHouse is an operator cluster, hence its `true`.
+    enabled: false
+
+s3:
+  deploy: false
+  storageProvider: s3
+  bucket: langfuse
+  region: us-east-1
+  endpoint: http://rustfs.adhar-system.svc.cluster.local:9000
+  forcePathStyle: true
+  accessKeyId:
+    secretKeyRef: {name: langfuse-s3, key: accessKey}
+  secretAccessKey:
+    secretKeyRef: {name: langfuse-s3, key: secretKey}
+  # One bucket, three prefixes.
+  eventUpload:
+    prefix: events/
+  batchExport:
+    enabled: true
+    prefix: exports/
+  mediaUpload:
+    enabled: true
+    prefix: media/

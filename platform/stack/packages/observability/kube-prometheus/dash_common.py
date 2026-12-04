@@ -61,6 +61,7 @@ UIDS = {
     "runtimes": "adhar-runtimes",
     # AI / Resilience
     "ai": "adhar-ai",
+    "ai-models": "adhar-ai-models",
     "resilience": "adhar-resilience",
     # Applications: the one shipped dashboard there (the rest are composed per app)
     "app-logs": "adhar-app-logs",

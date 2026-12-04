@@ -1,0 +1,33 @@
+---
+# RBAC for Crossplane to compose a Model (compositions/model/serving.yaml).
+#
+# Aggregates into the `crossplane` ClusterRole beside crossplane-compose-local,
+# which already grants Deployments, Services, PVCs, ConfigMaps, ServiceMonitors
+# and PrometheusRules. What a Model needs on top:
+#   * Nodes, READ-ONLY: `engine: auto` reads the models pool's GPU nodes as a
+#     required resource. A required resource Crossplane may not read fails the
+#     whole reconcile, so without this every Model would sit unsynced.
+#   * Pods, READ-ONLY: the serving pods' node, reported in status.node.
+#   * HTTPRoutes and AgentgatewayBackends: a Model in adhar-system registers its
+#     served names on the AI gateway. Without them the model serves on its
+#     Service and the gateway answers 5xx for its names.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: crossplane-compose-model
+  labels:
+    rbac.crossplane.io/aggregate-to-crossplane: "true"
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  # Its own serving pods, read-only, for status.node (`adhar ai models list`).
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["agentgateway.dev"]
+    resources: ["agentgatewaybackends"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

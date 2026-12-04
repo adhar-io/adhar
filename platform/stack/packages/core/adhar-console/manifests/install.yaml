@@ -338,6 +338,7 @@ rules:
   - loggings
   - messagings
   - metrics
+  - models
   - networks
   - nosqldatabases
   - organisations
@@ -664,7 +665,7 @@ spec:
           readOnly: true
       containers:
       - name: adhar-console
-        image: ghcr.io/adhar-io/adhar-console:0.1.196
+        image: ghcr.io/adhar-io/adhar-console:0.1.197
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 3000
@@ -698,11 +699,14 @@ spec:
           value: --max-old-space-size=1024
         - name: AI_BASE_URL
           value: http://adhar-ai-gateway.adhar-system.svc.cluster.local:8080/v1
+        # The platform's PRIMARY model (local/default when the platform
+        # serves its own models, else the keyed external one) — the same key
+        # adhar-ai reads (ai/adhar-ai/manifests/llm-secret-external.yaml.tmpl).
         - name: AI_MODEL
           valueFrom:
             secretKeyRef:
               name: adhar-ai-llm
-              key: MODEL
+              key: PRIMARY_MODEL
               optional: true
         - name: ADHAR_AI_URL
           value: http://adhar-ai-runtime.adhar-system.svc.cluster.local:8080

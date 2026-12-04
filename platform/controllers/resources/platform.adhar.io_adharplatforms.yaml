@@ -95,6 +95,31 @@ spec:
                     format: int32
                     minimum: 0
                     type: integer
+                  modelPool:
+                    description: |-
+                      ModelPool is the cluster's models node pool (globalSettings.ai.models),
+                      when `adhar up` built one. Its nodes carry the label
+                      adhar.io/node-pool=models, are counted apart from the general workers,
+                      grow only for model pods (label adhar.io/model) that tolerate the pool's
+                      taint and are waiting, and a node serving a model is never retired.
+                    properties:
+                      maxNodes:
+                        description: MaxNodes is the pool's ceiling (at least MinNodes).
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      minNodes:
+                        default: 1
+                        description: MinNodes is the pool's floor.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      nodeGroup:
+                        default: models
+                        description: NodeGroup is the provider node group the pool
+                          is.
+                        type: string
+                    type: object
                   nodeGroup:
                     default: workers
                     description: NodeGroup is the provider node group to scale.
@@ -135,6 +160,43 @@ spec:
                 description: BuildCustomizationSpec fields cannot change once a cluster
                   is created
                 properties:
+                  aiConfigured:
+                    description: |-
+                      AI* are globalSettings.ai resolved by `adhar up` (config.AIConfig). They
+                      are rendered at seed time into the AI packages' *.yaml.tmpl (the
+                      adhar-ai-llm ExternalSecret's PRIMARY_MODEL / SECONDARY_MODEL, k8sgpt's
+                      and PR-Agent's model and grant, the gateway's routes), the Model XRs of
+                      ai/adhar-models (models.yaml) and the adhar-models ApplicationSet
+                      element, so every consumer names a model the platform actually serves.
+
+                      AIConfigured is false on a platform created before these fields existed;
+                      staging then leaves models.yaml and the ApplicationSet exactly as the
+                      stack ships them. External is recorded NEGATIVELY for the same reason:
+                      the zero value renders what such a platform always had — no models, the
+                      external provider primary.
+                    type: boolean
+                  aiExternalDisabled:
+                    type: boolean
+                  aiModelCatalog:
+                    description: |-
+                      AIModelCatalog is globalSettings.ai.models.catalog as JSON (a list whose
+                      items are a built-in name or an object); empty = the built-in catalog.
+                      Resolved with platform/models at staging time, so a bare built-in name
+                      takes the pins of the binary doing the staging.
+                    type: string
+                  aiModelDefault:
+                    description: AIModelDefault is the catalog entry that also answers
+                      `local/default`.
+                    type: string
+                  aiModelsEnabled:
+                    type: boolean
+                  aiServedModels:
+                    description: |-
+                      AIServedModels are the served names the resolved catalog answers
+                      (local/qwen4, local/default, …); empty = the built-in catalog's.
+                    items:
+                      type: string
+                    type: array
                   batchCeilingCPU:
                     description: |-
                       BatchCeiling* and BatchProdDeserved* are globalSettings.batch resolved
@@ -415,6 +477,34 @@ spec:
                   lastScaleUp:
                     format: date-time
                     type: string
+                  modelPool:
+                    description: |-
+                      ModelPool is the models node pool's own view (same shape as the batch
+                      pool's), with its own clocks.
+                    properties:
+                      lastReason:
+                        description: LastReason explains the pool's most recent decision
+                          in one line.
+                        type: string
+                      lastScaleDown:
+                        format: date-time
+                        type: string
+                      lastScaleUp:
+                        format: date-time
+                        type: string
+                      nodes:
+                        description: Nodes is the number of schedulable pool nodes
+                          at the last tick.
+                        format: int32
+                        type: integer
+                      underutilizedSince:
+                        description: UnderutilizedSince is when the pool went idle
+                          in the current stretch.
+                        format: date-time
+                        type: string
+                    required:
+                    - nodes
+                    type: object
                   underutilizedSince:
                     description: |-
                       UnderutilizedSince is when the cluster first dropped below the scale-down

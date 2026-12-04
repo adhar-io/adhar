@@ -1,0 +1,96 @@
+# Keycloak client for Langfuse's NATIVE sign-in (AUTH_KEYCLOAK_*), separate from
+# the edge proxy's `langfuse` client (sso.yaml) so each receives a token minted
+# for itself — the plane / plane-app split (CLAUDE.md, SSO per-app cookies).
+#
+# Two clients, two jobs:
+#   langfuse      (sso.yaml)  the oauth2-proxy at the edge decides WHO may reach
+#                             the UI at all: platform-admin and platform-engineer
+#                             only (--allowed-group). Keycloak has open sign-up,
+#                             and Langfuse has no group mapping of its own, so
+#                             without this gate anyone who registers in the
+#                             realm could sign in and read every prompt.
+#   langfuse-app  (here)      Langfuse's own Keycloak sign-in — the ONLY sign-in
+#                             method it offers (password login and its sign-up
+#                             form are off, values.yaml). Keycloak already knows
+#                             the person from the edge, so it is one click and no
+#                             password. The SDK and OTLP API under /api/public/
+#                             bypass both and authenticate with project keys.
+#
+# Generic client contract: the keycloak package's config Job and its 5-minute
+# client-reconcile CronJob register every ConfigMap labelled
+# adhar.io/keycloak-client=true and export LANGFUSE_APP_CLIENT_ID /
+# LANGFUSE_APP_CLIENT_SECRET into keycloak-clients.
+#
+# Host convention: https://langfuse.adhar.localtest.me:8443 is rewritten to the
+# platform's real host when the stack is staged.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: langfuse-app-keycloak-client
+  namespace: adhar-system
+  labels:
+    adhar.io/keycloak-client: "true"
+    app.kubernetes.io/name: langfuse-app-keycloak-client
+    app.kubernetes.io/part-of: langfuse
+  # Wave 0: healthy instantly; the earlier it exists, the sooner the reconciler
+  # exports the secret the wave-1 ExternalSecret below reads.
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+data:
+  # Keep "description" under 255 chars (Keycloak varchar; longer fails with 500).
+  client.json: |
+    {
+      "protocol": "openid-connect",
+      "clientId": "langfuse-app",
+      "name": "Langfuse",
+      "description": "Langfuse native sign-in (NextAuth Keycloak provider, authorization code; confidential client)",
+      "publicClient": false,
+      "authorizationServicesEnabled": false,
+      "serviceAccountsEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "standardFlowEnabled": true,
+      "frontchannelLogout": true,
+      "attributes": {
+        "post.logout.redirect.uris": "https://langfuse.adhar.localtest.me:8443/*"
+      },
+      "redirectUris": [
+        "https://langfuse.adhar.localtest.me:8443/api/auth/callback/keycloak"
+      ],
+      "webOrigins": ["https://langfuse.adhar.localtest.me:8443"]
+    }
+---
+# Wave 1, AFTER the client ConfigMap (wave 0): keycloak-clients carries
+# LANGFUSE_APP_CLIENT_SECRET only once the reconciler has seen that ConfigMap,
+# and an ExternalSecret in an earlier wave than its own client deadlocks the
+# sync on a fresh cluster (litmus, 2026-10-24; TestKeycloakClientSecretsWaitForTheirClient).
+#
+# All three AUTH_KEYCLOAK_* in one Secret, read with envFrom (optional): Langfuse
+# registers the Keycloak provider only when all three are set, so before this
+# Secret exists it starts with no provider instead of a broken one.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: langfuse-oidc
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "1"}
+spec:
+  secretStoreRef:
+    name: keycloak
+    kind: ClusterSecretStore
+  # 10s: the retry cadence until keycloak-clients carries the key (the
+  # platform's critical path; see application/coder keycloak-client.yaml).
+  refreshInterval: 10s
+  target:
+    name: langfuse-oidc
+    template:
+      engineVersion: v2
+      data:
+        AUTH_KEYCLOAK_CLIENT_ID: langfuse-app
+        AUTH_KEYCLOAK_CLIENT_SECRET: "{{ .LANGFUSE_APP_CLIENT_SECRET }}"
+        AUTH_KEYCLOAK_ISSUER: https://keycloak.adhar.localtest.me:8443/realms/adhar
+  data:
+    - secretKey: LANGFUSE_APP_CLIENT_SECRET
+      remoteRef:
+        key: keycloak-clients
+        property: LANGFUSE_APP_CLIENT_SECRET

@@ -24,8 +24,10 @@ import (
 var modelsCmd = &cobra.Command{
 	Use:     "models",
 	Aliases: []string{"model"},
-	Short:   "List the models the AI data plane will route to",
-	Long: `List what --model may be set to.
+	Short:   "List, add and remove the models the platform serves",
+	Long: `The platform's models: ` + "`adhar ai models`" + ` (= ` + "`list`" + `) shows every Model it
+serves and the external one; ` + "`add`" + ` and ` + "`remove`" + ` change them; ` + "`--routes`" + ` shows
+what --model may be set to.
 
 The data plane routes by model NAME, not by endpoint: ` + "`claude-*`" + ` and
 ` + "`anthropic/*`" + ` go to Anthropic, ` + "`gpt-*`" + ` / ` + "`o1-*`" + ` / ` + "`openai/*`" + ` to OpenAI (which is
@@ -34,7 +36,7 @@ also how an OpenAI-compatible provider such as OpenRouter is reached), and
 That routing table is the honest answer to "what can I use", so it is shown
 alongside whatever the gateway reports and the models actually being served
 adhar-controlplane.`,
-	RunE:         runModels,
+	RunE:         runModelsList,
 	SilenceUsage: true,
 }
 
@@ -46,15 +48,18 @@ type modelRoute struct {
 	Provider string `json:"provider"`
 }
 
-// routingTable mirrors ai/agentgateway/manifests/llm-routes.yaml. It is declared
-// here rather than derived from the cluster because the HTTPRoute expresses it as
-// regular expressions on a header the gateway extracts from the request body —
+// routingTable mirrors ai/agentgateway/manifests/llm-routes.yaml, llm-fallback.yaml.tmpl
+// and the route every platform Model composes (compositions/model/serving.yaml). It
+// is declared here rather than derived from the cluster because the HTTPRoutes
+// express it as matches on a header the gateway extracts from the request body —
 // readable to a proxy, not to a user asking "what do I type?".
+// TestRoutingTableNamesEveryGatewayBackend keeps the backends in step.
 var routingTable = []modelRoute{
 	{"claude-* · anthropic/*", "llm-anthropic", "anthropicApiKey", "anthropic"},
 	{"gpt-* · o1-* · chatgpt-* · openai/*", "llm-openai", "openaiApiKey", "openai (or any OpenAI-compatible endpoint)"},
-	{"local/* · vllm/*", "llm-vllm", "— none —", "adhar-controlplane inference (llm-d / vLLM)"},
-	{"anything else", "llm-openai", "openaiApiKey", "fallback route"},
+	{"a Model's served names (local/default, local/fast, …)", "model-<name>", "— none —", "the platform's own models (Model XRs in adhar-system)"},
+	{"any other local/* · vllm/*", "llm-vllm", "— none —", "llm-d, when installed (opt-in)"},
+	{"anything else", "llm-local-default | llm-openai", "— none — | openaiApiKey", "local/default when models are on and the external provider is off; else the external provider"},
 }
 
 func runModels(cmd *cobra.Command, _ []string) error {
@@ -81,7 +86,7 @@ func runModels(cmd *cobra.Command, _ []string) error {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(map[string]interface{}{
-			"default":    cfg.Model,
+			"default":    cfg.defaultModel(),
 			"routes":     routingTable,
 			"advertised": advertised,
 			"inCluster":  served,
@@ -110,8 +115,8 @@ func runModels(cmd *cobra.Command, _ []string) error {
 		fmt.Printf("  Advertised by the gateway: %s\n", strings.Join(advertised, ", "))
 	}
 	fmt.Println()
-	if cfg.Model != "" {
-		fmt.Printf("  Default model: %s (provider=%s, keyed=[%s])\n", cfg.Model, orDash(cfg.Provider), strings.Join(cfg.KeyedProviders, ", "))
+	if cfg != nil && (cfg.Model != "" || cfg.PrimaryModel != "") {
+		fmt.Printf("  Default model: %s (provider=%s, keyed=[%s])\n", cfg.defaultModel(), orDash(cfg.Provider), strings.Join(cfg.KeyedProviders, ", "))
 	} else {
 		fmt.Println("  No default model configured — run `adhar ai key set`.")
 	}

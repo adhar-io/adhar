@@ -507,7 +507,9 @@ func plannedNodeCount(spec *types.ClusterSpec) int {
 	// refuse clusters that fit.
 	workers := 0
 	for _, ng := range spec.NodeGroups {
-		if ng.Replicas > 0 {
+		// A GPU group (the models pool's p5) is metered by its own quota,
+		// which its probe checks — not by Running On-Demand Standard.
+		if ng.Replicas > 0 && awsStandardFamily(ng.InstanceType) {
 			workers += ng.Replicas
 		}
 	}

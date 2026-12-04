@@ -131,15 +131,24 @@ spec:
     - {name: name, type: string}
     - {name: git-url, type: string}
     - {name: subpath, type: string, default: ""}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_GIT_URL, value: "$(params.git-url)"}
+      - {name: PARAM_NAME, value: "$(params.name)"}
+      - {name: PARAM_SUBPATH, value: "$(params.subpath)"}
   steps:
     - name: apply
       image: alpine/k8s:1.31.1
       script: |
         #!/bin/bash
         set -euo pipefail
-        NAME="$(params.name)"
+        NAME="${PARAM_NAME}"
         IMG="harbor-core.adhar-system.svc.cluster.local/library/${NAME}"
-        echo "Scaffolding service ${NAME} from $(params.git-url) [$(params.subpath)]"
+        echo "Scaffolding service ${NAME} from ${PARAM_GIT_URL} [${PARAM_SUBPATH}]"
         # NO kpack Image here.
         #
         # This used to create one, and it was a SECOND, competing build system.

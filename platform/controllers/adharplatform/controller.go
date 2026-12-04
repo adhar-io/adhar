@@ -565,6 +565,10 @@ func (r *AdharPlatformReconciler) applyPlatformStack(ctx context.Context, req ct
 		logger.Error(err, "Failed to read platform stack ApplicationSet", "path", appSetPath)
 		return fmt.Errorf("reading platform stack ApplicationSet %s: %w", appSetPath, err)
 	}
+	// The same configuration-decided flags the packages repo copy carries, so
+	// the first ApplicationSet does not deploy adhar-models on a platform
+	// configured without models while Argo CD has yet to sync the repo copy.
+	appSetBytes = withAppSetToggles(appSetBytes, AIAppSetToggles(r.Config))
 
 	// Created here only when it does not exist yet, so Argo CD has something
 	// to deploy before it has synced adhar-platform-applicationset. Once it
@@ -656,7 +660,7 @@ const PlatformAppSetRepoFile = "applicationset.yaml"
 // the live object equal to this copy. Used by seeding AND by `adhar upgrade`'s
 // diff, so the two agree on what the packages repo should contain.
 func InjectPlatformAppSet(stagedPackagesDir, stackDir string, provider v1alpha1.EnvironmentProvider) error {
-	_, err := InjectMergedPlatformAppSet(stagedPackagesDir, stackDir, provider, nil, nil)
+	_, err := InjectMergedPlatformAppSet(stagedPackagesDir, stackDir, provider, nil, nil, nil)
 	return err
 }
 
@@ -664,12 +668,16 @@ func InjectPlatformAppSet(stagedPackagesDir, stackDir string, provider v1alpha1.
 // current applicationset.yaml (head) merged in, so a push keeps the flags the
 // Marketplace changed there (see MergeMarketplaceToggles). It returns the
 // packages whose Gitea flag was kept.
-func InjectMergedPlatformAppSet(stagedPackagesDir, stackDir string, provider v1alpha1.EnvironmentProvider, head, fallbackBase []byte) ([]string, error) {
+func InjectMergedPlatformAppSet(stagedPackagesDir, stackDir string, provider v1alpha1.EnvironmentProvider, head, fallbackBase []byte, toggles map[string]bool) ([]string, error) {
 	src := filepath.Join(stackDir, appSetFileForProvider(provider))
 	b, err := os.ReadFile(src)
 	if err != nil {
 		return nil, fmt.Errorf("reading platform ApplicationSet %s: %w", src, err)
 	}
+	// Elements the configuration decides (AIAppSetToggles: adhar-models
+	// follows globalSettings.ai.models.enabled) are set BEFORE the merge, so
+	// they count as the local file's intent and enter its seeded-enabled base.
+	b = withAppSetToggles(b, toggles)
 	merged, kept := MergeMarketplaceToggles(b, head, fallbackBase)
 	return kept, os.WriteFile(filepath.Join(stagedPackagesDir, PlatformAppSetRepoFile), merged, 0o644)
 }
@@ -1342,6 +1350,13 @@ func stageStackWith(srcDir string, data stackTemplateData) (string, func(), erro
 		if err != nil {
 			return err
 		}
+		if isAdharModelsManifest(p) {
+			if rendered, ok, err := AIModelsManifest(spec); err != nil {
+				return fmt.Errorf("rendering %s: %w", rel, err)
+			} else if ok {
+				b = rendered
+			}
+		}
 		if strings.HasSuffix(p, stackTemplateSuffix) {
 			if b, err = files.ApplyTemplate(b, data); err != nil {
 				return fmt.Errorf("rendering stack template %s: %w", rel, err)
@@ -1392,7 +1407,7 @@ func (r *AdharPlatformReconciler) populateGiteaRepo(ctx context.Context, podName
 	defer cleanupStage()
 	if repoName == globals.GitOpsRepoPackages {
 		head, fallbackBase := r.giteaPlatformAppSet(ctx, podName)
-		kept, err := InjectMergedPlatformAppSet(stagedSrc, r.StackDir, provider, head, fallbackBase)
+		kept, err := InjectMergedPlatformAppSet(stagedSrc, r.StackDir, provider, head, fallbackBase, AIAppSetToggles(r.Config))
 		if err != nil {
 			return err
 		}

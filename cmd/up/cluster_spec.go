@@ -150,6 +150,9 @@ func ensureClusterSpecConfigMap(
 	envConfig *config.ResolvedEnvironmentConfig,
 	clusterName string,
 	gatewayAddresses []string,
+	// modelMachineType, when given, is the models pool's chosen type (the
+	// quota probe decided it, so configuration alone cannot say it).
+	modelMachineType ...string,
 ) error {
 	providerName := ""
 	if envConfig != nil {
@@ -246,6 +249,13 @@ func ensureClusterSpecConfigMap(
 		// without this a pool node came back at the general workers' size.
 		if t := pfactory.BatchPoolMachineType(envConfig); t != "" {
 			sanitized[pfactory.KeyBatchMachineType] = t
+		}
+		// The models pool's type, for the same reason: the autoscaler restores
+		// a lost models node at the type `adhar up` chose.
+		if len(modelMachineType) > 0 && strings.TrimSpace(modelMachineType[0]) != "" {
+			sanitized[pfactory.KeyModelMachineType] = strings.TrimSpace(modelMachineType[0])
+		} else if t := pfactory.ModelPoolConfiguredType(envConfig); t != "" {
+			sanitized[pfactory.KeyModelMachineType] = t
 		}
 		encoded, err := json.Marshal(sanitized)
 		if err != nil {

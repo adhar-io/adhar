@@ -16,7 +16,7 @@
 # Measured on the AWS cluster, 2026-10-09: 229 completions served, all of them
 # k8sgpt's; the runtime answered nothing but `CircuitOpen` with an empty text.
 #
-# Same shape as k8sgpt's grant (ai/k8sgpt/manifests/k8sgpt.yaml): one Allow
+# Same shape as k8sgpt's grant (ai/k8sgpt/manifests/k8sgpt.yaml.tmpl): one Allow
 # policy, ONE expression (the gateway OR's an Allow rule's entries), keyed on
 # the identity rather than on a group. `azp` is the client the token was
 # issued to — stable, unlike the service-account user's `sub`, which is a UUID

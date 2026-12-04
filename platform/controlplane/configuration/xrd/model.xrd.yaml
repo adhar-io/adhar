@@ -1,0 +1,340 @@
+---
+# Model — an open-weights model served inside the platform, as one object.
+#
+# Every AI consumer on the platform (adhar-ai, the Console, `adhar ai`, k8sgpt,
+# a team's own workload) speaks the OpenAI dialect to the AI gateway and picks a
+# model by NAME. A Model is what makes a `local/*` name answer: the composition
+# (compositions/model/serving.yaml) downloads the weights ONCE into a cache
+# volume, runs the engine on the models node pool, publishes Service
+# model-<name>:8000 (OpenAI-compatible /v1, Prometheus /metrics on the same
+# port), wires a ServiceMonitor and per-model alerts, and — for a Model in
+# adhar-system — registers every served name on the AI gateway.
+#
+# The engine is chosen from the cluster: `engine: auto` (the default) runs vLLM
+# when a Ready node of the models pool (label adhar.io/node-pool=models) has a
+# GPU (label nvidia.com/gpu.present=true), and llama.cpp on the CPU otherwise.
+# The choice is reported in status.engine and is sticky: a GPU node that is
+# briefly NotReady does not swap the engine (and its weights) under a running
+# model; one that is gone does.
+#
+# The field names here are EXACTLY the fields of platform/models.Spec — the same
+# shape a catalog entry in config.yaml (globalSettings.ai.models.catalog) is
+# written in. TestSpecFieldsMatchTheXRD holds them together.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: models.platform.adhar.io
+spec:
+  group: platform.adhar.io
+  scope: Namespaced
+  names:
+    kind: Model
+    plural: models
+    categories: [adhar, ai]
+  defaultCompositionRef:
+    name: model-serving
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: ENGINE
+          type: string
+          jsonPath: .status.engine
+        - name: SERVES
+          type: string
+          jsonPath: .status.servedNames
+        - name: ENDPOINT
+          type: string
+          jsonPath: .status.endpoint
+          priority: 1
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [parameters]
+              properties:
+                parameters:
+                  type: object
+                  required: [servedNames, source]
+                  x-kubernetes-validations:
+                    - rule: "!has(self.engine) || self.engine != 'vllm' || has(self.source.huggingface)"
+                      message: engine vllm serves source.huggingface, which is not set
+                    - rule: "!has(self.engine) || self.engine != 'llamacpp' || has(self.source.gguf)"
+                      message: engine llamacpp serves source.gguf, which is not set
+                  properties:
+                    displayName:
+                      type: string
+                      maxLength: 128
+                    license:
+                      type: string
+                      maxLength: 128
+                      description: Informational, from the model card (copied into the console and `adhar ai models list`).
+                    task:
+                      type: string
+                      enum: [chat, embedding, rerank]
+                      default: chat
+                      description: >-
+                        chat serves /v1/chat/completions; embedding /v1/embeddings; rerank
+                        /v1/rerank. Only chat models may answer local/default.
+                    servedNames:
+                      type: array
+                      minItems: 1
+                      maxItems: 16
+                      description: >-
+                        The model names callers put in "model". Each starts with local/ (the
+                        gateway sends local/* to self-hosted models). Only a Model in
+                        adhar-system is registered on the platform AI gateway; a team's Model
+                        is reached at its own Service.
+                      items:
+                        type: string
+                        maxLength: 128
+                        pattern: '^local/[A-Za-z0-9][A-Za-z0-9._/:-]*$'
+                    engine:
+                      type: string
+                      enum: [auto, vllm, llamacpp]
+                      default: auto
+                    source:
+                      type: object
+                      x-kubernetes-validations:
+                        - rule: has(self.huggingface) || has(self.gguf)
+                          message: a source needs huggingface (vLLM) and/or gguf (llama.cpp)
+                      properties:
+                        huggingface:
+                          type: object
+                          required: [repo, revision]
+                          description: What vLLM serves.
+                          properties:
+                            repo:
+                              type: string
+                              maxLength: 200
+                              pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'
+                            revision:
+                              type: string
+                              pattern: '^[0-9a-f]{40}$'
+                              description: The commit SHA (pinned; a branch would change under a running model).
+                            tokenSecret:
+                              type: object
+                              description: >-
+                                Hugging Face token for GATED repositories (also used for the GGUF).
+                                Defaults to Secret adhar-hf-token key HF_TOKEN, mounted optional.
+                              properties:
+                                name:
+                                  type: string
+                                  maxLength: 253
+                                key:
+                                  type: string
+                                  maxLength: 253
+                        gguf:
+                          type: object
+                          required: [repo, file, revision]
+                          description: What llama.cpp serves.
+                          properties:
+                            repo:
+                              type: string
+                              maxLength: 200
+                              pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'
+                            file:
+                              type: string
+                              maxLength: 300
+                              pattern: '^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*\.gguf$'
+                              description: >-
+                                The GGUF file; for a split model the FIRST shard
+                                (...-00001-of-0000N.gguf) — the rest are downloaded with it.
+                            revision:
+                              type: string
+                              pattern: '^[0-9a-f]{40}$'
+                    contextLength:
+                      type: integer
+                      minimum: 512
+                      maximum: 1048576
+                      default: 8192
+                      description: Total context (llama.cpp --ctx-size, shared by the parallel slots; vLLM --max-model-len).
+                    parallel:
+                      type: integer
+                      minimum: 1
+                      maximum: 256
+                      default: 4
+                      description: Concurrent requests (llama.cpp --parallel; vLLM --max-num-seqs).
+                    replicas:
+                      type: integer
+                      minimum: 0
+                      maximum: 8
+                      default: 1
+                      description: >-
+                        Serving pods. Above 1 the weights cache is ReadWriteMany, so name a
+                        cacheStorageClass that offers it.
+                    gpus:
+                      type: integer
+                      minimum: 0
+                      maximum: 16
+                      description: >-
+                        GPUs per replica (vLLM --tensor-parallel-size; llama.cpp offloads every
+                        layer to them). Default 1 on vLLM, 0 on llama.cpp.
+                    trustRemoteCode:
+                      type: boolean
+                      default: false
+                      description: >-
+                        Let vLLM run Python from the model repository. It executes code you have
+                        not reviewed, so it is off unless a model requires it.
+                    toolCallParser:
+                      type: string
+                      maxLength: 64
+                      pattern: '^[a-z0-9_.-]+$'
+                      description: vLLM --tool-call-parser (enables --enable-auto-tool-choice). llama.cpp parses tools from the chat template (--jinja).
+                    reasoningParser:
+                      type: string
+                      maxLength: 64
+                      pattern: '^[a-z0-9_.-]+$'
+                      description: vLLM --reasoning-parser. On llama.cpp any value turns on --reasoning-format auto.
+                    chatTemplate:
+                      type: string
+                      maxLength: 65536
+                      description: A Jinja chat template (the text). Empty uses the template in the weights.
+                    minMemory:
+                      type: string
+                      pattern: '^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti)$'
+                      description: Memory the model needs on a CPU node (llama.cpp); the default memory request.
+                    minGPUMemory:
+                      type: string
+                      pattern: '^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti)$'
+                      description: GPU memory the model needs across its GPUs (vLLM). Informational; the pool is sized from it.
+                    cacheSize:
+                      type: string
+                      default: 50Gi
+                      pattern: '^[0-9]+(\.[0-9]+)?(Mi|Gi|Ti)$'
+                      description: The weights cache volume. Downloaded once; survives restarts and engine restarts.
+                    cacheStorageClass:
+                      type: string
+                      maxLength: 253
+                      description: >-
+                        StorageClass of the cache. Empty is the cluster default (node-local
+                        adhar-local on self-managed clouds, which pins the model to its node).
+                    placement:
+                      type: string
+                      enum: [models-pool, any]
+                      default: models-pool
+                      description: models-pool requires a node labelled adhar.io/node-pool=models; any only prefers one.
+                    resources:
+                      type: object
+                      properties:
+                        requests:
+                          type: object
+                          properties:
+                            cpu:
+                              type: string
+                            memory:
+                              type: string
+                        limits:
+                          type: object
+                          properties:
+                            cpu:
+                              type: string
+                            memory:
+                              type: string
+                    images:
+                      type: object
+                      description: Engine image per engine (a model that needs a dedicated engine build). Pin a tag AND digest.
+                      properties:
+                        vllm:
+                          type: string
+                          maxLength: 512
+                        llamacpp:
+                          type: string
+                          maxLength: 512
+                    engineArgs:
+                      type: object
+                      description: >-
+                        Extra engine flags, appended last. Never the address, the port, the API
+                        key, or a flag a field above owns; never a shell metacharacter.
+                      properties:
+                        vllm:
+                          type: array
+                          maxItems: 64
+                          items:
+                            type: string
+                            maxLength: 4096
+                          x-kubernetes-validations:
+                            - rule: >-
+                                self.all(a, !(a.split('=')[0] in ['--host', '--port', '--api-key', '--api-key-file',
+                                '--ssl-keyfile', '--ssl-certfile', '--ssl-key-file', '--ssl-cert-file',
+                                '--model', '-m', '--model-url', '-mu', '--hf-repo', '-hf', '--hf-file', '-hff', '--hf-token', '-hft',
+                                '--served-model-name', '--alias', '-a',
+                                '--trust-remote-code', '--download-dir', '--revision', '--tokenizer-revision',
+                                '--tensor-parallel-size', '-tp', '--n-gpu-layers', '-ngl', '--gpu-layers',
+                                '--tool-call-parser', '--reasoning-parser', '--chat-template', '--chat-template-file',
+                                '--max-model-len', '--ctx-size', '-c',
+                                '--metrics', '--embedding', '--embeddings', '--rerank', '--reranking', '--runner', '--task']))
+                              message: >-
+                                engineArgs may not set the address, port or API key, or a flag a Model
+                                field owns (served names, source, trustRemoteCode, gpus, parsers,
+                                chatTemplate, contextLength, task)
+                            - rule: "self.all(a, !a.matches('[;&|$<>\\x60\\\\\\\\\\r\\n]'))"
+                              message: engineArgs may not contain shell metacharacters
+                        llamacpp:
+                          type: array
+                          maxItems: 64
+                          items:
+                            type: string
+                            maxLength: 4096
+                          x-kubernetes-validations:
+                            - rule: >-
+                                self.all(a, !(a.split('=')[0] in ['--host', '--port', '--api-key', '--api-key-file',
+                                '--ssl-keyfile', '--ssl-certfile', '--ssl-key-file', '--ssl-cert-file',
+                                '--model', '-m', '--model-url', '-mu', '--hf-repo', '-hf', '--hf-file', '-hff', '--hf-token', '-hft',
+                                '--served-model-name', '--alias', '-a',
+                                '--trust-remote-code', '--download-dir', '--revision', '--tokenizer-revision',
+                                '--tensor-parallel-size', '-tp', '--n-gpu-layers', '-ngl', '--gpu-layers',
+                                '--tool-call-parser', '--reasoning-parser', '--chat-template', '--chat-template-file',
+                                '--max-model-len', '--ctx-size', '-c',
+                                '--metrics', '--embedding', '--embeddings', '--rerank', '--reranking', '--runner', '--task']))
+                              message: >-
+                                engineArgs may not set the address, port or API key, or a flag a Model
+                                field owns (served names, source, trustRemoteCode, gpus, parsers,
+                                chatTemplate, contextLength, task)
+                            - rule: "self.all(a, !a.matches('[;&|$<>\\x60\\\\\\\\\\r\\n]'))"
+                              message: engineArgs may not contain shell metacharacters
+                    organisation:
+                      type: string
+                      description: Owning organisation (label adhar.io/organisation). Taken from the namespace when it carries one.
+                    team:
+                      type: string
+                      description: Owning team (label adhar.io/team).
+                    project:
+                      type: string
+                      description: Owning project (label adhar.io/project).
+                    environment:
+                      type: string
+                      enum: [dev, test, prod]
+                      description: Environment (label adhar.io/environment).
+            status:
+              type: object
+              properties:
+                engine:
+                  type: string
+                  description: The engine the composition chose (vllm or llamacpp).
+                image:
+                  type: string
+                gpus:
+                  type: integer
+                node:
+                  type: string
+                  description: The node(s) the serving pods run on, comma-separated.
+                endpoint:
+                  type: string
+                  description: OpenAI-compatible base URL inside the cluster (http://model-<name>.<ns>.svc.cluster.local:8000/v1).
+                servedNames:
+                  type: array
+                  items:
+                    type: string
+                gateway:
+                  type: string
+                  description: registered (adhar-system — reachable through the AI gateway) or service-only.
+                phase:
+                  type: string
+                  description: Starting (downloading the weights or loading them) or Serving.
+                message:
+                  type: string

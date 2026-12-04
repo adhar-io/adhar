@@ -9,7 +9,6 @@ import (
 
 	"github.com/digitalocean/godo"
 
-	"adhar-io/adhar/globals"
 	provider "adhar-io/adhar/platform/providers"
 )
 
@@ -43,11 +42,13 @@ type workerSet struct {
 // droplets are recognised by their `-batch-<n>` name (provider.IsBatchPoolMachine),
 // and every other group keeps the pre-pool rule of counting all non-pool workers,
 // so a cluster with legacy `adhar-<cluster>-worker-<n>` names scales as before.
+// The models pool (`-models-<n>`) is a pool like the batch one: its droplets are
+// its own and never a general worker (provider.PoolMachineMatches) — counted as
+// workers, a models node made "scale workers to N" one general worker short.
 func nodeGroupDroplets(workers []godo.Droplet, nodeGroup string) []godo.Droplet {
-	pool := nodeGroup == globals.BatchNodeGroupName
 	out := make([]godo.Droplet, 0, len(workers))
 	for _, d := range workers {
-		if provider.IsBatchPoolMachine(d.Name) == pool {
+		if provider.PoolMachineMatches(nodeGroup, d.Name) {
 			out = append(out, d)
 		}
 	}

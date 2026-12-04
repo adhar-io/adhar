@@ -759,8 +759,10 @@ func TestTempoIsSplitByOrganisation(t *testing.T) {
 	}
 
 	tracing := obsDocNamed(t, obsDocs(t, "ai/agentgateway/manifests/tracing.yaml"), "AgentgatewayPolicy", "agentgateway-tracing")
-	if n := obsDig(tracing, "spec", "frontend", "tracing", "backendRef", "name"); n != "tempo-tenant-router" {
-		t.Errorf("agentgateway traces to %v: it cannot set X-Scope-OrgID, so it must go through tempo-tenant-router", n)
+	// Through Alloy since 2026-12-05 (the GenAI fan-out to Langfuse):
+	// its traces pipeline exports to HUB_TEMPO_URL, the router, asserted above.
+	if n := obsDig(tracing, "spec", "frontend", "tracing", "backendRef", "name"); n != "alloy" {
+		t.Errorf("agentgateway traces to %v: it cannot set X-Scope-OrgID, so it must go through Alloy, whose traces pipeline reaches tempo-tenant-router", n)
 	}
 	if !strings.Contains(readStackFile(t, "observability/faro/manifests/install.yaml"), `headers  = { "X-Scope-OrgID" = "adhar" }`) {
 		t.Error("Faro pushes browser traces to Tempo without naming the platform's tenant")

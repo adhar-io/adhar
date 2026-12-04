@@ -15,7 +15,9 @@
 # (LiteLLM strips the first `openai/`); a repository's `.pr_agent.toml` that
 # names another model is refused here, which is what keeps a repository from
 # choosing what the platform pays for. TestPRAgentAsksForTheModelItIsGranted
-# keeps the two in step.
+# keeps the two in step. Both are seed-time templates
+# (BuildCustomizationSpec.AIPRAgentModel): `local/default` when the platform
+# serves its own models, `openai/gpt-4o-mini` when it does not.
 #
 # Spend: PR-Agent has its own token bucket in the gateway's budget policy
 # (ai/agentgateway/manifests/guardrails.yaml), so reviews cannot exhaust the
@@ -46,4 +48,4 @@ spec:
           - >-
             default(jwt.sub, "") == "system:serviceaccount:adhar-system:pr-agent"
             && request.path == "/v1/chat/completions"
-            && default(request.headers["x-model"], "") == "openai/gpt-4o-mini"
+            && default(request.headers["x-model"], "") == "{{ .AIPRAgentModel }}"

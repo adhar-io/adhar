@@ -69,6 +69,62 @@ globalSettings:
   # Selects Route53 for external-dns and the cert-manager DNS-01 solver. Set to
   # `none` to stay on self-signed certificates with no DNS automation.
   dnsProvider: aws
+  # AI: the platform serves its OWN models (primary), and an external provider
+  # can be the secondary. On by default on every cloud (off on kind). The
+  # external API key is NEVER written here — export ADHAR_AI_LLM_API_KEY before
+  # `adhar up`, or run `adhar ai key set` afterwards. A Hugging Face token (for
+  # gated models such as Llama and Gemma) comes from ADHAR_HF_TOKEN the same way.
+  ai:
+    models:
+      enabled: true
+      # auto: a GPU node when the account has GPU quota (vLLM, FP8 weights),
+      # else a high-memory CPU node (llama.cpp, GGUF ~4-bit). gpu | cpu force one.
+      placement: auto
+      # Models pool node size. Empty = the provider's default for the placement;
+      # `adhar up` refuses a model that does not fit and names the type to set.
+      machineType: ""
+      gpuMachineType: ""
+      nodes: 1
+      # The catalog entry that ALSO answers `local/default` (a chat model).
+      default: qwen4
+      # What the platform serves. Leave it out for exactly this list. Each item
+      # is a built-in name, a built-in name with fields overridden, or a whole
+      # new model; `adhar up` checks every entry against Hugging Face (repo and
+      # pinned revision exist, licence, gated, weight size) and computes the
+      # memory a new model needs. `adhar ai models list --available` shows every
+      # built-in and preset with its licence and measured memory.
+      # To change this list on a running platform, edit it and re-run
+      # `adhar up -f <this file>`; `adhar upgrade` does not read this file.
+      catalog:
+        - qwen4        # Qwen4 35B-A3B -> local/qwen4 + local/default
+        - fast         # small Qwen instruct -> local/fast (k8sgpt, query rewrite, titles)
+        - embedding    # Qwen3 embedding -> local/embedding (knowledge search)
+        # Presets — any open model deploys; add one by name:
+        # - llama      # Llama instruct, 8B class: fits the CPU node or one GPU.
+        #              # GATED: accept Meta's licence on huggingface.co, then
+        #              # export ADHAR_HF_TOKEN=<token> before `adhar up`.
+        # - deepseek   # a DeepSeek-R1 distill: one GPU node, or the CPU node at 4-bit.
+        # - kimi       # Kimi K2 (1T-parameter MoE): a MULTI-GPU node only —
+        #              # gpuMachineType an 8-GPU type, and the entry `gpus: 8`.
+        # A built-in with fields overridden:
+        # - name: fast
+        #   contextLength: 16384
+        # A model of your own (every field; revisions are 40-character commit SHAs):
+        # - name: coder
+        #   task: chat
+        #   servedNames: [local/coder]
+        #   source:
+        #     huggingface: { repo: <owner>/<repo>, revision: <sha> }        # GPU (vLLM)
+        #     gguf: { repo: <owner>/<repo>-GGUF, file: <file>.gguf, revision: <sha> }  # CPU (llama.cpp)
+        #   contextLength: 32768
+    # The external provider, as the SECONDARY model (the primary when models
+    # are off). provider/model/endpoint here win over ADHAR_AI_LLM_PROVIDER /
+    # _MODEL / _ENDPOINT; the key is never configuration.
+    external:
+      enabled: false
+      # provider: openrouter        # anthropic | openai | openrouter | openai-compatible
+      # model: openai/gpt-4o-mini
+      # endpoint: ""                # required for openai-compatible
 
 providers:
   aws:

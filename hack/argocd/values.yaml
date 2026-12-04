@@ -885,6 +885,40 @@ configs:
         health_status.message = "Waiting for a Ready condition"
       end
       return health_status
+    resource.customizations.health.platform.adhar.io_Model: |
+      health_status = {}
+      -- Crossplane composite (compositions/model/serving.yaml): Ready only once
+      -- every serving replica answers /health, i.e. the weights are downloaded
+      -- and LOADED. A first start can spend an hour fetching 30+ GB, which is
+      -- Progressing, not Degraded; status.message says which step it is in.
+      if obj.status == nil or obj.status.conditions == nil then
+        health_status.status = "Progressing"
+        health_status.message = "Waiting for Crossplane to reconcile the composite"
+        return health_status
+      end
+      local ready = nil
+      local synced = nil
+      for _, c in ipairs(obj.status.conditions) do
+        if c.type == "Ready" then ready = c end
+        if c.type == "Synced" then synced = c end
+      end
+      if synced ~= nil and synced.status == "False" and synced.reason == "ReconcileError" then
+        health_status.status = "Degraded"
+        health_status.message = synced.message or "composition failed to reconcile"
+        return health_status
+      end
+      if ready ~= nil and ready.status == "True" then
+        health_status.status = "Healthy"
+        health_status.message = obj.status.message or "serving"
+        return health_status
+      end
+      health_status.status = "Progressing"
+      if ready ~= nil then
+        health_status.message = obj.status.message or ready.message or ready.reason or "downloading or loading the model"
+      else
+        health_status.message = "Waiting for a Ready condition"
+      end
+      return health_status
     resource.customizations.health.postgresql.cnpg.io_Cluster: |
       health_status = {}
       if obj.status ~= nil and obj.status.phase ~= nil then

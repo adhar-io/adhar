@@ -1,0 +1,19 @@
+# A cluster whose models pool has a Ready GPU node: `engine: auto` resolves to vLLM.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: adhar-system
+  labels:
+    kubernetes.io/metadata.name: adhar-system
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: models-gpu-1
+  labels:
+    adhar.io/node-pool: models
+    nvidia.com/gpu.present: "true"
+status:
+  conditions:
+    - type: Ready
+      status: "True"

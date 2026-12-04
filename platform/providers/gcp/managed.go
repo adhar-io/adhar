@@ -131,10 +131,23 @@ func (p *Provider) gkeNodePool(ng *types.NodeGroupSpec) *container.NodePool {
 		Config: &container.NodeConfig{
 			MachineType: machine,
 			DiskSizeGb:  disk,
-			DiskType:    p.config.DiskType,
+			DiskType:    p.config.workerDiskType(),
 			OauthScopes: []string{gkeCloudPlatformScope},
 			Labels:      ng.Labels,
 		},
+	}
+	// A group with its own disk (the models pool's pd-balanced) keeps it.
+	if ng.DiskSizeGB > 0 {
+		pool.Config.DiskSizeGb = int64(ng.DiskSizeGB)
+	}
+	if ng.DiskType != "" {
+		pool.Config.DiskType = ng.DiskType
+	}
+	// A GPU pool: GKE installs the driver and runs its own device plugin when
+	// the accelerator is declared with a driver version. The accelerator-optimised
+	// types imply their GPUs but GKE still wants them named.
+	if acc := gkeAccelerator(machine, ng.GPUs); acc != nil {
+		pool.Config.Accelerators = []*container.AcceleratorConfig{acc}
 	}
 	for _, t := range ng.Taints {
 		pool.Config.Taints = append(pool.Config.Taints, &container.NodeTaint{Key: t.Key, Value: t.Value, Effect: gkeTaintEffect(t.Effect)})

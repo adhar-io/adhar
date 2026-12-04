@@ -144,6 +144,7 @@ func parseProviderConfig(config map[string]interface{}) (*Config, error) {
 		azureConfig.ControlPlaneVMSize = get("controlPlaneMachineType", "controlPlaneVmSize")
 		azureConfig.WorkerVMSize = get("workerMachineType", "workerVmSize")
 		azureConfig.BatchVMSize = get(provider.KeyBatchMachineType)
+		azureConfig.ModelVMSize = get(provider.KeyModelMachineType)
 		azureConfig.ImagePublisher = get("imagePublisher")
 		azureConfig.ImageOffer = get("imageOffer")
 		azureConfig.ImageSKU = get("imageSku")
@@ -237,6 +238,10 @@ func parseProviderConfig(config map[string]interface{}) (*Config, error) {
 	// map), for a scale path that finds the pool empty.
 	if azureConfig.BatchVMSize == "" {
 		azureConfig.BatchVMSize = provider.ConfigString(topLevelOnly(config), provider.KeyBatchMachineType)
+	}
+	// The models pool's size, likewise (provider.KeyModelMachineType).
+	if azureConfig.ModelVMSize == "" {
+		azureConfig.ModelVMSize = provider.ConfigString(topLevelOnly(config), provider.KeyModelMachineType)
 	}
 
 	// Parse top-level region as location if not set in config section
@@ -630,6 +635,7 @@ type Config struct {
 	// (environments[].batchPool.machineType, provider.KeyBatchMachineType): what
 	// a scale path gives a pool VM when the pool has no member to copy.
 	BatchVMSize    string `json:"batchVmSize,omitempty"`
+	ModelVMSize    string `json:"modelVmSize,omitempty"` // the models pool's (provider.KeyModelMachineType)
 	DiskSizeGB     int32  `json:"diskSizeGB"`
 	DiskType       string `json:"diskType"`
 	ImagePublisher string `json:"imagePublisher"`
@@ -1002,7 +1008,7 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	// Cost the cluster with each node group's OWN size; plannedVCPUs handles the
 	// control plane being deliberately smaller than the workers.
 	needVCPU, shape := p.plannedVCPUs(ctx, spec)
-	if err := p.checkQuota(ctx, needVCPU, plannedVMSize(spec, p.config.workerSize("", "", false)), shape); err != nil {
+	if err := p.checkQuota(ctx, needVCPU, plannedVMSize(spec, p.config.workerSize("", "", false)), shape, needVCPU-p.otherFamilyVCPUs(ctx, spec)); err != nil {
 		return nil, err
 	}
 
@@ -1158,7 +1164,11 @@ func (c *Config) workerSize(groupSize, membersSize string, managed bool) string 
 // for any other group (or a pool that names none), the configured/default worker
 // size.
 func (c *Config) emptyGroupSize(nodeGroup string) string {
-	return c.workerSize(provider.EmptyBatchGroupType(nodeGroup, "", c.BatchVMSize), "", false)
+	groupSize := provider.EmptyBatchGroupType(nodeGroup, "", c.BatchVMSize)
+	if groupSize == "" {
+		groupSize = provider.EmptyModelGroupType(nodeGroup, "", c.ModelVMSize)
+	}
+	return c.workerSize(groupSize, "", false)
 }
 
 // createClusterInfrastructure creates the Azure infrastructure for a manual Kubernetes cluster
@@ -1570,6 +1580,10 @@ func (p *Provider) createVirtualMachine(ctx context.Context, resourceGroupName, 
 		return nil, fmt.Errorf("failed to create network interface: %w", err)
 	}
 
+	// A models-pool VM gets the pool's Premium SSD whatever the provider's
+	// (Standard_LRS, an HDD, by default): azureModelPoolDisk.
+	osDiskGB, osDiskType := azureModelPoolDisk(vmName, p.config.DiskSizeGB, p.config.DiskType)
+
 	// cloud-init runs the node-preparation script delivered via CustomData
 	// (Azure requires it base64-encoded)
 	encodedScript := base64.StdEncoding.EncodeToString([]byte(startupScript))
@@ -1590,7 +1604,7 @@ func (p *Provider) createVirtualMachine(ctx context.Context, resourceGroupName, 
 				},
 				OSDisk: &armcompute.OSDisk{
 					CreateOption: toPtr(armcompute.DiskCreateOptionTypesFromImage),
-					DiskSizeGB:   &p.config.DiskSizeGB,
+					DiskSizeGB:   &osDiskGB,
 					// Delete the OS disk WITH the VM. Azure's default is to keep it,
 					// so every deleted node used to leave an Unattached managed disk
 					// behind that nothing would ever remove — not the teardown's CSI
@@ -1600,7 +1614,7 @@ func (p *Provider) createVirtualMachine(ctx context.Context, resourceGroupName, 
 					// worth keeping once the node is gone.
 					DeleteOption: toPtr(armcompute.DiskDeleteOptionTypesDelete),
 					ManagedDisk: &armcompute.ManagedDiskParameters{
-						StorageAccountType: toPtr(armcompute.StorageAccountTypes(p.config.DiskType)),
+						StorageAccountType: toPtr(armcompute.StorageAccountTypes(osDiskType)),
 					},
 				},
 			},

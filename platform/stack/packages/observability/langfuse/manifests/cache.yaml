@@ -1,0 +1,45 @@
+# Langfuse's Redis: a `Cache` of its own, not the shared `adhar-cache`.
+#
+# Langfuse keeps its ingestion QUEUES in Redis (BullMQ): every trace a client
+# sends is a queue job pointing at an event file in S3, processed by the worker.
+# The shared cache is `anonymousAuth: true` by design (valkey/manifests/
+# valkey-cache.yaml) — any pod in the cluster could read the queues, inject a
+# job naming any object key, or flush them. Prompts and completions are the most
+# sensitive thing this platform records, so the queues get a password and an
+# instance nobody else connects to. The cost is one small Valkey pod (25m CPU,
+# 64Mi request) and an 8Gi claim.
+#
+# Two properties of the valkey-operator Langfuse depends on, both checked:
+#   * no `maxmemory` in the generated valkey.conf (operator v0.0.61,
+#     scripts/valkey.conf) — Valkey's default `noeviction`, which BullMQ
+#     requires: an evicting cache silently loses queued traces;
+#   * CLUSTER mode always (`cluster-enabled yes`, even one node) — so
+#     values.yaml runs Langfuse with REDIS_CLUSTER_ENABLED, which hash-tags every
+#     queue prefix ({langfuse:<queue>}); without it BullMQ's multi-key scripts
+#     fail CROSSSLOT.
+#
+# `password: true`: the operator generates the credential into Secret
+# `langfuse-cache` (key `password`), which values.yaml reads as REDIS_AUTH.
+apiVersion: platform.adhar.io/v1alpha1
+kind: Cache
+metadata:
+  name: langfuse-cache
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse-cache
+    app.kubernetes.io/part-of: langfuse
+    adhar.io/component: langfuse
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  parameters:
+    displayName: Langfuse queues
+    engine: valkey
+    nodes: 1
+    replicas: 0
+    password: true
+    tls: false
+    maxMemory: 512Mi
+    cpu: 25m
+    metrics: true

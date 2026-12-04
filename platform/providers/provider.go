@@ -309,6 +309,9 @@ type ProvisionOptions struct {
 	// it. A cluster created under a name teardown does not search for is a cluster
 	// that keeps billing while `adhar down` reports success.
 	ClusterName string
+	// OnModelPool, when set, is told the models node pool decision as soon as
+	// it is made (before the preflight), so the CLI can name CPU vs GPU and why.
+	OnModelPool func(ModelPoolPlan)
 }
 
 // ResolveClusterName is the single source of truth for what a cluster is called.
@@ -404,6 +407,10 @@ func recreateCluster(ctx context.Context, prov Provider, name string) error {
 type ProvisionResult struct {
 	Provider Provider
 	Cluster  *types.Cluster
+	// ModelPool is the models node pool decision (PlanModelPool): what was
+	// built (or why nothing was), for the "Models node" stage and the
+	// autoscaler's cluster spec.
+	ModelPool ModelPoolPlan
 }
 
 func (pm *ProviderManager) ProvisionEnvironment(ctx context.Context, envConfig *config.ResolvedEnvironmentConfig, opts ProvisionOptions) (*ProvisionResult, error) {
@@ -485,6 +492,30 @@ func (pm *ProviderManager) ProvisionEnvironment(ctx context.Context, envConfig *
 		return nil, fmt.Errorf("authentication failed for %s provider: %w", providerType, err)
 	}
 
+	// The models node pool (globalSettings.ai.models). Decided HERE — after
+	// Authenticate, because `placement: auto` asks the cloud for GPU quota,
+	// and before the preflight, so the pool's machines and disk are in the
+	// quota arithmetic and a `gpu` placement with no quota stops the create
+	// with nothing built.
+	//
+	// `placement: auto` also asks whether the cluster WITH the pool fits the
+	// account's quota (PoolFitsWithin), and when no node does it skips the
+	// pool rather than fail: models are then OFF for this bring-up, end to end
+	// (TurnModelsOffForBringUp, read by the AI staging later in `adhar up`).
+	modelPlan := PlanModelPoolWithin(ctx, ModelPoolRequestFor(envConfig, clusterMode), gpuQuotaProberOf(prov), PoolFitsWithin(prov, spec))
+	AddModelPool(spec, modelPlan)
+	if modelPlan.Skipped {
+		externalOn := envConfig.GlobalSettings != nil && envConfig.GlobalSettings.AI.ExternalEnabled()
+		TurnModelsOffForBringUp(envConfig)
+		if opts.OnModelPool == nil {
+			logger.Warnf("%s", ModelPoolSkipWarning(modelPlan, "", externalOn))
+		}
+	}
+	if opts.OnModelPool != nil {
+		opts.OnModelPool(modelPlan)
+	}
+	logger.Debugf("models node pool: %s", modelPlan.Summary)
+
 	// ── Preflight: prove this cloud can build the cluster BEFORE creating anything ──
 	//
 	// ValidatePermissions alone was not enough. Each provider implemented it as one
@@ -495,7 +526,7 @@ func (pm *ProviderManager) ProvisionEnvironment(ctx context.Context, envConfig *
 	//
 	// Kind is exempt: no account, no quota, no permission model to check.
 	if providerType != globals.CloudProviderKind {
-		checks := RunPreflight(ctx, prov, spec)
+		checks := append(RunPreflight(ctx, prov, spec), modelPlan.Check)
 		for _, c := range checks {
 			switch c.Status {
 			case CheckFail:
@@ -561,7 +592,7 @@ func (pm *ProviderManager) ProvisionEnvironment(ctx context.Context, envConfig *
 		logger.Infof("Cluster '%s' already exists (%s, status %s) — reusing it; "+
 			"pass --recreate to build a fresh one", clusterName, existing.ID, existing.Status)
 		opts.notify(PhaseClusterReady)
-		return &ProvisionResult{Provider: prov, Cluster: existing}, nil
+		return &ProvisionResult{Provider: prov, Cluster: existing, ModelPool: modelPlan}, nil
 	}
 
 	// Create the cluster.
@@ -621,7 +652,7 @@ func (pm *ProviderManager) ProvisionEnvironment(ctx context.Context, envConfig *
 	logger.Debugf("Cluster created successfully - ID: %s, Status: %s", cluster.ID, cluster.Status)
 	opts.notify(PhaseClusterReady)
 
-	return &ProvisionResult{Provider: prov, Cluster: cluster}, nil
+	return &ProvisionResult{Provider: prov, Cluster: cluster, ModelPool: modelPlan}, nil
 }
 
 // EnvironmentClusterMode is the cluster mode `adhar up` provisions an
@@ -670,6 +701,31 @@ func buildProviderConfig(envConfig *config.ResolvedEnvironmentConfig) map[string
 // record of the still-running cluster, because nothing in the wrong region
 // carried its id.
 func EnvironmentProviderOverrides(envConfig *config.ResolvedEnvironmentConfig) map[string]interface{} {
+	out := environmentPlacementOverrides(envConfig)
+	if envConfig == nil {
+		return out
+	}
+	// The batch pool's machine type, for a scale path that finds the pool empty
+	// (KeyBatchMachineType).
+	if t := BatchPoolMachineType(envConfig); t != "" {
+		out[KeyBatchMachineType] = t
+	}
+	// The models pool's type when configuration alone decides it (a
+	// placement: auto pool's type depends on quota, and `adhar up` records the
+	// type it chose in adhar-cluster-spec instead).
+	if t := ModelPoolConfiguredType(envConfig); t != "" {
+		out[KeyModelMachineType] = t
+	}
+	return out
+}
+
+// environmentPlacementOverrides is the part of EnvironmentProviderOverrides
+// that says WHERE and HOW the cluster is built — the environment's region and
+// its clusterConfig, which is where `clusterMode` may be set. The node-pool
+// machine types layered on top depend on the cluster mode, so they read it
+// from this (clusterModeOfEnvironment) rather than from the full overrides,
+// which would recurse into them.
+func environmentPlacementOverrides(envConfig *config.ResolvedEnvironmentConfig) map[string]interface{} {
 	out := map[string]interface{}{}
 	if envConfig == nil {
 		return out
@@ -680,12 +736,30 @@ func EnvironmentProviderOverrides(envConfig *config.ResolvedEnvironmentConfig) m
 	for _, kv := range envConfig.ResolvedClusterConfig {
 		out[kv.Key] = kv.Value
 	}
-	// The batch pool's machine type, for a scale path that finds the pool empty
-	// (KeyBatchMachineType).
-	if t := BatchPoolMachineType(envConfig); t != "" {
-		out[KeyBatchMachineType] = t
-	}
 	return out
+}
+
+// clusterModeOfEnvironment is EnvironmentClusterMode for the pool sizing that
+// EnvironmentProviderOverrides itself calls; "" when the mode does not parse
+// (config validation reports that).
+func clusterModeOfEnvironment(envConfig *config.ResolvedEnvironmentConfig) string {
+	m := map[string]interface{}{}
+	if envConfig != nil && envConfig.ProviderConfig != nil {
+		m = envConfig.ProviderConfig.ToProviderMap()
+	}
+	for k, v := range environmentPlacementOverrides(envConfig) {
+		m[k] = v
+	}
+	mode, _ := ParseClusterMode(m)
+	return mode
+}
+
+// gpuQuotaProberOf returns the provider's GPU quota probe, nil when it has none.
+func gpuQuotaProberOf(p Provider) GPUQuotaProber {
+	if g, ok := p.(GPUQuotaProber); ok {
+		return g
+	}
+	return nil
 }
 
 // findExistingCluster returns the provider's cluster of this name, or nil.

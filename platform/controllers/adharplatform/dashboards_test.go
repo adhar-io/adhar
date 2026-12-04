@@ -255,6 +255,7 @@ var dashboardCoverage = map[string][]string{
 	"observability-cost":      {"opencost"},
 	"observability-jvm":       {"kube-prometheus"},
 	"ai":                      {"adhar-ai", "agentgateway", "k8sgpt"},
+	"ai-models":               {"adhar-models", "agentgateway", "langfuse"},
 	"resilience":              {"velero", "litmus", "k6"},
 	"app-logs":                {"alloy", "loki"},
 }

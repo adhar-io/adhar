@@ -1,0 +1,74 @@
+# Model-serving alerts that belong to no single Model (model monitoring,
+# 2026-12-05). The per-model ones — a model down, its queue backing up, its KV
+# cache full, its time to first token high — are composed per Model XR by the
+# Model composition (ai/adhar-models, compositions/model/), so they arrive and
+# leave with the model. These are about the fleet: every model at once, and the
+# pool the models run on. Every alert here is prefixed `AdharModel`; the
+# composition's are prefixed `Model`, so the two sets never collide.
+#
+# Read only series that exist (TestModelServingQueriesOnlyExportedMetrics):
+#   up{job=~"model-.+"}                       one ServiceMonitor job per Model
+#                                             Service, `model-<xr>` (contract)
+#   kube_pod_status_phase / ..._restarts_total kube-state-metrics, by the pod
+#                                             name the Model's Deployment gives
+#                                             its pods: `model-<xr>-…`
+# On a cluster with no Model (local Kind, a profile with models off) none of
+# these series exist and nothing fires.
+#
+# Runbook: `adhar ai models list` (engine, node, readiness per model), then
+# `kubectl -n <ns> describe pod model-<xr>-…` — the scheduler's message names the
+# missing resource (nvidia.com/gpu, memory) for a Pending pod.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: adhar-model-serving-fleet
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+  labels:
+    app.kubernetes.io/name: adhar-model-serving-fleet
+    app.kubernetes.io/part-of: adhar
+spec:
+  groups:
+    - name: adhar.models.fleet
+      rules:
+        # Every model server the cluster knows is down at once. With models on,
+        # `local/default` is the PRIMARY model of adhar-ai, the Console and the
+        # CLI, so this is the AI plane falling back to the external model (or to
+        # nothing when none is configured).
+        - alert: AdharModelsAllDown
+          expr: |
+            (count(up{job=~"model-.+"}) > 0)
+            unless
+            (count(up{job=~"model-.+"} == 1) > 0)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Every self-hosted model is down"
+            description: "None of the {{ $value }} model server(s) answered a scrape for 5 minutes. Requests for local/* models fall back to the external model when one is configured, and fail otherwise. Start with `adhar ai models list` and the models node pool."
+        # A model pod that cannot be scheduled: the models pool has no room —
+        # no GPU quota, no node with enough memory for the weights, or the
+        # autoscaler at the pool's maximum. Pending is capacity, never
+        # priority (CLAUDE.md, preemption strands node-local pods).
+        - alert: AdharModelPodPending
+          expr: |
+            max by (namespace, pod) (kube_pod_status_phase{job="kube-state-metrics", phase="Pending", pod=~"model-.+"}) == 1
+          for: 20m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Model pod {{ $labels.namespace }}/{{ $labels.pod }} has been Pending for 20 minutes"
+            description: "The pod cannot be placed. `kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }}` names the resource it waits for (nvidia.com/gpu, memory); check the models pool in `adhar get autoscaling`."
+        # A model server restarting repeatedly: an OOM kill on a CPU node (the
+        # weights plus KV cache exceed the memory limit), a model download that
+        # fails, a GPU driver fault.
+        - alert: AdharModelRestarting
+          expr: |
+            sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total{job="kube-state-metrics", pod=~"model-.+"}[30m])) > 2
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Model pod {{ $labels.namespace }}/{{ $labels.pod }} restarted {{ $value | humanize }} times in 30 minutes"
+            description: "`kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} --previous` shows why; exit code 137 with a clean log is the memory limit."

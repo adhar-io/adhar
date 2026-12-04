@@ -201,7 +201,10 @@ type workerInstanceSpec struct {
 // deviceName must be the AMI's own root device (/dev/sda1 on these images) —
 // naming any other device adds a second, unused volume and leaves the root at
 // its default size.
-func (p *Provider) rootBlockDevice(ctx context.Context, amiID string) []ec2types.BlockDeviceMapping {
+//
+// A models-pool node (nodeGroup models) gets at least the pool's disk on an
+// SSD volume type whatever the provider's (awsModelPoolRoot).
+func (p *Provider) rootBlockDevice(ctx context.Context, amiID string, nodeGroup ...string) []ec2types.BlockDeviceMapping {
 	size := p.config.DiskSizeGB
 	if size <= 0 {
 		size = defaultRootVolumeSizeGB
@@ -209,6 +212,9 @@ func (p *Provider) rootBlockDevice(ctx context.Context, amiID string) []ec2types
 	volType := ec2types.VolumeTypeGp3
 	if t := strings.TrimSpace(p.config.DiskType); t != "" {
 		volType = ec2types.VolumeType(t)
+	}
+	if len(nodeGroup) > 0 {
+		size, volType = awsModelPoolRoot(nodeGroup[0], size, volType)
 	}
 
 	deviceName := "/dev/sda1"
@@ -242,7 +248,7 @@ func (p *Provider) runWorkerInstance(ctx context.Context, w workerInstanceSpec) 
 		KeyName:             aws.String(w.KeyName),
 		SubnetId:            aws.String(w.SubnetID),
 		SecurityGroupIds:    []string{w.SecurityGroupID},
-		BlockDeviceMappings: p.rootBlockDevice(ctx, w.AMI),
+		BlockDeviceMappings: p.rootBlockDevice(ctx, w.AMI, w.NodeGroup),
 		TagSpecifications: []ec2types.TagSpecification{
 			{
 				ResourceType: ec2types.ResourceTypeInstance,

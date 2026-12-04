@@ -177,6 +177,12 @@ func bootstrapPlatformOnCluster(ctx context.Context, result *pfactory.ProvisionR
 		return err
 	}
 
+	// The models node pool: the NVIDIA device plugin where the cloud gives a
+	// GPU pool none. Applied now so its pod starts with the CNI (models_node.go).
+	modelPlan := result.ModelPool
+	modelsClusterMode, _ := pfactory.EnvironmentClusterMode(envConfig)
+	prepareModelPool(ctx, kubeClient, modelPlan, envProviderName(envConfig), modelsClusterMode)
+
 	// controller-runtime/klog loggers, as in the local path: verbose shows the
 	// bootstrap controller's progress (essential when a cloud bootstrap stalls),
 	// otherwise stay silent instead of printing the "log.SetLogger(...) was
@@ -334,13 +340,15 @@ func bootstrapPlatformOnCluster(ctx context.Context, result *pfactory.ProvisionR
 		}
 	}
 
-	// Adhar AI: stage the LLM credential now so the platform finishes AI-enabled
-	// rather than installed-but-unkeyed. Read from the environment only, and never
-	// written to Git — see ensureAILLMSeedSecret.
-	if err := ensureAILLMSeedSecret(ctx, kubeClient); err != nil {
-		// Not fatal: a malformed provider or a missing key should not abort a
-		// platform bring-up over an opt-in capability.
-		logger.Warnf("Adhar AI credential not staged: %v (the AI stack installs unkeyed; run `adhar ai key set` later)", err)
+	// Adhar AI (globalSettings.ai): decide whether the platform serves its own
+	// models and whether the external provider is on, check the model catalog
+	// against Hugging Face, record all of it on the template data the stack is
+	// seeded with, and stage the credentials so the platform finishes
+	// AI-enabled rather than installed-but-unkeyed. Keys are read from the
+	// environment only, and never written to Git — see ensureAILLMSeedSecret.
+	// A malformed external provider is not fatal; a refused catalog is.
+	if err := stageAI(ctx, kubeClient, cfg, envConfig, providerName, &templateData); err != nil {
+		return err
 	}
 
 	// Crossplane cloud credentials: the control plane's ProviderConfig for this
@@ -372,7 +380,7 @@ func bootstrapPlatformOnCluster(ctx context.Context, result *pfactory.ProvisionR
 	// cluster can discover its own public address, and the Gateway's status
 	// carries the private ones.
 	gatewayAddresses := resolveGatewayAddresses(ctx, result, envConfig)
-	if err := ensureClusterSpecConfigMap(ctx, kubeClient, envConfig, clusterName, gatewayAddresses); err != nil {
+	if err := ensureClusterSpecConfigMap(ctx, kubeClient, envConfig, clusterName, gatewayAddresses, modelPoolMachineType(modelPlan)); err != nil {
 		logger.Warnf("Cluster spec not recorded: %v (node autoscaling will be inactive)", err)
 	}
 	if err := ensureClusterSSHSecret(ctx, kubeClient, clusterName); err != nil {
@@ -510,6 +518,8 @@ func bootstrapPlatformOnCluster(ctx context.Context, result *pfactory.ProvisionR
 		// autoscaled only where the environment autoscales (design 0025 D14).
 		if autoscaling != nil {
 			autoscaling.BatchPool = batchPoolSpecFromConfig(envConfig.BatchPool)
+			// The models pool's bounds: exactly the configured size.
+			autoscaling.ModelPool = modelPoolSpecFromPlan(modelPlan)
 		}
 	}
 	// Say now whether the workers can hold the profile. A slow bring-up is almost
@@ -634,6 +644,10 @@ func bootstrapPlatformOnCluster(ctx context.Context, result *pfactory.ProvisionR
 	// The checklist's completed stages and the success panel both say this, and it
 	// said it with the provider's internal ID ("adhar-cluster-adhar") rather than
 	// the name the operator uses.
+	// The "Models node" stage: last, because the node is Ready only with the
+	// CNI and its GPU advertised only once the device plugin runs.
+	finishModelsStage(ctx, kubeClient, tracker, modelPlan)
+
 	logger.Debugf("● Platform bootstrapped on cluster %s (HA mode: %t)", result.Cluster.ID, enableHA)
 	return nil
 }

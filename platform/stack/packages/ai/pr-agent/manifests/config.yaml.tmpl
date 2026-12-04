@@ -37,12 +37,14 @@ data:
     git_provider = "gitea"
     # The model, spelled the way LiteLLM wants it: `openai/` names the
     # PROTOCOL (the gateway speaks the OpenAI API) and LiteLLM strips it, so
-    # the request body carries `openai/gpt-4o-mini` — the gateway's own name
-    # for the model, routed to the llm-openai backend and the one model
-    # gateway-grant.yaml admits for this identity (both are checked by
-    # TestPRAgentAsksForTheModelItIsGranted). Measured: `openai/gpt-4o-mini`
-    # here would put `gpt-4o-mini` on the wire.
-    model = "openai/openai/gpt-4o-mini"
+    # the request body carries the gateway's own name for the model — the
+    # one model gateway-grant.yaml.tmpl admits for this identity (both are
+    # checked by TestPRAgentAsksForTheModelItIsGranted). Rendered at seed
+    # time: `local/default` (the platform's own default model) when the
+    # platform serves models, else `openai/gpt-4o-mini` on the llm-openai
+    # backend. Measured: `openai/gpt-4o-mini` here would put `gpt-4o-mini`
+    # on the wire.
+    model = "openai/{{ .AIPRAgentModel }}"
     # No fallback: the grant admits one model, so a second one would only ever
     # be refused.
     fallback_models = []

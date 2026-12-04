@@ -260,6 +260,13 @@ type Snapshot struct {
 	// PoolStatus is the batch node pool's previous status (its own cooldown and
 	// idle clocks), read only when Spec.BatchPool is set. See DecidePool.
 	PoolStatus v1alpha1.BatchPoolStatus
+	// ModelPoolStatus is the models node pool's previous status, read only
+	// when Spec.ModelPool is set. See DecideModelPool.
+	ModelPoolStatus v1alpha1.BatchPoolStatus
+	// gpuIsCapacity makes "Insufficient nvidia.com/gpu" a capacity shortage:
+	// true only in the models pool's view, where a new node of the pool brings
+	// GPUs. A general worker brings none, so there it buys nothing.
+	gpuIsCapacity bool
 
 	// batchIsThePools marks the general view of a cluster with a batch pool:
 	// every batch pod's demand is the pool's, so none of it may grow the
@@ -321,11 +328,15 @@ type Decision struct {
 // With a batch node pool (Spec.BatchPool) this decides about the GENERAL
 // workers only: pool nodes are not workers here, and batch demand is the
 // pool's (generalView). DecidePool decides about the pool.
+//
+// The models node pool is never a general worker either (withoutModelPool):
+// its nodes are tainted for models, so counting their room would hide a real
+// shortage, and a waiting model pod is the pool's demand, never theirs.
 func Decide(s Snapshot) Decision {
 	if s.Spec.BatchPool != nil {
 		s = generalView(s)
 	}
-	return decide(s)
+	return decide(withoutModelPool(s))
 }
 
 // decide is Decide on a snapshot already narrowed to one node group.
@@ -346,7 +357,7 @@ func decide(s Snapshot) Decision {
 	}
 
 	// --- Scale up -----------------------------------------------------------
-	pending := volcanoQueuesAdmit(s, pendingForCapacity(s.Pods, workers, s.Now))
+	pending := volcanoQueuesAdmit(s, pendingForCapacity(s.Pods, workers, s.Now, s.gpuIsCapacity))
 	d.PendingPods = len(pending)
 	// A Volcano gang held at enqueue has no pods at all, so the line above
 	// cannot see it (design 0025 R3); its demand is its PodGroup's.
@@ -577,7 +588,10 @@ func utilization(workers []corev1.Node, pods []corev1.Pod) Utilization {
 
 // pendingForCapacity returns the names ("<ns>/<name>") of pods the scheduler
 // rejected for lack of room and that a new, identical worker could host.
-func pendingForCapacity(pods []corev1.Pod, workers []corev1.Node, now time.Time) []string {
+//
+// gpuIsCapacity (the models pool's view) also counts "Insufficient nvidia.com/gpu".
+func pendingForCapacity(pods []corev1.Pod, workers []corev1.Node, now time.Time, gpuIsCapacity ...bool) []string {
+	gpu := len(gpuIsCapacity) > 0 && gpuIsCapacity[0]
 	var out []string
 	for _, p := range pods {
 		if p.Status.Phase != corev1.PodPending || p.Spec.NodeName != "" || p.DeletionTimestamp != nil {
@@ -612,7 +626,8 @@ func pendingForCapacity(pods []corev1.Pod, workers []corev1.Node, now time.Time)
 		// satisfies. Anything else (a zone conflict, an unbound volume) is not
 		// something another identical worker can solve.
 		hostSpread := strings.Contains(strings.ToLower(msg), antiAffinityMarker) && hostAntiAffinityOnly(p)
-		fixableByANewWorker := mentionsCapacityShortage(msg) || hostSpread
+		fixableByANewWorker := mentionsCapacityShortage(msg) || hostSpread ||
+			(gpu && strings.Contains(strings.ToLower(msg), gpuShortageMarker))
 		if !fixableByANewWorker {
 			continue
 		}
@@ -898,8 +913,23 @@ func scaleDownCandidate(workers []corev1.Node, pods []corev1.Pod, rwoClaims map[
 		return ranked[i].score < ranked[j].score
 	})
 
+	poolNode := map[string]bool{}
+	for _, n := range workers {
+		poolNode[n.Name] = isModelPoolNode(n)
+	}
 	blocked := ""
 	for _, c := range ranked {
+		// A models-pool node serving a model is never retired: the model's
+		// weights take minutes to load anywhere else, and there may be no
+		// anywhere else — the pool is one node by default.
+		if poolNode[c.name] {
+			if m := servedModel(byNode[c.name]); m != "" {
+				if blocked == "" {
+					blocked = c.name + ": serves model " + m
+				}
+				continue
+			}
+		}
 		if claim := nodeLocal[c.name]; claim != "" {
 			if blocked == "" {
 				blocked = c.name + ": holds node-local volume of " + claim + " (its data lives on this machine)"

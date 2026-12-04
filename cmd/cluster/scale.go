@@ -40,7 +40,9 @@ drains nodes, removes them from the cluster, then deletes the instances.
 
 The provider is built the way 'adhar up' built it for the cluster's environment
 (its region, clusterConfig and batch pool), so '--node-group batch' on a pool
-that has lost every node adds nodes of the pool's machineType. The environment
+that has lost every node adds nodes of the pool's machineType. '--node-group
+models' scales the models pool (globalSettings.ai.models); its nodes keep the
+type the pool already runs. The environment
 is --env, or the one environment on the provider whose cluster has this name.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -82,6 +84,12 @@ func scaleCluster(cmd *cobra.Command, name string) error {
 	if nodeGroup == globals.BatchNodeGroupName && pfactory.BatchPoolMachineType(env) == "" {
 		fmt.Fprintf(cmd.OutOrStderr(), "Warning: no environment with a batchPool.machineType was matched (pass --env); "+
 			"if the batch pool has no node left, new ones take the worker size\n")
+	}
+
+	if nodeGroup == globals.ModelNodeGroupName {
+		if note := modelPoolScaleNote(env); note != "" {
+			fmt.Fprintln(cmd.OutOrStderr(), note)
+		}
 	}
 
 	prov, clusterID, err := resolveClusterProvider(cmd, cfg, name, providerFlag, env)
@@ -193,4 +201,21 @@ func scaleEnvironment(cfg *config.Config, envName, providerFlag, clusterName str
 		}
 	}
 	return match, nil
+}
+
+// modelPoolScaleNote is what `--node-group models` must say before it scales:
+// nothing when the cluster is provided (refused below by the provider) or the
+// pool's type is fixed by configuration; otherwise that an EMPTY pool takes the
+// general worker size, because the GPU-or-CPU choice depended on quota and is
+// recorded only in the cluster's adhar-cluster-spec (which the node autoscaler,
+// the pool's usual scaler, reads).
+func modelPoolScaleNote(env *config.ResolvedEnvironmentConfig) string {
+	if env == nil {
+		return "Warning: no environment was matched (pass --env); if the models pool has no node left, new ones take the worker size"
+	}
+	if pfactory.ModelPoolConfiguredType(env) != "" {
+		return ""
+	}
+	return "Note: the models pool's machine type is chosen by quota at `adhar up`; if the pool has no node left, " +
+		"set globalSettings.ai.models.gpuMachineType (or placement: cpu) so new nodes are not built at the worker size"
 }

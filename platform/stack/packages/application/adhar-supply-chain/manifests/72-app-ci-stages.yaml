@@ -63,6 +63,13 @@ spec:
       computeResources:
         requests: {cpu: 20m, memory: 64Mi}
         limits: {cpu: 500m, memory: 256Mi}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_SUBDIRECTORY, value: "$(params.subdirectory)"}
   steps:
     # Tests run on a private COPY of the checkout: `npm ci` / `mvn test` write
     # node_modules and target/ next to the source, and the shared workspace is
@@ -73,7 +80,7 @@ spec:
         #!/usr/bin/env bash
         set -euo pipefail
         mkdir -p /workspace/testsrc
-        cp -a "$(workspaces.source.path)/$(params.subdirectory)/." /workspace/testsrc/
+        cp -a "$(workspaces.source.path)/${PARAM_SUBDIRECTORY}/." /workspace/testsrc/
         cd /workspace/testsrc
         r=none
         if   [ -f pom.xml ];          then r=maven
@@ -265,6 +272,11 @@ spec:
       configMap: {name: adhar-scan-lib}
   stepTemplate:
     env:
+      - {name: PARAM_BLOCKING, value: "$(params.blocking)"}
+      - {name: PARAM_IGNORE_UNFIXED, value: "$(params.ignoreUnfixed)"}
+      - {name: PARAM_SCANNERS, value: "$(params.scanners)"}
+      - {name: PARAM_SCAN_TIMEOUT, value: "$(params.scanTimeout)"}
+      - {name: PARAM_SEVERITY, value: "$(params.severity)"}
       # Trivy derives its cache dir from $HOME, which is `/` in this image, and
       # the step runs non-root: without these it fails with
       # "failed to download vulnerability DB: mkdir /.cache: permission denied"
@@ -288,11 +300,11 @@ spec:
       script: |
         #!/bin/sh
         set -e
-        case ",$(params.scanners)," in *,vuln,*) ;; *) echo "dependency scan disabled by policy"; exit 0 ;; esac
+        case ",${PARAM_SCANNERS}," in *,vuln,*) ;; *) echo "dependency scan disabled by policy"; exit 0 ;; esac
         IGNORE=""
         [ -s .git/adhar-scan/source-trivyignore.yaml ] && IGNORE="--ignorefile .git/adhar-scan/source-trivyignore.yaml"
         UNFIXED=""
-        [ "$(params.ignoreUnfixed)" = "true" ] && UNFIXED="--ignore-unfixed"
+        [ "${PARAM_IGNORE_UNFIXED}" = "true" ] && UNFIXED="--ignore-unfixed"
         # Build output and generated trees are skipped: they are not source
         # anybody can fix a CVE in, and walking them races whatever is still
         # writing them. `**/` matters — a bare `dist` matches only ./dist, not
@@ -300,7 +312,7 @@ spec:
         SKIP='node_modules,**/node_modules,dist,**/dist,target,**/target,.git,**/.git,generated,**/generated'
         # shellcheck disable=SC2086
         trivy fs --scanners vuln --show-suppressed $IGNORE $UNFIXED --format json --output /work/deps.json \
-          --skip-dirs "$SKIP" --timeout "$(params.scanTimeout)" --no-progress .
+          --skip-dirs "$SKIP" --timeout "${PARAM_SCAN_TIMEOUT}" --no-progress .
         echo "dependency scan complete"
     - name: manifests
       image: docker.io/aquasec/trivy:0.58.1
@@ -308,7 +320,7 @@ spec:
       script: |
         #!/bin/sh
         set -e
-        case ",$(params.scanners)," in *,misconfig,*) ;; *) echo "manifest scan disabled by policy"; exit 0 ;; esac
+        case ",${PARAM_SCANNERS}," in *,misconfig,*) ;; *) echo "manifest scan disabled by policy"; exit 0 ;; esac
         found=""
         for d in deploy manifests k8s kubernetes; do [ -d "$d" ] && found="$found $d"; done
         [ -n "$found" ] || { echo "no Kubernetes manifests in the repository; nothing to check"; exit 0; }
@@ -316,7 +328,7 @@ spec:
         [ -s .git/adhar-scan/source-trivyignore.yaml ] && IGNORE="--ignorefile .git/adhar-scan/source-trivyignore.yaml"
         # shellcheck disable=SC2086
         trivy config -q $IGNORE --format json --output /work/config.json \
-          --timeout "$(params.scanTimeout)" $found
+          --timeout "${PARAM_SCAN_TIMEOUT}" $found
         echo "manifest scan complete"
     - name: evaluate
       image: alpine/k8s:1.31.1
@@ -329,25 +341,25 @@ spec:
         have=()
         for r in /work/deps.json /work/config.json; do [ -s "$r" ] && have+=("$r"); done
         if [ ${#have[@]} -eq 0 ]; then echo '{}' > /work/none.json; have=(/work/none.json); fi
-        jq -c -s --arg fail "$(params.severity)" --arg deny "" --arg warn "" \
+        jq -c -s --arg fail "${PARAM_SEVERITY}" --arg deny "" --arg warn "" \
           -f /lib/adhar-scan/evaluate.jq "${have[@]}" > /work/source.summary.json
         VERDICT=$(jq -r .verdict /work/source.summary.json)
         printf '%s' "$VERDICT" > "$(results.verdict.path)"
         jq -c 'del(.verdict)' /work/source.summary.json | tr -d '\n' > "$(results.summary.path)"
         echo "summary: $(cat /work/source.summary.json)"
         if [ "$VERDICT" = fail ]; then
-          echo "findings that fail the gate ($(params.severity)):"
-          jq -r -s --arg fail "$(params.severity)" --arg deny "" -f /lib/adhar-scan/failing.jq "${have[@]}" | sort -u | head -200 || true
+          echo "findings that fail the gate (${PARAM_SEVERITY}):"
+          jq -r -s --arg fail "${PARAM_SEVERITY}" --arg deny "" -f /lib/adhar-scan/failing.jq "${have[@]}" | sort -u | head -200 || true
         fi
         OUT=.git/adhar-scan; mkdir -p "$OUT"
         cp /work/source.summary.json "$OUT/"
         [ -s /work/deps.json ] && cp /work/deps.json "$OUT/source-deps.trivy.json"
         [ -s /work/config.json ] && cp /work/config.json "$OUT/source-config.trivy.json"
-        if [ "$VERDICT" = fail ] && [ "$(params.blocking)" = "true" ]; then
-          echo "$(params.severity) findings in the source — gate failed." >&2
+        if [ "$VERDICT" = fail ] && [ "${PARAM_BLOCKING}" = "true" ]; then
+          echo "${PARAM_SEVERITY} findings in the source — gate failed." >&2
           exit 1
         fi
-        echo "verdict: ${VERDICT}$([ "$(params.blocking)" = "true" ] || echo " (recorded; scan-gate decides)")"
+        echo "verdict: ${VERDICT}$([ "${PARAM_BLOCKING}" = "true" ] || echo " (recorded; scan-gate decides)")"
 ---
 # The SBOM of the image that was actually built, as CycloneDX, written into the
 # workspace for cosign-attest-sbom to attach to the image (safe there: the build
@@ -373,6 +385,13 @@ spec:
       secret: {secretName: harbor-dockercfg, items: [{key: .dockerconfigjson, path: config.json}]}
     - name: harbor-ca
       secret: {secretName: harbor-core-internal-tls, items: [{key: ca.crt, path: harbor-ca.crt}]}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_OUTPUT, value: "$(params.output)"}
   steps:
     # The syft image is distroless — no shell — so it runs as command+args and
     # the bookkeeping happens in a separate step.
@@ -397,8 +416,8 @@ spec:
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
-        n=$(grep -o '"bom-ref"' "$(params.output)" | wc -l | tr -d ' ')
-        echo "SBOM: $n components → $(params.output)"
+        n=$(grep -o '"bom-ref"' "${PARAM_OUTPUT}" | wc -l | tr -d ' ')
+        echo "SBOM: $n components → ${PARAM_OUTPUT}"
         printf '%s' "$n" > "$(results.components.path)"
 ---
 # One line per stage at the end of every run, whatever happened — the run's
@@ -415,14 +434,23 @@ spec:
     - {name: image, type: string}
     - {name: revision, type: string}
     - {name: stages, type: string, description: "name=status pairs, space separated"}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_IMAGE, value: "$(params.image)"}
+      - {name: PARAM_REVISION, value: "$(params.revision)"}
+      - {name: PARAM_STAGES, value: "$(params.stages)"}
   steps:
     - name: summary
       image: docker.io/library/bash:5.2
       script: |
         #!/usr/bin/env bash
         echo "━━━ app-ci summary ━━━"
-        echo "image     $(params.image):$(params.revision)"
-        for kv in $(params.stages); do printf '%-14s %s\n' "${kv%%=*}" "${kv#*=}"; done
+        echo "image     ${PARAM_IMAGE}:${PARAM_REVISION}"
+        for kv in ${PARAM_STAGES}; do printf '%-14s %s\n' "${kv%%=*}" "${kv#*=}"; done
         echo "━━━━━━━━━━━━━━━━━━━━━━"
 ---
 # The toolchain is the PROJECT's decision; the pipeline reads it, once, here.
@@ -464,6 +492,17 @@ spec:
     - {name: python, description: "Python minor from project.toml BP_CPYTHON_VERSION, .python-version, runtime.txt or pyproject requires-python, else defaultPython"}
     - {name: e2e, description: "true when the repository ships a Playwright suite (e2e/playwright.config.*); gates the e2e stage"}
     - {name: tolgee, description: "true when the repository carries a Tolgee CLI config (.tolgeerc, .tolgeerc.json/.yaml/.yml); gates the localise stage"}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_DEFAULT_GO, value: "$(params.defaultGo)"}
+      - {name: PARAM_DEFAULT_JDK, value: "$(params.defaultJdk)"}
+      - {name: PARAM_DEFAULT_MAVEN, value: "$(params.defaultMaven)"}
+      - {name: PARAM_DEFAULT_NODE, value: "$(params.defaultNode)"}
+      - {name: PARAM_DEFAULT_PYTHON, value: "$(params.defaultPython)"}
   steps:
     - name: detect
       image: docker.io/library/bash:5.2
@@ -491,14 +530,14 @@ spec:
         [ -z "$jdk" ] && [ -f .sdkmanrc ]      && jdk=$(sed -nE 's/^java=(.*)$/\1/p' .sdkmanrc | head -1 | major)
         [ -z "$jdk" ] && [ -f .tool-versions ] && jdk=$(sed -nE 's/^java[[:space:]]+(.*)$/\1/p' .tool-versions | head -1 | major)
         [ -z "$jdk" ] && [ -f pom.xml ]        && jdk=$(sed -nE 's#.*<(java\.version|maven\.compiler\.release|maven\.compiler\.target)>[[:space:]]*([0-9.]+)[[:space:]]*</.*#\2#p' pom.xml | head -1 | major)
-        src="repository"; [ -z "$jdk" ] && { jdk="$(params.defaultJdk)"; src="default — the repository declares no JDK"; }
+        src="repository"; [ -z "$jdk" ] && { jdk="${PARAM_DEFAULT_JDK}"; src="default — the repository declares no JDK"; }
         echo "jdk=$jdk ($src)"
 
         maven=""
         if [ -f .mvn/wrapper/maven-wrapper.properties ]; then
           maven=$(sed -nE 's#.*apache-maven-([0-9]+\.[0-9]+\.[0-9]+)-bin\.zip.*#\1#p' .mvn/wrapper/maven-wrapper.properties | head -1)
         fi
-        src="maven wrapper"; [ -z "$maven" ] && { maven="$(params.defaultMaven)"; src="default family — no wrapper pin"; }
+        src="maven wrapper"; [ -z "$maven" ] && { maven="${PARAM_DEFAULT_MAVEN}"; src="default family — no wrapper pin"; }
         echo "maven=$maven ($src)"
 
         node=$(bpenv BP_NODE_VERSION | major)
@@ -506,12 +545,12 @@ spec:
         [ -z "$node" ] && [ -f .node-version ] && node=$(head -1 .node-version | major)
         [ -z "$node" ] && [ -f .tool-versions ] && node=$(sed -nE 's/^nodejs[[:space:]]+(.*)$/\1/p' .tool-versions | head -1 | major)
         [ -z "$node" ] && [ -f package.json ] && node=$(sed -nE 's/.*"node"[[:space:]]*:[[:space:]]*"[^0-9]*([0-9]+).*/\1/p' package.json | head -1)
-        src="repository"; [ -z "$node" ] && { node="$(params.defaultNode)"; src="default — the repository declares no Node"; }
+        src="repository"; [ -z "$node" ] && { node="${PARAM_DEFAULT_NODE}"; src="default — the repository declares no Node"; }
         echo "node=$node ($src)"
 
         go=$(bpenv BP_GO_VERSION | minor)
         [ -z "$go" ] && [ -f go.mod ] && go=$(sed -nE 's/^go[[:space:]]+([0-9]+\.[0-9]+).*/\1/p' go.mod | head -1)
-        src="repository"; [ -z "$go" ] && { go="$(params.defaultGo)"; src="default — no go.mod"; }
+        src="repository"; [ -z "$go" ] && { go="${PARAM_DEFAULT_GO}"; src="default — no go.mod"; }
         echo "go=$go ($src)"
 
         printf '%s' "$jdk"   > "$(results.jdk.path)"
@@ -521,7 +560,7 @@ spec:
         [ -z "$python" ] && [ -f .python-version ] && python=$(head -1 .python-version | sed -E 's/^[^0-9]*([0-9]+\.[0-9]+).*/\1/')
         [ -z "$python" ] && [ -f runtime.txt ] && python=$(sed -nE 's/^python-?([0-9]+\.[0-9]+).*/\1/p' runtime.txt | head -1)
         [ -z "$python" ] && [ -f pyproject.toml ] && python=$(sed -nE 's/^requires-python[[:space:]]*=[[:space:]]*"[^0-9]*([0-9]+\.[0-9]+).*/\1/p' pyproject.toml | head -1)
-        src="repository"; [ -z "$python" ] && { python="$(params.defaultPython)"; src="default — the repository declares no Python"; }
+        src="repository"; [ -z "$python" ] && { python="${PARAM_DEFAULT_PYTHON}"; src="default — the repository declares no Python"; }
         echo "python=$python ($src)"
 
         printf '%s' "$go"    > "$(results.go.path)"
@@ -582,6 +621,13 @@ spec:
     - {name: source}
   results:
     - {name: ran, description: "true when an e2e suite exists and ran"}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_SUBDIRECTORY, value: "$(params.subdirectory)"}
   steps:
     - name: e2e
       image: mcr.microsoft.com/playwright:v1.64.1-noble
@@ -602,7 +648,7 @@ spec:
         # A private copy, like the unit tests: node_modules, the build output
         # and the reports must not land in the shared workspace.
         mkdir -p /workspace/e2esrc "$HOME"
-        cp -a "$(workspaces.source.path)/$(params.subdirectory)/." /workspace/e2esrc/
+        cp -a "$(workspaces.source.path)/${PARAM_SUBDIRECTORY}/." /workspace/e2esrc/
         cd /workspace/e2esrc
         CFG="$(ls e2e/playwright.config.* 2>/dev/null | head -n 1 || true)"
         if [ -z "$CFG" ]; then
@@ -655,6 +701,13 @@ spec:
     - {name: source}
   results:
     - {name: synced, description: "true when keys were pushed and translations pulled"}
+  stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_APP, value: "$(params.app)"}
   steps:
     - name: sync
       image: docker.io/library/node:$(params.nodeVersion)-bookworm-slim
@@ -684,7 +737,7 @@ spec:
         done
         [ -n "$cfg" ] || skip "no .tolgeerc; nothing to localise"
         if [ -z "${TOLGEE_API_URL:-}" ] || [ -z "${TOLGEE_PROJECT_ID:-}" ] || [ -z "${TOLGEE_API_KEY:-}" ]; then
-          skip "Secret $(params.app)-tolgee-ci is missing or incomplete (does .adhar/app.yaml declare localisation.provider: tolgee?); building with the translations committed in the repository"
+          skip "Secret ${PARAM_APP}-tolgee-ci is missing or incomplete (does .adhar/app.yaml declare localisation.provider: tolgee?); building with the translations committed in the repository"
         fi
         if ! node -e 'fetch(process.env.TOLGEE_API_URL + "/api/public/configuration").then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))'; then
           skip "WARNING: Tolgee at ${TOLGEE_API_URL} does not answer; building with the translations committed in the repository"

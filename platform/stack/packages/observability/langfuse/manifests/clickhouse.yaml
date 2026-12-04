@@ -1,0 +1,288 @@
+# ClickHouse for the platform's AI observability: Langfuse's traces,
+# observations and scores (database `langfuse`), reached as a user confined to
+# that database.
+#
+# ClickHouse is not a platform service, so something has to run it. Three ways
+# were weighed; this is the third.
+#
+#   1. The Langfuse chart's own ClickHouse. It is a `ClickHouseCluster` +
+#      `KeeperCluster` (clickhouse.com/v1alpha1) for the official ClickHouse
+#      operator, which the platform does not run — a second operator with its own
+#      CRDs (alpha-quality, by the chart's own README) plus a 3-node Keeper, for
+#      one small database.
+#   2. A ClickHouseInstallation on the Altinity operator PostHog's chart already
+#      installs. Rejected for two reasons. Its CRDs belong to the posthog
+#      Application, so disabling PostHog prunes the CRDs and Kubernetes deletes
+#      every ClickHouseInstallation with them — Langfuse's data would be destroyed
+#      by switching off an unrelated product analytics package. And that operator
+#      (0.19.0, pinned by the PostHog chart) is the one documented in CLAUDE.md as
+#      failing its first Service reconcile and never retrying
+#      (posthog/manifests/clickhouse-unstick.yaml exists to restart it).
+#   3. One StatefulSet of the official image (THIS). No operator, no CRDs, no
+#      Keeper: one replica runs Langfuse's UNCLUSTERED migrations (MergeTree, no
+#      ON CLUSTER; values.yaml CLICKHOUSE_CLUSTER_ENABLED=false). The image is
+#      the version the Langfuse chart pins for v4.
+#
+# Durability: one replica on the default (node-local) StorageClass, so losing
+# the node loses the trace HISTORY — never the platform's behaviour, and Langfuse
+# keeps the raw events in its RustFS bucket (events/, 90 days) from which they
+# can be re-ingested. Traces are diagnostics, not records of truth.
+#
+# Credentials: minted once here, passed to ClickHouse as env and referenced with `from_env`, so no
+# password is ever written into a ConfigMap. The built-in `default` user has no
+# password and is therefore confined to localhost by the image's entrypoint
+# (docker_related_config / entrypoint.sh): it exists only for the initdb script
+# and `clickhouse-client` inside the pod.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: langfuse-clickhouse
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse-clickhouse
+  annotations:
+    argocd.argoproj.io/sync-wave: "-7"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  length: 32
+  digits: 6
+  # Langfuse puts the password in a clickhouse:// migration URL.
+  symbols: 0
+  noUpper: false
+  allowRepeat: true
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: langfuse-clickhouse-users
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse-clickhouse
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Delete=false,Prune=false
+spec:
+  refreshInterval: "0"
+  refreshPolicy: CreatedOnce
+  target:
+    name: langfuse-clickhouse-users
+    template:
+      engineVersion: v2
+      data:
+        langfuse-password: "{{ .LANGFUSE }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: langfuse-clickhouse
+      rewrite:
+        - transform:
+            template: LANGFUSE
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: langfuse-clickhouse
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse-clickhouse
+    app.kubernetes.io/part-of: langfuse
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+data:
+  # config.d/ — merged over the image's config.xml.
+  adhar.xml: |
+    <clickhouse>
+      <logger>
+        <level>warning</level>
+        <console>1</console>
+      </logger>
+      <!-- Prometheus exposition for the ServiceMonitor below. -->
+      <prometheus>
+        <endpoint>/metrics</endpoint>
+        <port>9363</port>
+        <metrics>true</metrics>
+        <events>true</events>
+        <asynchronous_metrics>true</asynchronous_metrics>
+        <errors>true</errors>
+      </prometheus>
+      <!-- Stay inside the container's memory limit (ClickHouse reads the cgroup). -->
+      <max_server_memory_usage_to_ram_ratio>0.8</max_server_memory_usage_to_ram_ratio>
+      <!-- ClickHouse's own system logs grow without bound by default and would
+           outlive every trace they describe. Three days is enough to debug a
+           slow query. -->
+      <query_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></query_log>
+      <query_thread_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></query_thread_log>
+      <query_views_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></query_views_log>
+      <part_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></part_log>
+      <trace_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></trace_log>
+      <metric_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></metric_log>
+      <asynchronous_metric_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></asynchronous_metric_log>
+      <processors_profile_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></processors_profile_log>
+      <error_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></error_log>
+      <latency_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></latency_log>
+    </clickhouse>
+  # users.d/ — the application user, granted its own database and the few
+  # system tables it reads, nothing else (it cannot read system.query_log).
+  # `from_env`: the password comes from the container env (Secret langfuse-clickhouse-users),
+  # never from this file.
+  users.xml: |
+    <clickhouse>
+      <users>
+        <langfuse>
+          <password from_env="CLICKHOUSE_LANGFUSE_PASSWORD"/>
+          <networks><ip>::/0</ip></networks>
+          <profile>default</profile>
+          <quota>default</quota>
+          <grants>
+            <query>GRANT ALL ON langfuse.*</query>
+            <!-- What Langfuse reads about its own tables (part sizes for
+                 retention and exports, running backfills). Each was found by
+                 running 4.88.0 against this server: without it the worker
+                 logged "Not enough privileges ... SELECT ON system.parts". -->
+            <query>GRANT SELECT ON system.parts</query>
+            <query>GRANT SELECT ON system.tables</query>
+            <query>GRANT SELECT ON system.columns</query>
+            <query>GRANT SELECT ON system.mutations</query>
+            <query>GRANT SELECT ON system.processes</query>
+            <query>GRANT SELECT ON system.replicas</query>
+          </grants>
+        </langfuse>
+      </users>
+    </clickhouse>
+  # Run once, on an empty data directory, by the image's entrypoint as the
+  # local-only `default` user.
+  init.sql: |
+    CREATE DATABASE IF NOT EXISTS langfuse;
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: langfuse-clickhouse
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse-clickhouse
+    app.kubernetes.io/part-of: langfuse
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  selector:
+    app.kubernetes.io/name: langfuse-clickhouse
+  ports:
+    - {name: http, port: 8123, targetPort: http}
+    - {name: native, port: 9000, targetPort: native}
+    - {name: metrics, port: 9363, targetPort: metrics}
+---
+# Wave -4: Ready (it answers /ping) before Langfuse's web pod (wave 0) runs the
+# ClickHouse migrations on start.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: langfuse-clickhouse
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse-clickhouse
+    app.kubernetes.io/part-of: langfuse
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  serviceName: langfuse-clickhouse
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: langfuse-clickhouse
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: langfuse-clickhouse
+        app.kubernetes.io/part-of: langfuse
+      annotations:
+        # A changed ConfigMap does not restart ClickHouse by itself.
+        adhar.io/config-revision: "1"
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      priorityClassName: adhar-node-bound
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: clickhouse
+          image: docker.io/clickhouse/clickhouse-server:26.8.36.3
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: CLICKHOUSE_LANGFUSE_PASSWORD
+              valueFrom: {secretKeyRef: {name: langfuse-clickhouse-users, key: langfuse-password}}
+          ports:
+            - {name: http, containerPort: 8123}
+            - {name: native, containerPort: 9000}
+            - {name: metrics, containerPort: 9363}
+          # Merging a large data directory after an unclean stop can take
+          # minutes; the startup probe gives it ten before liveness applies.
+          startupProbe:
+            httpGet: {path: /ping, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /ping, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /ping, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 250m, memory: 1Gi}
+            limits: {memory: 3Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/clickhouse}
+            - {name: config, mountPath: /etc/clickhouse-server/config.d/adhar.xml, subPath: adhar.xml, readOnly: true}
+            - {name: config, mountPath: /etc/clickhouse-server/users.d/adhar.xml, subPath: users.xml, readOnly: true}
+            - {name: config, mountPath: /docker-entrypoint-initdb.d/init.sql, subPath: init.sql, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: langfuse-clickhouse
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 30Gi
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: langfuse-clickhouse
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse-clickhouse
+    app.kubernetes.io/part-of: langfuse
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  namespaceSelector:
+    matchNames: [adhar-system]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: langfuse-clickhouse
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 60s
+      scrapeTimeout: 30s

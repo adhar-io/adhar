@@ -49,6 +49,13 @@ spec:
   # pipeline whose stages disagree about who they are will keep producing
   # permission failures at whichever stage happens to write next.
   stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_REPO, value: "$(params.repo)"}
+      - {name: PARAM_REVISION, value: "$(params.revision)"}
     securityContext:
       runAsNonRoot: true
       runAsUser: 1000
@@ -74,18 +81,18 @@ spec:
         rm -rf src
         # A full-ish clone of the one ref: --depth 1 is enough to build, and a
         # commit SHA as revision still works via fetch.
-        git -c http.extraHeader="Authorization: Basic $AUTH" clone --depth 1 --branch "$(params.revision)" \
-          "$GITEA/adhar/$(params.repo).git" src 2>/dev/null || {
-          git -c http.extraHeader="Authorization: Basic $AUTH" clone --depth 1 "$GITEA/adhar/$(params.repo).git" src
+        git -c http.extraHeader="Authorization: Basic $AUTH" clone --depth 1 --branch "${PARAM_REVISION}" \
+          "$GITEA/adhar/${PARAM_REPO}.git" src 2>/dev/null || {
+          git -c http.extraHeader="Authorization: Basic $AUTH" clone --depth 1 "$GITEA/adhar/${PARAM_REPO}.git" src
           cd src
-          git -c http.extraHeader="Authorization: Basic $AUTH" fetch --depth 1 origin "$(params.revision)"
+          git -c http.extraHeader="Authorization: Basic $AUTH" fetch --depth 1 origin "${PARAM_REVISION}"
           git checkout -q FETCH_HEAD
           cd ..
         }
         cd src
         git rev-parse HEAD | tr -d '\n' | tee "$(results.commit.path)"
         echo
-        echo "cloned adhar/$(params.repo) @ $(cat "$(results.commit.path)")"
+        echo "cloned adhar/${PARAM_REPO} @ $(cat "$(results.commit.path)")"
 ---
 apiVersion: tekton.dev/v1
 kind: Task
@@ -98,6 +105,13 @@ spec:
   # Same uid as the clone and the builds -- trivy writes a cache and a report
   # into the shared workspace, so an identity mismatch fails it the same way.
   stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_FAIL_ON_CRITICAL, value: "$(params.failOnCritical)"}
+      - {name: PARAM_SCAN_TIMEOUT, value: "$(params.scanTimeout)"}
     securityContext:
       runAsNonRoot: true
       runAsUser: 1000
@@ -183,7 +197,7 @@ spec:
         # the task log, so the one FATAL line at the end was buried in a 124 KB
         # wall of `17.12 MiB / 120.83 MiB [---->` frames.
         trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 0 \
-          --skip-dirs "$SKIP" --timeout "$(params.scanTimeout)" --no-progress \
+          --skip-dirs "$SKIP" --timeout "${PARAM_SCAN_TIMEOUT}" --no-progress \
           --format json -o /tmp/trivy.json .
         # Render the human-readable report from the scan we already did.
         trivy convert --format table --severity HIGH,CRITICAL /tmp/trivy.json
@@ -191,7 +205,7 @@ spec:
         printf '%s' "$n" | tee "$(results.critical.path)"
         echo
         echo "CRITICAL vulnerabilities: $n"
-        if [ "$(params.failOnCritical)" = "true" ] && [ "$n" != "0" ]; then
+        if [ "${PARAM_FAIL_ON_CRITICAL}" = "true" ] && [ "$n" != "0" ]; then
           echo "failing the pipeline: failOnCritical=true"
           exit 1
         fi
@@ -224,6 +238,13 @@ spec:
   # Degraded. Maven needs no privileges: it reads the workspace and writes its
   # local repository there, both of which a non-root uid can do.
   stepTemplate:
+    # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
+    # substitutes $(params.x) into a script's text before the shell parses
+    # it, so a value carrying shell syntax would run. An env value is not
+    # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_ARGS, value: "$(params.args)"}
+      - {name: PARAM_GOALS, value: "$(params.goals)"}
     securityContext:
       allowPrivilegeEscalation: false
       runAsNonRoot: true
@@ -276,13 +297,16 @@ spec:
         EOF
         # The adhar-controlplane Nexus proxy can be slow or briefly unavailable on a
         # busy node: retry transfers, allow long requests, limit parallelism.
+        # args and goals are split into words on purpose, and never globbed:
+        # `-Dtest=!**/*TestContainerTest` must reach Maven as written.
+        set -f
         mvn -B -s /tmp/settings.xml \
           -Daether.connector.http.retryHandler.count=5 \
           -Daether.connector.connectTimeout=60000 \
           -Daether.connector.requestTimeout=600000 \
           -Dmaven.artifact.threads=2 \
           -DaltDeploymentRepository="nexus::default::$MAVEN_URL" \
-          $(params.args) $(params.goals)
+          ${PARAM_ARGS} ${PARAM_GOALS}
 ---
 apiVersion: tekton.dev/v1
 kind: Pipeline

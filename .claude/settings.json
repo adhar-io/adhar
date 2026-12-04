@@ -106,7 +106,10 @@
       "Bash(curl -s https://proxy.golang.org/cel.dev/cel-go/@v/list)",
       "Bash(curl -s https://proxy.golang.org/cel.dev/cel-go/@v/v0.32.0.info)",
       "Bash(curl -s https://proxy.golang.org/cel.dev/cel-go/@latest)",
-      "Bash(timeout 300 go get go.temporal.io/sdk@v1.51.0 cel.dev/cel-go@v0.33.4)"
+      "Bash(timeout 300 go get go.temporal.io/sdk@v1.51.0 cel.dev/cel-go@v0.33.4)",
+      "Bash(awk -F: '{print $1}')",
+      "Bash(curl -s \"https://api.github.com/repos/open-telemetry/opentelemetry-collector-contrib/contents/extension/bearertokenauthextension?ref=v0.162.0\")",
+      "Bash(curl -sL https://raw.githubusercontent.com/open-telemetry/opentelemetry-collector-contrib/v0.162.0/extension/bearertokenauthextension/config.go)"
     ],
     "additionalDirectories": [
       "/Users/tapas-pc/Documents/Work/Adhar/AdharWS/adhar-kit/adhar-kit-batch/src/main/java/com/adhar/kit/batch/scheduler/quartz",

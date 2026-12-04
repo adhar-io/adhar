@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"adhar-io/adhar/globals"
 )
 
 // Validation of everything that sizes and places infrastructure: regions,
@@ -202,6 +204,8 @@ func (v *SchemaValidator) validateNodeGroups(field string, groups []NodeGroupCon
 			v.addError(path+".name", g.Name, "a node group needs a name")
 		case g.Name == BatchNodeGroupName:
 			v.addError(path+".name", g.Name, fmt.Sprintf("%q is reserved for the batch node pool; declare it with batchPool (machineType, minNodes, maxNodes), which also gives it the pool's label and taint", BatchNodeGroupName))
+		case g.Name == globals.ModelNodeGroupName:
+			v.addError(path+".name", g.Name, fmt.Sprintf("%q is reserved for the models node pool; size it with globalSettings.ai.models (placement, machineType, gpuMachineType, nodes), which also gives it the pool's label and taint", globals.ModelNodeGroupName))
 		case g.Name == PrimaryNodeGroupName:
 			v.addError(path+".name", g.Name, fmt.Sprintf("%q is the primary node group; size it with clusterConfig machineType/nodeCount and the autoscaling block, and use nodeGroups only for ADDITIONAL groups", PrimaryNodeGroupName))
 		case !dns1123Label.MatchString(g.Name) || len(g.Name) > maxNodeGroupNameLength:

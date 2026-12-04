@@ -1,0 +1,86 @@
+# promtool unit tests for observability/kube-prometheus/manifests/model-serving-alerts.yaml.
+# TestModelServingFleetAlertsPassTheirRuleTests writes the PrometheusRule's groups
+# to rules.yaml beside a copy of this file and runs `promtool test rules`.
+# `up` is shaped as the Model composition's ServiceMonitor publishes it (job =
+# the Service, model-<xr>; target labels model and node); kube_pod_* as
+# kube-state-metrics does.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  # Both models down for 10 minutes: the fleet alert fires once it has held 5m.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="model-qwen4",namespace="adhar-system",pod="model-qwen4-7d9f-abcde",model="qwen4",node="models-1"}'
+        values: '0x15'
+      - series: 'up{job="model-fast",namespace="adhar-system",pod="model-fast-5c6b-fghij",model="fast",node="models-1"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AdharModelsAllDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: AdharModelsAllDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Every self-hosted model is down"
+              description: "None of the 2 model server(s) answered a scrape for 5 minutes. Requests for local/* models fall back to the external model when one is configured, and fail otherwise. Start with `adhar ai models list` and the models node pool."
+  # One of two models still up: not the fleet alert (the per-model ModelDown is
+  # the Model composition's).
+  - interval: 1m
+    input_series:
+      - series: 'up{job="model-qwen4",namespace="adhar-system",pod="model-qwen4-7d9f-abcde",model="qwen4",node="models-1"}'
+        values: '0x15'
+      - series: 'up{job="model-fast",namespace="adhar-system",pod="model-fast-5c6b-fghij",model="fast",node="models-1"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AdharModelsAllDown
+        exp_alerts: []
+  # No model at all (local Kind, models off): nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="prometheus-grafana",namespace="adhar-system",pod="grafana-0"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AdharModelsAllDown
+        exp_alerts: []
+  # A model pod Pending for 25 minutes; an unrelated Pending pod is ignored.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",namespace="adhar-system",pod="model-qwen4-7d9f-abcde",phase="Pending"}'
+        values: '1x30'
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",namespace="adhar-system",pod="harbor-core-1",phase="Pending"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AdharModelPodPending
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AdharModelPodPending
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: adhar-system
+              pod: model-qwen4-7d9f-abcde
+            exp_annotations:
+              summary: "Model pod adhar-system/model-qwen4-7d9f-abcde has been Pending for 20 minutes"
+              description: "The pod cannot be placed. `kubectl -n adhar-system describe pod model-qwen4-7d9f-abcde` names the resource it waits for (nvidia.com/gpu, memory); check the models pool in `adhar get autoscaling`."
+  # Four restarts within 30 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="adhar-system",pod="model-fast-5c6b-fghij",container="llama-server"}'
+        values: '0 0 1 1 2 2 3 3 4 4 4 4 4 4 4 4 4 4 4 4'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AdharModelRestarting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: adhar-system
+              pod: model-fast-5c6b-fghij
+            exp_annotations:
+              summary: "Model pod adhar-system/model-fast-5c6b-fghij restarted 4 times in 30 minutes"
+              description: "`kubectl -n adhar-system logs model-fast-5c6b-fghij --previous` shows why; exit code 137 with a clean log is the memory limit."

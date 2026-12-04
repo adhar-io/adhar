@@ -97,6 +97,16 @@ spec:
                 # runtime's do, so the provider key stays server-side.
                 - name: LLM_GATEWAY_URL
                   value: "http://adhar-ai-gateway.adhar-system.svc.cluster.local:8080/v1"
+                # The SAME embedding model as the runtime (agent-runtime.yaml):
+                # an index written with one model and searched with another
+                # matches nothing, and the incremental pass keys on the model,
+                # so a mismatch here would re-embed the corpus every night.
+                - name: ADHAR_AI_EMBEDDING_MODEL
+                  valueFrom:
+                    secretKeyRef:
+                      name: adhar-ai-llm
+                      key: EMBEDDING_MODEL
+                      optional: true
                 # The identity the gateway sees: the `adhar-ai` client's service
                 # account, by client credentials against the in-cluster Keycloak
                 # (agentgateway runs jwtAuthentication: Strict, so a call with

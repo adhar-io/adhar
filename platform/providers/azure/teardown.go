@@ -746,7 +746,11 @@ func toUpper(r rune) rune {
 // a small control plane is how a tight quota is made to fit. Multiplying every node
 // by the worker size refused a create that would have succeeded: 1×2 + 2×4 = 10
 // against a 10 vCPU quota was costed as 3×4 = 12 (centralindia, 2026-09-26).
-func (p *Provider) checkQuota(ctx context.Context, need int, vmSize, shape string) error {
+//
+// familyNeed, when given, is what the worker size's FAMILY must hold: the
+// cluster minus the nodes metered by another family (the models pool's GPU
+// VM). The regional total always takes `need`.
+func (p *Provider) checkQuota(ctx context.Context, need int, vmSize, shape string, familyNeed ...int) error {
 	if p.usageClient == nil || p.vmSizesClient == nil || need <= 0 {
 		return nil
 	}
@@ -767,7 +771,15 @@ func (p *Provider) checkQuota(ctx context.Context, need int, vmSize, shape strin
 		usages = append(usages, page.Value...)
 	}
 
-	shortfalls := quotaShortfall(usages, vmSizeFamilyQuotaName(vmSize), need, 1)
+	family := vmSizeFamilyQuotaName(vmSize)
+	shortfalls := quotaShortfall(usages, "", need, 1)
+	if family != "" {
+		fn := need
+		if len(familyNeed) > 0 {
+			fn = familyNeed[0]
+		}
+		shortfalls = append(shortfalls, quotaShortfall(usagesNamed(usages, family), family, fn, 1)...)
+	}
 	if len(shortfalls) == 0 {
 		log.Printf("Quota preflight passed: %s = %d vCPU fits in %s", shape, need, location)
 		return nil

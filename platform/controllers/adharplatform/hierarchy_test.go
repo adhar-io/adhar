@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"sigs.k8s.io/yaml"
+
+	"adhar-io/adhar/api/v1alpha1"
+	"adhar-io/adhar/platform/utils/files"
 )
 
 // ADR-0026: Organisation → Team → Project → Application → Environment → Release
@@ -293,8 +296,52 @@ func TestHierarchyComposedKindsAreGranted(t *testing.T) {
 // k8sgpt is a platform service identity on the AI gateway: its ServiceAccount
 // token, one model, no tools. The CR and its grant must name the same model
 // and the same gateway, or k8sgpt silently gets 403 on every analysis.
+//
+// The file is a seed-time template: models on → local/fast (local/default when
+// the catalog serves no fast model), models off → the hosted openai/gpt-4o-mini.
 func TestK8sGPTUsesOneModelThroughTheGateway(t *testing.T) {
-	docs := readYAMLDocs(t, filepath.Join(stackPackagesDir(t), "ai/k8sgpt/manifests/k8sgpt.yaml"))
+	for _, c := range []struct {
+		name string
+		spec v1alpha1.BuildCustomizationSpec
+		want string
+	}{
+		{"models off (old spec)", v1alpha1.BuildCustomizationSpec{}, "openai/gpt-4o-mini"},
+		{"models on", v1alpha1.BuildCustomizationSpec{AIConfigured: true, AIModelsEnabled: true}, "local/fast"},
+		{"models on, no fast model", v1alpha1.BuildCustomizationSpec{AIConfigured: true, AIModelsEnabled: true, AIServedModels: []string{"local/default", "local/qwen4"}}, "local/default"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			docs := renderedStackDocs(t, "ai/k8sgpt/manifests/k8sgpt.yaml.tmpl", c.spec)
+			model := checkK8sGPTDocs(t, docs)
+			if model != c.want {
+				t.Errorf("k8sgpt asks for %q, want %q", model, c.want)
+			}
+		})
+	}
+}
+
+// renderedStackDocs renders a stack *.tmpl with a platform spec, exactly as
+// staging does, and splits it into documents.
+func renderedStackDocs(t *testing.T, rel string, spec v1alpha1.BuildCustomizationSpec) []map[string]interface{} {
+	t.Helper()
+	out, err := files.ApplyTemplate([]byte(readStackFile(t, rel)), stackTemplateData{BuildCustomizationSpec: spec})
+	if err != nil {
+		t.Fatalf("rendering %s: %v", rel, err)
+	}
+	var docs []map[string]interface{}
+	for _, d := range strings.Split(string(out), "\n---\n") {
+		var m map[string]interface{}
+		if err := yaml.Unmarshal([]byte(d), &m); err != nil {
+			t.Fatalf("%s does not parse once rendered: %v", rel, err)
+		}
+		if len(m) > 0 {
+			docs = append(docs, m)
+		}
+	}
+	return docs
+}
+
+func checkK8sGPTDocs(t *testing.T, docs []map[string]interface{}) string {
+	t.Helper()
 	var model, baseURL, rule, tokenSA string
 	var jobMintsForGateway bool
 	for _, d := range docs {
@@ -332,6 +379,11 @@ func TestK8sGPTUsesOneModelThroughTheGateway(t *testing.T) {
 	if tokenSA != "k8sgpt-gateway-token" || !jobMintsForGateway {
 		t.Error("the token Job must mint an `agentgateway`-audience token for k8sgpt-gateway into the Secret the CR reads")
 	}
+	return model
+}
+
+// k8sgpt is enabled exactly where agentgateway is.
+func TestK8sGPTIsEnabledWhereTheGatewayIs(t *testing.T) {
 	// Enabled exactly where agentgateway is.
 	for _, f := range []string{"adhar-appset-production.yaml", "adhar-appset-local.yaml", "adhar-appset-gitops.yaml"} {
 		b, err := os.ReadFile(filepath.Join(stackPackagesDir(t), "..", f))

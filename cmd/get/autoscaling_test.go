@@ -196,3 +196,24 @@ func TestGetStatusReadsTheBatchPoolOffTheAdharPlatform(t *testing.T) {
 		t.Errorf("rows from the live object: %q", rows)
 	}
 }
+
+// The models pool (status.autoscaling.modelPool) gets its own row, apart from
+// the batch pool's.
+func TestGetStatusPrintsTheModelsPool(t *testing.T) {
+	v := asView()
+	v.Spec.ModelPool = &v1alpha1.ModelPoolSpec{MinNodes: 1, MaxNodes: 1}
+	v.Status.ModelPool = &v1alpha1.BatchPoolStatus{Nodes: 1, LastReason: "models pool: minNodes=1 reached"}
+	rows := autoscalingRows(v, asNow)
+	if len(rows) != 3 {
+		t.Fatalf("rows = %v, want workers + batch pool + models pool", rows)
+	}
+	got := rows[2]
+	if got[0] != "models (models pool)" || got[1] != "1" || got[2] != "1–1" || got[6] != "models pool: minNodes=1 reached" {
+		t.Errorf("models pool row = %v", got)
+	}
+	// A pool no longer declared but still reported says so.
+	v.Spec.ModelPool = nil
+	if rows := autoscalingRows(v, asNow); !strings.HasPrefix(rows[2][6], "no longer declared") {
+		t.Errorf("undeclared models pool row = %v", rows[2])
+	}
+}

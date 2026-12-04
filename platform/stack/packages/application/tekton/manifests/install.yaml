@@ -36999,6 +36999,18 @@ spec:
           seccompProfile:
             type: RuntimeDefault
       enableServiceLinks: false
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: core-interceptors
+                  app.kubernetes.io/component: interceptors
+                  app.kubernetes.io/instance: default
+                  app.kubernetes.io/part-of: tekton-triggers
 ---
 apiVersion: v1
 kind: Service

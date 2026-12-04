@@ -15,7 +15,29 @@
 #
 #     "model": "claude-opus-4-5-20251101"   -> Anthropic  (hosted)
 #     "model": "gpt-4o"                     -> OpenAI     (hosted)
-#     "model": "local/<served-model>"       -> adhar-controlplane vLLM (self-hosted, free)
+#     "model": "local/<served-model>"       -> a platform Model (self-hosted, free)
+#
+# ---------------------------------------------------------------------------
+# SELF-HOSTED MODELS: ONE ROUTE PER Model, COMPOSED, NOT LISTED HERE
+# ---------------------------------------------------------------------------
+# Every Model XR in adhar-system (ai/adhar-models, or `adhar ai models add`)
+# composes its OWN HTTPRoute `model-<name>` + AgentgatewayBackend
+# (compositions/model/serving.yaml): POST /v1 with `x-model` EXACTLY equal to
+# each of its served names. Adding a model therefore needs no edit here.
+#
+# Those rules must win over the `^(local/|vllm/).*` rule below whatever order
+# the objects were created in — Gateway API breaks a specificity tie on the
+# OLDER route, and this file is always older than a model added later. They do,
+# by construction: a per-model rule carries a METHOD match (POST), and Gateway
+# API ranks "method match" above "number of header matches" (agentgateway
+# v1.5.0 implements exactly that order in RouteSet::compare_route). The local/*
+# rule here therefore only answers a `local/` name NO Model serves, and sends it
+# to the opt-in llm-d router (ai/llm-d) — a 503 when llm-d is not installed.
+#
+# The unconditional fallback (unknown names, /v1/models, empty bodies) lives in
+# llm-fallback.yaml.tmpl: it goes to the platform's default model
+# (`local/default`) when models are on and the external provider is off, and to
+# the external provider otherwise.
 #
 # ---------------------------------------------------------------------------
 # HOW MODEL-NAME ROUTING WORKS WITHOUT AN EXPERIMENTAL API
@@ -196,6 +218,14 @@ spec:
       host: llm-d-epp.adhar-system.svc.cluster.local
       port: 8081
   policies:
+    ai:
+      # Without routes an AI backend parses EVERY path as a chat completion:
+      # /v1/embeddings answered 400 "missing field messages" (agentgateway v1.5.0).
+      routes:
+        /v1/chat/completions: Completions
+        /v1/embeddings: Embeddings
+        /v1/rerank: Rerank
+        "*": Passthrough
     # No `auth`: a self-hosted vLLM in the same namespace needs no API key. If
     # vllm later enables `--api-key`, add a secretRef here pointing at the
     # Secret that package publishes.
@@ -243,6 +273,8 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: agentgateway-llm
+    # Selected by the guardrails and budget policies (guardrails.yaml).
+    adhar.io/llm-route: "true"
     app.kubernetes.io/part-of: agentgateway
     adhar.io/component: ai
     adhar.io/plane: control
@@ -295,25 +327,6 @@ spec:
         - name: llm-vllm
           group: agentgateway.dev
           kind: AgentgatewayBackend
-    # --- Fallback ------------------------------------------------------------
-    # No header match => strictly less specific than the three rules above, so
-    # Gateway API only reaches it when none of them matched (unknown model name,
-    # empty body, /v1/models, /v1/embeddings, ...).
-    #
-    # It must point at a backend whose credential is actually populated. This
-    # pointed at llm-anthropic while the installed key was an OpenAI/OpenRouter
-    # one, so `llm-anthropic` never reached Accepted ("secret adhar-ai-llm
-    # missing API_KEY value") and every request that fell through answered
-    #   500  reason=NotFound  error="service not found"
-    # — which reads as a broken route rather than an unset key, and is the
-    # hardest kind of failure to trace back to its cause. llm-openai is the
-    # backend this platform's key configures (PROVIDER=openai), so the
-    # unconditional fallback goes there.
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /
-      backendRefs:
-        - name: llm-openai
-          group: agentgateway.dev
-          kind: AgentgatewayBackend
+    # The fallback rule moved to llm-fallback.yaml.tmpl, a route of its own:
+    # its target depends on whether the platform serves models and whether
+    # the external provider is enabled, which only staging knows.

@@ -51,6 +51,7 @@ configures nothing.
 | `storage.yaml` | Storage | An S3 bucket on RustFS with the credential delivered as a Secret |
 | `search.yaml` | Search | An OpenSearch cluster with generated credentials, an ISM policy and nightly snapshots |
 | `vector.yaml` | Vector | A Qdrant vector store with generated API keys and declared collections |
+| `model.yaml` | Model | An open-weights model served on the models node pool (vLLM on a GPU, llama.cpp on CPU) at an OpenAI-compatible `/v1`, weights downloaded once, with metrics and alerts |
 | `messaging.yaml` | Messaging | A Strimzi Kafka cluster and its topics |
 | `cache.yaml` | Cache | A team Valkey through the valkey-operator, with its exporter and ServiceMonitor |
 | `nosql-database.yaml` | NoSqlDatabase | A MongoDB replica set through the MongoDB Community Operator, with metrics, alerts, a PDB and nightly dumps |

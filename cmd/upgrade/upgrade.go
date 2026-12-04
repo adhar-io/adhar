@@ -575,7 +575,7 @@ func diffStack(ctx context.Context, kubeClient client.Client, reconciler *adharp
 		// package toggled in the Marketplace is kept, not listed as a revert.
 		if repo == globals.GitOpsRepoPackages {
 			head, _ := os.ReadFile(filepath.Join(cloneDir, adharplatform.PlatformAppSetRepoFile))
-			if _, err := adharplatform.InjectMergedPlatformAppSet(staged, stackDir, provider, head, lastNonMarketplaceAppSet(ctx, gitDir)); err != nil {
+			if _, err := adharplatform.InjectMergedPlatformAppSet(staged, stackDir, provider, head, lastNonMarketplaceAppSet(ctx, gitDir), adharplatform.AIAppSetToggles(reconciler.Config)); err != nil {
 				cleanup()
 				return fail(err)
 			}

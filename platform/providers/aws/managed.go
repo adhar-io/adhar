@@ -406,6 +406,7 @@ func (p *Provider) ensureEKSNodegroup(ctx context.Context, clusterName, nodeRole
 	for _, t := range ng.Taints {
 		in.Taints = append(in.Taints, ekstypes.Taint{Key: aws.String(t.Key), Value: aws.String(t.Value), Effect: eksTaintEffect(t.Effect)})
 	}
+	eksModelPoolNodegroup(in, ng, instanceType)
 	if _, err := p.eksClient.CreateNodegroup(ctx, in); err != nil {
 		return fmt.Errorf("creating EKS node group %s: %w", ng.Name, err)
 	}

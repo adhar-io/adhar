@@ -1066,6 +1066,11 @@ func kubeletFlags(externalCCM, csiStartupTaint bool, privateIP string, reg NodeR
 type NodeRegistration struct {
 	Labels map[string]string
 	Taints []types.TaintSpec
+	// DetectGPU makes EnableWorkerKubelet probe the machine for an NVIDIA GPU
+	// first and, on finding one, install the driver and container toolkit and
+	// register the node with nvidia.com/gpu.present=true (gpu_node.go). Set for
+	// the models pool only.
+	DetectGPU bool
 }
 
 // BatchPoolRegistration is the batch node pool's label and taint (design 0025
@@ -1093,6 +1098,9 @@ func WorkerRegistration(machineName string) NodeRegistration {
 	if IsBatchPoolMachine(machineName) {
 		return BatchPoolRegistration()
 	}
+	if IsModelPoolMachine(machineName) {
+		return ModelPoolRegistration()
+	}
 	return NodeRegistration{}
 }
 
@@ -1109,6 +1117,13 @@ func IsBatchPoolMachine(machineName string) bool {
 // flags, plus the labels and taints its node group registers with (see
 // WorkerRegistration).
 func EnableWorkerKubelet(signer ssh.Signer, user, ip, privateIP string, externalCCM, csiStartupTaint bool, reg NodeRegistration, hostnameOverride ...string) error {
+	// Before the kubelet args: the GPU label must be on the Node from its
+	// first registration, and containerd must already run the nvidia runtime
+	// when the device plugin's pod starts.
+	reg, err := registrationAfterGPUProbe(signer, user, ip, reg)
+	if err != nil {
+		return err
+	}
 	return writeKubeletArgs(signer, user, ip, kubeletFlags(externalCCM, csiStartupTaint, privateIP, reg, hostnameOverride...))
 }
 

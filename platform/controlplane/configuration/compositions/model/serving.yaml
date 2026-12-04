@@ -1,0 +1,879 @@
+---
+# Model → an open-weights model served on the models node pool.
+#
+# One composition, two engines:
+#   * llama.cpp (ghcr.io/ggml-org/llama.cpp server, CPU; the CUDA build when the
+#     Model is given GPUs) serves source.gguf;
+#   * vLLM (vllm/vllm-openai) serves source.huggingface on GPUs.
+# `engine: auto` picks vLLM when a Ready node of the models pool has a GPU
+# (labels adhar.io/node-pool=models + nvidia.com/gpu.present=true, read as a
+# required resource), llama.cpp otherwise — and keeps the engine it already
+# chose (status.engine) while a GPU node still EXISTS, so a node that is
+# briefly NotReady does not swap the engine and its weights under a running
+# model. A GPU node appearing upgrades a CPU model to vLLM.
+#
+# Composed, all labelled adhar.io/model=<name> and adhar.io/plane:
+#   cache        PVC model-<name>-cache — the weights, downloaded ONCE by the
+#                `download` init container (resumable, pinned to the source's
+#                commit) and reused by every restart
+#   server       Deployment model-<name> (Recreate: two copies of a 30 GB model
+#                do not fit a node), on the models pool (affinity + toleration
+#                adhar.io/models=true:NoSchedule), enableServiceLinks: false,
+#                probes sized for a multi-GB load (startup 30 min on llama.cpp,
+#                60 min on vLLM; never a 1 s timeout)
+#   service      Service model-<name>:8000 — OpenAI /v1 and Prometheus /metrics
+#   monitor      ServiceMonitor; alerts PrometheusRule (down, queue, latency)
+#   chat-template ConfigMap, only when spec.parameters.chatTemplate is set
+# and, for a Model in adhar-system only (the AI gateway admits routes from its
+# own namespace, and a team must not be able to answer a platform name):
+#   backend      AgentgatewayBackend model-<name> (OpenAI provider → the Service)
+#   route        HTTPRoute model-<name>: POST /v1 with x-model == each served
+#                name. The METHOD match is what makes this rule outrank the
+#                static `^(local/|vllm/).*` rule of ai/agentgateway/llm-routes
+#                whatever the creation order: Gateway API (and agentgateway
+#                v1.5's RouteSet::compare_route) rank a method match above the
+#                number of header matches, and both rules have one header.
+#   default-service Service model-default, only on the Model answering
+#                local/default: the static fallback rule's target. Two Models
+#                claiming local/default collide on this name instead of
+#                splitting traffic by creation time.
+#
+# Readiness: the XR is Ready only when the Deployment has every replica Ready,
+# and a replica is Ready only when the engine answers /health — i.e. the model
+# is loaded and serving. Every statusless kind (PVC, Service, monitors, routes)
+# is declared ready explicitly: function-auto-ready counts a resource with no
+# Ready condition as unready FOREVER.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: model-serving
+  labels:
+    feature: model
+    provider: kubernetes
+spec:
+  compositeTypeRef:
+    apiVersion: platform.adhar.io/v1alpha1
+    kind: Model
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource -}}
+            {{- $name := $xr.metadata.name -}}
+            {{- $ns := $xr.metadata.namespace -}}
+            {{- $p := dig "spec" "parameters" dict $xr -}}
+            {{- $platformNS := eq $ns "adhar-system" -}}
+            {{- $task := dig "task" "chat" $p -}}
+            {{- $served := dig "servedNames" (list) $p -}}
+            {{- $hf := dig "source" "huggingface" dict $p -}}
+            {{- $gg := dig "source" "gguf" dict $p -}}
+            {{- $hasHF := ne (toString (dig "repo" "" $hf)) "" -}}
+            {{- $hasGG := ne (toString (dig "repo" "" $gg)) "" -}}
+            {{- $ctx := int (dig "contextLength" 8192 $p) -}}
+            {{- $parallel := int (dig "parallel" 4 $p) -}}
+            {{- $replicas := int (dig "replicas" 1 $p) -}}
+            {{- $svc := printf "model-%s" $name -}}
+            {{- $port := 8000 -}}
+            {{- $host := printf "%s.%s.svc.cluster.local" $svc $ns -}}
+
+            {{- /* ── engine ────────────────────────────────────────────────────
+                   The GPU nodes arrive on the function's SECOND call; on the
+                   first, keep whatever engine the XR already reports. */ -}}
+            {{- $nodesKnown := or (hasKey (default (dict) .extraResources) "gpuNodes") (hasKey (default (dict) .requiredResources) "gpuNodes") -}}
+            {{- $gpuExists := false -}}
+            {{- $gpuReady := false -}}
+            {{- range (default (list) (getExtraResources $ "gpuNodes")) -}}
+            {{-   $gpuExists = true -}}
+            {{-   range (dig "resource" "status" "conditions" (list) .) -}}
+            {{-     if and (eq (toString .type) "Ready") (eq (toString .status) "True") }}{{ $gpuReady = true }}{{ end -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- $want := dig "engine" "auto" $p -}}
+            {{- $prev := toString (dig "status" "engine" "" $xr) -}}
+            {{- $engine := $want -}}
+            {{- if eq $want "auto" -}}
+            {{-   if not $hasHF }}{{ $engine = "llamacpp" }}
+            {{-   else if not $hasGG }}{{ $engine = "vllm" }}
+            {{-   else if and (not $nodesKnown) $prev }}{{ $engine = $prev }}
+            {{-   else if $gpuReady }}{{ $engine = "vllm" }}
+            {{-   else if and (eq $prev "vllm") $gpuExists }}{{ $engine = "vllm" }}
+            {{-   else }}{{ $engine = "llamacpp" }}{{ end -}}
+            {{- end -}}
+            {{- $vllm := eq $engine "vllm" -}}
+            {{- $gpus := int (dig "gpus" (ternary 1 0 $vllm) $p) -}}
+            {{- if and $vllm (lt $gpus 1) }}{{ $gpus = 1 }}{{ end -}}
+            {{- $image := "" -}}
+            {{- if $vllm -}}
+            {{-   $image = dig "images" "vllm" "vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1" $p -}}
+            {{- else if gt $gpus 0 -}}
+            {{-   $image = dig "images" "llamacpp" "ghcr.io/ggml-org/llama.cpp:server-cuda-v1.1.1@sha256:e401af28fa80f68225d6190cec7e7d4c2743bb14cbfa0ec201a36abf12a4a620" $p -}}
+            {{- else -}}
+            {{-   $image = dig "images" "llamacpp" "ghcr.io/ggml-org/llama.cpp:server-v1.1.1@sha256:274fd90110965ee3c3bf519894745d139eb537c2ea045225c86a9fec8601a21c" $p -}}
+            {{- end -}}
+
+            {{- /* ── weights ──────────────────────────────────────────────────
+                   A split GGUF is named by its FIRST shard; the others follow
+                   the -0000N-of-0000M pattern and are downloaded with it. */ -}}
+            {{- $files := list -}}
+            {{- $weightsDir := "" -}}
+            {{- $modelPath := "" -}}
+            {{- if $vllm -}}
+            {{-   $weightsDir = printf "/models/hf/%s/%s" (toString $hf.repo) (toString $hf.revision) -}}
+            {{-   $modelPath = $weightsDir -}}
+            {{- else -}}
+            {{-   $file := toString $gg.file -}}
+            {{-   $weightsDir = printf "/models/gguf/%s/%s" (toString $gg.repo) (toString $gg.revision) -}}
+            {{-   $modelPath = printf "%s/%s" $weightsDir $file -}}
+            {{-   if regexMatch "-00001-of-[0-9]{5}\\.gguf$" $file -}}
+            {{-     $count := atoi (regexReplaceAll "^.*-00001-of-([0-9]{5})\\.gguf$" $file "${1}") -}}
+            {{-     $stem := regexReplaceAll "-00001-of-[0-9]{5}\\.gguf$" $file "" -}}
+            {{-     range $i := until $count -}}
+            {{-       $files = append $files (printf "%s-%05d-of-%05d.gguf" $stem (add1 $i) $count) -}}
+            {{-     end -}}
+            {{-   else -}}
+            {{-     $files = list $file -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- $tokenName := dig "source" "huggingface" "tokenSecret" "name" "adhar-hf-token" $p -}}
+            {{- $tokenKey := dig "source" "huggingface" "tokenSecret" "key" "HF_TOKEN" $p -}}
+
+            {{- /* ── labels ─────────────────────────────────────────────────── */ -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources $ "namespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $labels := dict "adhar.io/model" $name "adhar.io/plane" (ternary "control" "workload" $platformNS) "app.kubernetes.io/managed-by" "crossplane" "app.kubernetes.io/part-of" "adhar-models" -}}
+            {{- $org := toString (default (dig "organisation" "" $p) (get $nsLabels "adhar.io/organisation")) -}}
+            {{- if $org }}{{ $_ := set $labels "adhar.io/organisation" $org }}{{ end -}}
+            {{- range $k := list "team" "project" "environment" -}}
+            {{-   if dig $k "" $p }}{{ $_ := set $labels (printf "adhar.io/%s" $k) (toString (dig $k "" $p)) }}{{ end -}}
+            {{- end -}}
+            {{- $podLabels := dict "adhar.io/model" $name "app.kubernetes.io/name" $svc "app.kubernetes.io/component" "model-server" -}}
+            {{- $allLabels := dict -}}
+            {{- range $k, $v := $labels }}{{ $_ := set $allLabels $k $v }}{{ end -}}
+            {{- range $k, $v := $podLabels }}{{ $_ := set $allLabels $k $v }}{{ end -}}
+            {{- $isDefault := and $platformNS (has "local/default" $served) -}}
+
+            {{- /* ── readiness ──────────────────────────────────────────────── */ -}}
+            {{- $obs := dig "resources" "server" "resource" "status" (dict) .observed -}}
+            {{- $readyReplicas := int (default 0 (get $obs "readyReplicas")) -}}
+            {{- $serving := or (eq $replicas 0) (ge $readyReplicas $replicas) -}}
+            {{- /* Where it runs, for `adhar ai models list` (status.node). */ -}}
+            {{- $nodes := list -}}
+            {{- range (default (list) (getExtraResources $ "pods")) -}}
+            {{-   with dig "resource" "spec" "nodeName" "" . }}{{ $nodes = append $nodes . }}{{ end -}}
+            {{- end -}}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              gpuNodes:
+                apiVersion: v1
+                kind: Node
+                matchLabels:
+                  adhar.io/node-pool: models
+                  nvidia.com/gpu.present: "true"
+              namespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $ns | quote }}
+              pods:
+                apiVersion: v1
+                kind: Pod
+                namespace: {{ $ns | quote }}
+                matchLabels:
+                  adhar.io/model: {{ $name | quote }}
+                  app.kubernetes.io/component: model-server
+            ---
+            apiVersion: v1
+            kind: PersistentVolumeClaim
+            metadata:
+              name: {{ $svc }}-cache
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: cache
+                # A claim carries no Ready condition (and stays Pending until the
+                # pod is scheduled under WaitForFirstConsumer): declared ready, the
+                # Deployment is what gates the Model.
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec:
+              accessModes: [{{ ternary "ReadWriteMany" "ReadWriteOnce" (gt $replicas 1) }}]
+              {{- with dig "cacheStorageClass" "" $p }}
+              storageClassName: {{ . | quote }}
+              {{- end }}
+              resources:
+                requests:
+                  storage: {{ dig "cacheSize" "50Gi" $p | quote }}
+            {{- with dig "chatTemplate" "" $p }}
+            ---
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: {{ $svc }}-chat-template
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: chat-template
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            data:
+              chat-template.jinja: {{ . | toJson }}
+            {{- end }}
+            ---
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: {{ $svc }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: server
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $serving | quote }}
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+                adhar.io/model-engine: {{ $engine }}
+            spec:
+              replicas: {{ $replicas }}
+              # Recreate: a second copy of the model during a rollout would need
+              # twice the node's memory (and the cache volume is ReadWriteOnce).
+              strategy:
+                type: Recreate
+              selector:
+                matchLabels:
+                  {{- range $k, $v := $podLabels }}
+                  {{ $k }}: {{ $v | quote }}
+                  {{- end }}
+              template:
+                metadata:
+                  labels:
+                    {{- range $k, $v := $allLabels }}
+                    {{ $k }}: {{ $v | quote }}
+                    {{- end }}
+                    adhar.io/model-engine: {{ $engine }}
+                spec:
+                  # One namespace holds every platform package (ADR-0011): a
+                  # <SERVICE>_PORT variable per Service is noise at best.
+                  enableServiceLinks: false
+                  automountServiceAccountToken: false
+                  terminationGracePeriodSeconds: 60
+                  securityContext:
+                    runAsNonRoot: true
+                    runAsUser: 1000
+                    runAsGroup: 1000
+                    fsGroup: 1000
+                    fsGroupChangePolicy: OnRootMismatch
+                    seccompProfile:
+                      type: RuntimeDefault
+                  tolerations:
+                    - key: adhar.io/models
+                      operator: Equal
+                      value: "true"
+                      effect: NoSchedule
+                    {{- if gt $gpus 0 }}
+                    - key: nvidia.com/gpu
+                      operator: Exists
+                      effect: NoSchedule
+                    {{- end }}
+                  affinity:
+                    nodeAffinity:
+                      {{- if eq (dig "placement" "models-pool" $p) "models-pool" }}
+                      requiredDuringSchedulingIgnoredDuringExecution:
+                        nodeSelectorTerms:
+                          - matchExpressions:
+                              - key: adhar.io/node-pool
+                                operator: In
+                                values: [models]
+                              {{- if gt $gpus 0 }}
+                              - key: nvidia.com/gpu.present
+                                operator: In
+                                values: ["true"]
+                              {{- end }}
+                      {{- else }}
+                      preferredDuringSchedulingIgnoredDuringExecution:
+                        - weight: 100
+                          preference:
+                            matchExpressions:
+                              - key: adhar.io/node-pool
+                                operator: In
+                                values: [models]
+                      {{- end }}
+                  initContainers:
+                    # Downloads the pinned weights into the cache volume, once:
+                    # a file already there is skipped, a partial one resumed. Its
+                    # log is where a first start's progress shows (`kubectl logs
+                    # deploy/{{ $svc }} -c download`), and it has no probe to time
+                    # out — a 33 GB download takes as long as it takes.
+                    - name: download
+                      image: {{ $image | quote }}
+                      imagePullPolicy: IfNotPresent
+                      {{- if $vllm }}
+                      command: ["python3", "-c"]
+                      args:
+                        - |
+                          import os
+                          from huggingface_hub import snapshot_download
+                          dest = os.environ["DEST"]
+                          print(f"fetching {os.environ['REPO']}@{os.environ['REVISION']} into {dest}", flush=True)
+                          snapshot_download(
+                              repo_id=os.environ["REPO"],
+                              revision=os.environ["REVISION"],
+                              local_dir=dest,
+                              token=os.environ.get("HF_TOKEN") or None,
+                              # Duplicate weight formats vLLM does not load from an HF
+                              # layout (Llama's original/*.pth, Mistral's consolidated
+                              # copy) and GGUFs: up to half the bytes of some repos.
+                              ignore_patterns=["original/*", "*.pth", "consolidated*", "*.gguf"],
+                          )
+                          print("weights ready", flush=True)
+                      {{- else }}
+                      command: ["/bin/sh", "-c"]
+                      args:
+                        - |
+                          set -eu
+                          mkdir -p "$DEST"
+                          for f in $FILES; do
+                            out="$DEST/$f"
+                            if [ -s "$out" ]; then echo "cached: $f"; continue; fi
+                            mkdir -p "$(dirname "$out")"
+                            echo "downloading $REPO@$REVISION/$f"
+                            set -- -fL --progress-bar --retry 20 --retry-all-errors --retry-delay 5 --connect-timeout 30 -C - -o "$out.partial"
+                            if [ -n "${HF_TOKEN:-}" ]; then set -- "$@" -H "Authorization: Bearer $HF_TOKEN"; fi
+                            curl "$@" "https://huggingface.co/$REPO/resolve/$REVISION/$f"
+                            mv "$out.partial" "$out"
+                          done
+                          echo "weights ready in $DEST"
+                      {{- end }}
+                      env:
+                        - name: REPO
+                          value: {{ ternary $hf.repo $gg.repo $vllm | toString | quote }}
+                        - name: REVISION
+                          value: {{ ternary $hf.revision $gg.revision $vllm | toString | quote }}
+                        - name: DEST
+                          value: {{ $weightsDir | quote }}
+                        {{- if not $vllm }}
+                        - name: FILES
+                          value: {{ join " " $files | quote }}
+                        {{- end }}
+                        - name: HOME
+                          value: /models/.home
+                        - name: HF_HOME
+                          value: /models/.cache/huggingface
+                        - name: HF_HUB_DISABLE_TELEMETRY
+                          value: "1"
+                        - name: HF_TOKEN
+                          valueFrom:
+                            secretKeyRef:
+                              name: {{ $tokenName | quote }}
+                              key: {{ $tokenKey | quote }}
+                              # Only a GATED repository needs it; an absent
+                              # Secret must not block every other model.
+                              optional: true
+                      securityContext:
+                        allowPrivilegeEscalation: false
+                        capabilities:
+                          drop: [ALL]
+                      resources:
+                        requests:
+                          cpu: 100m
+                          memory: 256Mi
+                        limits:
+                          memory: 2Gi
+                      volumeMounts:
+                        - name: cache
+                          mountPath: /models
+                  containers:
+                    - name: server
+                      image: {{ $image | quote }}
+                      imagePullPolicy: IfNotPresent
+                      {{- if $vllm }}
+                      command: ["vllm", "serve"]
+                      args:
+                        - {{ $modelPath | quote }}
+                        - --served-model-name
+                        {{- range $served }}
+                        - {{ . | quote }}
+                        {{- end }}
+                        - --host
+                        - 0.0.0.0
+                        - --port
+                        - "{{ $port }}"
+                        - --max-model-len
+                        - "{{ $ctx }}"
+                        - --max-num-seqs
+                        - "{{ $parallel }}"
+                        - --tensor-parallel-size
+                        - "{{ $gpus }}"
+                        {{- if dig "trustRemoteCode" false $p }}
+                        - --trust-remote-code
+                        {{- end }}
+                        {{- if ne $task "chat" }}
+                        - --runner
+                        - pooling
+                        {{- end }}
+                        {{- with dig "toolCallParser" "" $p }}
+                        - --enable-auto-tool-choice
+                        - --tool-call-parser
+                        - {{ . | quote }}
+                        {{- end }}
+                        {{- with dig "reasoningParser" "" $p }}
+                        - --reasoning-parser
+                        - {{ . | quote }}
+                        {{- end }}
+                        {{- if dig "chatTemplate" "" $p }}
+                        - --chat-template
+                        - /etc/adhar-model/chat-template.jinja
+                        {{- end }}
+                        {{- range (dig "engineArgs" "vllm" (list) $p) }}
+                        - {{ . | quote }}
+                        {{- end }}
+                      {{- else }}
+                      args:
+                        - --host
+                        - 0.0.0.0
+                        - --port
+                        - "{{ $port }}"
+                        - --model
+                        - {{ $modelPath | quote }}
+                        - --alias
+                        - {{ join "," $served | quote }}
+                        - --ctx-size
+                        - "{{ $ctx }}"
+                        - --parallel
+                        - "{{ $parallel }}"
+                        - --metrics
+                        # /slots lists every slot's prompt: not for a shared Service.
+                        - --no-slots
+                        - --no-webui
+                        {{- if eq $task "embedding" }}
+                        - --embeddings
+                        {{- else if eq $task "rerank" }}
+                        - --reranking
+                        {{- end }}
+                        {{- if gt $gpus 0 }}
+                        - --n-gpu-layers
+                        - "999"
+                        {{- end }}
+                        {{- if dig "reasoningParser" "" $p }}
+                        - --reasoning-format
+                        - deepseek
+                        {{- end }}
+                        {{- if dig "chatTemplate" "" $p }}
+                        - --chat-template-file
+                        - /etc/adhar-model/chat-template.jinja
+                        {{- end }}
+                        {{- range (dig "engineArgs" "llamacpp" (list) $p) }}
+                        - {{ . | quote }}
+                        {{- end }}
+                      {{- end }}
+                      env:
+                        - name: HOME
+                          value: /models/.home
+                        {{- if $vllm }}
+                        # The weights are local by now; never reach for the Hub
+                        # from the serving container.
+                        - name: HF_HUB_OFFLINE
+                          value: "1"
+                        - name: HF_HOME
+                          value: /models/.cache/huggingface
+                        - name: XDG_CACHE_HOME
+                          value: /models/.cache
+                        - name: VLLM_CACHE_ROOT
+                          value: /models/.cache/vllm
+                        - name: VLLM_NO_USAGE_STATS
+                          value: "1"
+                        - name: DO_NOT_TRACK
+                          value: "1"
+                        {{- end }}
+                      ports:
+                        - name: http
+                          containerPort: {{ $port }}
+                          protocol: TCP
+                      # /health answers 200 only once the model is loaded and
+                      # serving (llama.cpp answers 503 while loading; vLLM opens
+                      # its port only after loading). Startup covers the load:
+                      # 30 min on llama.cpp, 60 min on vLLM (weights to GPU +
+                      # CUDA graph capture). Timeouts are never 1 s.
+                      startupProbe:
+                        httpGet:
+                          path: /health
+                          port: http
+                        periodSeconds: 10
+                        timeoutSeconds: 5
+                        failureThreshold: {{ ternary 360 180 $vllm }}
+                      readinessProbe:
+                        httpGet:
+                          path: /health
+                          port: http
+                        periodSeconds: 10
+                        timeoutSeconds: 5
+                        failureThreshold: 3
+                      livenessProbe:
+                        httpGet:
+                          path: /health
+                          port: http
+                        periodSeconds: 30
+                        timeoutSeconds: 10
+                        failureThreshold: 6
+                      securityContext:
+                        allowPrivilegeEscalation: false
+                        capabilities:
+                          drop: [ALL]
+                      resources:
+                        requests:
+                          cpu: {{ dig "resources" "requests" "cpu" (ternary "4" "2" $vllm) $p | quote }}
+                          # llama.cpp holds the whole model in host memory, so
+                          # minMemory is its floor; vLLM holds it on the GPUs and
+                          # needs host memory only to stage it.
+                          memory: {{ dig "resources" "requests" "memory" (ternary "32Gi" (dig "minMemory" "4Gi" $p) $vllm) $p | quote }}
+                        {{- $limCPU := dig "resources" "limits" "cpu" "" $p }}
+                        {{- $limMem := dig "resources" "limits" "memory" "" $p }}
+                        {{- if or $limCPU $limMem (gt $gpus 0) }}
+                        limits:
+                          {{- with $limCPU }}
+                          cpu: {{ . | quote }}
+                          {{- end }}
+                          {{- with $limMem }}
+                          memory: {{ . | quote }}
+                          {{- end }}
+                          {{- if gt $gpus 0 }}
+                          nvidia.com/gpu: {{ $gpus }}
+                          {{- end }}
+                        {{- end }}
+                      volumeMounts:
+                        - name: cache
+                          mountPath: /models
+                        {{- if dig "chatTemplate" "" $p }}
+                        - name: chat-template
+                          mountPath: /etc/adhar-model
+                          readOnly: true
+                        {{- end }}
+                        {{- if $vllm }}
+                        - name: dshm
+                          mountPath: /dev/shm
+                        {{- end }}
+                  volumes:
+                    - name: cache
+                      persistentVolumeClaim:
+                        claimName: {{ $svc }}-cache
+                    {{- if dig "chatTemplate" "" $p }}
+                    - name: chat-template
+                      configMap:
+                        name: {{ $svc }}-chat-template
+                    {{- end }}
+                    {{- if $vllm }}
+                    # Tensor-parallel workers exchange through shared memory;
+                    # the container default of 64 MiB is not enough.
+                    - name: dshm
+                      emptyDir:
+                        medium: Memory
+                        sizeLimit: 16Gi
+                    {{- end }}
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: {{ $svc }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: service
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $allLabels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec:
+              type: ClusterIP
+              selector:
+                {{- range $k, $v := $podLabels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+              ports:
+                - name: http
+                  port: {{ $port }}
+                  targetPort: http
+                  protocol: TCP
+            {{- if $isDefault }}
+            ---
+            # The static fallback rule of ai/agentgateway/llm-routes targets this
+            # name, so it never has to know which model is the default.
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: model-default
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: default-service
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+                # NOT model-server: the ServiceMonitor must not scrape the same
+                # pods twice.
+                app.kubernetes.io/component: model-alias
+            spec:
+              type: ClusterIP
+              selector:
+                {{- range $k, $v := $podLabels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+              ports:
+                - name: http
+                  port: {{ $port }}
+                  targetPort: http
+                  protocol: TCP
+            {{- end }}
+            ---
+            apiVersion: monitoring.coreos.com/v1
+            kind: ServiceMonitor
+            metadata:
+              name: {{ $svc }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: monitor
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec:
+              selector:
+                matchLabels:
+                  adhar.io/model: {{ $name | quote }}
+                  app.kubernetes.io/component: model-server
+              endpoints:
+                # No relabelling onto a target label named `engine`: vLLM's own
+                # series already carry `engine` (and `model_name`).
+                - port: http
+                  path: /metrics
+                  interval: 30s
+                  scrapeTimeout: 10s
+            ---
+            apiVersion: monitoring.coreos.com/v1
+            kind: PrometheusRule
+            metadata:
+              name: {{ $svc }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: alerts
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec:
+              groups:
+                - name: {{ printf "%s.model" $svc }}
+                  rules:
+                    # From kube-state-metrics, which every platform has: an alert
+                    # on an engine metric cannot fire while the engine is down.
+                    # The download init container is excluded, because a first
+                    # start legitimately spends an hour fetching 30+ GB.
+                    - alert: ModelDown
+                      expr: >-
+                        (kube_deployment_spec_replicas{namespace="{{ $ns }}",deployment="{{ $svc }}"} > 0)
+                        and on(namespace)
+                        (kube_deployment_status_replicas_available{namespace="{{ $ns }}",deployment="{{ $svc }}"} == 0)
+                        unless on(namespace)
+                        (kube_pod_init_container_status_running{namespace="{{ $ns }}",pod=~"{{ $svc }}-.*",container="download"} == 1)
+                      for: 20m
+                      labels:
+                        severity: critical
+                        adhar_component: model
+                        model: {{ $name | quote }}
+                      annotations:
+                        summary: "Model {{ $name }} is not serving"
+                        description: >-
+                          No replica of {{ $svc }} has been available for 20 minutes and none is
+                          downloading weights: every request for {{ join ", " $served }} fails.
+                          kubectl -n {{ $ns }} describe deploy/{{ $svc }}; kubectl -n {{ $ns }} logs deploy/{{ $svc }} -c server.
+                    - alert: ModelDegraded
+                      expr: >-
+                        kube_deployment_status_replicas_available{namespace="{{ $ns }}",deployment="{{ $svc }}"}
+                        < kube_deployment_spec_replicas{namespace="{{ $ns }}",deployment="{{ $svc }}"}
+                      for: 45m
+                      labels:
+                        severity: warning
+                        adhar_component: model
+                        model: {{ $name | quote }}
+                      annotations:
+                        summary: "Model {{ $name }} is missing replicas"
+                        description: Fewer replicas of {{ $svc }} are available than declared.
+                    {{- if $vllm }}
+                    - alert: ModelQueueHigh
+                      expr: max(vllm:num_requests_waiting{namespace="{{ $ns }}",service="{{ $svc }}"}) > {{ $parallel }}
+                      for: 10m
+                      labels:
+                        severity: warning
+                        adhar_component: model
+                        model: {{ $name | quote }}
+                      annotations:
+                        summary: "Model {{ $name }} has a request queue"
+                        description: >-
+                          More requests are waiting than the model serves at once ({{ $parallel }}).
+                          Add replicas or GPUs, or move callers to a smaller model.
+                    {{- if eq $task "chat" }}
+                    - alert: ModelTimeToFirstTokenHigh
+                      expr: >-
+                        histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket{namespace="{{ $ns }}",service="{{ $svc }}"}[5m]))) > 10
+                      for: 10m
+                      labels:
+                        severity: warning
+                        adhar_component: model
+                        model: {{ $name | quote }}
+                      annotations:
+                        summary: "Model {{ $name }} is slow to answer"
+                        description: The 95th percentile time to first token has been above 10 s for 10 minutes.
+                    {{- end }}
+                    - alert: ModelLatencyHigh
+                      expr: >-
+                        histogram_quantile(0.95, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket{namespace="{{ $ns }}",service="{{ $svc }}"}[5m]))) > 120
+                      for: 10m
+                      labels:
+                        severity: warning
+                        adhar_component: model
+                        model: {{ $name | quote }}
+                      annotations:
+                        summary: "Model {{ $name }} requests take minutes"
+                        description: The 95th percentile request latency has been above 2 minutes for 10 minutes.
+                    {{- else }}
+                    - alert: ModelQueueHigh
+                      expr: max(llamacpp:requests_deferred{namespace="{{ $ns }}",service="{{ $svc }}"}) > {{ $parallel }}
+                      for: 10m
+                      labels:
+                        severity: warning
+                        adhar_component: model
+                        model: {{ $name | quote }}
+                      annotations:
+                        summary: "Model {{ $name }} has a request queue"
+                        description: >-
+                          More requests are deferred than the model has slots ({{ $parallel }}).
+                          Add replicas or a GPU node, or move callers to a smaller model.
+                    {{- if eq $task "chat" }}
+                    # llama.cpp exports no latency histogram; generation
+                    # throughput while busy is its latency signal.
+                    - alert: ModelLatencyHigh
+                      expr: >-
+                        max(llamacpp:predicted_tokens_seconds{namespace="{{ $ns }}",service="{{ $svc }}"}) < 2
+                        and on() max(llamacpp:requests_processing{namespace="{{ $ns }}",service="{{ $svc }}"}) > 0
+                      for: 15m
+                      labels:
+                        severity: warning
+                        adhar_component: model
+                        model: {{ $name | quote }}
+                      annotations:
+                        summary: "Model {{ $name }} generates under 2 tokens/s"
+                        description: >-
+                          While busy, the model has produced fewer than 2 tokens per second for 15
+                          minutes: answers take minutes. The node is CPU-bound or swapping.
+                    {{- end }}
+                    {{- end }}
+            {{- if $platformNS }}
+            ---
+            apiVersion: agentgateway.dev/v1alpha1
+            kind: AgentgatewayBackend
+            metadata:
+              name: {{ $svc }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: backend
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+                app.kubernetes.io/part-of: agentgateway
+                adhar.io/component: ai
+            spec:
+              ai:
+                provider:
+                  # OpenAI dialect, pass-through model name, no key: the engine
+                  # serves the OpenAI API and is reached in-cluster.
+                  openai: {}
+                  host: {{ $host }}
+                  port: {{ $port }}
+              policies:
+                ai:
+                  # Without routes an AI backend parses EVERY path as a chat
+                  # completion, and /v1/embeddings answers 400 "failed to parse
+                  # request: missing field messages" (seen against v1.5.0).
+                  routes:
+                    /v1/chat/completions: Completions
+                    /v1/embeddings: Embeddings
+                    /v1/rerank: Rerank
+                    "*": Passthrough
+                http:
+                  # A CPU model can take minutes over a long answer.
+                  requestTimeout: 600s
+            ---
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: HTTPRoute
+            metadata:
+              name: {{ $svc }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: route
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+                app.kubernetes.io/part-of: agentgateway
+                adhar.io/component: ai
+                # Selected by the platform's prompt guards and budgets
+                # (ai/agentgateway/manifests/guardrails.yaml).
+                adhar.io/llm-route: "true"
+            spec:
+              parentRefs:
+                - name: adhar-ai-gateway
+                  namespace: {{ $ns }}
+              rules:
+                - matches:
+                    {{- range $served }}
+                    # method + one header: outranks the static local/* regex
+                    # rule (one header, no method) regardless of creation time.
+                    - path:
+                        type: PathPrefix
+                        value: /v1
+                      method: POST
+                      headers:
+                        - type: Exact
+                          name: x-model
+                          value: {{ . | quote }}
+                    {{- end }}
+                  backendRefs:
+                    - group: agentgateway.dev
+                      kind: AgentgatewayBackend
+                      name: {{ $svc }}
+            {{- end }}
+            ---
+            apiVersion: platform.adhar.io/v1alpha1
+            kind: Model
+            status:
+              engine: {{ $engine }}
+              image: {{ $image | quote }}
+              gpus: {{ $gpus }}
+              node: {{ join "," (uniq (sortAlpha $nodes)) | quote }}
+              endpoint: {{ printf "http://%s:%d/v1" $host $port | quote }}
+              servedNames:
+                {{- range $served }}
+                - {{ . | quote }}
+                {{- end }}
+              gateway: {{ ternary "registered" "service-only" $platformNS }}
+              phase: {{ ternary "Serving" "Starting" $serving }}
+              message: {{ ternary (printf "serving %s with %s" (join ", " $served) $engine) (printf "%d/%d replicas ready: downloading the weights or loading them (kubectl -n %s logs deploy/%s -c download, then -c server)" $readyReplicas $replicas $ns $svc) $serving | quote }}
+    - step: ready
+      functionRef:
+        name: function-auto-ready

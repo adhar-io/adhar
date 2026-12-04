@@ -54,6 +54,9 @@ spec:
         # settings are read once at start, so an edit must roll the pod.
         # TestPRAgentRollsWhenItsConfigChanges recomputes it.
         adhar.io/config-hash: "ad53c4caf03ef713"
+        # The rendered model (config.yaml.tmpl): the hash above is over the
+        # files as shipped, so a change of model rolls the pod through here.
+        adhar.io/model: "{{ .AIPRAgentModel }}"
     spec:
       serviceAccountName: pr-agent
       automountServiceAccountToken: false

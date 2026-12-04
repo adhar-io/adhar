@@ -44,6 +44,13 @@ rules:
   - apiGroups: ["core.k8sgpt.ai"]
     resources: ["results", "k8sgpts"]
     verbs: ["get", "list", "watch"]
+  # The platform's own models (ai/adhar-models, Model XRs): which are served,
+  # on what engine and node, and whether they are Ready — so an agent can say
+  # "local/default is not ready" instead of reporting a gateway 5xx, and pick
+  # what to name. Read-only: models are changed through GitOps.
+  - apiGroups: ["platform.adhar.io"]
+    resources: ["models"]
+    verbs: ["get", "list", "watch"]
   # Core workload + event surfaces (mcp-cluster, alert-triage, drift-explain).
   - apiGroups: [""]
     resources:

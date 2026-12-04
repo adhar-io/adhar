@@ -1,0 +1,95 @@
+# Langfuse's Postgres (users, organisations, projects, API keys, prompts,
+# datasets), asked for as a platform `Database` — the control plane composes the
+# CNPG Cluster and its barman ScheduledBackup (compositions/database/local-cnpg.yaml),
+# the same shape as application/coder and application/temporal. Never the
+# chart's bundled Postgres (values.yaml postgresql.deploy: false,
+# TestLangfuseUsesOnlyPlatformStores).
+#
+# Disabling the package must not destroy what was recorded: the Database AND
+# the credential it was bootstrapped with carry Delete=false,Prune=false. Keeping
+# one without the other is worse than losing both — a re-enable would mint a new
+# password for a database that only knows the old one.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: langfuse-db
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse
+    app.kubernetes.io/component: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  length: 32
+  digits: 6
+  # No symbols: Langfuse composes DATABASE_URL from the parts, and a stray
+  # '@' or '/' would reshape the URI instead of failing loudly.
+  symbols: 0
+  noUpper: false
+  allowRepeat: true
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: langfuse-db-credentials
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse
+    app.kubernetes.io/component: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Delete=false,Prune=false
+spec:
+  # Minted once: a refresh would rotate the password under a running database.
+  refreshInterval: "0"
+  refreshPolicy: CreatedOnce
+  target:
+    name: langfuse-db-credentials
+    template:
+      type: kubernetes.io/basic-auth
+      engineVersion: v2
+      metadata:
+        labels:
+          adhar.io/package-name: langfuse
+      data:
+        username: langfuse
+        password: "{{ .PASSWORD }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: langfuse-db
+      # A Password generator emits one key, `password`; the template reads
+      # PASSWORD (TestGeneratorBackedTemplatesOnlyReadKeysTheyAreGiven).
+      rewrite:
+        - transform:
+            template: PASSWORD
+---
+# Wave -5: the web pod (wave 0) runs Prisma migrations against it on start, and
+# Argo CD reads a Database's health from its composite Ready condition.
+apiVersion: platform.adhar.io/v1alpha1
+kind: Database
+metadata:
+  name: langfuse-db
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: langfuse-db
+    adhar.io/component: langfuse
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Delete=false,Prune=false
+spec:
+  parameters:
+    databaseName: langfuse
+    credentials:
+      masterUsername: langfuse
+    credentialsSecret: langfuse-db-credentials
+    storageSize: 10Gi
+    component: langfuse
+    backupSchedule: 0 40 2 * * *
+    resources:
+      cpu: 100m
+      memory: 256Mi
+      memoryLimit: 768Mi

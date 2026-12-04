@@ -244,6 +244,51 @@ type AutoscalingSpec struct {
 	// may buy nodes, and retire down to MinNodes when idle.
 	// +optional
 	BatchPool *BatchPoolSpec `json:"batchPool,omitempty"`
+
+	// ModelPool is the cluster's models node pool (globalSettings.ai.models),
+	// when `adhar up` built one. Its nodes carry the label
+	// adhar.io/node-pool=models, are counted apart from the general workers,
+	// grow only for model pods (label adhar.io/model) that tolerate the pool's
+	// taint and are waiting, and a node serving a model is never retired.
+	// +optional
+	ModelPool *ModelPoolSpec `json:"modelPool,omitempty"`
+}
+
+// DefaultModelPoolNodeGroup is the models pool's node group
+// (globals.ModelNodeGroupName).
+const DefaultModelPoolNodeGroup = "models"
+
+// ModelPoolSpec bounds the models node pool. Both bounds default to the
+// configured size (globalSettings.ai.models.nodes, 1): the pool is a fixed
+// size unless MaxNodes says it may grow.
+type ModelPoolSpec struct {
+	// NodeGroup is the provider node group the pool is.
+	// +kubebuilder:default=models
+	// +optional
+	NodeGroup string `json:"nodeGroup,omitempty"`
+	// MinNodes is the pool's floor.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:default=1
+	// +optional
+	MinNodes int32 `json:"minNodes,omitempty"`
+	// MaxNodes is the pool's ceiling (at least MinNodes).
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxNodes int32 `json:"maxNodes,omitempty"`
+}
+
+// WithDefaults fills in the pool's unset fields.
+func (m ModelPoolSpec) WithDefaults() ModelPoolSpec {
+	if m.NodeGroup == "" {
+		m.NodeGroup = DefaultModelPoolNodeGroup
+	}
+	if m.MinNodes < 1 {
+		m.MinNodes = 1
+	}
+	if m.MaxNodes < m.MinNodes {
+		m.MaxNodes = m.MinNodes
+	}
+	return m
 }
 
 // DefaultBatchPoolNodeGroup is the batch pool's node group (config
@@ -384,6 +429,10 @@ type AutoscalingStatus struct {
 	// pool scales independently of the general workers.
 	// +optional
 	BatchPool *BatchPoolStatus `json:"batchPool,omitempty"`
+	// ModelPool is the models node pool's own view (same shape as the batch
+	// pool's), with its own clocks.
+	// +optional
+	ModelPool *BatchPoolStatus `json:"modelPool,omitempty"`
 }
 
 // BatchPoolStatus reports what the node autoscaler last observed and did for
@@ -517,6 +566,136 @@ type BuildCustomizationSpec struct {
 	BatchCeilingMemory      string `json:"batchCeilingMemory,omitempty"`
 	BatchProdDeservedCPU    string `json:"batchProdDeservedCPU,omitempty"`
 	BatchProdDeservedMemory string `json:"batchProdDeservedMemory,omitempty"`
+
+	// AI* are globalSettings.ai resolved by `adhar up` (config.AIConfig). They
+	// are rendered at seed time into the AI packages' *.yaml.tmpl (the
+	// adhar-ai-llm ExternalSecret's PRIMARY_MODEL / SECONDARY_MODEL, k8sgpt's
+	// and PR-Agent's model and grant, the gateway's routes), the Model XRs of
+	// ai/adhar-models (models.yaml) and the adhar-models ApplicationSet
+	// element, so every consumer names a model the platform actually serves.
+	//
+	// AIConfigured is false on a platform created before these fields existed;
+	// staging then leaves models.yaml and the ApplicationSet exactly as the
+	// stack ships them. External is recorded NEGATIVELY for the same reason:
+	// the zero value renders what such a platform always had — no models, the
+	// external provider primary.
+	AIConfigured       bool `json:"aiConfigured,omitempty"`
+	AIModelsEnabled    bool `json:"aiModelsEnabled,omitempty"`
+	AIExternalDisabled bool `json:"aiExternalDisabled,omitempty"`
+	// AIModelCatalog is globalSettings.ai.models.catalog as JSON (a list whose
+	// items are a built-in name or an object); empty = the built-in catalog.
+	// Resolved with platform/models at staging time, so a bare built-in name
+	// takes the pins of the binary doing the staging.
+	AIModelCatalog string `json:"aiModelCatalog,omitempty"`
+	// AIModelDefault is the catalog entry that also answers `local/default`.
+	AIModelDefault string `json:"aiModelDefault,omitempty"`
+	// AIServedModels are the served names the resolved catalog answers
+	// (local/qwen4, local/default, …); empty = the built-in catalog's.
+	AIServedModels []string `json:"aiServedModels,omitempty"`
+}
+
+// Self-hosted model names every AI consumer may be pinned to (served-name
+// prefix `local/`, which the gateway routes to the platform's own models).
+const (
+	// AIModelDefault is the platform's default chat model (Qwen4).
+	AIModelDefault = "local/default"
+	// AIModelFast is the small, fast chat model (catalog entry "fast").
+	AIModelFast = "local/fast"
+	// AIModelEmbedding is the embedding model (catalog entry "embedding").
+	AIModelEmbedding = "local/embedding"
+	// AIModelHostedService is what k8sgpt and PR-Agent ask for while the
+	// platform serves no models: a hosted model through the OpenAI backend.
+	AIModelHostedService = "openai/gpt-4o-mini"
+)
+
+// AIExternalEnabled reports whether the external LLM provider is on.
+func (s BuildCustomizationSpec) AIExternalEnabled() bool { return !s.AIExternalDisabled }
+
+// aiBuiltinServedModels are the served names of the built-in catalog
+// (platform/models.Builtin with qwen4 as the default).
+var aiBuiltinServedModels = []string{"local/qwen4", AIModelDefault, AIModelFast, AIModelEmbedding}
+
+// AIModelServed reports whether a served name (local/fast, …) is answered by
+// the platform's own models. False whenever models are off; no recorded
+// served names means the built-in catalog.
+func (s BuildCustomizationSpec) AIModelServed(servedName string) bool {
+	if !s.AIModelsEnabled {
+		return false
+	}
+	served := s.AIServedModels
+	if len(served) == 0 {
+		served = aiBuiltinServedModels
+	}
+	for _, e := range served {
+		if e == servedName {
+			return true
+		}
+	}
+	return false
+}
+
+// AIPrimaryModel is the model adhar-ai, the console and the CLI name by
+// default when the platform serves models; empty when it does not (then the
+// primary is the external model, decided by the key, not by the stack).
+func (s BuildCustomizationSpec) AIPrimaryModel() string {
+	if s.AIModelsEnabled {
+		return AIModelDefault
+	}
+	return ""
+}
+
+// AILocalSecondaryModel is the secondary when the platform serves models and
+// no external model takes that place: the fast model when it is served, else
+// none ("").
+func (s BuildCustomizationSpec) AILocalSecondaryModel() string {
+	if s.AIModelServed(AIModelFast) {
+		return AIModelFast
+	}
+	return ""
+}
+
+// AIFastModel is the model adhar-ai uses for its small completions (query
+// rewrite, rerank, summaries, titles): local/fast when served, else "" (the
+// runtime then uses its primary).
+func (s BuildCustomizationSpec) AIFastModel() string {
+	if s.AIModelServed(AIModelFast) {
+		return AIModelFast
+	}
+	return ""
+}
+
+// AIEmbeddingModel is the model adhar-ai embeds with: local/embedding when
+// served, else "" (the runtime omits the model, as before).
+func (s BuildCustomizationSpec) AIEmbeddingModel() string {
+	if s.AIModelServed(AIModelEmbedding) {
+		return AIModelEmbedding
+	}
+	return ""
+}
+
+// AIK8sGPTModel is the model k8sgpt explains findings with. It runs one short
+// completion per unhealthy object, continuously and in the background, so it
+// takes the FAST model and leaves the default model's capacity to the
+// interactive agents; the default model when the catalog has no fast one;
+// the hosted model (today's pin) when the platform serves none.
+func (s BuildCustomizationSpec) AIK8sGPTModel() string {
+	switch {
+	case s.AIModelServed(AIModelFast):
+		return AIModelFast
+	case s.AIModelsEnabled:
+		return AIModelDefault
+	}
+	return AIModelHostedService
+}
+
+// AIPRAgentModel is the model PR-Agent reviews with: the default model, since
+// a review reads a whole diff and quality matters more than latency; the
+// hosted model (today's pin) when the platform serves none.
+func (s BuildCustomizationSpec) AIPRAgentModel() string {
+	if s.AIModelsEnabled {
+		return AIModelDefault
+	}
+	return AIModelHostedService
 }
 
 // Normalize derives computed fields (PortSuffix) from Port/Protocol so that
