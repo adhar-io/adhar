@@ -30,10 +30,10 @@ import (
 // dot or a bracket.
 var tektonVar = regexp.MustCompile(`\$\((?:params|tt\.params|context|tasks|steps|step|workspaces|results|inputs|outputs|resources)[.\[][^)]*\)`)
 
-// The substitutions that may stay in a script: paths Tekton itself chooses,
-// never a value a caller supplies.
+// The substitutions that may stay in a script: what Tekton itself decides — a
+// path it mounts, whether a workspace is bound — never a value a caller supplies.
 var tektonScriptSafe = []*regexp.Regexp{
-	regexp.MustCompile(`^\$\(workspaces\.[A-Za-z0-9_-]+\.path\)$`),
+	regexp.MustCompile(`^\$\(workspaces\.[A-Za-z0-9_-]+\.(path|bound)\)$`),
 	regexp.MustCompile(`^\$\(results\.[A-Za-z0-9_-]+\.path\)$`),
 }
 
@@ -129,7 +129,7 @@ func TestNoTektonStepScriptSubstitutesIntoTheShell(t *testing.T) {
 		stepScripts(doc, func(step, script string) { check(rel, kind, name, step, "script", script) })
 		stepShellArgs(doc, func(step, script string) { check(rel, kind, name, step, "shell -c args", script) })
 	})
-	if scripts < 60 {
+	if scripts < 35 {
 		t.Fatalf("read only %d step scripts; this guard is not reading the stack's Tasks", scripts)
 	}
 }

@@ -69,13 +69,13 @@ func TestAWSDefaultsOnlyWhenUnset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.controlPlaneType(nil); got != "m6i.xlarge" {
+	if got := cfg.controlPlaneType(nil); got != "r6i.xlarge" {
 		t.Errorf("default control plane = %s", got)
 	}
-	if got := cfg.workerType("", "", false); got != "r6i.xlarge" {
+	if got := cfg.workerType("", "", false); got != "r6i.2xlarge" {
 		t.Errorf("default worker = %s", got)
 	}
-	if got := cfg.workerType("", "", true); got != "r6i.xlarge" {
+	if got := cfg.workerType("", "", true); got != "r6i.2xlarge" {
 		t.Errorf("default EKS worker = %s (was t3.large)", got)
 	}
 	// The network defaults are the literals this provider always used.
@@ -113,8 +113,17 @@ func TestAWSShippedConfigsBuildTheSameMachines(t *testing.T) {
 				pub, priv := cfg.subnetCIDRs()
 				got := []interface{}{cfg.controlPlaneType(spec), cfg.workerType(spec.NodeGroups[0].InstanceType, "", false),
 					spec.NodeGroups[0].Replicas, cfg.DiskSizeGB, cfg.DiskType, cfg.vpcCIDR(), pub, priv, len(cfg.AvailabilityZones), cfg.Region}
-				// m6i.xlarge since 2026-10-30 (was r6i.large, 2 vCPU — below MinControlPlaneVCPU).
-				want := []interface{}{"m6i.xlarge", "r6i.xlarge", 2, int32(256), "gp3", "10.0.0.0/16", "10.0.1.0/24", "10.0.2.0/24", 0, "ap-southeast-1"}
+				// r6i.xlarge since 2026-12-05 (m6i.xlarge, 16 GiB, was below
+				// MinControlPlaneMemoryGiB). The operator's file keeps r6i.xlarge
+				// workers for its 32-vCPU quota; the example ships the defaults.
+				worker, workers := "r6i.xlarge", 2
+				if file == "examples/aws-config.yaml" {
+					worker = "r6i.2xlarge"
+					if env == "prod" {
+						workers = 3
+					}
+				}
+				want := []interface{}{"r6i.xlarge", worker, workers, int32(256), "gp3", "10.0.0.0/16", "10.0.1.0/24", "10.0.2.0/24", 0, "ap-southeast-1"}
 				for i := range want {
 					if got[i] != want[i] {
 						t.Errorf("resolved %v, built %v before", got, want)

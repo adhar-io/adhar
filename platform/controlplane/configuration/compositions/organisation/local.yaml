@@ -693,13 +693,8 @@ spec:
                                   code=$(hadmin -X POST "$HARBOR/projects" -d "$(jq -nc --arg n "$ORG" '{project_name:$n, public:false, metadata:{public:"false"}}')")
                                   case "$code" in 201|409) echo "harbor project $ORG created" ;; *) cat /tmp/out; echo; echo "harbor project create -> $code"; exit 1 ;; esac
                                 fi
-                                # The org groups as project members (OIDC group = type 3;
-                                # role 1 project admin, 3 guest). 409 = already a member.
-                                for pair in "$ADMIN_GROUP:1" "$MEMBER_GROUP:3"; do
-                                  g=${pair%:*}; r=${pair#*:}
-                                  code=$(hadmin -X POST "$HARBOR/projects/$ORG/members" -d "$(jq -nc --arg g "$g" --argjson r "$r" '{role_id:$r, member_group:{group_name:$g, group_type:3}}')")
-                                  case "$code" in 201|409) : ;; *) cat /tmp/out; echo; echo "harbor member $g -> $code"; exit 1 ;; esac
-                                done
+                                # (The org groups become project members AFTER the Secret is
+                                # written, at the end: see "Harbor project members" below.)
                                 PULL='[{"resource":"repository","action":"pull"},{"resource":"repository","action":"list"},{"resource":"artifact","action":"read"},{"resource":"artifact","action":"list"},{"resource":"tag","action":"list"}]'
                                 IMG_PASS="$(old imagePassword)"; IMG_USER="$(old imageUsername)"
                                 if [ -n "$IMG_PASS" ] && [ "$(status --cacert "$CA" -u "$IMG_USER:$IMG_PASS" "$HARBOR/projects/$ORG/repositories?page_size=1")" = 200 ]; then
@@ -768,6 +763,37 @@ spec:
                                   | jq --arg o "$ORG" --arg u "$ORG_UID" '.metadata.labels = {"adhar.io/organisation": $o, "app.kubernetes.io/managed-by": "adhar-organisation"} | .metadata.annotations = {"adhar.io/organisation-uid": $u}' \
                                   | kubectl apply -f - >/dev/null
                                 echo "organisation $ORG delivery credentials ready"
+
+                                # ── Harbor project members: the org groups (OIDC group = type 3;
+                                # role 1 project admin, 3 guest). 409 = already a member. ──
+                                # LAST, after the Secret, and only once Harbor signs in through
+                                # Keycloak. Harbor resolves a group by name only in OIDC mode
+                                # (it onboards any name there); in db_auth it answers 404 "<group>
+                                # not found: not supported". Harbor is switched to OIDC by its
+                                # package's harbor-oidc-config Sync hook, which waits for
+                                # Keycloak, so on a fresh platform this Job routinely runs first:
+                                # on GCP (2026-12-05) it failed here 18 times, two short of its
+                                # backoffLimit, and because the Secret was written after this
+                                # step, tenant-adhar-delivery did not exist for 75 minutes and
+                                # dapr-state-adhar sat in CreateContainerConfigError behind it.
+                                # So the credentials go out first, and each attempt WAITS for
+                                # OIDC (up to 10 minutes) instead of spending a retry per minute.
+                                i=0
+                                until [ "$(hadmin "$HARBOR/systeminfo")" = 200 ] && [ "$(jq -r '.auth_mode // empty' /tmp/out)" = oidc_auth ]; do
+                                  i=$((i + 1))
+                                  if [ "$i" -ge 60 ]; then
+                                    echo "Harbor is not signing in through Keycloak yet (auth_mode $(jq -r '.auth_mode // "unknown"' /tmp/out 2>/dev/null)); its harbor-oidc-config hook has not run. The org groups join project $ORG on the next attempt."
+                                    exit 1
+                                  fi
+                                  [ "$i" = 1 ] && echo "waiting for Harbor to sign in through Keycloak before adding the org groups to project $ORG"
+                                  sleep 10
+                                done
+                                for pair in "$ADMIN_GROUP:1" "$MEMBER_GROUP:3"; do
+                                  g=${pair%:*}; r=${pair#*:}
+                                  code=$(hadmin -X POST "$HARBOR/projects/$ORG/members" -d "$(jq -nc --arg g "$g" --argjson r "$r" '{role_id:$r, member_group:{group_name:$g, group_type:3}}')")
+                                  case "$code" in 201|409) : ;; *) cat /tmp/out; echo; echo "harbor member $g -> $code"; exit 1 ;; esac
+                                done
+                                echo "org groups are members of harbor project $ORG"
                             resources:
                               requests: { cpu: 10m, memory: 48Mi }
                               limits: { memory: 128Mi }

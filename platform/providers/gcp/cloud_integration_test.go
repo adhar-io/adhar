@@ -6,7 +6,7 @@ import (
 )
 
 func TestCloudIntegrationStepsInstallCCMAndPDCSI(t *testing.T) {
-	p := &Provider{config: &Config{ProjectID: "proj", Zone: "us-central1-a", ServiceAccountKey: `{"type":"service_account"}`}}
+	p := &Provider{config: &Config{ProjectID: "proj", Zone: "us-central1-a", DiskType: "pd-balanced", ServiceAccountKey: `{"type":"service_account"}`}}
 	steps, err := p.cloudIntegrationSteps("production", "")
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +108,13 @@ func TestStorageClassDiskTypeFollowsTheNodeDiskType(t *testing.T) {
 	cases := map[string]string{
 		"pd-standard": "pd-standard",
 		"pd-ssd":      "pd-ssd",
-		"":            "pd-balanced", // unset keeps the better default
+		// Unset is `disk_type: auto` (disk_auto.go), and under auto block
+		// volumes stay pd-standard — what adhar-block always was with the old
+		// pd-standard default: auto counts only BOOT disks against
+		// SSD_TOTAL_GB, so SSD block volumes (RustFS asks for 150 GiB) would
+		// exhaust it at runtime.
+		"":     "pd-standard",
+		"auto": "pd-standard",
 	}
 	for nodeType, want := range cases {
 		p := &Provider{config: &Config{ProjectID: "proj", Zone: "us-central1-a", DiskType: nodeType}}

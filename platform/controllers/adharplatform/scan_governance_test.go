@@ -367,7 +367,7 @@ func TestTheScanReviewIsAnnotationDrivenAndFailsClosed(t *testing.T) {
 		t.Error("scan-gate polls before it writes `pending`; an approval set at creation would pass unreviewed")
 	}
 	// Anything but an explicit `pass` verdict is a failure.
-	if !strings.Contains(script, `[ "$(params.imageVerdict)" = pass ]  || failed=`) {
+	if !strings.Contains(script, `[ "${PARAM_IMAGE_VERDICT}" = pass ]  || failed=`) {
 		t.Error("scan-gate must treat any verdict other than `pass` (including a missing one) as failed")
 	}
 

@@ -76,8 +76,8 @@ func TestClusterSpecRecordsTheResolvedWorkerSizeAndDisk(t *testing.T) {
 		Name: "dev", ResolvedProvider: "aws", ResolvedRegion: "ap-southeast-1",
 		ProviderConfig: &config.ConfigProviderConfig{Type: "aws", Region: "ap-southeast-1"},
 	}
-	if data, _ := record(aws); data["size"] != "r6i.xlarge" {
-		t.Errorf("recorded size %q, want the built-in r6i.xlarge", data["size"])
+	if data, _ := record(aws); data["size"] != "r6i.2xlarge" {
+		t.Errorf("recorded size %q, want the built-in r6i.2xlarge", data["size"])
 	}
 }
 

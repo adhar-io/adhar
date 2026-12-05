@@ -1,6 +1,14 @@
 # Git credentials inside Cloud Dev Environments — the thing that turns a
 # read-only checkout into a place you can actually work.
 #
+# SUPERSEDED FOR WORKSPACES (2026-12-05): neither workspace template uses this
+# provider any more. git reaches Gitea with a token the platform issues to each
+# person and mounts into their own workspaces (git-credentials.yaml), so nobody
+# links Gitea, and the Console no longer offers the step. A credential helper
+# answers for the Gitea hosts before Coder's GIT_ASKPASS is ever asked. This
+# OAuth application and CODER_EXTERNAL_AUTH_0_* remain only so a person who
+# linked Gitea keeps that link until the provider is retired.
+#
 # WHAT WAS BROKEN (verified 2026-09-25 on the GCP cluster)
 # --------------------------------------------------------
 # A workspace could `git clone` its repo only because every repo in the `adhar`

@@ -59,8 +59,15 @@ func Builtin() []Spec {
 			MinGPUMemory: "80Gi",
 			CacheSize:    "120Gi",
 			Images:       &Images{VLLM: VLLMQwen4Image},
+			// CPU requests are a FLOOR, not the threads llama.cpp runs (it
+			// takes the node's physical cores and bursts above its request;
+			// there is no CPU limit). The whole default catalog requests
+			// 3 + 1 + 0.5 CPU so it schedules on ONE 8-vCPU models node with
+			// room for the DaemonSets: at 6 + 2 + 1 it asked for 9 of the
+			// node's 7.5 allocatable and qwen4 sat Pending (GCP n2-highmem-8,
+			// 2026-12-05). TestTheDefaultCatalogFitsEveryCloudsCPUModelsNode.
 			Resources: &Resources{
-				Requests: &ResourceList{CPU: "6", Memory: "40Gi"},
+				Requests: &ResourceList{CPU: "3", Memory: "40Gi"},
 				Limits:   &ResourceList{Memory: "46Gi"},
 			},
 		},
@@ -87,9 +94,25 @@ func Builtin() []Spec {
 			MinGPUMemory: "13Gi",
 			CacheSize:    "20Gi",
 			Resources: &Resources{
-				Requests: &ResourceList{CPU: "2", Memory: "6Gi"},
+				Requests: &ResourceList{CPU: "1", Memory: "6Gi"},
 				Limits:   &ResourceList{Memory: "8Gi"},
 			},
+			// No thinking: fast is what answers k8sgpt, query rewrite and
+			// rerank, which want a short answer now. Qwen3.5 thinks by
+			// default, and on CPU every k8sgpt explanation spent its whole
+			// max_tokens (2048) thinking — 4.5 minutes each, one after the
+			// other, with an empty answer at the end, so k8sgpt wrote no
+			// Result in its first hour (GCP, 2026-12-05). `--reasoning off`
+			// exists at the pinned llama.cpp (server-v1.1.1, build 12977).
+			// TestTheFastModelDoesNotThink.
+			//
+			// --cache-ram 1024: the composition bounds llama.cpp's host-RAM
+			// prompt cache to this since 2026-12-05, but only from the next
+			// controller release; until then the XR carries it, because at the
+			// 8 GiB default this model's 8Gi limit filled, its mmapped weights
+			// were evicted and it answered at 0.24 tokens/s. Same value as the
+			// composition's, so it stays correct after the release.
+			EngineArgs: &EngineArgs{LlamaCpp: []string{"--reasoning", "off", "--cache-ram", "1024"}},
 		},
 		{
 			Name:        "embedding",
@@ -111,7 +134,7 @@ func Builtin() []Spec {
 			MinGPUMemory: "4Gi",
 			CacheSize:    "5Gi",
 			Resources: &Resources{
-				Requests: &ResourceList{CPU: "1", Memory: "3Gi"},
+				Requests: &ResourceList{CPU: "500m", Memory: "3Gi"},
 				Limits:   &ResourceList{Memory: "4Gi"},
 			},
 		},

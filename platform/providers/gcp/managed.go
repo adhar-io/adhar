@@ -193,6 +193,9 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 	name := spec.Name
 	clusterID := fmt.Sprintf("gcp/%s/%s", p.config.ProjectID, name)
 	log.Printf("Creating managed GKE cluster %s in %s", name, p.config.Zone)
+	// GKE node boot disks draw on the same SSD_TOTAL_GB (disk_auto.go). GKE
+	// runs the control plane, so only the workers' type is used.
+	p.resolveAutoDiskType(ctx, spec)
 
 	networkName := p.config.VPCName
 	if networkName == "" {

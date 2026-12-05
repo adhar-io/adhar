@@ -48,7 +48,7 @@ spec:
     cacheSize: 120Gi
     resources:
       requests:
-        cpu: "6"
+        cpu: "3"
         memory: 40Gi
       limits:
         memory: 46Gi
@@ -92,10 +92,16 @@ spec:
     cacheSize: 20Gi
     resources:
       requests:
-        cpu: "2"
+        cpu: "1"
         memory: 6Gi
       limits:
         memory: 8Gi
+    engineArgs:
+      llamacpp:
+        - --reasoning
+        - "off"
+        - --cache-ram
+        - "1024"
 ---
 apiVersion: platform.adhar.io/v1alpha1
 kind: Model
@@ -132,7 +138,7 @@ spec:
     cacheSize: 5Gi
     resources:
       requests:
-        cpu: "1"
+        cpu: 500m
         memory: 3Gi
       limits:
         memory: 4Gi

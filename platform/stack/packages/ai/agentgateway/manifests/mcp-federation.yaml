@@ -99,8 +99,14 @@ spec:
           protocol: StreamableHTTP
       - name: observability
         static:
-          backendRef:
-            name: adhar-ai-mcp-observability
+          # `host`, not `backendRef`: agentgateway v1.5.0's CRD refuses
+          # target `policies` beside a backendRef ("mcp target policies may not
+          # be used with backendRef"), and that one refusal rejected the WHOLE
+          # AgentgatewayBackend, so Argo CD retried the agentgateway sync for
+          # 13 hours and the app sat Degraded (GCP, 2026-12-05). The Service's
+          # cluster DNS name reaches the same pods.
+          # TestTheObservabilityMCPServerReadsAsTheCaller.
+          host: adhar-ai-mcp-observability.adhar-system.svc.cluster.local
           port: 8080
           path: /mcp
           protocol: StreamableHTTP

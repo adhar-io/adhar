@@ -168,6 +168,37 @@ spec:
         n == 'node-agent' ||
         n.startsWith('node-agent-'))
 ---
+# Trivy's node-collector: the operator's per-node CIS/NSA benchmark Job reads
+# the kubelet, etcd and control-plane configs and file permissions from host
+# paths, and the host's process table (hostPID). Not privileged, ALL caps
+# dropped, read-only root — so only these two policies. A Job, which the other
+# agents here are not: on 2026-12-05 (GCP) its Job and pod were the only
+# adhar-system objects failing disallow-host-path.
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: platform-agent-trivy-node-collector
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: adhar-kyverno-policies
+spec:
+  policyRefs:
+  - name: disallow-host-namespaces
+    kind: ValidatingPolicy
+  - name: disallow-host-path
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'Job']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['adhar-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.startsWith('node-collector-'))
+---
 # Writes the containerd certs.d host config so nodes can pull from the in-cluster Harbor.
 apiVersion: policies.kyverno.io/v1
 kind: PolicyException
@@ -242,6 +273,10 @@ spec:
         n.startsWith('opensearch-bootstrap'))
 ---
 # The cloud's CSI node driver (mounts block devices: privileged + host paths) and cloud-controller-manager (host network).
+# GCP's PD CSI driver installs into its own namespace, gce-pd-csi-driver
+# (gcp/cloud_integration.go), not kube-system: until 2026-12-05 its node
+# DaemonSet reported disallow-host-path/-privileged/-host-namespaces failures
+# on every GCP cluster.
 apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
@@ -263,7 +298,7 @@ spec:
       object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
   - name: namespace
     expression: >-
-      object.metadata.?namespace.orValue('') in ['kube-system']
+      object.metadata.?namespace.orValue('') in ['kube-system', 'gce-pd-csi-driver']
   - name: name
     expression: >-
       [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,

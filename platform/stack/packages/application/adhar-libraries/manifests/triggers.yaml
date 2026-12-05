@@ -133,6 +133,10 @@ spec:
                 accessModes: [ReadWriteOnce]
                 resources: {requests: {storage: 4Gi}}
 ---
+# The filters check the SHAPE of what becomes a param: the release builds
+# `revision` (body.after), so it must be a 40- or 64-hex commit, and only the
+# platform organisation's library repository releases (a tenant repository
+# called adhar-ui must not start the platform's release).
 apiVersion: triggers.tekton.dev/v1beta1
 kind: EventListener
 metadata:
@@ -147,7 +151,10 @@ spec:
         - ref: {name: cel}
           params:
             - name: filter
-              value: "body.repository.name == 'adhar-ui'"
+              value: >-
+                body.repository.name == 'adhar-ui' &&
+                body.repository.owner.login == 'adhar' &&
+                body.after.matches('^([0-9a-f]{40}|[0-9a-f]{64})$')
       bindings:
         - ref: gitea-push
       template:
@@ -157,11 +164,43 @@ spec:
         - ref: {name: cel}
           params:
             - name: filter
-              value: "body.repository.name == 'adhar-kit'"
+              value: >-
+                body.repository.name == 'adhar-kit' &&
+                body.repository.owner.login == 'adhar' &&
+                body.after.matches('^([0-9a-f]{40}|[0-9a-f]{64})$')
       bindings:
         - ref: gitea-push
       template:
         ref: run-release-adhar-kit
+---
+# Who may post to el-adhar-ci: Gitea (the webhooks), and the
+# hook that waits for the listener before registering its webhook. Ingress
+# only, so the listener still reaches the core interceptors and the API
+# server; kubelet's probes come from the node, which Cilium admits. The metrics
+# port (9000) is scraped by nothing today and so admits no one.
+#
+# The listener checks no signature (the org hooks carry no secret), so before
+# this ANY pod in the cluster could start a build — and, until the steps read
+# params as env, run a shell in a step holding the Gitea admin credential.
+# TestEventListenersAdmitOnlyTheirSenders.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: el-adhar-ci-ingress
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "2"}
+spec:
+  podSelector:
+    matchLabels: {eventlistener: adhar-ci}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: gitea, app.kubernetes.io/instance: gitea}
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: register-ci-webhook}
+      ports:
+        - {port: 8080, protocol: TCP}
 ---
 # Register the Gitea org webhook → EventListener (idempotent). One org hook
 # covers every repo; the CEL filters above pick which pushes trigger a build.
@@ -176,6 +215,9 @@ metadata:
 spec:
   backoffLimit: 5
   template:
+    metadata:
+      # Admitted to el-adhar-ci by el-adhar-ci-ingress (it waits on /live).
+      labels: {app.kubernetes.io/name: register-ci-webhook}
     spec:
       serviceAccountName: adhar-libraries
       restartPolicy: Never

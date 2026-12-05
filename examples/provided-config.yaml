@@ -1,198 +1,107 @@
-# Adhar onto a cluster you ALREADY HAVE — `clusterMode: provided`.
+# Adhar on a cluster you already have — clusterMode: provided
 #
-# The other example files describe a cluster for the platform to build. This one
-# describes a cluster that already exists: Adhar creates no network, no
-# instances and no managed control plane, reaches your cluster through your own
-# kubeconfig, and installs the platform onto it.
+# Installs the platform onto an existing cluster; creates and deletes nothing.
+# Every value is a placeholder: set defaultHost, email and the region before the
+# first run. Credentials never go in this file.
 #
-#   adhar up -f examples/provided-config.yaml --env dev --dry-run   # validate
-#   adhar up -f examples/provided-config.yaml --env dev             # install
+#   adhar config validate -f examples/provided-config.yaml            # check the file, print resolved sizes
+#   adhar up   -f examples/provided-config.yaml --dry-run              # preview, no spend
+#   adhar up   -f examples/provided-config.yaml                        # ONE cluster carrying dev, test and prod
+#   adhar up   -f examples/provided-config.yaml --env dev              # just one environment
+#   adhar down -f examples/provided-config.yaml                        # tear down
 #
-# `adhar down` on a provided cluster DELETES NOTHING. The platform did not create
-# the cluster, so it never destroys it: the teardown reports the cluster as left
-# running and tells you how to remove the platform from it
-# (`kubectl delete adharplatform --all -n adhar-system`).
-#
-# ── What your cluster has to provide ──────────────────────────────────────────
-#
-#   1. Kubernetes 1.28 or newer, and cluster-admin through the kubeconfig below.
-#
-#   2. Cilium, with Gateway API support enabled — or NO CNI at all.
-#
-#      The platform's data path IS Cilium: kube-proxy is replaced and the
-#      platform Gateway is a Cilium Gateway, which is what every platform URL
-#      resolves through. So:
-#
-#        • Cilium already installed (gatewayAPI.enabled=true): reused exactly as
-#          you configured it. The platform does NOT reapply its own Cilium
-#          manifests over yours — not its version, not its IPAM mode, not its
-#          Hubble settings.
-#        • No CNI yet (a bare kubeadm cluster, nodes NotReady): the platform
-#          installs Cilium itself, as it does when it builds a cluster.
-#        • A different CNI (Calico, Flannel, the AWS VPC CNI, kindnet, …):
-#          REFUSED by the preflight. Bringing the platform up would mean
-#          replacing the networking of a cluster it does not own, and it will not
-#          do that silently. Remove the other CNI first, or use
-#          `clusterMode: compute`/`managed` and let the platform build a cluster.
-#
-#   3. A default StorageClass. The platform's packages ask for roughly 90 volumes
-#      without naming a class. In compute mode the platform installs
-#      local-path-provisioner and makes it the default; on your cluster it
-#      changes no storage defaults, so one of your classes must be marked
-#      default. The preflight warns when none is.
-#
-#   4. Enough room. The production profile needs about 18 vCPU and 64 GB of RAM
-#      across the cluster; the non-production one considerably less. Nothing here
-#      adds nodes — the node autoscaler is disabled in this mode, because adding
-#      capacity means creating cloud instances for a cluster the platform does
-#      not own.
-#
-# ── Edge DNS and TLS ──────────────────────────────────────────────────────────
-#
-# Still works, and still comes from the provider block: external-dns publishes
-# the platform zone and cert-manager answers the ACME DNS-01 challenge with the
-# same cloud credentials as any other mode. The `type:` below therefore names
-# the cloud that hosts your DNS ZONE, which need not be where the cluster runs.
-# Set `dnsProvider: none` if you manage the records yourself — the platform then
-# serves a self-signed certificate on the hostnames you point at your Gateway.
+# Before the first run:
+#   1. Kubernetes 1.28+ and cluster-admin through the kubeconfig below.
+#   2. Cilium with gatewayAPI.enabled=true (reused as configured), or NO CNI (the
+#      platform installs Cilium). Any other CNI is refused by the preflight.
+#   3. A default StorageClass (~90 volumes name none); the preflight warns without one.
+#   4. Room: the production profile needs ~18 vCPU / 64+ GiB. Nothing adds nodes here.
+#   5. `adhar down` removes nothing: it reports the cluster as left running.
 
+# ─── 1. Global settings ─────────────────────────────────────────────────────
+# Every URL is <app>.<defaultHost>; external-dns manages that zone and
+# cert-manager issues its wildcard certificate through the dnsProvider.
 globalSettings:
   adharContext: adhar-mgmt              # kube-context name prefix and Cilium cluster name
-  defaultHost: platform.example.com     # every platform URL derives from this
+  defaultHost: platform.example.com    # a DNS zone that already exists and is delegated
   defaultHttpPort: 80
-  defaultHttpsPort: 443
-  enableHAMode: false
-  email: admin@example.com              # Let's Encrypt (ACME) account
+  defaultHttpsPort: 443                 # 443 behind the cloud load balancer
+  enableHAMode: false                  # true: 2x Argo CD, 3x redis-ha, 2 CNPG instances, PDBs (~1 CPU / 2 GiB more)
+  email: "admin@example.com"           # Let's Encrypt (ACME) account
+  dnsProvider: none                   # DNS for external-dns + the DNS-01 solver; `none` = self-signed TLS
 
-  # Which cloud hosts the DNS zone for defaultHost. `none` disables edge DNS and
-  # leaves TLS self-signed.
-  dnsProvider: none
-  # AI: the platform serves its OWN models (primary), and an external provider
-  # can be the secondary. OFF by default on a provided cluster: its nodes are
-  # not the platform's, so no models node pool is built. To serve models here,
-  # label and taint a node yourself (adhar.io/node-pool=models,
-  # adhar.io/models=true:NoSchedule; plus nvidia.com/gpu.present=true on a GPU
-  # node) and set `enabled: true`. The
-  # external API key is NEVER written here — export ADHAR_AI_LLM_API_KEY before
-  # `adhar up`, or run `adhar ai key set` afterwards. A Hugging Face token (for
-  # gated models such as Llama and Gemma) comes from ADHAR_HF_TOKEN the same way.
+  # AI. The platform serves its own models (local/*) through agentgateway; an
+  # external provider is the secondary. Keys never live here: export
+  # ADHAR_AI_LLM_API_KEY before `adhar up` (or `adhar ai key set` later), and
+  # ADHAR_HF_TOKEN for gated models (Llama, Gemma).
   ai:
     models:
-      enabled: false
-      # auto: a GPU node when the account has GPU quota (vLLM, FP8 weights),
-      # else a high-memory CPU node (llama.cpp, GGUF ~4-bit). gpu | cpu force one.
-      placement: auto
-      # Models pool node size. Empty = the provider's default for the placement;
-      # `adhar up` refuses a model that does not fit and names the type to set.
-      # On a PROVIDED cluster the platform builds no nodes: machineType,
-      # gpuMachineType and nodes are ignored (a GPU node you label also needs
-      # the NVIDIA device plugin).
-      machineType: ""
+      enabled: false     # OFF: no models pool is built on nodes the platform does not own
+      placement: auto      # auto: a GPU node when the account has GPU quota, else a CPU node; gpu | cpu force one
+      machineType: ""      # models node size; empty = the provider's default (8 vCPU / 64 GiB CPU)
       gpuMachineType: ""
       nodes: 1
-      # The catalog entry that ALSO answers `local/default` (a chat model).
-      default: qwen4
-      # What the platform serves. Leave it out for exactly this list. Each item
-      # is a built-in name, a built-in name with fields overridden, or a whole
-      # new model; `adhar up` checks every entry against Hugging Face (repo and
-      # pinned revision exist, licence, gated, weight size) and computes the
-      # memory a new model needs. `adhar ai models list --available` shows every
-      # built-in and preset with its licence and measured memory.
-      # To change this list on a running platform, edit it and re-run
-      # `adhar up -f <this file>`; `adhar upgrade` does not read this file.
+      default: qwen4       # the catalog entry that also answers local/default
+      # Re-run `adhar up -f <this file>` to change the catalog on a running
+      # platform; `adhar upgrade` does not read this file.
       catalog:
-        - qwen4        # Qwen4 35B-A3B -> local/qwen4 + local/default
-        - fast         # small Qwen instruct -> local/fast (k8sgpt, query rewrite, titles)
-        - embedding    # Qwen3 embedding -> local/embedding (knowledge search)
-        # Presets — any open model deploys; add one by name:
-        # - llama      # Llama instruct, 8B class: fits the CPU node or one GPU.
-        #              # GATED: accept Meta's licence on huggingface.co, then
-        #              # export ADHAR_HF_TOKEN=<token> before `adhar up`.
-        # - deepseek   # a DeepSeek-R1 distill: one GPU node, or the CPU node at 4-bit.
-        # - kimi       # Kimi K2 (1T-parameter MoE): a MULTI-GPU node only —
-        #              # gpuMachineType an 8-GPU type, and the entry `gpus: 8`.
-        # A built-in with fields overridden:
-        # - name: fast
-        #   contextLength: 16384
-        # A model of your own (every field; revisions are 40-character commit SHAs):
-        # - name: coder
+        - qwen4            # Qwen4 35B-A3B -> local/qwen4 + local/default
+        - fast             # small instruct -> local/fast (k8sgpt, query rewrite)
+        - embedding        # -> local/embedding (knowledge search)
+        # Any open model; `adhar ai models list --available` lists the presets:
+        # - llama          # GATED: needs ADHAR_HF_TOKEN
+        # - deepseek
+        # - kimi           # 8-GPU node only: gpuMachineType + `gpus: 8`
+        # - name: coder    # your own model: task, servedNames, source, contextLength
         #   task: chat
         #   servedNames: [local/coder]
         #   source:
-        #     huggingface: { repo: <owner>/<repo>, revision: <sha> }        # GPU (vLLM)
+        #     huggingface: { repo: <owner>/<repo>, revision: <40-char sha> }       # GPU (vLLM)
         #     gguf: { repo: <owner>/<repo>-GGUF, file: <file>.gguf, revision: <sha> }  # CPU (llama.cpp)
-        #   contextLength: 32768
-    # The external provider, as the SECONDARY model (the primary when models
-    # are off). provider/model/endpoint here win over ADHAR_AI_LLM_PROVIDER /
-    # _MODEL / _ENDPOINT; the key is never configuration.
+    # External provider: the PRIMARY model here (models are off).
     external:
-      enabled: true      # models are off here, so this is the primary
-      # provider: openrouter        # anthropic | openai | openrouter | openai-compatible
-      # model: openai/gpt-4o-mini
-      # endpoint: ""                # required for openai-compatible
+      enabled: true
+      # provider: openrouter     # anthropic | openai | openrouter | openai-compatible; default: from the key's prefix
+      # model: <model id>        # default: the provider's default
+      # endpoint: ""             # required for openai-compatible
 
+# ─── 2. Providers ───────────────────────────────────────────────────────────
 providers:
-  # The provider block still names a cloud, because everything ABOVE the cluster
-  # reads from it: the DNS credentials, and the Crossplane ProviderConfig your
-  # teams' Database/Storage claims use. Only the cluster
-  # lifecycle changes hands.
-  #
-  # If there is no cloud in the picture at all, `type: custom` is the right
-  # choice: nothing in provided mode calls a cloud API for the cluster.
+  # type names the cloud that hosts the DNS ZONE (its credentials drive
+  # external-dns and DNS-01); `custom` when no cloud is involved.
   custom:
     type: custom
     primary: true
-
-    # THE SETTING THIS FILE IS ABOUT.
-    #
-    # compute  — the platform builds the cluster (kubeadm on raw instances).
-    # managed  — the cloud builds and runs it (EKS/AKS/GKE/DOKS/Civo k3s).
-    # provided — it already exists; the platform only installs onto it, and
-    #            never creates or deletes it.
     clusterMode: provided
-
-    # Where that cluster is. Both optional:
-    #   kubeconfig  defaults to $KUBECONFIG, then ~/.kube/config
-    #   kubeContext defaults to the file's current context
-    #
-    # Name the context explicitly in anything automated. "Whichever context
-    # happens to be current" is how a platform gets installed onto the wrong
-    # cluster. The file is reduced to this one context before anything uses it,
-    # so the rest of your kubeconfig is never carried into the platform.
-    kubeconfig: ~/.kube/config
+    # Name the context explicitly: "whichever context is current" is how a
+    # platform lands on the wrong cluster. The kubeconfig is reduced to it.
+    kubeconfig: ~/.kube/config        # default: $KUBECONFIG, then ~/.kube/config
     kubeContext: my-existing-cluster
 
+# ─── 3. Environment templates ───────────────────────────────────────────────
+# Defaults every environment inherits (its own entries win). coreServices is
+# required by validation but inert at install: the foundation is embedded.
 environmentTemplates:
-  nonprod-defaults:
-    clusterConfig:
-      - key: autoScale
-        value: "false"
+  defaults:
     coreServices:
       cilium:
         chart:
-          repoURL: https://helm.cilium.io/
+          repoURL: "https://helm.cilium.io/"
           name: cilium
           version: 1.15.7
 
-# One environment, as a namespace on the provided cluster. `isolation: cluster`
-# makes no sense here: a provided cluster is the one cluster there is, and the
-# platform cannot create another.
+# ─── 4. Environments ────────────────────────────────────────────────────────
+# One namespace environment: a provided cluster is the only cluster there is.
+# Nothing sizes it (machine types and counts describe nothing here) and the
+# autoscaler refuses a cluster whose nodes the platform did not create.
 environments:
   dev:
     isolation: namespace
     type: non-production
     provider: custom
-    template: nonprod-defaults
+    template: defaults
     clusterConfig:
-      # The platform's name for this cluster: the kube-context `adhar up` writes,
-      # the name `adhar cluster list` shows. It does NOT rename your cluster.
-      - key: name
+      - key: name                       # Cilium cluster-mesh name; does NOT rename your cluster
         value: adhar-dev
-    # Nothing sizes the cluster here. It already exists, so machine types, node
-    # counts and disk sizes describe nothing — keys like nodeSize and nodeCount
-    # are inert in this mode.
-    #
-    # Autoscaling is likewise unavailable — the autoscaler refuses to act on a
-    # cluster whose nodes the platform did not create.
     autoscaling:
       enabled: false

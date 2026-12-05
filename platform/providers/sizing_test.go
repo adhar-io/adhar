@@ -27,6 +27,27 @@ func TestEveryCloudHasAControlPlaneAndWorkerDefaultAboveTheFloor(t *testing.T) {
 		if d.WorkerCount != 2 {
 			t.Errorf("%s: default worker count %d, want 2", cloud, d.WorkerCount)
 		}
+		// A config that names no size must not earn the size warning: the
+		// default control plane clears the 32 GiB floor too.
+		if w := ControlPlaneSizeWarning(cloud, d.ControlPlaneMachineType); w != "" {
+			t.Errorf("%s: the default control plane is itself flagged: %s", cloud, w)
+		}
+		// Fewer, larger workers: at least 8 vCPU (2026-12-05).
+		worker := d.WorkerMachineType
+		if cloud == "civo" {
+			worker = d.ManagedWorker()
+		}
+		if n := EstimateVCPU(cloud, worker); n < 8 {
+			t.Errorf("%s: default worker %s has %d vCPU, want 8", cloud, worker, n)
+		}
+	}
+	// No spinning boot disks by default: Azure's Standard_LRS and GCP's
+	// pd-standard are what stalled containerd under CI load.
+	if got := MachineDefaultsFor("azure").DiskType; got != "Premium_LRS" {
+		t.Errorf("azure default disk %s, want Premium_LRS", got)
+	}
+	if got := MachineDefaultsFor("gcp").DiskType; got != "auto" {
+		t.Errorf("gcp default disk %s, want auto", got)
 	}
 	if MachineDefaultsFor("civo").ManagedWorker() == MachineDefaultsFor("civo").WorkerMachineType {
 		t.Error("civo managed pools take kube sizes; they cannot share the compute instance default")
@@ -43,7 +64,7 @@ func TestResolveMachineTypePrecedence(t *testing.T) {
 	if got := ControlPlaneSize("azure", "", "", "Standard_E4bds_v5"); got != "Standard_E4bds_v5" {
 		t.Errorf("the legacy single size must still size the control plane, got %s", got)
 	}
-	if got := ControlPlaneSize("gcp", "", "", ""); got != "e2-standard-4" {
+	if got := ControlPlaneSize("gcp", "", "", ""); got != "e2-highmem-4" {
 		t.Errorf("default only when nothing is configured, got %s", got)
 	}
 	if got := WorkerSize("aws", false, "g5.xlarge", "r6i.xlarge", "m6i.large", ""); got != "g5.xlarge" {
@@ -55,10 +76,10 @@ func TestResolveMachineTypePrecedence(t *testing.T) {
 	if got := WorkerSize("digitalocean", false, "", "", "s-4vcpu-8gb", "s-8vcpu-16gb"); got != "s-4vcpu-8gb" {
 		t.Errorf("provider workerMachineType must beat the legacy key, got %s", got)
 	}
-	if got := WorkerSize("civo", true, "", "", "", ""); got != "g4s.kube.large" {
+	if got := WorkerSize("civo", true, "", "", "", ""); got != "g4c.kube.small" {
 		t.Errorf("managed civo pools default to a kube size, got %s", got)
 	}
-	if got := WorkerSize("civo", false, "", "", "", ""); got != "g3.xlarge" {
+	if got := WorkerSize("civo", false, "", "", "", ""); got != "g3.2xlarge" {
 		t.Errorf("compute civo workers default to an instance size, got %s", got)
 	}
 }
@@ -295,17 +316,17 @@ func TestShippedConfigsBuildTheSameMachinesAsBefore(t *testing.T) {
 		// The AWS control plane moved from r6i.large (2 vCPU) to m6i.xlarge on
 		// 2026-10-30, deliberately: it was the one shipped config below
 		// MinControlPlaneVCPU.
-		"config.aws.yaml":                   {map[string]int{"dev": 2, "test": 2, "prod": 2}, want{"m6i.xlarge", "r6i.xlarge"}},
-		"examples/aws-config.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 2}, want{"m6i.xlarge", "r6i.xlarge"}},
-		"config.azure.yaml":                 {map[string]int{"dev": 2, "test": 2, "prod": 5}, want{"Standard_E4bds_v5", "Standard_E4bds_v5"}},
-		"examples/azure-config.yaml":        {map[string]int{"dev": 2, "test": 2, "prod": 5}, want{"Standard_E4bds_v5", "Standard_E4bds_v5"}},
+		"config.aws.yaml":                   {map[string]int{"dev": 2, "test": 2, "prod": 2}, want{"r6i.xlarge", "r6i.xlarge"}},
+		"examples/aws-config.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"r6i.xlarge", "r6i.2xlarge"}},
+		"config.azure.yaml":                 {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"Standard_E4bds_v5", "Standard_E8bds_v5"}},
+		"examples/azure-config.yaml":        {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"Standard_E4bds_v5", "Standard_E8bds_v5"}},
 		"config.gcp.yaml":                   {map[string]int{"dev": 2, "test": 2, "prod": 4}, want{"e2-standard-8", "e2-standard-8"}},
-		"examples/gcp-config.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 4}, want{"e2-standard-8", "e2-standard-8"}},
-		"config.digitalocean.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 4}, want{"s-8vcpu-16gb", "s-8vcpu-16gb"}},
-		"examples/digitalocean-config.yaml": {map[string]int{"dev": 2, "test": 2, "prod": 4}, want{"s-8vcpu-16gb", "s-8vcpu-16gb"}},
+		"examples/gcp-config.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"e2-highmem-8", "e2-highmem-8"}},
+		"config.digitalocean.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"m-4vcpu-32gb", "g-8vcpu-32gb"}},
+		"examples/digitalocean-config.yaml": {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"m-4vcpu-32gb", "g-8vcpu-32gb"}},
 		"config.civo.yaml":                  {map[string]int{"dev": 3, "test": 3, "prod": 3}, want{"", "g4c.kube.small"}},
-		"examples/civo-config.yaml":         {map[string]int{"dev": 3, "test": 3, "prod": 3}, want{"", "g4s.kube.large"}},
-		"examples/config.yaml":              {map[string]int{"dev": 2, "test": 2, "staging": 3, "production": 5}, want{"", ""}},
+		"examples/civo-config.yaml":         {map[string]int{"dev": 3, "test": 3, "prod": 3}, want{"", "g4c.kube.small"}},
+		"examples/config.yaml":              {map[string]int{"dev": 0, "test": 0, "prod": 2}, want{"", ""}},
 		"examples/provided-config.yaml":     {map[string]int{"dev": 0}, want{"", ""}},
 	}
 	root := filepath.Join("..", "..")

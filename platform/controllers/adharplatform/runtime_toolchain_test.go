@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -103,14 +104,35 @@ var tektonResultRef = regexp.MustCompile(`\$\(results\.([a-z0-9-]+)\.path\)`)
 // substitute replaces Tekton variables (and the absolute paths the steps use)
 // the way Tekton would for one TaskRun.
 func substitute(script string, vars map[string]string, results, platform, cnb string) string {
-	for k, v := range vars {
+	// Params reach a step as its Task's stepTemplate env (PARAM_<NAME>), never
+	// pasted into the script; export them the same way.
+	var env strings.Builder
+	keys := make([]string, 0, len(vars))
+	for k := range vars {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := vars[k]
+		if name, ok := strings.CutPrefix(k, "params."); ok {
+			fmt.Fprintf(&env, "export %s='%s'\n", paramEnvName(name), strings.ReplaceAll(v, "'", `'\''`))
+			continue
+		}
 		script = strings.ReplaceAll(script, "$("+k+")", v)
 	}
+	script = env.String() + script
 	script = tektonResultRef.ReplaceAllString(script, results+"/$1")
 	script = strings.ReplaceAll(script, "/cnb/buildpacks", cnb)
 	script = strings.ReplaceAll(script, "/platform", platform)
 	// The lifecycle's private copy of the checkout (an emptyDir in the cluster).
 	return strings.ReplaceAll(script, "/workspace/source", platform+".build-app")
+}
+
+// paramEnvName is the env name a Task's stepTemplate gives param name:
+// jdkVersion -> PARAM_JDK_VERSION, repo-name -> PARAM_REPO_NAME.
+func paramEnvName(name string) string {
+	name = regexp.MustCompile(`([a-z0-9])([A-Z])`).ReplaceAllString(name, "${1}_${2}")
+	return "PARAM_" + strings.Trim(strings.ToUpper(regexp.MustCompile(`[^A-Za-z0-9]+`).ReplaceAllString(name, "_")), "_")
 }
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {

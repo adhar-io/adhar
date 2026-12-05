@@ -1,430 +1,163 @@
-# Adhar on Azure — kubeadm on Virtual Machines, autoscaled.
+# Adhar on Azure — kubeadm on Virtual Machines, autoscaled
 #
-# This is the GENERIC version: every value is a placeholder, so change
-# `defaultHost`, `email` and the region before the first run. Credentials are
-# never read from this file (see `providers`).
+# One platform cluster on Azure VMs for dev, test and prod.
+# Every value is a placeholder: set defaultHost, email and the region before the
+# first run. Credentials never go in this file.
 #
-#   adhar up   -f examples/azure-config.yaml --env dev --dry-run   # validate, no spend
-#   adhar up   -f examples/azure-config.yaml --env dev             # deploy
-#   adhar down -f examples/azure-config.yaml --env dev             # tear down
-#   adhar down -f examples/azure-config.yaml --env dev --purge-orphaned-volumes
+#   adhar config validate -f examples/azure-config.yaml            # check the file, print resolved sizes
+#   adhar up   -f examples/azure-config.yaml --dry-run              # preview, no spend
+#   adhar up   -f examples/azure-config.yaml                        # ONE cluster carrying dev, test and prod
+#   adhar up   -f examples/azure-config.yaml --env prod             # just one environment
+#   adhar down -f examples/azure-config.yaml                        # tear down
 #
-# STATUS: first live bring-up. Azure is built and render-verified; the kubeadm path
-# is shared with DigitalOcean (the one cloud proven live) but has never run on
-# Azure VMs. Treat the first `adhar up` as a bring-up exercise — GCP took eleven
-# provider defects and three quota traps to reach a working platform.
-#
-# PREREQUISITES — checked on this subscription 2026-09-26:
-#   ✓ Resource providers registered. Microsoft.Compute and Microsoft.Storage were
-#     BOTH `NotRegistered` on this subscription and had to be registered before any
-#     VM could be created; Microsoft.Network was already done. A fresh subscription
-#     usually needs this, it takes a few minutes, and the failure it causes
-#     otherwise names a "MissingSubscriptionRegistration" rather than the VM you
-#     were trying to create:
-#       az provider register --namespace Microsoft.Compute
-#       az provider register --namespace Microsoft.Storage
-#   ✓ DNS. The `platform.example.com` zone exists in resource group `adhar-rg` and its four
-#     Azure nameservers match what public DNS returns, so delegation is live.
-#     Nothing in the platform creates the zone.
-#   ~ QUOTA — 20 vCPU in centralindia, still below what the platform needs.
-#     Budgeted: control plane Standard_E2bds_v5 (2) + up to 4 workers
-#     Standard_E4bds_v5 (4 each) = 18 of 20. Both SKUs verified unrestricted in
-#     centralindia and both are standardEBDSv5Family, so they draw on one family
-#     quota (also 20). 16 vCPU of worker capacity; the full catalogue wants ~48, so
-#     expect the autoscaler to reach its ceiling and some apps to stay Pending.
-#     Historic note: Originally 4 in
-#     every region checked. At 10 this file runs a control plane + 1 worker on
-#     Standard_E4bds_v5 (8 vCPU) to verify the PROVIDER path; the full catalogue needs
-#     ~56. Historic note: "Total Regional vCPUs" was **4** in every region
-#     checked (malaysiawest, southeastasia, eastasia, centralindia, southindia,
-#     eastus, westus2, westeurope, uksouth, australiaeast, japaneast). That is the
-#     default on a new subscription and it cannot host this platform: measured on
-#     GCP, 2 workers (16 vCPU) left 58 pods unschedulable and stability needed
-#     ~48 vCPU. Request an increase for BOTH "Total Regional vCPUs" and the
-#     "Standard EBDSv5 Family vCPUs" quota in this region before running `adhar up`:
-#       az vm list-usage --location centralindia -o table
-#     Ask for at least 48, ideally 64, to leave the autoscaler room.
+# Before the first run:
+#   1. Register Microsoft.Compute and Microsoft.Storage on the subscription (a new
+#      one fails with MissingSubscriptionRegistration otherwise).
+#   2. Quota: Total Regional vCPUs AND the EBDSv5 family must hold the cluster at
+#      maxWorkers plus the 8-vCPU models node (`az vm list-usage -l <region>`).
+#   3. DNS: an Azure DNS zone for defaultHost in dnsResourceGroup, delegated, and a
+#      service principal with DNS Zone Contributor on that zone (clientId below).
 
-apiVersion: v1alpha1
-kind: Config
-
+# ─── 1. Global settings ─────────────────────────────────────────────────────
+# Every URL is <app>.<defaultHost>; external-dns manages that zone and
+# cert-manager issues its wildcard certificate through the dnsProvider.
 globalSettings:
-  adharContext: adhar-mgmt
-
-  # Drives every URL, the zone external-dns manages, and the wildcard certificate.
-  # Apps are published at <app>.platform.example.com.
-  defaultHost: platform.example.com
-
-  # 443, not 8443. A real load balancer fronts the cloud path, so the local Kind
-  # convention of a high port does not apply.
+  adharContext: adhar-mgmt              # kube-context name prefix and Cilium cluster name
+  defaultHost: platform.example.com    # a DNS zone that already exists and is delegated
   defaultHttpPort: 80
-  defaultHttpsPort: 443
+  defaultHttpsPort: 443                 # 443 behind the cloud load balancer
+  enableHAMode: false                  # true: 2x Argo CD, 3x redis-ha, 2 CNPG instances, PDBs (~1 CPU / 2 GiB more)
+  email: "admin@example.com"           # Let's Encrypt (ACME) account
+  dnsProvider: azure                  # DNS for external-dns + the DNS-01 solver; `none` = self-signed TLS
 
-  # Single control plane: HA triples control-plane spend and this is verification.
-  enableHAMode: false
-
-  # Required. Let's Encrypt sends expiry notices here.
-  email: admin@example.com
-
-  # Selects Azure DNS for external-dns and the cert-manager DNS-01 solver.
-  # Set to `none` to stay on self-signed certificates with no DNS automation.
-  dnsProvider: azure
-  # AI: the platform serves its OWN models (primary), and an external provider
-  # can be the secondary. On by default on every cloud (off on kind). The
-  # external API key is NEVER written here — export ADHAR_AI_LLM_API_KEY before
-  # `adhar up`, or run `adhar ai key set` afterwards. A Hugging Face token (for
-  # gated models such as Llama and Gemma) comes from ADHAR_HF_TOKEN the same way.
+  # AI. The platform serves its own models (local/*) through agentgateway; an
+  # external provider is the secondary. Keys never live here: export
+  # ADHAR_AI_LLM_API_KEY before `adhar up` (or `adhar ai key set` later), and
+  # ADHAR_HF_TOKEN for gated models (Llama, Gemma).
   ai:
     models:
       enabled: true
-      # auto: a GPU node when the account has GPU quota (vLLM, FP8 weights),
-      # else a high-memory CPU node (llama.cpp, GGUF ~4-bit). gpu | cpu force one.
-      placement: auto
-      # Models pool node size. Empty = the provider's default for the placement;
-      # `adhar up` refuses a model that does not fit and names the type to set.
-      machineType: ""
+      placement: auto      # auto: a GPU node when the account has GPU quota, else a CPU node; gpu | cpu force one
+      machineType: ""      # models node size; empty = the provider's default (8 vCPU / 64 GiB CPU)
       gpuMachineType: ""
       nodes: 1
-      # The catalog entry that ALSO answers `local/default` (a chat model).
-      default: qwen4
-      # What the platform serves. Leave it out for exactly this list. Each item
-      # is a built-in name, a built-in name with fields overridden, or a whole
-      # new model; `adhar up` checks every entry against Hugging Face (repo and
-      # pinned revision exist, licence, gated, weight size) and computes the
-      # memory a new model needs. `adhar ai models list --available` shows every
-      # built-in and preset with its licence and measured memory.
-      # To change this list on a running platform, edit it and re-run
-      # `adhar up -f <this file>`; `adhar upgrade` does not read this file.
+      default: qwen4       # the catalog entry that also answers local/default
+      # Re-run `adhar up -f <this file>` to change the catalog on a running
+      # platform; `adhar upgrade` does not read this file.
       catalog:
-        - qwen4        # Qwen4 35B-A3B -> local/qwen4 + local/default
-        - fast         # small Qwen instruct -> local/fast (k8sgpt, query rewrite, titles)
-        - embedding    # Qwen3 embedding -> local/embedding (knowledge search)
-        # Presets — any open model deploys; add one by name:
-        # - llama      # Llama instruct, 8B class: fits the CPU node or one GPU.
-        #              # GATED: accept Meta's licence on huggingface.co, then
-        #              # export ADHAR_HF_TOKEN=<token> before `adhar up`.
-        # - deepseek   # a DeepSeek-R1 distill: one GPU node, or the CPU node at 4-bit.
-        # - kimi       # Kimi K2 (1T-parameter MoE): a MULTI-GPU node only —
-        #              # gpuMachineType an 8-GPU type, and the entry `gpus: 8`.
-        # A built-in with fields overridden:
-        # - name: fast
-        #   contextLength: 16384
-        # A model of your own (every field; revisions are 40-character commit SHAs):
-        # - name: coder
+        - qwen4            # Qwen4 35B-A3B -> local/qwen4 + local/default
+        - fast             # small instruct -> local/fast (k8sgpt, query rewrite)
+        - embedding        # -> local/embedding (knowledge search)
+        # Any open model; `adhar ai models list --available` lists the presets:
+        # - llama          # GATED: needs ADHAR_HF_TOKEN
+        # - deepseek
+        # - kimi           # 8-GPU node only: gpuMachineType + `gpus: 8`
+        # - name: coder    # your own model: task, servedNames, source, contextLength
         #   task: chat
         #   servedNames: [local/coder]
         #   source:
-        #     huggingface: { repo: <owner>/<repo>, revision: <sha> }        # GPU (vLLM)
+        #     huggingface: { repo: <owner>/<repo>, revision: <40-char sha> }       # GPU (vLLM)
         #     gguf: { repo: <owner>/<repo>-GGUF, file: <file>.gguf, revision: <sha> }  # CPU (llama.cpp)
-        #   contextLength: 32768
-    # The external provider, as the SECONDARY model (the primary when models
-    # are off). provider/model/endpoint here win over ADHAR_AI_LLM_PROVIDER /
-    # _MODEL / _ENDPOINT; the key is never configuration.
+    # External provider: the SECONDARY model, behind the platform's own.
     external:
       enabled: false
-      # provider: openrouter        # anthropic | openai | openrouter | openai-compatible
-      # model: openai/gpt-4o-mini
-      # endpoint: ""                # required for openai-compatible
+      # provider: openrouter     # anthropic | openai | openrouter | openai-compatible; default: from the key's prefix
+      # model: <model id>        # default: the provider's default
+      # endpoint: ""             # required for openai-compatible
 
+# ─── 2. Providers ───────────────────────────────────────────────────────────
 providers:
   azure:
     type: azure
     region: centralindia
     primary: true
-
-    # Uses the signed-in `az login` session. No secret in this file, and nothing to
-    # rotate later.
-    #
-    # NOTE for the adhar-controlplane half: external-dns and the cert-manager DNS-01 solver
-    # run inside the cluster and cannot use your CLI session. They need a service
-    # principal with "DNS Zone Contributor" on the platform.example.com zone. Create one
-    # when you want trusted certificates:
-    #   az ad sp create-for-rbac --name adhar-dns --role "DNS Zone Contributor" \
-    #     --scopes /subscriptions/<sub>/resourceGroups/adhar-rg/providers/Microsoft.Network/dnszones/platform.example.com
-    useAzureCLI: true
-
-    # The adhar-controlplane DNS components cannot use a CLI session, so they need a service
-    # principal. Its id and tenant are safe to record; the SECRET never belongs in
-    # this file. Point `clientSecretFile` at a file holding it instead:
-    #
-    #   az ad sp credential reset --id <clientId> --query password -o tsv \
-    #     > ~/.adhar/azure-client-secret
-    #   chmod 600 ~/.adhar/azure-client-secret
-    #   adhar up -f examples/azure-config.yaml --env dev
-    #
-    # Prefer the file over `export AZURE_CLIENT_SECRET=...`, which still works but
-    # fails silently in three ways: double quotes let the shell expand an
-    # unescaped `$` and truncate the value, an export in one terminal is invisible
-    # in the next, and a STALE export is indistinguishable from a correct one
-    # because both are about 40 characters. A path has none of those problems, and
-    # is the only one of the two that is safe to keep here.
-    #
-    # Created with DNS Zone Contributor on the zone ALONE, not on the subscription:
-    #   az ad sp create-for-rbac --name adhar-dns-test --role "DNS Zone Contributor" \
-    #     --scopes /subscriptions/<sub>/resourceGroups/adhar-rg/providers/Microsoft.Network/dnszones/platform.example.com
+    useAzureCLI: true                   # provisioning uses your `az login` session
+    # In-cluster DNS and the cloud-controller-manager cannot use a CLI session:
+    # they use this service principal. The secret stays in a file (an export can
+    # be stale or truncated by `$`); the file beats AZURE_CLIENT_SECRET.
     clientId: 00000000-0000-0000-0000-000000000000
     tenantId: 11111111-1111-1111-1111-111111111111
     clientSecretFile: /path/to/azure-client-secret
-
-    # Managed AKS instead of kubeadm on VMs. Everything else — packages, GitOps,
-    # SSO, autoscaling, teardown — behaves the same either way. Left off because
-    # the kubeadm path is what the platform is designed around.
-    # clusterMode: the platform has THREE modes, the same three for every
-    # provider — `compute` (kubeadm on raw instances), `managed` (this
-    # cloud's hosted Kubernetes, here AKS) and `provided` (an existing
-    # cluster, see below). The service name is implied by the provider, so the
-    # old per-cloud spellings (eks/aks/gke/doks/k3s) and the `useManagedK8s`
-    # boolean are gone; both are now rejected rather than mapped,
-    # so a stale config fails loudly instead of quietly building the other mode.
-    #
-    # compute is the default: it is the path the platform is designed around, it
-    # pays no managed control-plane charge, and it is the only mode where the
-    # node autoscaler can add a worker — it provisions an instance and
-    # kubeadm-joins it, which a managed node pool does not let it do. It also
-    # keeps the node ours, which two things the platform needs depend on: the
-    # kubelet flags, and the containerd certs.d trust that lets nodes pull
-    # kpack-built images from the adhar-controlplane Harbor.
-    #
-    # Nothing is given up at the edge on THIS cloud. Compute mode installs the
-    # cloud-controller-manager (platform/providers/cloudintegration.go), so the
-    # Gateway still gets a real load-balancer address, external-dns publishes its
-    # A record and the URLs answer on 443. Civo is the one exception — its CCM
-    # only works against Civo's own managed Kubernetes — which is why the Civo
-    # config is the only one that ships `managed`.
-    #
-    # Set `managed` for AKS when you want the cloud to run the control plane;
-    # everything above the cluster is unchanged.
-    #
-    # The THIRD mode is `provided`: the cluster ALREADY EXISTS and the platform
-    # only installs itself onto it, reached through the kubeconfig named below.
-    # Nothing is created, and — the part that matters — nothing is ever deleted:
-    # `adhar down` removes nothing and leaves the cluster running. The cluster
-    # must either already run Cilium with gatewayAPI.enabled=true (the platform
-    # leaves that Cilium exactly as configured), or have no CNI at all, in which
-    # case the platform installs Cilium itself. A cluster running a different CNI
-    # is REFUSED by the preflight rather than having its networking replaced.
-    #
-    #   clusterMode: provided
-    #   kubeconfig: ~/.kube/config       # default: $KUBECONFIG, then ~/.kube/config
-    #   kubeContext: my-existing-cluster # default: the file's current context
-    #
+    # compute (default): kubeadm on raw instances — the only mode the node
+    # autoscaler can grow, and the nodes stay the platform's. managed: AKS.
+    # provided: an existing cluster (examples/provided-config.yaml).
     clusterMode: compute
-
     config:
       subscriptionId: 22222222-2222-2222-2222-222222222222
-
-      # The resource group holding the platform.example.com DNS ZONE. external-dns and the
-      # cert-manager DNS-01 solver need it, and it is not necessarily the group the
-      # cluster lives in.
-      dnsResourceGroup: adhar-rg
-
-      # The existing group that already holds the DNS zone, so the cluster and its
-      # zone stay together and one delete removes both.
-      resourceGroup: adhar-rg
-      location: centralindia
-
-      # Standard_D4s_v3 = 4 vCPU / 16 GiB, chosen to FIT THE QUOTA, not because it
-      # is the right size for the platform.
-      #
-      # The subscription allows 10 total regional vCPUs, so a control plane plus one
-      # worker at 4 vCPU each (8 total) is what fits. Standard_D8s_v3 — the
-      # equivalent of the e2-standard-8 the GCP run was sized on — would need 56 for
-      # the configured maximum and is what to return to once quota allows.
-      #
-      # Consequence, stated plainly: 8 vCPU / 32 GiB cannot host the full production
-      # catalogue. On GCP, 16 vCPU left 58 pods unschedulable. This shape verifies
-      # the PROVIDER path — virtual network, subnet, security group, VMs, kubeadm,
-      # Cilium, Gateway, Argo CD, Gitea — and not package convergence.
-      #
-      # This size needs the "Standard DSv3 Family vCPUs" quota, which is separate
-      # from the regional total — a create can fail on either.
-      # Standard_E4bds_v5, not Standard_D4s_v3.
-      #
-      # D4s_v3 is SUPPORTED in malaysiawest and has no capacity for this
-      # subscription — the create failed at the first VM with
-      #   RESPONSE 409 SkuNotAvailable: Following SKUs have failed for Capacity
-      #   Restrictions: Standard_D4s_v3
-      # after the network, security group, public IP and NIC already existed.
-      # Chosen from `az vm list-skus --location malaysiawest` filtered to entries
-      # with NO restrictions, which is the only list that reflects what this
-      # subscription can actually launch. It also has more memory (32 GiB against
-      # 16) at the same 4 vCPU, and its family quota is present at 10.
-      # This is the CONTROL PLANE size.
-      #
-      # `vmSize` here is the provider fallback, and buildClusterSpec only ever sets
-      # the WORKER size (from clusterConfig.machineType below). So the two are sized
-      # independently, which is what makes a 10 vCPU budget usable: 2 for the control
-      # plane leaves 8 for the workers instead of 4.
-      #
-      # 4 vCPU, raised from 2 on 2026-10-11 after the 2-vCPU control plane
-      # COLLAPSED under this platform's own footprint. Both halves of the claim
-      # that used to sit here were wrong, and both were measured:
-      #
-      #   * "enough for the API server and etcd at this scale" — `kube-apiserver`
-      #     alone was using 1383m of the 2000m available, with 5.2 GiB resident,
-      #     and a single `kubectl get crd` over this platform's 616 CRDs took
-      #     33.8 seconds. etcd was fine (110m, no alarms); the API server was not.
-      #   * "the control plane carries no workload" — the taint is real, but
-      #     NINE pods tolerate it and belong there: cilium, cilium-envoy,
-      #     cilium-operator, falco, tetragon, node-exporter, the harbor registry
-      #     trust DaemonSet, the OIDC loopback proxy, and adhar-controller-manager
-      #     (which PREFERS the control plane by design).
-      #
-      # How it failed is worth knowing, because none of the symptoms pointed
-      # here: kube-controller-manager, kube-scheduler and cloud-controller-manager
-      # all crashlooped on `Failed to renew lease … context deadline exceeded`,
-      # and because the endpoint controller lives inside kube-controller-manager,
-      # EndpointSlices froze — leaving a Service pointing at a Ready pod with a
-      # stale `ready=false` endpoint, and every client of it unable to connect.
-      #
-      # The quota trade is real: at the old 10 vCPU budget this left 6 for
-      # workers instead of 8. A control plane that cannot hold leader election
-      # is worse than one fewer worker, and the subscription's quota has since
-      # been raised.
-      vmSize: Standard_E4bds_v5
-
-      # Premium SSD. StandardSSD_LRS is cheaper but its IOPS ceiling shows up as
-      # etcd latency on a control plane.
-      diskType: Premium_LRS
-
-      # 256 GiB. Two separate demands share this disk.
-      #   1. The containerd image cache alone measured 35 GiB on a worker here; at
-      #      50 the node crossed the kubelet's disk-eviction threshold, took a
-      #      `disk-pressure:NoSchedule` taint, and then NOTHING could schedule on
-      #      it — which looks like a CPU shortage and is not.
-      #   2. The platform's default StorageClass is `adhar-local`, node-local
-      #      volumes, so every PersistentVolume that does not explicitly ask for
-      #      `adhar-block` is a directory on this disk. That is deliberate: a
-      #      block volume occupies one of the VM's data-disk attach slots and a
-      #      Standard_E4bds_v5 has only 8, against the ~90 claims the enabled
-      #      packages make — four workers ran out of slots at 39 of 75 apps with
-      #      the nodes under half their CPU.
-      # This key used to be ignored entirely (clusterConfig's diskSizeGb never
-      # reached the provider), so the value here is now actually honoured.
-      diskSizeGb: 256
-
-      # Must not overlap the pod CIDR.
-      vnetCidr: 10.30.0.0/16
+      resourceGroup: adhar-rg                 # where the cluster goes (default <cluster>-rg)
+      dnsResourceGroup: adhar-rg              # the group holding the DNS zone
+      vnetCidr: 10.30.0.0/16                # must not overlap the pod CIDR (10.244.0.0/16)
       subnetCidr: 10.30.1.0/24
+      # Machines, once for the whole cluster. Control planes need 4+ vCPU and
+      # 32 GiB (a 2-vCPU one lost leader election, 2026-10-11).
+      controlPlaneMachineType: Standard_E4bds_v5  # 4 vCPU / 32 GiB (the default)
+      workerMachineType: Standard_E8bds_v5        # default, 8 vCPU / 64 GiB, 16 data-disk slots
+      # Azure reads disk settings ONLY here. Node-local volumes and the ~35 GiB
+      # image cache share the OS disk.
+      diskSizeGb: 256
+      diskType: Premium_LRS                   # premium SSD (default); Standard_LRS is a spinning disk
+      # imagePublisher: Canonical          # default Ubuntu 22.04: imageOffer 0001-com-ubuntu-server-jammy, imageSku 22_04-lts-gen2
 
-# At least one template must exist; environments inherit from one by name.
-# ─── Sizing keys (optional; see examples/config.yaml "Machine sizing") ───────
-# Under providers.azure.config (values shown are the built-in defaults):
-#
-#   controlPlaneMachineType: Standard_D4s_v5    # 4 vCPU / 16 GiB
-#   workerMachineType: Standard_E4bds_v5        # node groups that name no size
-#   imagePublisher: Canonical                   # with imageOffer / imageSku
-#
-# vmSize above is the legacy single size: it sizes every VM those two keys and the
-# environment do not, so this file builds Standard_E4bds_v5 everywhere. Azure reads
-# diskSizeGb/diskType from this block ONLY — the environments' `diskSizeGb: '100'`
-# below has never reached a disk (`adhar config validate` says so).
-
+# ─── 3. Environment templates ───────────────────────────────────────────────
+# Defaults every environment inherits (its own entries win). coreServices is
+# required by validation but inert at install: the foundation is embedded.
 environmentTemplates:
-  dev-defaults:
-    clusterConfig:
-      - key: autoScale
-        value: "true"
-    # coreServices may not be empty (the schema rejects `{}`). Cilium is pinned for
-    # the same reason as on GCP: it is the CNI AND the Gateway data path, so an
-    # unpinned chart can change kube-proxy replacement behaviour mid-bootstrap.
+  defaults:
     coreServices:
       cilium:
         chart:
-          repoURL: https://helm.cilium.io/
+          repoURL: "https://helm.cilium.io/"
           name: cilium
           version: 1.15.7
 
-# Three environments, the same three on every provider: dev, test and prod.
-#
-# `isolation` decides what an environment physically IS:
-#
-#   namespace (the default) — a namespace on ONE shared platform cluster.
-#   cluster                 — a cluster of its own, with its own platform.
-#
-# All three are namespaces here, so `adhar up -f <this file>` builds ONE cluster
-# and creates the `dev`, `test` and `prod` namespaces on it. That is the whole
-# point of the default: three clusters meant three platform installs and three
-# bills, and on a default GCP quota (CPUS_ALL_REGIONS 64 against ~40 for one
-# production cluster) it did not even fit.
-#
-# To give an environment hard isolation — its own API server, its own etcd, its
-# own blast radius — set `isolation: cluster` on it. That is usually prod and
-# nothing else:
-#
-#   prod:
-#     isolation: cluster
-#
-# The cluster that hosts the namespace environments is sized from the
-# production-type one among them, because it has to carry production's load.
-# `clusterConfig` and `autoscaling` on a namespace environment describe that
-# shared cluster; on a `cluster` environment they describe its own.
-# Additional node groups beside `workers` go in an environment's `nodeGroups:` —
-#   nodeGroups:
-#     - {name: highmem, machineType: Standard_E8bds_v5, count: 1}
-# (validated: DNS-1123 name <= 20 chars, count >= 1; see examples/config.yaml).
+# ─── 4. Environments ────────────────────────────────────────────────────────
+# dev, test and prod, the same three on every provider. `isolation: namespace`
+# (the default) makes each a namespace on ONE shared cluster, sized from the
+# production-type environment (prod); `isolation: cluster` gives one its own
+# cluster. nodeCount is the starting worker count; autoscaling moves it between
+# minWorkers and maxWorkers (maxWorkers is the spend ceiling the quota must hold).
 environments:
   dev:
     isolation: namespace
     type: non-production
     provider: azure
-    region: centralindia
-    template: dev-defaults
+    template: defaults
     clusterConfig:
-      - key: name
+      - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-dev
-      - key: machineType
-        value: Standard_E4bds_v5
       - key: nodeCount
         value: '2'
-      - key: diskSizeGb
-        value: '100'
     autoscaling:
       enabled: true
       minWorkers: 2
-      maxWorkers: 10
+      maxWorkers: 4
 
   test:
     isolation: namespace
     type: non-production
     provider: azure
-    region: centralindia
-    template: dev-defaults
+    template: defaults
     clusterConfig:
-      - key: name
+      - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-test
-      - key: machineType
-        value: Standard_E4bds_v5
       - key: nodeCount
         value: '2'
-      - key: diskSizeGb
-        value: '100'
     autoscaling:
       enabled: true
       minWorkers: 2
-      maxWorkers: 10
+      maxWorkers: 4
 
   prod:
     isolation: namespace
     type: production
     provider: azure
-    region: centralindia
-    template: dev-defaults
+    template: defaults
     clusterConfig:
-      - key: name
+      - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-prod
-      - key: machineType
-        value: Standard_E4bds_v5
       - key: nodeCount
-        # The production profile requests ~18 vCPU; a Standard_E4bds_v5 worker
-        # offers 3.5 allocatable. Two of them left the identity chain
-        # (CNPG → Keycloak → console) starved while the autoscaler grew the
-        # cluster one cooldown at a time (2026-10-17). Five workers carry the
-        # profile from the first wave; the autoscaler trims idle ones later.
-        value: '5'
-      - key: diskSizeGb
-        value: '100'
+        value: '3'
     autoscaling:
       enabled: true
-      minWorkers: 3
-      maxWorkers: 10
+      minWorkers: 2
+      maxWorkers: 4

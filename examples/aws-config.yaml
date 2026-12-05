@@ -1,343 +1,162 @@
-# Adhar on AWS — kubeadm on EC2, autoscaled from a small floor.
+# Adhar on AWS — kubeadm on EC2, autoscaled
 #
-# This is the GENERIC version: every value is a placeholder, so change
-# `defaultHost`, `email` and the region before the first run. Credentials are
-# never read from this file (see `providers`).
+# One platform cluster on EC2 for dev, test and prod.
+# Every value is a placeholder: set defaultHost, email and the region before the
+# first run. Credentials never go in this file.
 #
-#   adhar up   -f examples/aws-config.yaml --env dev --dry-run   # validate, no spend
-#   adhar up   -f examples/aws-config.yaml --env dev             # deploy
-#   adhar down -f examples/aws-config.yaml --env dev             # tear down
-#   adhar down -f examples/aws-config.yaml --env dev --purge-orphaned-volumes
+#   adhar config validate -f examples/aws-config.yaml            # check the file, print resolved sizes
+#   adhar up   -f examples/aws-config.yaml --dry-run              # preview, no spend
+#   adhar up   -f examples/aws-config.yaml                        # ONE cluster carrying dev, test and prod
+#   adhar up   -f examples/aws-config.yaml --env prod             # just one environment
+#   adhar down -f examples/aws-config.yaml                        # tear down
 #
-# STATUS: first live bring-up. AWS is built and render-verified; the kubeadm path
-# is shared with DigitalOcean (the one cloud proven live) but has never been run
-# on EC2. Treat the first `adhar up` as a bring-up exercise — GCP took eleven
-# provider defects and three quota traps to reach a working platform.
-#
-# BEFORE THE FIRST RUN — four prerequisites, in this order. The full runbook and a
-# preflight script that checks all four are in docs/AWS_PROVIDER.md §0.
-#
-#   1. SERVICE CONTROL POLICIES. If the account is in an AWS Organization, an SCP
-#      can deny EC2 even when `AdministratorAccess` is attached, and nothing in the
-#      member account can grant it back. This is FIRST because it looks like an IAM
-#      problem and is not: the error says "explicit deny in a service control
-#      policy" only at the very end of a long line. Fixable only from the
-#      management account. Re-test with a repeated sample — while an SCP is being
-#      edited, calls pass briefly and then go back to denied.
-#   2. IAM. EC2 (VPC, subnets, gateways, route tables, security groups, key pairs,
-#      instances, volumes), ELB read + delete for the load balancer the adhar-controlplane
-#      CCM creates, servicequotas:GetServiceQuota, sts:GetCallerIdentity.
-#      docs/AWS_PROVIDER.md §1 has a ready-to-paste policy.
-#   3. QUOTA. The region's Running On-Demand Standard vCPU limit (L-1216C47A) must
-#      cover the WHOLE cluster at maxWorkers, not just the start: 1 m6i.xlarge
-#      control plane + 10 r6i.xlarge workers = 4 + 40 = 44 vCPU. New accounts often
-#      start at 5 or 32. Raising it is a support case, not instant; until then,
-#      lower maxWorkers to what the limit pays for — at 32, maxWorkers: 7
-#      (4 + 7 × 4 = 32) still carries the production profile's ~18 vCPU of
-#      requests. The preflight names that number when it fails.
-#   4. DNS. A public hosted zone for `defaultHost` must already exist, and its
-#      four Route 53 nameservers must match what public DNS returns for that name
-#      — delegation has to be live BEFORE the run, or the ACME DNS-01 challenge
-#      cannot be answered and you get self-signed certificates. Confirm with
-#      `aws route53 list-hosted-zones` and `dig NS <your-host>`. Nothing in the
-#      platform creates the zone, and the AWS PROVIDER ITSELF never calls Route53
-#      — external-dns and the cert-manager DNS-01 solver do, from inside the
-#      cluster.
+# Before the first run:
+#   1. IAM: EC2 (VPC, subnets, gateways, routes, security groups, key pairs, instances,
+#      volumes), ELB read/delete, servicequotas:GetServiceQuota, sts:GetCallerIdentity
+#      (policy: docs/AWS_PROVIDER.md §1). An Organization SCP can deny EC2 even with
+#      AdministratorAccess; only the management account can lift it.
+#   2. Quota: Running On-Demand Standard vCPUs (L-1216C47A) must hold the cluster at
+#      maxWorkers plus the 8-vCPU models node. The preflight names the maxWorkers
+#      that fits.
+#   3. DNS: a public Route 53 zone for defaultHost, delegated (`dig NS <host>`).
 
-apiVersion: v1alpha1
-kind: Config
-
+# ─── 1. Global settings ─────────────────────────────────────────────────────
+# Every URL is <app>.<defaultHost>; external-dns manages that zone and
+# cert-manager issues its wildcard certificate through the dnsProvider.
 globalSettings:
-  adharContext: adhar-mgmt
-
-  # Drives every URL, the zone external-dns manages, and the wildcard
-  # certificate. Apps are published at <app>.platform.example.com.
-  defaultHost: platform.example.com
-
-  # 443, not 8443. A real load balancer fronts the cloud path, so the local Kind
-  # convention of a high port does not apply.
+  adharContext: adhar-mgmt              # kube-context name prefix and Cilium cluster name
+  defaultHost: platform.example.com    # a DNS zone that already exists and is delegated
   defaultHttpPort: 80
-  defaultHttpsPort: 443
+  defaultHttpsPort: 443                 # 443 behind the cloud load balancer
+  enableHAMode: false                  # true: 2x Argo CD, 3x redis-ha, 2 CNPG instances, PDBs (~1 CPU / 2 GiB more)
+  email: "admin@example.com"           # Let's Encrypt (ACME) account
+  dnsProvider: aws                    # DNS for external-dns + the DNS-01 solver; `none` = self-signed TLS
 
-  # A single control plane. HA triples the control-plane spend and this is a
-  # verification run.
-  enableHAMode: false
-
-  # Required. Let's Encrypt sends expiry notices here.
-  email: admin@example.com
-
-  # Selects Route53 for external-dns and the cert-manager DNS-01 solver. Set to
-  # `none` to stay on self-signed certificates with no DNS automation.
-  dnsProvider: aws
-  # AI: the platform serves its OWN models (primary), and an external provider
-  # can be the secondary. On by default on every cloud (off on kind). The
-  # external API key is NEVER written here — export ADHAR_AI_LLM_API_KEY before
-  # `adhar up`, or run `adhar ai key set` afterwards. A Hugging Face token (for
-  # gated models such as Llama and Gemma) comes from ADHAR_HF_TOKEN the same way.
+  # AI. The platform serves its own models (local/*) through agentgateway; an
+  # external provider is the secondary. Keys never live here: export
+  # ADHAR_AI_LLM_API_KEY before `adhar up` (or `adhar ai key set` later), and
+  # ADHAR_HF_TOKEN for gated models (Llama, Gemma).
   ai:
     models:
       enabled: true
-      # auto: a GPU node when the account has GPU quota (vLLM, FP8 weights),
-      # else a high-memory CPU node (llama.cpp, GGUF ~4-bit). gpu | cpu force one.
-      placement: auto
-      # Models pool node size. Empty = the provider's default for the placement;
-      # `adhar up` refuses a model that does not fit and names the type to set.
-      machineType: ""
+      placement: auto      # auto: a GPU node when the account has GPU quota, else a CPU node; gpu | cpu force one
+      machineType: ""      # models node size; empty = the provider's default (8 vCPU / 64 GiB CPU)
       gpuMachineType: ""
       nodes: 1
-      # The catalog entry that ALSO answers `local/default` (a chat model).
-      default: qwen4
-      # What the platform serves. Leave it out for exactly this list. Each item
-      # is a built-in name, a built-in name with fields overridden, or a whole
-      # new model; `adhar up` checks every entry against Hugging Face (repo and
-      # pinned revision exist, licence, gated, weight size) and computes the
-      # memory a new model needs. `adhar ai models list --available` shows every
-      # built-in and preset with its licence and measured memory.
-      # To change this list on a running platform, edit it and re-run
-      # `adhar up -f <this file>`; `adhar upgrade` does not read this file.
+      default: qwen4       # the catalog entry that also answers local/default
+      # Re-run `adhar up -f <this file>` to change the catalog on a running
+      # platform; `adhar upgrade` does not read this file.
       catalog:
-        - qwen4        # Qwen4 35B-A3B -> local/qwen4 + local/default
-        - fast         # small Qwen instruct -> local/fast (k8sgpt, query rewrite, titles)
-        - embedding    # Qwen3 embedding -> local/embedding (knowledge search)
-        # Presets — any open model deploys; add one by name:
-        # - llama      # Llama instruct, 8B class: fits the CPU node or one GPU.
-        #              # GATED: accept Meta's licence on huggingface.co, then
-        #              # export ADHAR_HF_TOKEN=<token> before `adhar up`.
-        # - deepseek   # a DeepSeek-R1 distill: one GPU node, or the CPU node at 4-bit.
-        # - kimi       # Kimi K2 (1T-parameter MoE): a MULTI-GPU node only —
-        #              # gpuMachineType an 8-GPU type, and the entry `gpus: 8`.
-        # A built-in with fields overridden:
-        # - name: fast
-        #   contextLength: 16384
-        # A model of your own (every field; revisions are 40-character commit SHAs):
-        # - name: coder
+        - qwen4            # Qwen4 35B-A3B -> local/qwen4 + local/default
+        - fast             # small instruct -> local/fast (k8sgpt, query rewrite)
+        - embedding        # -> local/embedding (knowledge search)
+        # Any open model; `adhar ai models list --available` lists the presets:
+        # - llama          # GATED: needs ADHAR_HF_TOKEN
+        # - deepseek
+        # - kimi           # 8-GPU node only: gpuMachineType + `gpus: 8`
+        # - name: coder    # your own model: task, servedNames, source, contextLength
         #   task: chat
         #   servedNames: [local/coder]
         #   source:
-        #     huggingface: { repo: <owner>/<repo>, revision: <sha> }        # GPU (vLLM)
+        #     huggingface: { repo: <owner>/<repo>, revision: <40-char sha> }       # GPU (vLLM)
         #     gguf: { repo: <owner>/<repo>-GGUF, file: <file>.gguf, revision: <sha> }  # CPU (llama.cpp)
-        #   contextLength: 32768
-    # The external provider, as the SECONDARY model (the primary when models
-    # are off). provider/model/endpoint here win over ADHAR_AI_LLM_PROVIDER /
-    # _MODEL / _ENDPOINT; the key is never configuration.
+    # External provider: the SECONDARY model, behind the platform's own.
     external:
       enabled: false
-      # provider: openrouter        # anthropic | openai | openrouter | openai-compatible
-      # model: openai/gpt-4o-mini
-      # endpoint: ""                # required for openai-compatible
+      # provider: openrouter     # anthropic | openai | openrouter | openai-compatible; default: from the key's prefix
+      # model: <model id>        # default: the provider's default
+      # endpoint: ""             # required for openai-compatible
 
+# ─── 2. Providers ───────────────────────────────────────────────────────────
 providers:
   aws:
     type: aws
     region: ap-southeast-1
     primary: true
-
-    # Credentials come from the ENVIRONMENT, never from this file — it is
-    # committed, and a key in git is a key that has to be rotated.
-    #
-    #   export AWS_ACCESS_KEY_ID=...
-    #   export AWS_SECRET_ACCESS_KEY=...
-    #   adhar up -f examples/aws-config.yaml --env dev
-    #
-    # `profile: <name>` or `credentialsFile: ~/.aws/credentials` work too.
+    # Credentials: the AWS SDK chain (AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY,
+    # AWS_PROFILE, ~/.aws). credentials_file and profile are not read.
     useEnvironment: true
-
-    # Managed EKS instead of kubeadm on EC2. Everything else — packages, GitOps,
-    # SSO, autoscaling, teardown — behaves the same either way. Left off because
-    # the kubeadm path is what the platform is designed around, and because EKS
-    # adds a control-plane charge plus its own IAM surface.
-    # clusterMode: the platform has THREE modes, the same three for every
-    # provider — `compute` (kubeadm on raw instances), `managed` (this
-    # cloud's hosted Kubernetes, here Amazon EKS) and `provided` (an existing
-    # cluster, see below). The service name is implied by the provider, so the
-    # old per-cloud spellings (eks/aks/gke/doks/k3s) and the `useManagedK8s`
-    # boolean are gone; both are now rejected rather than mapped,
-    # so a stale config fails loudly instead of quietly building the other mode.
-    #
-    # compute is the default: it is the path the platform is designed around, it
-    # pays no managed control-plane charge, and it is the only mode where the
-    # node autoscaler can add a worker — it provisions an instance and
-    # kubeadm-joins it, which a managed node pool does not let it do. It also
-    # keeps the node ours, which two things the platform needs depend on: the
-    # kubelet flags, and the containerd certs.d trust that lets nodes pull
-    # kpack-built images from the adhar-controlplane Harbor.
-    #
-    # Nothing is given up at the edge on THIS cloud. Compute mode installs the
-    # cloud-controller-manager (platform/providers/cloudintegration.go), so the
-    # Gateway still gets a real load-balancer address, external-dns publishes its
-    # A record and the URLs answer on 443. Civo is the one exception — its CCM
-    # only works against Civo's own managed Kubernetes — which is why the Civo
-    # config is the only one that ships `managed`.
-    #
-    # Set `managed` for Amazon EKS when you want the cloud to run the control plane;
-    # everything above the cluster is unchanged.
-    #
-    # The THIRD mode is `provided`: the cluster ALREADY EXISTS and the platform
-    # only installs itself onto it, reached through the kubeconfig named below.
-    # Nothing is created, and — the part that matters — nothing is ever deleted:
-    # `adhar down` removes nothing and leaves the cluster running. The cluster
-    # must either already run Cilium with gatewayAPI.enabled=true (the platform
-    # leaves that Cilium exactly as configured), or have no CNI at all, in which
-    # case the platform installs Cilium itself. A cluster running a different CNI
-    # is REFUSED by the preflight rather than having its networking replaced.
-    #
-    #   clusterMode: provided
-    #   kubeconfig: ~/.kube/config       # default: $KUBECONFIG, then ~/.kube/config
-    #   kubeContext: my-existing-cluster # default: the file's current context
-    #
+    # compute (default): kubeadm on raw instances — the only mode the node
+    # autoscaler can grow, and the nodes stay the platform's. managed: Amazon EKS.
+    # provided: an existing cluster (examples/provided-config.yaml).
     clusterMode: compute
-
-    # Node image. Defaults to the newest Ubuntu 24.04 LTS (noble) from Canonical
-    # for x86_64 — the same LTS the GCP provider boots, which it did not used to
-    # be. Override any part of it:
-    #
-    #   ami: ami-0123456789abcdef0        # pin exactly; skips the lookup
-    #   imageNameFilter: "my/hardened-*"  # a private or hardened base image
-    #   imageOwner: "111122223333"        # whose images to search
-    #   imageArchitecture: arm64          # with a Graviton machineType
-    #
-    # Pin `ami` for a reproducible or air-gapped build: without it every run takes
-    # whatever Canonical published most recently.
-
+    # One VPC: a public subnet for every node and a private one tagged for
+    # internal load balancers. Must not overlap the pod CIDR (10.244.0.0/16).
     vpcConfig:
-      # The provider creates one VPC with a public subnet (10.0.1.0/24, nodes)
-      # and a private subnet (10.0.2.0/24, tagged for internal load balancers but
-      # currently unused by nodes). Must not overlap the pod CIDR below.
       cidr: 10.0.0.0/16
       subnetCidrs:
         - 10.0.1.0/24
         - 10.0.2.0/24
+      # availabilityZones: [<region>a, <region>b]   # default: the region's first two
+    # Machines, once for the whole cluster. Control planes need 4+ vCPU and
+    # 32 GiB (smaller ones lost leader election or were OOM-killed).
+    config:
+      controlPlaneMachineType: r6i.xlarge   # 4 vCPU / 32 GiB (default r6i.xlarge)
+      workerMachineType: r6i.2xlarge  # default r6i.2xlarge, 8 vCPU / 64 GiB
+      diskSizeGb: 256                    # OS disk; node-local volumes and the image cache live here
+      diskType: gp3                       # SSD, 3000 IOPS floor
+      # ami: ami-0123456789abcdef0     # pin an image; default: newest Ubuntu 24.04 (imageNameFilter/imageOwner/imageArchitecture refine it)
 
-# At least one template must exist; environments inherit from one by name.
-# ─── Sizing keys (optional; see examples/config.yaml "Machine sizing") ───────
-# Under providers.aws (values shown are the built-in defaults):
-#
-#   config:
-#     controlPlaneMachineType: m6i.xlarge   # 4 vCPU / 16 GiB; the environment's
-#                                           # clusterConfig controlPlaneMachineType wins
-#     workerMachineType: r6i.xlarge         # any node group that names no size,
-#                                           # and scale-ups of an empty group
-#     diskSizeGb: 256                       # the environment's diskSizeGb wins
-#     diskType: gp3
-#   vpcConfig:
-#     availabilityZones: [ap-southeast-1a, ap-southeast-1b]   # default: the region's first two
-#
-# `adhar config validate` prints what each environment will build and warns when a
-# control plane is below 4 vCPU (r6i.large, used below, is 2).
-
+# ─── 3. Environment templates ───────────────────────────────────────────────
+# Defaults every environment inherits (its own entries win). coreServices is
+# required by validation but inert at install: the foundation is embedded.
 environmentTemplates:
-  dev-defaults:
-    clusterConfig:
-      - key: autoScale
-        value: "true"
-    # coreServices may not be empty (the schema rejects `{}`). Cilium is pinned
-    # here for the same reason as on GCP: it is the CNI AND the Gateway data
-    # path, so an unpinned chart can change kube-proxy replacement behaviour
-    # under a cluster mid-bootstrap.
+  defaults:
     coreServices:
       cilium:
         chart:
-          repoURL: https://helm.cilium.io/
+          repoURL: "https://helm.cilium.io/"
           name: cilium
           version: 1.15.7
 
-# Three environments, the same three on every provider: dev, test and prod.
-#
-# `isolation` decides what an environment physically IS:
-#
-#   namespace (the default) — a namespace on ONE shared platform cluster.
-#   cluster                 — a cluster of its own, with its own platform.
-#
-# All three are namespaces here, so `adhar up -f <this file>` builds ONE cluster
-# and creates the `dev`, `test` and `prod` namespaces on it. That is the whole
-# point of the default: three clusters meant three platform installs and three
-# bills, and on a default GCP quota (CPUS_ALL_REGIONS 64 against ~40 for one
-# production cluster) it did not even fit.
-#
-# To give an environment hard isolation — its own API server, its own etcd, its
-# own blast radius — set `isolation: cluster` on it. That is usually prod and
-# nothing else:
-#
-#   prod:
-#     isolation: cluster
-#
-# The cluster that hosts the namespace environments is sized from the
-# production-type one among them, because it has to carry production's load.
-# `clusterConfig` and `autoscaling` on a namespace environment describe that
-# shared cluster; on a `cluster` environment they describe its own.
-# Additional node groups beside `workers` go in an environment's `nodeGroups:` —
-#   nodeGroups:
-#     - {name: highmem, machineType: r6i.2xlarge, count: 1}
-# (validated: DNS-1123 name <= 20 chars, count >= 1; see examples/config.yaml).
+# ─── 4. Environments ────────────────────────────────────────────────────────
+# dev, test and prod, the same three on every provider. `isolation: namespace`
+# (the default) makes each a namespace on ONE shared cluster, sized from the
+# production-type environment (prod); `isolation: cluster` gives one its own
+# cluster. nodeCount is the starting worker count; autoscaling moves it between
+# minWorkers and maxWorkers (maxWorkers is the spend ceiling the quota must hold).
 environments:
   dev:
     isolation: namespace
     type: non-production
     provider: aws
-    region: ap-southeast-1
-    template: dev-defaults
+    template: defaults
     clusterConfig:
-      - key: name
+      - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-dev
-      - key: machineType
-        value: r6i.xlarge
-      - key: controlPlaneMachineType
-        value: m6i.xlarge
       - key: nodeCount
         value: '2'
-      - key: diskSizeGb
-        value: '256'
-      - key: diskType
-        value: gp3
     autoscaling:
       enabled: true
       minWorkers: 2
-      maxWorkers: 10
+      maxWorkers: 4
 
   test:
     isolation: namespace
     type: non-production
     provider: aws
-    region: ap-southeast-1
-    template: dev-defaults
+    template: defaults
     clusterConfig:
-      - key: name
+      - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-test
-      - key: machineType
-        value: r6i.xlarge
-      - key: controlPlaneMachineType
-        value: m6i.xlarge
       - key: nodeCount
         value: '2'
-      - key: diskSizeGb
-        value: '256'
-      - key: diskType
-        value: gp3
     autoscaling:
       enabled: true
       minWorkers: 2
-      maxWorkers: 10
+      maxWorkers: 4
 
   prod:
     isolation: namespace
     type: production
     provider: aws
-    region: ap-southeast-1
-    template: dev-defaults
+    template: defaults
     clusterConfig:
-      - key: name
+      - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-prod
-      - key: machineType
-        value: r6i.xlarge
-      - key: controlPlaneMachineType
-        value: m6i.xlarge
       - key: nodeCount
-        value: '2'
-      - key: diskSizeGb
-        value: '256'
-      - key: diskType
-        value: gp3
+        value: '3'
     autoscaling:
       enabled: true
       minWorkers: 2
-      maxWorkers: 10
+      maxWorkers: 4

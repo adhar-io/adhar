@@ -456,6 +456,16 @@ spec:
                         # /slots lists every slot's prompt: not for a shared Service.
                         - --no-slots
                         - --no-webui
+                        # The host-RAM prompt cache defaults to 8 GiB, ON TOP of
+                        # the weights and the KV cache, and nothing bounds it but
+                        # the container's memory limit: model-fast (limit 8Gi)
+                        # filled it in nine hours, the kernel then evicted the
+                        # mmapped weights, and every token re-read them from
+                        # disk — 0.24 tokens/s on an idle node (GCP, 2026-12-05).
+                        # 1 GiB for chat; none for embedding/rerank, which never
+                        # reuse a prompt. engineArgs (appended last) may override.
+                        - --cache-ram
+                        - {{ ternary "1024" "0" (eq $task "chat") | quote }}
                         {{- if eq $task "embedding" }}
                         - --embeddings
                         {{- else if eq $task "rerank" }}

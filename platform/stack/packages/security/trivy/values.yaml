@@ -45,17 +45,24 @@ trivyOperator:
 # JSON); TestTrivyOperatorSkipsCIPodsAndRollsWhenItsConfigMapChanges prints the
 # new value whenever the rendered ConfigMap changes, and the pod rolls with it.
 podAnnotations:
-  adhar.io/operator-configmap-sha256: "549b0cc16f535db2127ae79cf6ec420aa5fdf8e66fa8212398f23f7f257eb03f"
+  adhar.io/operator-configmap-sha256: "2a3bf4b9085c33d5e213d7fdfadeeaba8283cd9a42ab0472ad125b1d52c60e81"
 
 # The node-collector Job (CIS / NSA node checks) runs once per node, the
 # control plane included — and the control plane is tainted NoSchedule. With
 # no toleration the master's collector sat Pending until the operator timed it
 # out and created another, forever (2026-10-22), so the master — the node whose
 # kubelet/apiserver file permissions matter most — was never assessed.
+# The same happened to the models pool (adhar.io/models=true:NoSchedule) on
+# GCP (2026-12-05): its collector sat Pending, timed out, was recreated, for
+# good. So the collector tolerates EVERY NoSchedule taint: the operator pins
+# each Job to its node by kubernetes.io/hostname, so this lets it onto exactly
+# one node — the one it assesses — whatever pool taint that node carries now
+# or later (GPU pools, a dedicated batch pool). NoExecute is not tolerated: a
+# node being evicted is not one to benchmark.
+# (TestTrivyNodeCollectorToleratesEveryNodePool)
 nodeCollector:
   tolerations:
-    - key: node-role.kubernetes.io/control-plane
-      operator: Exists
+    - operator: Exists
       effect: NoSchedule
 
 # The operator itself. The chart ships no resources, so it took the namespace's

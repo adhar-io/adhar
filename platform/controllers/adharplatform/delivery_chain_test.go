@@ -611,10 +611,13 @@ func TestAPullRequestBuildLeavesLatestAlone(t *testing.T) {
 		if err := os.Chmod(filepath.Join(bin, "creator"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		s := strings.NewReplacer("$(params.image)", image, "$(params.extra-tag)", sha, "$(params.tag-latest)", tagLatest,
-			"$(params.subdirectory)", "", "$(workspaces.source.path)", "/workspace/source",
+		// The params arrive as the Task's stepTemplate env, as Tekton sets them.
+		s := strings.NewReplacer("$(workspaces.source.path)", "/workspace/source",
 			"/cnb/lifecycle/creator", filepath.Join(bin, "creator")).Replace(script)
-		out, err := exec.Command(sh, "-c", s).CombinedOutput()
+		cmd := exec.Command(sh, "-c", s)
+		cmd.Env = append(os.Environ(), "PARAM_IMAGE="+image, "PARAM_EXTRA_TAG="+sha, "PARAM_TAG_LATEST="+tagLatest,
+			"PARAM_SUBDIRECTORY=")
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("the build step failed with tag-latest=%s: %v\n%s", tagLatest, err, out)
 		}

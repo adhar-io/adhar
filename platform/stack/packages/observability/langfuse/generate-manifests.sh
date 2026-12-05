@@ -20,7 +20,16 @@ set -euo pipefail
 #   * sync wave 0 for the workloads (the stores are at -6..-3);
 #   * every env value a string (the chart renders some numbers bare, which the
 #     API server rejects for the whole Deployment — caught by a server-side
-#     dry-run on Kind).
+#     dry-run on Kind);
+#   * a startupProbe on langfuse-web (the chart has no knob for one). The web
+#     container's entrypoint runs `prisma migrate deploy` (504 Postgres
+#     migrations on a fresh database) and the ClickHouse migrations BEFORE it
+#     listens, and the chart's liveness probe (30 s + 6 × 10 s) killed it
+#     mid-migration on the first GCP bring-up (2026-12-05). A kill inside
+#     `CREATE INDEX CONCURRENTLY` leaves Prisma's row started-but-unfinished,
+#     and every later start then refuses with P3009 until someone resolves it
+#     by hand. The startup budget (WEB_STARTUP_BUDGET_SECONDS) holds liveness
+#     off until the server answers; the worker runs no migrations.
 #
 # Assertions (each one a reason this package exists in the shape it does):
 #   * no bundled store: no StatefulSet, no ClickHouseCluster/KeeperCluster, no
@@ -29,7 +38,8 @@ set -euo pipefail
 #   * sign-up and password login: AUTH_DISABLE_USERNAME_PASSWORD=true and
 #     AUTH_DISABLE_SIGNUP=false on web (the latter because it also refuses the
 #     account a first Keycloak sign-in creates);
-#   * every probe states timeoutSeconds >= 2.
+#   * every probe states timeoutSeconds >= 2;
+#   * langfuse-web's startup budget is at least WEB_STARTUP_BUDGET_SECONDS.
 #
 # Requires helm, curl and python3 with PyYAML. Run from anywhere.
 
@@ -57,6 +67,11 @@ import sys, yaml
 
 src, dst, chart_version, app_version = sys.argv[1:5]
 docs = [d for d in yaml.safe_load_all(open(src)) if d]
+
+# 30 minutes, the model servers' llama.cpp budget: the migrations measured at
+# ~30 per 90 s on a loaded GCP worker (115 of 504 in four killed starts).
+# TestLangfuseWebSurvivesItsMigrations holds the same floor.
+WEB_STARTUP_BUDGET_SECONDS = 1800
 
 def fail(msg):
     sys.exit(f"generate-manifests.sh: REFUSING to write {dst}: {msg}")
@@ -93,6 +108,15 @@ for d in docs:
             for e in c.get("env", []):
                 if "value" in e and not isinstance(e["value"], str):
                     e["value"] = str(e["value"])
+            if name == "langfuse-web" and c.get("name") == "langfuse-web":
+                if c.get("startupProbe"):
+                    fail("the chart now renders a web startupProbe — move the budget below into values.yaml")
+                c["startupProbe"] = {
+                    "httpGet": {"path": "/api/public/health", "port": "http"},
+                    "periodSeconds": 10,
+                    "timeoutSeconds": 5,
+                    "failureThreshold": WEB_STARTUP_BUDGET_SECONDS // 10,
+                }
             env = {e["name"]: e.get("value") for e in c.get("env", [])}
             names = [e["name"] for e in c.get("env", [])]
             dupes = sorted({n for n in names if names.count(n) > 1})
@@ -104,6 +128,14 @@ for d in docs:
                 if env.get("AUTH_DISABLE_SIGNUP") != "false":
                     fail("web must run with AUTH_DISABLE_SIGNUP=false: true also refuses first Keycloak sign-ins")
     out.append(d)
+
+web = [c for d in out if d["kind"] == "Deployment" and d["metadata"]["name"] == "langfuse-web"
+       for c in d["spec"]["template"]["spec"]["containers"] if c.get("name") == "langfuse-web"]
+if len(web) != 1:
+    fail("expected exactly one langfuse-web container")
+sp = web[0].get("startupProbe") or {}
+if int(sp.get("periodSeconds", 0)) * int(sp.get("failureThreshold", 0)) < WEB_STARTUP_BUDGET_SECONDS:
+    fail(f"langfuse-web startup budget < {WEB_STARTUP_BUDGET_SECONDS}s: liveness would kill the Prisma migrations")
 
 # PyYAML reads and writes YAML 1.1, Kubernetes parses YAML 1.2: `1e+09` is a
 # string to the first and a float to the second, so a string that YAML 1.2

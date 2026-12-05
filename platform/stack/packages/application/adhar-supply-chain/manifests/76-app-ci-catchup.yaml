@@ -1,4 +1,4 @@
-# app-ci catch-up: a pushed commit that never got a build is built anyway.
+# app-ci catch-up: a push or a preview PR that never got a build is built anyway.
 #
 # THE PROBLEM. app-ci starts from ONE Gitea webhook delivery per push, and that
 # delivery is fire-and-forget at both ends:
@@ -19,24 +19,41 @@
 # cluster runs more. A listener or interceptor outage will happen again; this job
 # is what makes it cost a few minutes instead of a build.)
 #
-# THE FIX. Every five minutes this job finds each app repository's `main` HEAD
-# that has no app-ci run and RE-DELIVERS its push to el-app-ci, as Gitea would:
-# the same payload fields, the same headers, signed the way Gitea signs. It
-# never creates a PipelineRun itself, so the listener's filter (main only, not
-# a platform repo, not "[skip ci]" — which is how app-ci's writeback and Kargo's
-# promotions stay out) and the run-app-ci TriggerTemplate apply exactly as to a
-# push. The script keeps a copy of that filter only so it does not re-fire, every
-# tick, a HEAD the listener will always drop; TestAppCICatchupMirrorsTheListenerFilter
-# holds the copy equal to the CEL.
+# THE FIX. Every two minutes this job finds
+#   * each app repository's `main` HEAD that has no app-ci run, and
+#   * each OPEN pull request labelled `preview` whose head has no preview build
+#     (ADR-0017: no build, no preview environment),
+# and RE-DELIVERS the event to el-app-ci as Gitea would — a push, or a
+# pull_request `synchronized` — with exactly the fields the trigger reads, the
+# same headers, signed the way Gitea signs. It never creates a PipelineRun
+# itself, so the listener's filters (main only; the payload's SHAPE — 40/64-hex
+# commits, Gitea's name alphabet, a safe ref; the platform organisation; not a
+# platform repo; not "[skip ci]", which is how app-ci's writeback and Kargo's
+# promotions stay out) and the TriggerTemplates apply exactly as to Gitea's own
+# delivery. The script keeps a copy of both filters only so it never re-fires,
+# tick after tick, what the listener will always drop;
+# TestAppCICatchupMirrorsTheListenerFilters evaluates the CEL and the copy on the
+# same payloads.
 #
-# WHICH REPOSITORIES: the ones Gitea itself delivers to app-ci — every
-# organisation with an active org hook to el-app-ci subscribed to push
-# (register-app-ci-webhook adds it to `adhar`; a Repository's setup Job to every
-# other organisation). Platform repositories and empty ones are skipped, and so
-# is a HEAD that is Gitea's own auto_init commit, which no webhook ever announced.
+# WHY TWO MINUTES: with MIN_AGE_SECONDS at 180 a lost build starts 3-5 minutes
+# after its push (it was 3-8 at five). A tick is cheap: for 50 repositories it
+# is 4 Gitea calls to page the organisation and its repositories and hooks,
+# plus one per repository PUSHED in the last day (its main HEAD) and one per
+# repository with OPEN pull requests (its open PRs, newest first) — at most
+# ~105 calls, usually a handful — and one kubectl list. el-app-ci and Gitea
+# answer those in milliseconds.
 #
-# "HAS A RUN": an app-ci PipelineRun (not a preview build) whose `revision` param
-# is the HEAD, in ANY state. A FAILED run counts: a failure is rebuilt by a new
+# WHICH REPOSITORIES: the ones Gitea itself delivers to app-ci and the listener
+# accepts — the platform organisation, while it holds an active org hook to
+# el-app-ci (register-app-ci-webhook adds it), for the events and branches that
+# hook delivers. Tenant organisations get the hook too (a Repository's setup
+# Job) but the listener refuses their events: app-ci builds adhar/<repo> into
+# library/<repo>. Platform repositories and empty ones are skipped, and so is a
+# HEAD that is Gitea's own auto_init commit, which no webhook ever announced.
+#
+# "HAS A RUN": an app-ci PipelineRun whose `revision` param is the HEAD, in ANY
+# state — a main build for a push, a preview build (adhar.io/preview=true) for a
+# pull request, never one for the other. A FAILED run counts: a failure is rebuilt by a new
 # push, never by this job. The param, not a new label: every app-ci run already
 # carries it (including those created before this job), and the pruner keeps
 # three finished app-ci runs, so one list per tick is cheap. Because the pruner
@@ -49,12 +66,14 @@
 # MAX_ATTEMPTS times, then logged as GAVE UP and left alone. A re-fire the
 # listener did NOT accept is not counted and is retried on the next tick.
 #
-# BOUNDS: only commits older than MIN_AGE_SECONDS (measured from the later of
-# commit and push, so a delivery still in flight is not duplicated), only
-# commits from the last MAX_AGE_SECONDS, at most MAX_PER_RUN re-fires per tick
-# (oldest first, so nothing ages out of the window while it waits), and nothing
-# at all when the runs or the ledger cannot be read. Every re-fire logs
-# `re-fired app-ci for <org>/<repo>@<sha>`.
+# BOUNDS: only events older than MIN_AGE_SECONDS (a push measured from the later
+# of commit and push, a PR from its last update, so a delivery still in flight is
+# not duplicated), only events from the last MAX_AGE_SECONDS, at most MAX_PER_RUN
+# re-fires per tick for pushes and PRs together (oldest first, so nothing ages
+# out of the window while it waits), and nothing at all when the runs or the
+# ledger cannot be read. Each accepted re-fire is written to the ledger before
+# the next is sent. Every re-fire logs `re-fired app-ci push for
+# <org>/<repo>@<sha>` or `re-fired app-ci pull_request for <org>/<repo>#<n>@<sha>`.
 #
 # On the first run after rollout the ledger is empty, so a HEAD inside the window
 # whose run was already pruned is built once more — usually none: a successful
@@ -71,7 +90,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: app-ci-catchup-aa5778a1
+  name: app-ci-catchup-ef770604
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: app-ci-catchup
@@ -80,16 +99,18 @@ metadata:
 data:
   catchup.py: |
     #!/usr/bin/env python3
-    # app-ci catch-up: re-fire, THROUGH the app-ci EventListener, every app
-    # repository HEAD whose push never became a PipelineRun. The why, the bounds and
-    # the ledger are described at the top of 76-app-ci-catchup.yaml; the decision
-    # logic is driven offline by app_ci_catchup_test.go.
+    # app-ci catch-up: re-fire, THROUGH the app-ci EventListener, every build Gitea's
+    # one delivery lost — a main HEAD with no build, an open preview PR whose head
+    # has no preview build. The why, the bounds and the ledger are described at the
+    # top of 76-app-ci-catchup.yaml; the decision logic is driven offline by
+    # app_ci_catchup_test.go.
     import base64
     import fnmatch
     import hashlib
     import hmac
     import json
     import os
+    import re
     import subprocess
     import sys
     import urllib.error
@@ -107,23 +128,67 @@ data:
     MAX_PER_RUN = int(os.environ.get("MAX_PER_RUN", "3"))
     RETRY_AFTER = timedelta(seconds=int(os.environ.get("RETRY_AFTER_SECONDS", "900")))
     MAX_ATTEMPTS = int(os.environ.get("MAX_ATTEMPTS", "3"))
-    # Twice the window: an entry outlives every commit it could still describe.
+    # Twice the window: an entry outlives every event it could still describe.
     LEDGER_KEEP = MAX_AGE * 2
     PAGE, MAX_PAGES, HTTP_TIMEOUT = 50, 200, 15
 
-    # >>> listener-filter: the app-push trigger's CEL filter in 70-app-ci.yaml, in
-    # Python. The EventListener stays the authority (every re-fire passes through
-    # it); this copy only keeps the catch-up from re-firing, tick after tick, a HEAD
-    # the listener will always drop: after every successful flat-repo build HEAD is
-    # app-ci's own "ci: deploy <sha> [skip ci]" writeback. TestAppCICatchupMirrorsTheListenerFilter
-    # holds the two equal.
+    # >>> listener-filter: the app-push and pr-preview-build CEL filters of
+    # EventListener app-ci (70-app-ci.yaml), in Python. The listener stays the
+    # authority — every re-fire passes through it — and this copy keeps the
+    # catch-up from re-firing, tick after tick, what the listener will always drop
+    # (after a successful flat-repo build HEAD is app-ci's own "[skip ci]"
+    # writeback). TestAppCICatchupMirrorsTheListenerFilters evaluates the CEL and
+    # these predicates on the same payloads and requires the same answer.
     BRANCH = "main"
+    OWNER = "adhar"
+    SHA_PATTERN = r"^([0-9a-f]{40}|[0-9a-f]{64})$"
+    REPO_NAME_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$"
+    REF_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}$"
     EXCLUDED_REPOS = frozenset({
         "adhar-ui", "adhar-kit", "packages", "environments", "templates",
         "adhar-templates", "adhar", "performance-tests",
     })
     SKIP_MARKER = "[skip ci]"
+    PR_ACTIONS = frozenset({"opened", "synchronized", "reopened", "label_updated"})
+    PREVIEW_LABEL = "preview"
+
+
+    def _shaped(pattern, value):
+        return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+    def _repo_ok(repo):
+        name = repo["name"]
+        return (_shaped(REPO_NAME_PATTERN, name) and ".." not in name
+                and repo["owner"]["login"] == OWNER and name not in EXCLUDED_REPOS)
+
+
+    def push_accepted(body):
+        """app-push's filter: a field missing is a CEL error, which refuses too."""
+        try:
+            return bool(body["ref"] == "refs/heads/" + BRANCH and _shaped(SHA_PATTERN, body["after"])
+                        and _repo_ok(body["repository"])
+                        and ("head_commit" not in body or SKIP_MARKER not in body["head_commit"]["message"]))
+        except (KeyError, TypeError):
+            return False
+
+
+    def pr_accepted(body):
+        """pr-preview-build's filter."""
+        try:
+            pr = body["pull_request"]
+            head = pr["head"]
+            return bool(body["action"] in PR_ACTIONS and _shaped(SHA_PATTERN, head["sha"])
+                        and _shaped(REF_PATTERN, head["ref"]) and ".." not in head["ref"]
+                        and _repo_ok(body["repository"])
+                        and any(l["name"] == PREVIEW_LABEL for l in pr["labels"]))
+        except (KeyError, TypeError):
+            return False
     # <<< listener-filter
+
+    # The action a re-fired PR delivery carries: what Gitea sends when a PR's head
+    # moves, and one the filter accepts.
+    PR_ACTION = "synchronized"
 
     # Gitea's auto_init commit is not a push: Gitea sends no webhook for it, so it
     # never had a build to lose (a scaffolded repository builds from the skeleton
@@ -171,15 +236,19 @@ data:
             raise RuntimeError("gitea GET %s -> %d" % (path, e.code)) from None
 
 
-    def pages(path):
+    def pages(path, query=None, stop=None):
         # Until an EMPTY page, never until a short one: Gitea caps the page size at
         # its MAX_RESPONSE_ITEMS, so a page shorter than asked is not the last.
+        # stop(item) ends the walk early (a list sorted newest first).
         out = []
         for page in range(1, MAX_PAGES + 1):
-            batch = gitea(path, {"page": page, "limit": PAGE})
+            batch = gitea(path, dict(query or {}, page=page, limit=PAGE))
             if not batch:
                 return out
-            out.extend(batch)
+            for item in batch:
+                if stop and stop(item):
+                    return out
+                out.append(item)
         raise RuntimeError("%s: more than %d pages" % (path, MAX_PAGES))
 
 
@@ -187,42 +256,48 @@ data:
         return urllib.parse.quote(s, safe="")
 
 
-    def branch_matches(flt):
+    def branch_matches(flt, branch):
         # Gitea matches branch_filter as a glob with {a,b} alternatives; "" and "*"
         # are every branch.
         flt = (flt or "").strip()
         if flt in ("", "*"):
             return True
         alts = flt[1:-1] if flt.startswith("{") and flt.endswith("}") else flt
-        return any(fnmatch.fnmatchcase(BRANCH, a.strip()) for a in alts.split(","))
+        return any(fnmatch.fnmatchcase(branch, a.strip()) for a in alts.split(","))
 
 
-    def delivers_pushes_to_listener(hooks):
-        # The scope is exactly what Gitea itself delivers to app-ci: an organisation
-        # holding an active hook to the listener that subscribes to push. That hook
-        # is registered on `adhar` by register-app-ci-webhook (70-app-ci.yaml) and on
-        # every other organisation by its Repository's setup Job.
+    def delivering_hook(hooks):
+        # The scope is exactly what Gitea itself delivers to app-ci: an active org
+        # hook to the listener. register-app-ci-webhook adds it to `adhar`; a
+        # Repository's setup Job to its own organisation. Returns the events and
+        # branch filter it delivers, or None.
         for h in hooks:
             url = ((h.get("config") or {}).get("url") or "").rstrip("/")
-            if (h.get("active") and url == LISTENER_URL and "push" in (h.get("events") or [])
-                    and branch_matches(h.get("branch_filter"))):
-                return True
-        return False
+            if h.get("active") and url == LISTENER_URL:
+                return set(h.get("events") or []), h.get("branch_filter") or ""
+        return None
 
 
     def kubectl(*args, stdin=None):
-        return subprocess.run(["kubectl", "-n", NAMESPACE, "--request-timeout=30s", *args],
-                              input=stdin, capture_output=True, text=True)
+        # Bounded by the subprocess, NEVER by --request-timeout: kubectl treats any
+        # client-config flag as a configuration of its own and then never falls
+        # back to the pod's service account — it dials localhost:8080 instead
+        # (GCP, 2026-12-05: every run failed that way, the ledger never existed).
+        try:
+            return subprocess.run(["kubectl", "-n", NAMESPACE, *args],
+                                  input=stdin, capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("kubectl %s: no answer from the API server in 30 s" % " ".join(args[:2])) from None
 
 
     def recorded_runs():
-        """(repo, revision) of every app-ci PipelineRun of a main build, any state.
+        """(repo, revision, preview) of every app-ci PipelineRun, in any state.
 
         Read from the run's `revision` param, which every app-ci run carries (also
         the ones created before this job existed), in ONE list: the tekton-pruner
-        keeps three finished app-ci runs, so the list stays short."""
-        # Not a preview build: a PR build of the same commit is not main's build.
-        p = kubectl("get", "pipelineruns", "-l", "tekton.dev/pipeline=app-ci,adhar.io/preview!=true", "-o", "json")
+        keeps three finished app-ci runs, so the list stays short. A preview build
+        (adhar.io/preview=true) is a PR's run, never main's, and the other way round."""
+        p = kubectl("get", "pipelineruns", "-l", "tekton.dev/pipeline=app-ci", "-o", "json")
         if p.returncode != 0:
             raise RuntimeError("listing app-ci PipelineRuns failed: " + p.stderr.strip())
         seen = set()
@@ -231,106 +306,144 @@ data:
             params = {x.get("name"): x.get("value") for x in (r.get("spec") or {}).get("params") or []}
             repo, rev = labels.get("adhar.io/app") or params.get("repo-name"), params.get("revision")
             if repo and rev:
-                seen.add((repo, rev))
+                seen.add((repo, rev, labels.get("adhar.io/preview") == "true"))
         return seen
 
 
-    def load_ledger():
-        p = kubectl("get", "configmap", LEDGER, "-o", "json")
-        if p.returncode != 0:
-            if "NotFound" in p.stderr:
-                return {}, None
-            raise RuntimeError("reading ConfigMap/%s failed: %s" % (LEDGER, p.stderr.strip()))
-        cm = json.loads(p.stdout)
-        raw = (cm.get("data") or {}).get("ledger.json") or "{}"
-        return json.loads(raw), cm["metadata"].get("resourceVersion")
+    class Ledger:
+        def __init__(self):
+            p = kubectl("get", "configmap", LEDGER, "-o", "json")
+            if p.returncode != 0:
+                if "NotFound" not in p.stderr:
+                    raise RuntimeError("reading ConfigMap/%s failed: %s" % (LEDGER, p.stderr.strip()))
+                self.entries, self.rv = {}, None
+            else:
+                cm = json.loads(p.stdout)
+                self.entries = json.loads((cm.get("data") or {}).get("ledger.json") or "{}")
+                self.rv = cm["metadata"].get("resourceVersion")
+            self.saved = json.dumps(self.entries, sort_keys=True)
+
+        def save(self):
+            if json.dumps(self.entries, sort_keys=True) == self.saved:
+                return
+            cm = {"apiVersion": "v1", "kind": "ConfigMap",
+                  "metadata": {"name": LEDGER, "namespace": NAMESPACE,
+                               "labels": {"app.kubernetes.io/name": "app-ci-catchup",
+                                          "app.kubernetes.io/part-of": "adhar-supply-chain"}},
+                  "data": {"ledger.json": json.dumps(self.entries, sort_keys=True, indent=1)}}
+            if self.rv:
+                cm["metadata"]["resourceVersion"] = self.rv
+                p = kubectl("replace", "-f", "-", "-o", "jsonpath={.metadata.resourceVersion}", stdin=json.dumps(cm))
+            else:
+                p = kubectl("create", "-f", "-", "-o", "jsonpath={.metadata.resourceVersion}", stdin=json.dumps(cm))
+            if p.returncode != 0:
+                raise RuntimeError("writing ConfigMap/%s failed: %s" % (LEDGER, p.stderr.strip()))
+            self.rv = p.stdout.strip() or self.rv
+            self.saved = json.dumps(self.entries, sort_keys=True)
 
 
-    def save_ledger(ledger, resource_version):
-        cm = {"apiVersion": "v1", "kind": "ConfigMap",
-              "metadata": {"name": LEDGER, "namespace": NAMESPACE,
-                           "labels": {"app.kubernetes.io/name": "app-ci-catchup",
-                                      "app.kubernetes.io/part-of": "adhar-supply-chain"}},
-              "data": {"ledger.json": json.dumps(ledger, sort_keys=True, indent=1)}}
-        if resource_version:
-            cm["metadata"]["resourceVersion"] = resource_version
-            p = kubectl("replace", "-f", "-", stdin=json.dumps(cm))
-        else:
-            p = kubectl("create", "-f", "-", stdin=json.dumps(cm))
-        if p.returncode != 0:
-            raise RuntimeError("writing ConfigMap/%s failed: %s" % (LEDGER, p.stderr.strip()))
-
-
-    def heads():
-        """Every app repository's main HEAD that is a candidate for a lost build."""
+    def candidates():
+        """Every build Gitea should have started, newest event inside the window."""
         out = []
         for org in pages("/admin/orgs"):
             oname = org["username"]
-            if not delivers_pushes_to_listener(pages("/orgs/%s/hooks" % q(oname))):
+            if oname != OWNER:
+                continue  # the listener refuses any other owner (see the filter)
+            hook = delivering_hook(pages("/orgs/%s/hooks" % q(oname)))
+            if not hook:
                 continue
+            events, branch_filter = hook
             for repo in pages("/orgs/%s/repos" % q(oname)):
                 name = repo["name"]
-                if name in EXCLUDED_REPOS or repo.get("empty"):
+                if repo.get("empty"):
                     continue
-                # updated_at moves on every push (Gitea services/repository/push.go),
-                # so a repository untouched for the whole window has no push to lose.
+                base = {"name": name, "owner": {"login": oname}}
                 updated = parse_time(repo["updated_at"])
-                if NOW - updated > MAX_AGE:
-                    continue
-                try:
-                    commit = gitea("/repos/%s/%s/branches/%s" % (q(oname), q(name), q(BRANCH)))["commit"]
-                except NotFound:
-                    continue
-                # A commit is never pushed before it is made: a committer clock ahead
-                # of Gitea's is held to the push.
-                committed = min(parse_time(commit["timestamp"]), updated)
-                message = commit.get("message") or ""
-                if NOW - committed > MAX_AGE:
-                    continue
-                # In flight: Gitea may still be delivering it. Measured from the later
-                # of commit and push, so an old commit pushed a moment ago waits too.
-                if NOW - max(committed, updated) < MIN_AGE:
-                    continue
-                if SKIP_MARKER in message:
-                    continue
-                out.append({"org": oname, "repo": name, "sha": commit["id"],
-                            "message": message, "committed": committed})
-        out.sort(key=lambda h: (h["committed"], h["org"], h["repo"]))
+                if "push" in events and branch_matches(branch_filter, BRANCH):
+                    out += push_candidate(oname, base, updated)
+                if "pull_request" in events and repo.get("open_pr_counter", 0) > 0:
+                    out += pr_candidates(oname, base, branch_filter)
+        out.sort(key=lambda c: (c["at"], c["key"]))
         return out
 
 
-    def auto_init(head):
-        if head["message"].strip() != AUTO_INIT_MESSAGE:
+    def push_candidate(oname, base, updated):
+        # updated_at moves on every push (Gitea services/repository/push.go), so a
+        # repository untouched for the whole window has no push to lose.
+        if NOW - updated > MAX_AGE:
+            return []
+        try:
+            commit = gitea("/repos/%s/%s/branches/%s" % (q(oname), q(base["name"]), q(BRANCH)))["commit"]
+        except NotFound:
+            return []
+        # A commit is never pushed before it is made: a committer clock ahead of
+        # Gitea's is held to the push.
+        committed = min(parse_time(commit["timestamp"]), updated)
+        # In flight: Gitea may still be delivering it. Measured from the later of
+        # commit and push, so an old commit pushed a moment ago waits too.
+        if NOW - committed > MAX_AGE or NOW - max(committed, updated) < MIN_AGE:
+            return []
+        # Exactly the fields the app-push trigger reads: its CEL filter and the
+        # app-ci-push binding (TestAppCICatchupSendsWhatTheTriggersRead).
+        payload = {"ref": "refs/heads/" + BRANCH, "after": commit["id"], "repository": base,
+                   "head_commit": {"message": commit.get("message") or ""}}
+        if not push_accepted(payload):
+            return []
+        return [{"kind": "push", "key": "%s/%s@%s" % (oname, base["name"], commit["id"]), "at": committed,
+                 "repo": base["name"], "sha": commit["id"], "org": oname, "payload": payload}]
+
+
+    def pr_candidates(oname, base, branch_filter):
+        out = []
+        # Newest update first; a PR not updated inside the window ends the walk.
+        for pr in pages("/repos/%s/%s/pulls" % (q(oname), q(base["name"])),
+                        {"state": "open", "sort": "recentupdate"},
+                        stop=lambda pr: NOW - parse_time(pr["updated_at"]) > MAX_AGE):
+            # A PR's updated_at moves when its head moves and when it is labelled,
+            # the two things that start a preview build.
+            at = parse_time(pr["updated_at"])
+            if NOW - at < MIN_AGE:
+                continue
+            # Gitea matches a hook's branch filter against a PR's BASE branch.
+            if not branch_matches(branch_filter, (pr.get("base") or {}).get("ref") or ""):
+                continue
+            head = pr.get("head") or {}
+            # Exactly what pr-preview-build reads: its filter and gitea-pull-request.
+            payload = {"action": PR_ACTION, "repository": base,
+                       "pull_request": {"head": {"sha": head.get("sha"), "ref": head.get("ref")},
+                                        "labels": [{"name": l.get("name")} for l in pr.get("labels") or []]}}
+            if not pr_accepted(payload):
+                continue
+            out.append({"kind": "pull_request", "key": "%s/%s#%d@%s" % (oname, base["name"], pr["number"], head["sha"]),
+                        "at": at, "repo": base["name"], "sha": head["sha"], "org": oname, "payload": payload})
+        return out
+
+
+    def auto_init(c):
+        if c["kind"] != "push" or c["payload"]["head_commit"]["message"].strip() != AUTO_INIT_MESSAGE:
             return False
-        c = gitea("/repos/%s/%s/git/commits/%s" % (q(head["org"]), q(head["repo"]), q(head["sha"])),
-                  {"stat": "false", "verification": "false", "files": "false"})
-        return not c.get("parents")
+        commit = gitea("/repos/%s/%s/git/commits/%s" % (q(c["org"]), q(c["repo"]), q(c["sha"])),
+                       {"stat": "false", "verification": "false", "files": "false"})
+        return not commit.get("parents")
 
 
-    def fire(head):
-        """POST a Gitea push delivery for head to the listener; the EventListener's
+    def fire(c):
+        """POST c's delivery to the listener as Gitea would; the EventListener's
         answer (202 + eventID) is all this learns: it runs the triggers AFTER
         answering, so whether a run came of it is read on a later tick."""
-        body = json.dumps({
-            # Exactly the fields the app-push trigger reads: its CEL filter (ref,
-            # repository.name, head_commit.message) and the gitea-push binding
-            # (repository.name, after). TestAppCICatchupSendsWhatTheTriggerReads.
-            "ref": "refs/heads/" + BRANCH,
-            "after": head["sha"],
-            "repository": {"name": head["repo"]},
-            "head_commit": {"message": head["message"]},
-        }, separators=(",", ":")).encode()
+        body = json.dumps(c["payload"], separators=(",", ":")).encode()
         delivery = str(uuid.uuid4())
         secret = os.environ.get("WEBHOOK_SECRET", "")
         # As Gitea signs a delivery: HMAC-SHA256 of the body with the hook's secret,
         # hex, in X-Gitea-Signature — empty when the hook has no secret.
         signature = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest() if secret else ""
+        event_type = "push" if c["kind"] == "push" else "pull_request_sync"
         headers = {
             "Content-Type": "application/json",
             "User-Agent": "adhar-app-ci-catchup",
-            "X-Gitea-Delivery": delivery, "X-Gitea-Event": "push", "X-Gitea-Event-Type": "push",
+            "X-Gitea-Delivery": delivery, "X-Gitea-Event": c["kind"], "X-Gitea-Event-Type": event_type,
             "X-Gitea-Signature": signature,
-            "X-GitHub-Delivery": delivery, "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": delivery, "X-GitHub-Event": c["kind"],
         }
         if signature:
             headers["X-Hub-Signature-256"] = "sha256=" + signature
@@ -345,24 +458,23 @@ data:
 
 
     def main():
-        ledger, resource_version = load_ledger()
-        before = json.dumps(ledger, sort_keys=True)
+        ledger = Ledger()
         # Nothing is fired unless the runs could be read: firing blind is how a
         # failure would be rebuilt in a loop.
         runs = recorded_runs()
-        candidates = heads()
+        found = candidates()
 
         fired, deferred, failed = 0, 0, False
-        for h in candidates:
-            key = "%s/%s@%s" % (h["org"], h["repo"], h["sha"])
-            entry = ledger.get(key)
-            if (h["repo"], h["sha"]) in runs:
+        for c in found:
+            key = c["key"]
+            entry = ledger.entries.get(key)
+            if (c["repo"], c["sha"], c["kind"] == "pull_request") in runs:
                 # Had a run, whatever came of it (a FAILED run counts: a failure is
                 # rebuilt by a push, never by this job). Remembered, because the
                 # pruner will delete the run long before the window closes.
                 if not entry or entry.get("state") != "run":
-                    ledger[key] = {"state": "run", "first": (entry or {}).get("first", iso(NOW)), "last": iso(NOW),
-                                   "attempts": (entry or {}).get("attempts", 0)}
+                    ledger.entries[key] = {"state": "run", "first": (entry or {}).get("first", iso(NOW)),
+                                           "last": iso(NOW), "attempts": (entry or {}).get("attempts", 0)}
                 continue
             state = (entry or {}).get("state")
             if state in ("run", "gave-up", "not-a-push"):
@@ -373,10 +485,10 @@ data:
                 if entry.get("attempts", 0) >= MAX_ATTEMPTS:
                     entry["state"], entry["last"] = "gave-up", iso(NOW)
                     log("GAVE UP on %s: the listener accepted %d re-fire(s) and no app-ci run appeared; "
-                        "check the el-app-ci logs (interceptors) and the app-push filter" % (key, entry["attempts"]))
+                        "check the el-app-ci logs (interceptors) and the trigger's filter" % (key, entry["attempts"]))
                     continue
-            if auto_init(h):
-                ledger[key] = {"state": "not-a-push", "first": iso(NOW), "last": iso(NOW), "attempts": 0}
+            if auto_init(c):
+                ledger.entries[key] = {"state": "not-a-push", "first": iso(NOW), "last": iso(NOW), "attempts": 0}
                 continue
             if failed or fired >= MAX_PER_RUN:
                 deferred += 1
@@ -384,22 +496,24 @@ data:
             fired += 1
             attempt = (entry or {}).get("attempts", 0) + 1
             try:
-                delivery, event = fire(h)
+                delivery, event = fire(c)
             except (urllib.error.URLError, OSError) as e:
                 failed = True
                 log("could not re-fire %s (attempt %d/%d): listener %s: %s" % (key, attempt, MAX_ATTEMPTS, LISTENER_URL, e))
                 continue
-            ledger[key] = {"state": "fired", "first": (entry or {}).get("first", iso(NOW)), "last": iso(NOW),
-                           "attempts": attempt}
-            log("re-fired app-ci for %s (attempt %d/%d, committed %s, delivery %s, listener eventID %s)"
-                % (key, attempt, MAX_ATTEMPTS, iso(h["committed"]), delivery, event or "-"))
+            ledger.entries[key] = {"state": "fired", "first": (entry or {}).get("first", iso(NOW)), "last": iso(NOW),
+                                   "attempts": attempt}
+            # Recorded before anything else can fail: a run cut short by its
+            # deadline must not leave an accepted re-fire unrecorded and fire it again.
+            ledger.save()
+            log("re-fired app-ci %s for %s (attempt %d/%d, event %s, delivery %s, listener eventID %s)"
+                % (c["kind"], key, attempt, MAX_ATTEMPTS, iso(c["at"]), delivery, event or "-"))
 
-        for key in [k for k, v in ledger.items() if NOW - parse_time(v.get("first", iso(NOW))) > LEDGER_KEEP]:
-            del ledger[key]
-        if json.dumps(ledger, sort_keys=True) != before:
-            save_ledger(ledger, resource_version)
-        log("app-ci catch-up: %d HEAD(s) in the window, %d re-fired, %d deferred to the next run (cap %d)"
-            % (len(candidates), fired, deferred, MAX_PER_RUN))
+        for key in [k for k, v in ledger.entries.items() if NOW - parse_time(v.get("first", iso(NOW))) > LEDGER_KEEP]:
+            del ledger.entries[key]
+        ledger.save()
+        log("app-ci catch-up: %d build(s) in the window, %d re-fired, %d deferred to the next run (cap %d)"
+            % (len(found), fired, deferred, MAX_PER_RUN))
         return 1 if failed else 0
 
 
@@ -461,19 +575,20 @@ metadata:
     adhar.io/plane: control
   annotations: {argocd.argoproj.io/sync-wave: "5"}
 spec:
-  schedule: "*/5 * * * *"
+  schedule: "*/2 * * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 2
-  startingDeadlineSeconds: 120
+  startingDeadlineSeconds: 60
   jobTemplate:
     spec:
       # A failed run is the next tick's to repeat, not the Job's: a retry inside
       # one tick would re-read the same state.
       backoffLimit: 0
       # Under Forbid a hung run blocks every later one; bound it below the
-      # five-minute schedule (each HTTP call is held to 15 s, kubectl to 30 s).
-      activeDeadlineSeconds: 240
+      # two-minute schedule (each HTTP call is held to 15 s, kubectl to 30 s; an
+      # accepted re-fire is in the ledger before the next one is sent).
+      activeDeadlineSeconds: 100
       ttlSecondsAfterFinished: 3600
       template:
         metadata:
@@ -490,7 +605,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           volumes:
             - name: script
-              configMap: {name: app-ci-catchup-aa5778a1}
+              configMap: {name: app-ci-catchup-ef770604}
             - name: tmp
               emptyDir: {}
           containers:

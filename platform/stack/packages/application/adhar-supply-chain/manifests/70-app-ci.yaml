@@ -435,6 +435,24 @@ spec:
                 accessModes: [ReadWriteOnce]
                 resources: {requests: {storage: 2Gi}}
 ---
+# What a push becomes: the repository and the pushed commit. app-ci's OWN copy
+# of what the library listener's gitea-push binding (adhar-libraries) reads:
+# app-push used that one, so disabling adhar-libraries — an optional package —
+# would have left el-app-ci naming a binding that does not exist, and every push
+# would have failed in the listener, silently, as Gitea saw a 202.
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerBinding
+metadata:
+  name: app-ci-push
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "4"}
+spec:
+  params:
+    - name: repo-name
+      value: $(body.repository.name)
+    - name: revision
+      value: $(body.after)
+---
 # Pull-request builds: the same app-ci Pipeline, checking out the PR head branch,
 # tagging the image with the PR head SHA alone (never :latest), and NOT writing
 # back to main. This is
@@ -537,7 +555,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: tekton-t
 subjects: [{kind: ServiceAccount, name: app-ci, namespace: adhar-system}]
 ---
 # EventListener: any app repo's main-branch push (not platform repos, not a
-# writeback commit) starts an app-ci run. Reuses the gitea-push TriggerBinding.
+# writeback commit) starts an app-ci run, through its own app-ci-push binding.
 apiVersion: triggers.tekton.dev/v1beta1
 kind: EventListener
 metadata:
@@ -571,13 +589,29 @@ spec:
       interceptors:
         - ref: {name: cel}
           params:
+            # Every field that becomes a param is checked for its SHAPE here,
+            # before anything is built: the commit is 40 (SHA-1) or 64 (SHA-256
+            # object format) lowercase hex, the name is Gitea's repository
+            # alphabet without `..` and not led by `-` or `.` (it becomes a path
+            # and an argument), and the owner is the platform organisation —
+            # app-ci clones adhar/<repo> and pushes library/<repo>, so a tenant
+            # organisation's push would build and write back the PLATFORM
+            # repository of the same name. The listener takes posts from any pod
+            # it admits; it must not take a param it would hand to a shell.
+            # app-ci-catchup (76-app-ci-catchup.yaml) mirrors this filter;
+            # TestAppCICatchupMirrorsTheListenerFilters evaluates both on the
+            # same payloads.
             - name: filter
               value: >-
                 body.ref == 'refs/heads/main' &&
+                body.after.matches('^([0-9a-f]{40}|[0-9a-f]{64})$') &&
+                body.repository.name.matches('^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$') &&
+                !body.repository.name.contains('..') &&
+                body.repository.owner.login == 'adhar' &&
                 !(body.repository.name in ['adhar-ui','adhar-kit','packages','environments','templates','adhar-templates','adhar','performance-tests']) &&
                 (!has(body.head_commit) || !body.head_commit.message.contains('[skip ci]'))
       bindings:
-        - {ref: gitea-push}
+        - {ref: app-ci-push}
       template: {ref: run-app-ci}
     # Preview builds. Only PRs that opted in with the `preview` label are built,
     # matching the label the preview ApplicationSet filters on — so labelling a PR
@@ -591,15 +625,55 @@ spec:
       interceptors:
         - ref: {name: cel}
           params:
+            # The same shape checks, plus the head BRANCH, which becomes the
+            # clone's git-ref: git's ref alphabet without `..`, not led by `-`.
             - name: filter
               value: >-
                 has(body.pull_request) &&
                 body.action in ['opened','synchronized','reopened','label_updated'] &&
+                body.pull_request.head.sha.matches('^([0-9a-f]{40}|[0-9a-f]{64})$') &&
+                body.pull_request.head.ref.matches('^[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}$') &&
+                !body.pull_request.head.ref.contains('..') &&
+                body.repository.name.matches('^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$') &&
+                !body.repository.name.contains('..') &&
+                body.repository.owner.login == 'adhar' &&
                 !(body.repository.name in ['adhar-ui','adhar-kit','packages','environments','templates','adhar-templates','adhar','performance-tests']) &&
                 body.pull_request.labels.exists(l, l.name == 'preview')
       bindings:
         - {ref: gitea-pull-request}
       template: {ref: run-app-pr-ci}
+---
+# Who may post to el-app-ci: Gitea (the webhooks),
+# app-ci-catchup (re-delivering a push Gitea's delivery lost), and the
+# hook that waits for the listener before registering its webhook. Ingress
+# only, so the listener still reaches the core interceptors and the API
+# server; kubelet's probes come from the node, which Cilium admits. The metrics
+# port (9000) is scraped by nothing today and so admits no one.
+#
+# The listener checks no signature (the org hooks carry no secret), so before
+# this ANY pod in the cluster could start a build — and, until the steps read
+# params as env, run a shell in a step holding the Gitea admin credential.
+# TestEventListenersAdmitOnlyTheirSenders.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: el-app-ci-ingress
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "4"}
+spec:
+  podSelector:
+    matchLabels: {eventlistener: app-ci}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: gitea, app.kubernetes.io/instance: gitea}
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: app-ci-catchup}
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: register-app-ci-webhook}
+      ports:
+        - {port: 8080, protocol: TCP}
 ---
 # Register the Gitea org webhook → app-ci EventListener (idempotent).
 #
@@ -624,6 +698,9 @@ metadata:
 spec:
   backoffLimit: 5
   template:
+    metadata:
+      # Admitted to el-app-ci by el-app-ci-ingress (it waits on /live).
+      labels: {app.kubernetes.io/name: register-app-ci-webhook}
     spec:
       serviceAccountName: app-ci
       restartPolicy: Never

@@ -198,3 +198,17 @@ results:
   - { policy: disallow-host-probes, kind: Pod, resources: [probe-host, probe-lifecycle-host], result: fail }
   - { policy: disallow-host-probes, kind: Pod, resources: [probe-no-host, plain, everything-wrong, cilium-x7k2p], result: pass }
   - { policy: disallow-host-probes, kind: Deployment, resources: [deployment-plain, cilium-operator], result: pass }
+  # Trivy's node-collector (Job + pod, adhar-system): host paths and hostPID
+  # skipped, the rest evaluated; the same Job in a team namespace still fails.
+  - { policy: disallow-host-path, kind: Job, resources: [adhar-system/node-collector-6bf5769d58], result: skip }
+  - { policy: disallow-host-namespaces, kind: Job, resources: [adhar-system/node-collector-6bf5769d58], result: skip }
+  - { policy: disallow-host-path, kind: Pod, resources: [node-collector-6bf5769d58-jzd62], result: skip }
+  - { policy: disallow-host-namespaces, kind: Pod, resources: [node-collector-6bf5769d58-jzd62], result: skip }
+  - { policy: disallow-privileged-containers, kind: Pod, resources: [node-collector-6bf5769d58-jzd62], result: pass }
+  - { policy: disallow-capabilities, kind: Pod, resources: [node-collector-6bf5769d58-jzd62], result: pass }
+  - { policy: disallow-host-path, kind: Job, resources: [shop-dev/node-collector-6bf5769d58], result: fail }
+  - { policy: disallow-host-namespaces, kind: Job, resources: [shop-dev/node-collector-6bf5769d58], result: fail }
+  # GCP's PD CSI node driver in gce-pd-csi-driver.
+  - { policy: disallow-host-path, kind: DaemonSet, resources: [csi-gce-pd-node], result: skip }
+  - { policy: disallow-host-namespaces, kind: DaemonSet, resources: [csi-gce-pd-node], result: skip }
+  - { policy: disallow-privileged-containers, kind: DaemonSet, resources: [csi-gce-pd-node], result: skip }

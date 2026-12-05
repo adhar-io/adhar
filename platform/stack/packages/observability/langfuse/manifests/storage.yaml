@@ -147,13 +147,28 @@ spec:
                 {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":["arn:aws:s3:::langfuse/*"]}]}
           command: ["/bin/sh", "-c"]
           args:
+            # Each admin call is retried in place (every 10 s, for up to 10
+            # minutes): RustFS is ONE replica and restarts once during a
+            # bring-up (rustfs-oidc-activate), and every call meanwhile answers
+            # 503. Left to the Job's pod backoff, one 503 held the langfuse
+            # sync for 23 minutes on the first GCP bring-up (2026-12-05). Every
+            # call is idempotent (add resets the secret, create/attach upsert).
             - |
               set -eu
+              retry() {
+                n=0
+                until "$@" >/dev/null; do
+                  n=$((n + 1))
+                  [ "$n" -lt 60 ] || return 1
+                  echo "object store not answering ($1 $2 $3, attempt $n); retrying in 10s"
+                  sleep 10
+                done
+              }
               rc alias set local http://rustfs.adhar-system.svc.cluster.local:9000 "$S3_ROOT_USER" "$S3_ROOT_PASS" --bucket-lookup path >/dev/null
               printf '%s' "$LANGFUSE_POLICY" > /tmp/policy.json
-              rc admin user add local "$LANGFUSE_USER" "$LANGFUSE_SECRET" >/dev/null
-              rc admin policy create local langfuse /tmp/policy.json >/dev/null
-              rc admin policy attach local langfuse --user "$LANGFUSE_USER" >/dev/null
+              retry rc admin user add local "$LANGFUSE_USER" "$LANGFUSE_SECRET"
+              retry rc admin policy create local langfuse /tmp/policy.json
+              retry rc admin policy attach local langfuse --user "$LANGFUSE_USER"
               echo "object-store user $LANGFUSE_USER ready (bucket langfuse only)"
           resources:
             requests: {cpu: 10m, memory: 32Mi}

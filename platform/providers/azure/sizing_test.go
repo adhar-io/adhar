@@ -56,20 +56,20 @@ func TestAzureDefaultsOnlyWhenUnset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.controlPlaneSize(nil); got != "Standard_D4s_v5" {
-		t.Errorf("default control plane = %s (was Standard_D2s_v3)", got)
+	if got := cfg.controlPlaneSize(nil); got != "Standard_E4bds_v5" {
+		t.Errorf("default control plane = %s (was Standard_D4s_v5)", got)
 	}
-	if got := cfg.workerSize("", "", false); got != "Standard_E4bds_v5" {
+	if got := cfg.workerSize("", "", false); got != "Standard_E8bds_v5" {
 		t.Errorf("default worker = %s", got)
 	}
-	if got := cfg.workerSize("", "", true); got != "Standard_E4bds_v5" {
+	if got := cfg.workerSize("", "", true); got != "Standard_E8bds_v5" {
 		t.Errorf("default AKS worker = %s", got)
 	}
 }
 
 func TestAzureShippedConfigsBuildTheSameMachines(t *testing.T) {
 	for _, file := range []string{"config.azure.yaml", "examples/azure-config.yaml"} {
-		for env, workers := range map[string]int{"dev": 2, "test": 2, "prod": 5} {
+		for env, workers := range map[string]int{"dev": 2, "test": 2, "prod": 3} {
 			t.Run(file+"/"+env, func(t *testing.T) {
 				spec, m := shippedEnv(t, file, env)
 				cfg, err := parseProviderConfig(m)
@@ -78,7 +78,7 @@ func TestAzureShippedConfigsBuildTheSameMachines(t *testing.T) {
 				}
 				got := []interface{}{cfg.controlPlaneSize(spec), cfg.workerSize(spec.NodeGroups[0].InstanceType, "", false),
 					spec.NodeGroups[0].Replicas, cfg.DiskSizeGB, cfg.DiskType, cfg.VNetCIDR, cfg.SubnetCIDR, cfg.Location}
-				want := []interface{}{"Standard_E4bds_v5", "Standard_E4bds_v5", workers, int32(256), "Premium_LRS", "10.30.0.0/16", "10.30.1.0/24", "centralindia"}
+				want := []interface{}{"Standard_E4bds_v5", "Standard_E8bds_v5", workers, int32(256), "Premium_LRS", "10.30.0.0/16", "10.30.1.0/24", "centralindia"}
 				for i := range want {
 					if got[i] != want[i] {
 						t.Errorf("resolved %v, built %v before", got, want)

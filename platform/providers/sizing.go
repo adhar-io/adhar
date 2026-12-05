@@ -42,9 +42,8 @@ import (
 //
 // The legacy key keeps its old meaning on purpose: a config that sets only
 // `vmSize: Standard_E4bds_v5` built that size for every node and still does.
-// Only a config that names NO size at all sees the table, and the table's
-// control-plane entries are the only values that moved (2 vCPU → 4 vCPU), for
-// the reason given on ControlPlaneMachineType below. ResolveMachineType logs
+// Only a config that names NO size at all sees the table; a running cluster's
+// scale-ups copy the size its workers already run. ResolveMachineType logs
 // whenever a default is used, so the choice is never silent.
 
 // Config keys that separate the control-plane size from the worker size at the
@@ -75,10 +74,9 @@ type MachineDefaults struct {
 	//     sync of ~75 applications, and SSH to the node timed out with it.
 	//   - Burstable (t3/B-series) control planes throttle etcd once credits run
 	//     out, which looks like a network fault rather than a CPU one.
-	// The previous defaults were all 2 vCPU (r6i.large, Standard_D2s_v3,
-	// e2-standard-2, s-2vcpu-2gb, g4s.kube.medium); every shipped config already
-	// names its control-plane size explicitly or through the legacy size key, so
-	// none of them changes.
+	// It must also clear MinControlPlaneMemoryGiB (32 GiB): the table's entries
+	// are the RecommendedControlPlaneMachineType sizes, so a config that names
+	// no size never earns the size warning.
 	ControlPlaneMachineType string
 
 	// WorkerMachineType sizes workers in compute mode (and managed mode unless
@@ -117,76 +115,97 @@ func (d MachineDefaults) ManagedWorker() string {
 }
 
 // machineDefaults is THE defaults table. Keep each value's reason beside it.
+//
+// The shape, the same on every cloud (2026-12-05): a control plane that clears
+// BOTH floors above (4+ vCPU, 32 GiB — the old 16 GiB defaults were the sizes
+// MinControlPlaneMemoryGiB was measured failing on), and FEWER, LARGER workers
+// of ~8 vCPU / 32-64 GiB on SSD-class disks. Many 4-vCPU workers each held a
+// slice of the ~90 node-local volumes, so a drained or replaced node stranded
+// the pods pinned to it; an 8-vCPU worker carries twice the pods per volume
+// set and per kubelet. The production profile requests ~18 vCPU and ~100-128
+// GiB: three such workers carry it, two are the floor the autoscaler trims to.
+// The quota budget per cloud is written beside each entry and in the examples.
 var machineDefaults = map[string]MachineDefaults{
 	"aws": {
 		Region: "us-east-1",
-		// m6i.xlarge: 4 vCPU / 16 GiB, the cheapest non-burstable shape that
-		// meets the control-plane floor above (was r6i.large, 2 vCPU).
-		ControlPlaneMachineType: "m6i.xlarge",
-		// r6i.xlarge: 4 vCPU / 32 GiB. The shape that carried the full catalogue
-		// on four workers; JVM-heavy packages bind on memory before CPU. Was
-		// already the compute-mode worker default; EKS (t3.large, burstable
-		// 2 vCPU / 8 GiB), scale-up (t3.medium) and the preflight (t3.medium)
-		// now agree with it.
-		WorkerMachineType: "r6i.xlarge",
+		// r6i.xlarge: 4 vCPU / 32 GiB. m6i.xlarge (16 GiB, the previous default)
+		// had kube-apiserver OOM-killed five times on 2026-10-31.
+		ControlPlaneMachineType: "r6i.xlarge",
+		// r6i.2xlarge: 8 vCPU / 64 GiB (was r6i.xlarge, 4 / 32). JVM-heavy
+		// packages bind on memory before CPU, and memory-optimised is the most
+		// GiB per vCPU of quota. Budget (Running On-Demand Standard vCPUs): 4 + 3
+		// workers x 8 + the 8-vCPU models node = 36 to start, 44 at 4 workers.
+		WorkerMachineType: "r6i.2xlarge",
 		WorkerCount:       2,
 		DiskSizeGB:        256,
-		DiskType:          "gp3", // gp3: same price as gp2 with a 3000 IOPS floor
+		DiskType:          "gp3", // gp3: same price as gp2 with a 3000 IOPS / 125 MB/s floor
 	},
 	"azure": {
 		Region: "eastus",
-		// Standard_D4s_v5: 4 vCPU / 16 GiB, non-burstable (was Standard_D2s_v3).
-		ControlPlaneMachineType: "Standard_D4s_v5",
-		// Standard_E4bds_v5: 4 vCPU / 32 GiB, 8 data-disk slots — the size every
-		// verified Azure bring-up used. Was Standard_D2s_v3 (2 vCPU / 8 GiB),
-		// inherited from the provider-wide size; AKS's own default
-		// (Standard_D4s_v5) was unreachable behind it.
-		WorkerMachineType: "Standard_E4bds_v5",
+		// Standard_E4bds_v5: 4 vCPU / 32 GiB (was Standard_D4s_v5, 16 GiB).
+		ControlPlaneMachineType: "Standard_E4bds_v5",
+		// Standard_E8bds_v5: 8 vCPU / 64 GiB, 16 data-disk slots (was
+		// Standard_E4bds_v5). Control plane, workers and the models node
+		// (Standard_E8bds_v5) all draw on ONE family quota, standardEBDSv5Family:
+		// 36 vCPU to start, 44 at 4 workers — request 48 for it and for Total
+		// Regional vCPUs.
+		WorkerMachineType: "Standard_E8bds_v5",
 		WorkerCount:       2,
 		DiskSizeGB:        256,
-		// Standard_LRS kept: changing a disk type changes the bill of every
-		// config that does not name one. Premium_LRS (what the shipped configs
-		// set) is the faster choice for etcd.
-		DiskType: "Standard_LRS",
+		// Premium_LRS (a P15 at 256 GiB, 1100 IOPS / 125 MB/s). Was Standard_LRS,
+		// a spinning disk at 500 IOPS / 60 MB/s: the GCP pd-standard failure
+		// (containerd stalls, nodes NotReady under CI load) waiting to happen.
+		// Every default size above is premium-storage capable ("s" in the name).
+		DiskType: "Premium_LRS",
 	},
 	"gcp": {
 		Region: "us-central1",
-		// e2-standard-4: 4 vCPU / 16 GiB (was e2-standard-2).
-		ControlPlaneMachineType: "e2-standard-4",
-		// e2-standard-4 for workers too (was e2-standard-2 in compute mode and
-		// e2-standard-2 in GKE, behind a dead e2-standard-4 constant). A new GCP
-		// project's CPUS_ALL_REGIONS quota is 12: 1 control plane + 2 workers at
-		// 4 vCPU fits it exactly, an 8-vCPU worker default would not boot.
-		WorkerMachineType: "e2-standard-4",
+		// e2-highmem-4: 4 vCPU / 32 GiB, the same vCPU quota as e2-standard-4
+		// (the previous default, 16 GiB).
+		ControlPlaneMachineType: "e2-highmem-4",
+		// e2-highmem-8: 8 vCPU / 64 GiB (was e2-standard-4). Budget (CPUS and
+		// CPUS_ALL_REGIONS): 4 + 3 x 8 + the n2-highmem-8 models node = 36 to
+		// start, 44 at 4 workers. A new project's 12-vCPU CPUS_ALL_REGIONS fits
+		// no configuration that runs the platform; request 48.
+		WorkerMachineType: "e2-highmem-8",
 		WorkerCount:       2,
 		// 256 GiB (was 20 in compute mode and in GKE; GKE's 100 was dead code):
 		// 20 GB cannot even hold the image cache, and the node taints itself
 		// disk-pressure and stops scheduling.
 		DiskSizeGB: 256,
-		DiskType:   "pd-standard",
+		// auto: pd-balanced where SSD_TOTAL_GB holds the boot disks, else
+		// pd-standard with a warning naming the quota to raise (gcp/disk_auto.go).
+		// The GCP provider applies it for an unset disk_type itself; this entry
+		// records it.
+		DiskType: "auto",
 	},
 	"digitalocean": {
 		Region: "nyc1",
-		// s-8vcpu-16gb for both roles (was s-2vcpu-2gb for both). The droplet
-		// catalogue has no non-premium 4 vCPU / 16 GiB slug; this is the size
-		// every verified DigitalOcean bring-up used, and the production profile
-		// settles at 6–8 of them.
-		ControlPlaneMachineType: "s-8vcpu-16gb",
-		WorkerMachineType:       "s-8vcpu-16gb",
-		WorkerCount:             2,
-		// Disk size and type are fixed by the droplet slug.
+		// m-4vcpu-32gb: 4 dedicated vCPU / 32 GiB (was s-8vcpu-16gb, on which
+		// the live control plane hit MemoryPressure twice on 2026-11-03).
+		ControlPlaneMachineType: "m-4vcpu-32gb",
+		// g-8vcpu-32gb: 8 dedicated vCPU / 32 GiB (was s-8vcpu-16gb, shared
+		// CPU). The production profile settled at 6-8 of the old size and OOM-
+		// packed them; three of these carry it. DigitalOcean has no vCPU quota,
+		// only a droplet limit: 1 + 3 workers + 1 models node = 5 droplets.
+		WorkerMachineType: "g-8vcpu-32gb",
+		WorkerCount:       2,
+		// Disk size and type are fixed by the droplet slug (local NVMe SSD).
 	},
 	"civo": {
 		Region: "LON1",
-		// g3.large: 4 vCPU / 8 GB instance, the control-plane size every shipped
-		// Civo config pins (was g4s.kube.medium, a 2 vCPU KUBERNETES size used
-		// for an instance).
-		ControlPlaneMachineType: "g3.large",
-		// g3.xlarge: 6 vCPU / 16 GB for compute-mode workers.
-		WorkerMachineType: "g3.xlarge",
-		// g4s.kube.large: 4 vCPU / 8 GB for managed (k3s) pools — the size the
-		// shipped example uses. Managed pools take KUBE sizes only.
-		ManagedWorkerMachineType: "g4s.kube.large",
+		// g3.2xlarge: 8 vCPU / 32 GB instance (compute mode only; was g3.large,
+		// 8 GB). Civo has no 4 vCPU / 32 GB instance.
+		ControlPlaneMachineType: "g3.2xlarge",
+		// g3.2xlarge for compute-mode workers too (was g3.xlarge, 6 / 16).
+		WorkerMachineType: "g3.2xlarge",
+		// g4c.kube.small: 8 vCPU / 16 GB for managed (k3s) pools (was
+		// g4s.kube.large, 4 / 8). In managed mode the k3s server runs ON a pool
+		// node, and on 4 x g4s.kube.large it stopped answering three minutes
+		// into the GitOps phase on two clusters (2026-10-09). Managed pools take
+		// KUBE sizes only. Budget: 3 nodes = 24 cores / 48 GB of the account's
+		// RAM quota (64 GB measured) — the models node (64 GB) needs a raise.
+		ManagedWorkerMachineType: "g4c.kube.small",
 		WorkerCount:              2,
 	},
 	// custom (bring-your-own hosts, or clusterMode: provided) and kind create no
@@ -491,7 +510,7 @@ var RecommendedControlPlaneMachineType = map[string]string{
 	"aws":          "r6i.xlarge",        // 4 vCPU / 32 GiB
 	"azure":        "Standard_E4bds_v5", // 4 vCPU / 32 GiB (what the shipped Azure config already runs)
 	"gcp":          "e2-highmem-4",      // 4 vCPU / 32 GiB, same vCPU quota as e2-standard-4
-	"digitalocean": "g-8vcpu-32gb",      // 8 dedicated vCPU / 32 GiB (m-4vcpu-32gb is the cheaper 4 vCPU option)
+	"digitalocean": "m-4vcpu-32gb",      // 4 dedicated vCPU / 32 GiB (g-8vcpu-32gb for 8 vCPU)
 	"civo":         "g3.2xlarge",        // 8 vCPU / 32 GB instance (compute mode)
 }
 
@@ -629,14 +648,16 @@ func ControlPlaneSizeWarning(providerName, machineType string) string {
 // from the top level too (GCP flattens its `config:` section into the top
 // level, where environment clusterConfig values also land — so an environment
 // `machineType` sizes a GCP control plane that nothing else names).
+// The key names live in config.LegacySizeKeys, which config validation also
+// reads to refuse a legacy key that the role keys leave with nothing to size.
 var legacySizeKeys = map[string]struct {
 	keys     []string
 	topLevel bool
 }{
-	"azure":        {keys: []string{"vmSize", "machineType"}},
-	"gcp":          {keys: []string{"machineType", "machine_type"}, topLevel: true},
-	"digitalocean": {keys: []string{"droplet_size"}},
-	"civo":         {keys: []string{"size"}},
+	"azure":        {keys: config.LegacySizeKeys["azure"]},
+	"gcp":          {keys: config.LegacySizeKeys["gcp"], topLevel: true},
+	"digitalocean": {keys: config.LegacySizeKeys["digitalocean"]},
+	"civo":         {keys: config.LegacySizeKeys["civo"]},
 }
 
 // LegacySize returns the provider's legacy single size from a provider map,

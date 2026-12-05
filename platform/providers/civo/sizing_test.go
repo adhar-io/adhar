@@ -43,13 +43,13 @@ func TestCivoSizingFlowsFromTheProviderBlock(t *testing.T) {
 
 func TestCivoDefaultsOnlyWhenUnset(t *testing.T) {
 	cfg, _ := parseProviderConfig(map[string]interface{}{"region": "LON1"})
-	if got := cfg.controlPlaneSize(nil); got != "g3.large" {
-		t.Errorf("default control plane = %s (was g4s.kube.medium)", got)
+	if got := cfg.controlPlaneSize(nil); got != "g3.2xlarge" {
+		t.Errorf("default control plane = %s (was g3.large)", got)
 	}
-	if got := cfg.workerSize("", "", false); got != "g3.xlarge" {
+	if got := cfg.workerSize("", "", false); got != "g3.2xlarge" {
 		t.Errorf("default compute worker = %s (an INSTANCE size)", got)
 	}
-	if got := cfg.workerSize("", "", true); got != "g4s.kube.large" {
+	if got := cfg.workerSize("", "", true); got != "g4c.kube.small" {
 		t.Errorf("default managed worker = %s (a KUBE size)", got)
 	}
 	if cfg.ComputeImage != "" {
@@ -58,7 +58,7 @@ func TestCivoDefaultsOnlyWhenUnset(t *testing.T) {
 }
 
 func TestCivoShippedConfigsBuildTheSameMachines(t *testing.T) {
-	for file, worker := range map[string]string{"config.civo.yaml": "g4c.kube.small", "examples/civo-config.yaml": "g4s.kube.large"} {
+	for file, worker := range map[string]string{"config.civo.yaml": "g4c.kube.small", "examples/civo-config.yaml": "g4c.kube.small"} {
 		for _, env := range []string{"dev", "test", "prod"} {
 			t.Run(file+"/"+env, func(t *testing.T) {
 				spec, m := shippedEnv(t, file, env)
@@ -70,8 +70,9 @@ func TestCivoShippedConfigsBuildTheSameMachines(t *testing.T) {
 				if len(pools) != 1 || pools[0].Size != worker || pools[0].Count != 3 {
 					t.Errorf("pools = %+v, built 3 x %s before", pools, worker)
 				}
-				// disk_image was never read; compute mode keeps ubuntu-jammy.
-				if cfg.ComputeImage != "" || cfg.DefaultNodeCount != 3 {
+				// disk_image and default_node_count were never read (removed);
+				// compute mode keeps ubuntu-jammy.
+				if cfg.ComputeImage != "" || cfg.DefaultNodeCount != 0 {
 					t.Errorf("image=%q default_node_count=%d", cfg.ComputeImage, cfg.DefaultNodeCount)
 				}
 			})

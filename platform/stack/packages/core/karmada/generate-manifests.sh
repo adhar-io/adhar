@@ -65,6 +65,38 @@ for d in docs:
     ann['argocd.argoproj.io/hook-delete-policy'] = 'BeforeHookCreation'
     changed.append(f"{meta.get('name')} -> {hook}")
 
+# Helm runs `pre-install` ONCE, at install. As a PreSync hook it runs on EVERY
+# sync, and the chart's pre-install issues a brand-new CA, serving cert and
+# kubeconfig each time and server-side-applies them over karmada-cert,
+# karmada-kubeconfig and karmada-webhook-cert. etcd loads its CA once, at start,
+# so after the first re-sync every Karmada component presented a certificate
+# from CA #2 to an etcd that trusts only CA #1 — `tls: unknown certificate
+# authority`, karmada-apiserver "error creating storage factory: context
+# deadline exceeded", and everything that talks to it crash-looping behind it
+# (GCP, 2026-12-05: 160 restarts in 13 h). Issue the PKI once: when all three
+# Secrets already exist the hook does nothing. (pre-upgrade, which re-stamps the
+# EXISTING CA into the static-resources and CRD-patch ConfigMaps, is unchanged.)
+# Guard: TestKarmadaPreInstallIssuesThePKIOnlyOnce.
+APPLY = 'kubectl apply --server-side -f /opt/configs/'
+GUARDED = (
+    'if kubectl get secret karmada-cert karmada-kubeconfig karmada-webhook-cert -n adhar-system >/dev/null 2>&1; then\n'
+    '  echo "karmada PKI already issued (karmada-cert, karmada-kubeconfig, karmada-webhook-cert exist): not re-issuing it"\n'
+    '  exit 0\n'
+    'fi\n'
+    + APPLY
+)
+guarded = 0
+for d in docs:
+    if d.get('kind') != 'Job' or d['metadata'].get('name') != 'karmada-pre-install':
+        continue
+    for c in d['spec']['template']['spec']['containers']:
+        cmd = c.get('command') or []
+        if cmd and APPLY in cmd[-1] and GUARDED not in cmd[-1]:
+            cmd[-1] = cmd[-1].replace(APPLY, GUARDED, 1)
+            guarded += 1
+if guarded != 1:
+    sys.exit('karmada-pre-install: expected exactly one `%s` to guard, found %d — the chart changed; re-check how it issues its PKI' % (APPLY, guarded))
+
 with open(path, 'w') as f:
     f.write('\n---\n'.join(yaml.safe_dump(d, sort_keys=False) for d in docs))
 print('argo hooks set on %d Job(s): %s' % (len(changed), ', '.join(changed)))

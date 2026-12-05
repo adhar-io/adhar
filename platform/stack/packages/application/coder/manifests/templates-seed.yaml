@@ -117,9 +117,10 @@ data:
     # and on a fresh platform the provider arrives only when
     # oidc-reload (wave 13) restarts Coder — after this seed (wave 12)
     # — so the seed crash-looped, the reload never ran, and the
-    # platform had no template at all (Azure, 2026-10-28). The Console
-    # links a person's Gitea account before it opens a repository, and
-    # the bounded clone below explains the link when it is missing.
+    # platform had no template at all (Azure, 2026-10-28). Nor is one
+    # needed any more: git reaches Gitea with the person's own
+    # platform-issued token (adhar-git.tf, git-credentials.yaml), so
+    # there is nothing to link, in the Console or anywhere else.
 
     resource "coder_script" "clone_repo" {
       agent_id           = coder_agent.main.id
@@ -163,12 +164,11 @@ data:
           git config --global user.name "$OWNER"
         git config --global --get user.email >/dev/null 2>&1 || \
           git config --global user.email '${data.coder_workspace_owner.me.email}'
-        # No credential helper is configured on purpose. git falls
-        # back to GIT_ASKPASS, which the agent points at Coder — so
-        # each fetch/push is answered with the person's own live Gitea
-        # token instead of a copy cached on the volume. A `store`
-        # helper would write that token to disk in plain text and keep
-        # serving it after the person's access was revoked.
+        # Gitea credentials come from the helper the agent's
+        # environment names (GIT_CONFIG_*, adhar-git.tf): the person's
+        # own token, issued by the platform and read on every call from
+        # their Secret, mounted read-only. Nothing is written to this
+        # volume — a `store` helper would keep serving a revoked token.
         #
         # Stop git from refusing the checkout when the home volume's
         # ownership does not match (a restored PVC, a changed fsGroup).
@@ -206,38 +206,53 @@ data:
           echo "repository already checked out at $DEST"
           exit 0
         fi
-        # GIT_ASKPASS is exported into this session by the agent and
-        # resolves to the person's Gitea token via Coder's external
-        # auth provider (values.yaml CODER_EXTERNAL_AUTH_0_*), so a
-        # PRIVATE repository clones here too. A public one still
-        # clones when nobody has authorised Gitea yet, which is why
-        # this is not fatal on failure: the workspace must come up
-        # either way so the person can fix it from the terminal.
-        # A placeholder left by an earlier start that could not
-        # clone is removed first, or git refuses the non-empty
-        # destination.
-        if [ -f "$DEST/README-ADHAR.md" ]; then
-          rm -f "$DEST/README-ADHAR.md"
-          rmdir "$DEST" 2>/dev/null || true
-        fi
-        echo "cloning $REPO into $DEST"
-        # Bounded: with Gitea not linked yet, GIT_ASKPASS waits for
-        # the person indefinitely and the editor opened on nothing.
-        # Two minutes covers a large repository over the in-cluster
-        # Service; after that the folder explains what to do.
-        if ! timeout 120 git clone "$REPO" "$DEST"; then
-          echo "clone failed — if $REPO is private, link Gitea once"
-          echo "under Coder -> Account -> External Authentication,"
-          echo "then re-run: git clone $REPO $DEST"
+        # The credential helper answers with the person's own token,
+        # so a PRIVATE repository clones here too, with no prompt and
+        # no browser. Not fatal on failure: the workspace must come up
+        # either way so the person can fix it from the terminal. A
+        # placeholder left by an earlier start that could not clone is
+        # removed first, or git refuses the non-empty destination.
+        CRED=/opt/adhar/gitea/token
+        unplace() {
+          if [ -f "$DEST/README-ADHAR.md" ]; then
+            rm -f "$DEST/README-ADHAR.md"
+            rmdir "$DEST" 2>/dev/null || true
+          fi
+        }
+        place() { # place <why...>: say in the folder why it is empty
           mkdir -p "$DEST"
-          printf '%s\n' "# Not checked out yet" "" \
-            "Coder could not clone $REPO into this folder." "" \
-            "If the repository is private, link your Gitea account once:" \
-            "Coder -> your avatar -> Account -> External Authentication -> Gitea." \
+          printf '%s\n' "# Not checked out yet" "" "Coder could not clone $REPO into this folder." "" "$@" "" \
             "Then, in a terminal (this file must go first):" "" \
             "    rm README-ADHAR.md && git clone $REPO ." "" \
             "Restarting the workspace clones it automatically." > "$DEST/README-ADHAR.md"
+        }
+        # Bounded: two minutes covers a large repository over the
+        # in-cluster Service. Without a credential the helper stops git
+        # at once with a plain message (it never falls through to an
+        # askpass prompt nobody would see).
+        clone() { echo "cloning $REPO into $DEST"; timeout 120 git clone "$REPO" "$DEST"; }
+        unplace
+        clone && exit 0
+        if [ ! -s "$CRED" ]; then
+          # A brand-new person: the platform issues the credential a few
+          # minutes after their Gitea account exists, and the mounted
+          # Secret fills in without a restart. Wait for it here — the
+          # IDE is already open — and clone the moment it lands.
+          place "Your Gitea credential has not been issued yet. The platform issues one" \
+            "a few minutes after your Gitea account exists; this folder is cloned as" \
+            "soon as it arrives (this workspace waits up to ten minutes for it)."
+          i=0
+          while [ ! -s "$CRED" ] && [ "$i" -lt 60 ]; do sleep 10; i=$((i + 1)); done
+          if [ -s "$CRED" ]; then
+            unplace
+            clone && exit 0
+          else
+            echo "no Gitea credential after ten minutes; see $DEST/README-ADHAR.md"
+            exit 0
+          fi
         fi
+        place "The repository may not exist, or your Gitea account may not have access" \
+          "to it. Check it in Gitea, or ask a platform admin."
       EOT
     }
     TF
@@ -247,6 +262,82 @@ data:
     # parameter still opens home).
     sed -i 's|url          = "http://localhost:13337?folder=/home/coder"|url          = "http://localhost:13337?folder=${local.workspace_folder}"|' /tmp/tpl/${TEMPLATE_NAME}/main.tf
     grep -q 'folder=${local.workspace_folder}' /tmp/tpl/${TEMPLATE_NAME}/main.tf || { echo "starter changed shape: code-server url not patched"; exit 1; }
+
+    # 5b. Gitea credentials, issued by the platform (git-credentials.yaml).
+    #
+    #    The workspace pod mounts ITS OWNER'S Secret — the name is computed
+    #    from the owner's email, which a person cannot change in Coder, and
+    #    never from a parameter — and the platform's credential helper, and
+    #    the agent's environment points git at that helper. Both volumes are
+    #    optional: a workspace started before the Secret exists still starts,
+    #    and the file fills in when the platform issues it. The pod mounts no
+    #    ServiceAccount token: a shell in it must not be able to ask the API
+    #    for anybody's Secret (they all live in this namespace).
+    #
+    #    The three snippets go into the starter's main.tf, each before an
+    #    exact line of it; a starter that changed shape fails the seed
+    #    loudly instead of pushing a template without credentials.
+    # >>> git-credentials (exercised by coder_git_credentials_test.go)
+    T=${TPL_ROOT:-/tmp/tpl}
+    cat > ${T}/${TEMPLATE_NAME}/adhar-git.tf <<'TF'
+    # ─── Added by the Adhar platform: the owner's Gitea credential ───
+    locals {
+      gitea_credential_secret = "coder-git-${substr(sha256(lower(data.coder_workspace_owner.me.email)), 0, 20)}"
+    }
+    TF
+    cat > ${T}/agent-env.snip <<'TF'
+      env = {
+        GIT_CONFIG_COUNT   = "1"
+        GIT_CONFIG_KEY_0   = "credential.helper"
+        GIT_CONFIG_VALUE_0 = "/opt/adhar/git/git-credential-adhar-gitea"
+      }
+    TF
+    cat > ${T}/pod.snip <<'TF'
+            automount_service_account_token = false
+            volume {
+              name = "adhar-gitea-credential"
+              secret {
+                secret_name  = local.gitea_credential_secret
+                optional     = true
+                default_mode = "0444"
+              }
+            }
+            volume {
+              name = "adhar-git-helper"
+              config_map {
+                name         = "coder-git-credential-helper"
+                optional     = true
+                default_mode = "0555"
+              }
+            }
+    TF
+    cat > ${T}/container.snip <<'TF'
+              volume_mount {
+                mount_path = "/opt/adhar/gitea"
+                name       = "adhar-gitea-credential"
+                read_only  = true
+              }
+              volume_mount {
+                mount_path = "/opt/adhar/git"
+                name       = "adhar-git-helper"
+                read_only  = true
+              }
+    TF
+    # insert_before <file> <exact line> <snippet>: once, before the first match.
+    insert_before() {
+      awk -v anchor="$2" -v snip="$3" '
+        !done && $0 == anchor { while ((getline l < snip) > 0) print l; done = 1 }
+        { print }
+        END { if (!done) exit 3 }' "$1" > "$1.new" && mv "$1.new" "$1"
+    }
+    MAIN=${T}/${TEMPLATE_NAME}/main.tf
+    insert_before "${MAIN}" '  startup_script = <<-EOT' ${T}/agent-env.snip \
+      || { echo "starter changed shape: coder_agent startup_script not found"; exit 1; }
+    insert_before "${MAIN}" '        security_context {' ${T}/pod.snip \
+      || { echo "starter changed shape: pod security_context not found"; exit 1; }
+    insert_before "${MAIN}" '          volume_mount {' ${T}/container.snip \
+      || { echo "starter changed shape: container volume_mount not found"; exit 1; }
+    # <<< git-credentials
 
     cat > /tmp/tpl/${TEMPLATE_NAME}/adhar-ide-apps.tf <<'TF'
     # ─── Added by the Adhar platform: desktop IDE entry points ───
@@ -301,7 +392,7 @@ data:
       --directory "/tmp/tpl/${TEMPLATE_NAME}" \
       --variable "namespace=${WORKSPACE_NAMESPACE}" \
       --variable "use_kubeconfig=false" \
-      --message "Adhar platform ${IDE_REVISION}: per-repository workspaces (git_repo), git identity + Gitea push credentials, code-server + IntelliJ IDEA + VS Code Desktop, no Welcome tab, 1h idle autostop" \
+      --message "Adhar platform ${IDE_REVISION}: per-repository workspaces (git_repo), git identity + platform-issued Gitea credentials (no link step), code-server + IntelliJ IDEA + VS Code Desktop, no Welcome tab, 1h idle autostop" \
       --yes
     # Stop an idle workspace after an hour, and stamp the revision so
     # step 3 can recognise it.
@@ -372,8 +463,11 @@ spec:
             # run (2026-10-27). v8: no coder_external_auth declaration — Coder
             # refuses the push until the provider is loaded, which on a fresh
             # platform deadlocked this seed against oidc-reload (2026-10-28).
+            # v9: platform-issued Gitea credentials — the owner's Secret and
+            # the credential helper mounted, no ServiceAccount token, the clone
+            # waits for a credential not issued yet (2026-12-05).
             - name: IDE_REVISION
-              value: adhar-ide-v8
+              value: adhar-ide-v9
           # The script lives in ConfigMap coder-templates-seed (above): Argo CD
           # leaves PostSync hooks out of sync status, so a change made only inside
           # this Job never re-ran it (the v7 template sat unpublished, 2026-10-27).

@@ -397,3 +397,27 @@ apiVersion: "apps/v1"
 kind: "Deployment"
 metadata: {"name": "adhar-console", "namespace": "adhar-system"}
 spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "hostPID": true, "volumes": [{"name": "host", "hostPath": {"path": "/sys/fs/bpf"}}], "containers": [{"name": "app", "image": "ghcr.io/acme/app:1.4.2", "ports": [{"containerPort": 4244, "hostPort": 4244}], "securityContext": {"privileged": true, "capabilities": {"add": ["SYS_ADMIN"]}, "seLinuxOptions": {"type": "spc_t"}, "seccompProfile": {"type": "Unconfined"}}}]}}}
+---
+# Trivy's node-collector Job and its pod: host paths and the host PID namespace
+# by design, nothing else (2026-12-05) — excepted for those two policies only.
+apiVersion: "batch/v1"
+kind: "Job"
+metadata: {"name": "node-collector-6bf5769d58", "namespace": "adhar-system"}
+spec: {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostPID": true, "volumes": [{"name": "var-lib-kubelet", "hostPath": {"path": "/var/lib/kubelet"}}], "containers": [{"name": "node-collector", "image": "ghcr.io/aquasecurity/node-collector:0.3.1", "securityContext": {"privileged": false, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": {"drop": ["ALL"]}}}], "restartPolicy": "Never"}}}
+---
+apiVersion: "v1"
+kind: "Pod"
+metadata: {"name": "node-collector-6bf5769d58-jzd62", "namespace": "adhar-system"}
+spec: {"hostPID": true, "volumes": [{"name": "var-lib-kubelet", "hostPath": {"path": "/var/lib/kubelet"}}], "containers": [{"name": "node-collector", "image": "ghcr.io/aquasecurity/node-collector:0.3.1", "securityContext": {"privileged": false, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": {"drop": ["ALL"]}}}], "restartPolicy": "Never"}
+---
+# The same name in a team namespace is not the platform's collector.
+apiVersion: "batch/v1"
+kind: "Job"
+metadata: {"name": "node-collector-6bf5769d58", "namespace": "shop-dev"}
+spec: {"template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostPID": true, "volumes": [{"name": "var-lib-kubelet", "hostPath": {"path": "/var/lib/kubelet"}}], "containers": [{"name": "node-collector", "image": "ghcr.io/aquasecurity/node-collector:0.3.1", "securityContext": {"privileged": false, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": {"drop": ["ALL"]}}}], "restartPolicy": "Never"}}}
+---
+# GCP's PD CSI node driver lives in its own namespace, not kube-system.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata: {"name": "csi-gce-pd-node", "namespace": "gce-pd-csi-driver"}
+spec: {"selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"hostNetwork": true, "volumes": [{"name": "kubelet-dir", "hostPath": {"path": "/var/lib/kubelet"}}], "containers": [{"name": "gce-pd-driver", "image": "registry.k8s.io/cloud-provider-gcp/gcp-compute-persistent-disk-csi-driver:v1.17.4", "securityContext": {"privileged": true}}]}}}

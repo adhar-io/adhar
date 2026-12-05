@@ -59,14 +59,14 @@ func TestTheScanGateExcusesOnlyUnreachableBuildpackCVEs(t *testing.T) {
 	// --ignore-unfixed is a project POLICY now, off unless a reviewer turns it
 	// on — never a hardcoded flag on the scan.
 	if strings.Count(raw, "--ignore-unfixed") != 1 ||
-		!strings.Contains(raw, `[ "$(params.ignoreUnfixed)" = "true" ] && UNFIXED="--ignore-unfixed"`) ||
+		!strings.Contains(raw, `[ "${PARAM_IGNORE_UNFIXED}" = "true" ] && UNFIXED="--ignore-unfixed"`) ||
 		!strings.Contains(raw, `{name: ignoreUnfixed, type: string, default: "false"}`) {
 		t.Error("--ignore-unfixed must only come from the ignoreUnfixed param, which defaults to false")
 	}
 	for _, want := range []string{
 		`{name: severity, type: string, default: "HIGH,CRITICAL"}`,
 		`{name: blocking, type: string, default: "true"}`,
-		`if [ "$VERDICT" = fail ] && [ "$(params.blocking)" = "true" ]; then`,
+		`if [ "$VERDICT" = fail ] && [ "${PARAM_BLOCKING}" = "true" ]; then`,
 	} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("the scan no longer fails the pipeline by default (missing %q); a gate that only "+

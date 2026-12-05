@@ -58,6 +58,8 @@ func (v *SchemaValidator) ValidateConfig(config *Config) error {
 
 	// Regions, counts, autoscaling ranges, disk sizes and node groups.
 	v.validateSizing(config)
+	// One setting stated in two places that disagree (duplicates.go).
+	v.validateDuplicateSettings(config)
 	for _, e := range ValidateBatchSettings(config.GlobalSettings.Batch) {
 		v.addError(e.field, e.value, e.msg)
 	}
@@ -317,10 +319,9 @@ func (v *SchemaValidator) validateEnvironmentTemplates(templates map[string]Envi
 	}
 
 	for name, template := range templates {
-		if len(template.ClusterConfig) == 0 {
-			v.addError(fmt.Sprintf("environmentTemplates.%s.clusterConfig", name), template.ClusterConfig, "cluster config cannot be empty")
-		}
-
+		// A template's clusterConfig may be empty. Requiring an entry made every
+		// shipped config carry `autoScale: "true"`, a key nothing reads — the
+		// autoscaling block is what turns the autoscaler on.
 		if len(template.CoreServices) == 0 {
 			v.addError(fmt.Sprintf("environmentTemplates.%s.coreServices", name), template.CoreServices, "core services cannot be empty")
 		}

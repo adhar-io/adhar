@@ -1,4 +1,4 @@
-# Falco — runtime threat detection for the platform (chart falcosecurity/falco 9.1.0).
+# Falco — runtime threat detection for the platform (chart falcosecurity/falco 9.2.2, Falco 0.45.2).
 #
 # Every key here is a deliberate deviation from the chart defaults; regenerate
 # manifests/install.yaml with ./generate-manifests.sh after editing.
@@ -33,7 +33,31 @@ driver:
   enabled: true
   # The modern eBPF probe needs no kernel module and no driver build on the
   # node — the only variant that works on every cloud image the platform uses.
+  #
+  # It needs Falco >= 0.45.1 (libs 0.26.1 / driver 11.0.1). Kernel commit
+  # 77515ab12e49 ("bpf: Mark signal tracepoint siginfo arguments as scalar",
+  # the CVE-2026-98062 fix) exposes `info` to tp_btf programs as a scalar, and
+  # Falco 0.44's `signal_deliver` program dereferences it directly: the
+  # verifier rejects it ("R9 invalid mem access 'scalar'"), and because the
+  # modern probe loads as ONE object every agent exits with "Initialization
+  # issues during scap_init" — all nodes, zero events (GCP 7.0.0-1018-gcp,
+  # 2026-12-05). falcosecurity/libs#3119 reads it via BPF_CORE_READ, which
+  # loads on old and new kernels alike. The fix is the version, not the driver
+  # kind: kmod would need a module build for every cloud kernel.
+  # (TestFalcoModernProbeLoadsOnScalarSiginfoKernels)
   kind: modern_ebpf
+
+# The agent belongs on EVERY node. The chart tolerates only the control plane,
+# so the dedicated pools the platform taints NoSchedule (the models pool,
+# adhar.io/models; the batch pool, adhar.io/batch) ran with no runtime
+# detection at all: 5 agents on a 6-node GCP cluster (2026-12-05), the missing
+# one on the node that runs model servers loading third-party weights. A
+# DaemonSet places one pod per node, so tolerating every NoSchedule taint adds
+# exactly the tainted nodes. NoExecute stays untolerated: a node draining its
+# pods is not one to keep an agent pinned to. (TestFalcoWatchesEveryNodePool)
+tolerations:
+  - operator: Exists
+    effect: NoSchedule
 
 # Pod LABELS come from the k8s-metacollector, not from the container runtime:
 # the runtime gives Falco a pod's namespace and name (k8s.ns.name, k8s.pod.name)

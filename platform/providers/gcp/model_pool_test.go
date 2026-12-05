@@ -91,11 +91,11 @@ func TestTheModelsNodeDiskIsPdBalancedAndCountsAgainstSSDQuota(t *testing.T) {
 		{Name: "workers", Replicas: 2},
 		{Name: globals.ModelNodeGroupName, Replicas: 1, DiskSizeGB: 200, DiskType: "pd-balanced"},
 	}}
-	needs := gcpDiskNeeds(spec, 256, "pd-standard", "pd-standard")
+	needs := gcpDiskNeeds(spec, 256, 256, "pd-standard", "pd-standard")
 	if needs["DISKS_TOTAL_GB"] != 3*256 || needs["SSD_TOTAL_GB"] != 200 {
 		t.Errorf("disk needs = %v, want 768 GB standard + 200 GB SSD", needs)
 	}
-	if got := gcpDiskShape(spec, 256, "pd-standard", "pd-standard", "SSD_TOTAL_GB"); !strings.Contains(got, "200 GB pd-balanced (models)") {
+	if got := gcpDiskShape(spec, 256, 256, "pd-standard", "pd-standard", "SSD_TOTAL_GB"); !strings.Contains(got, "200 GB pd-balanced (models)") {
 		t.Errorf("SSD shape = %q", got)
 	}
 }

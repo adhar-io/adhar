@@ -197,7 +197,7 @@ func TestDenoDependencyFetchIsRetried(t *testing.T) {
 	}
 	// The BUILD must not be swept into the same retry: a compile error is a
 	// verdict, and retrying it three times only delays the report.
-	if strings.Contains(s, "until deno $(params.command)") {
+	if strings.Contains(s, "until deno ${PARAM_COMMAND}") || strings.Contains(s, "until deno $(params.command)") {
 		t.Error("the build command must not be retried — only the dependency fetch is transient")
 	}
 }

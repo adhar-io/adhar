@@ -686,16 +686,13 @@ func NewProvider(config *Config) (*Provider, error) {
 	// for the control plane AND every worker, and it made AKS's own default
 	// unreachable. Sizes resolve per role through controlPlaneSize/workerSize.
 	if config.DiskSizeGB == 0 {
-		// 256 GiB. Two things share this disk. The containerd image cache alone
-		// measured 35 GiB on a worker, which at 50 took the node over the
-		// disk-eviction threshold and tainted it NoSchedule — that is why it
-		// was raised to 100. It is 256 now because the platform's default
-		// StorageClass is node-local (globals.DefaultStorageClass): every
-		// PersistentVolume that does not explicitly ask for block storage is a
-		// directory on THIS disk. A cloud block volume would cost one of the
-		// VM's data-disk attach slots, and 8 slots per Standard_E4bds_v5 does
-		// not go far against the ~90 claims the enabled packages make.
-		config.DiskSizeGB = 256
+		// 256 GiB (provider.MachineDefaultsFor). Two things share this disk. The
+		// containerd image cache alone measured 35 GiB on a worker, which at 50
+		// took the node over the disk-eviction threshold and tainted it
+		// NoSchedule. And the platform's default StorageClass is node-local
+		// (globals.DefaultStorageClass): every PersistentVolume that does not
+		// explicitly ask for block storage is a directory on THIS disk.
+		config.DiskSizeGB = provider.MachineDefaultsFor("azure").DiskSizeGB
 	}
 	if config.ImagePublisher == "" {
 		config.ImagePublisher = "Canonical"
@@ -713,7 +710,9 @@ func NewProvider(config *Config) (*Provider, error) {
 		config.SubnetCIDR = "10.1.1.0/24"
 	}
 	if config.DiskType == "" {
-		config.DiskType = "Standard_LRS"
+		// Premium_LRS (provider.MachineDefaultsFor): Standard_LRS, the default
+		// until 2026-12-05, is a spinning disk.
+		config.DiskType = provider.MachineDefaultsFor("azure").DiskType
 	}
 
 	// Create Azure credentials using multiple authentication methods

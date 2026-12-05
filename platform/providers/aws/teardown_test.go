@@ -182,8 +182,8 @@ func TestPlannedShapeMatchesWhatCreateWillBuild(t *testing.T) {
 		t.Errorf("instance type = %q, want the node group's m5.xlarge", got)
 	}
 	// The size the compute path will actually build (the defaults table), not
-	// the t3.medium this used to assume while the compute path built r6i.xlarge.
-	if got, want := plannedInstanceType(&types.ClusterSpec{}, nil), (&Config{}).workerType("", "", false); got != want || got != "r6i.xlarge" {
+	// the t3.medium this used to assume while the compute path built its table default.
+	if got, want := plannedInstanceType(&types.ClusterSpec{}, nil), (&Config{}).workerType("", "", false); got != want || got != "r6i.2xlarge" {
 		t.Errorf("instance type = %q, want the compute path's own default %q", got, want)
 	}
 	// providers.aws.config.workerMachineType is what an empty spec measures.

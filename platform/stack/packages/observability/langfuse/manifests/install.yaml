@@ -316,6 +316,13 @@ spec:
         - mountPath: /etc/adhar-ca
           name: adhar-ca
           readOnly: true
+        startupProbe:
+          httpGet:
+            path: /api/public/health
+            port: http
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 180
       priorityClassName: adhar-node-bound
       enableServiceLinks: false
 ---

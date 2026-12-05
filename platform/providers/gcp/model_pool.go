@@ -140,8 +140,9 @@ func (p *Provider) ProbeGPUQuota(ctx context.Context, m provider.ModelMachine, n
 // own disk (the models pool's pd-balanced, whatever the provider's) against
 // the metric its type counts toward — only pd-standard is DISKS_TOTAL_GB,
 // everything else (pd-balanced, pd-ssd) is SSD_TOTAL_GB. The control plane
-// takes the provider's disk.
-func gcpDiskNeeds(spec *types.ClusterSpec, defaultGB int64, cpType, defaultType string) map[string]int64 {
+// takes the provider's disk at cpGB (a pd-standard disk `auto` chose is larger
+// than the configured size, disk_auto.go).
+func gcpDiskNeeds(spec *types.ClusterSpec, cpGB, defaultGB int64, cpType, defaultType string) map[string]int64 {
 	out := map[string]int64{}
 	add := func(n int, gb int64, diskType string) {
 		if n <= 0 {
@@ -153,7 +154,7 @@ func gcpDiskNeeds(spec *types.ClusterSpec, defaultGB int64, cpType, defaultType 
 	if cp <= 0 {
 		cp = 1
 	}
-	add(cp, defaultGB, cpType)
+	add(cp, cpGB, cpType)
 	for _, g := range spec.NodeGroups {
 		gb, dt := defaultGB, defaultType
 		if g.DiskSizeGB > 0 {
@@ -187,7 +188,7 @@ func gcpCountsAgainstRegionalCPUS(machineType string) bool {
 
 // gcpDiskShape says which nodes make up a disk metric's need ("3 x 256 GB
 // pd-standard"), for the quota message.
-func gcpDiskShape(spec *types.ClusterSpec, defaultGB int64, cpType, defaultType, metric string) string {
+func gcpDiskShape(spec *types.ClusterSpec, cpGB, defaultGB int64, cpType, defaultType, metric string) string {
 	var parts []string
 	add := func(n int, gb int64, dt, what string) {
 		if n > 0 && gcpDiskMetric(dt) == metric {
@@ -201,7 +202,7 @@ func gcpDiskShape(spec *types.ClusterSpec, defaultGB int64, cpType, defaultType,
 	if cp <= 0 {
 		cp = 1
 	}
-	add(cp, defaultGB, cpType, "control plane")
+	add(cp, cpGB, cpType, "control plane")
 	for _, g := range spec.NodeGroups {
 		gb, dt := defaultGB, defaultType
 		if g.DiskSizeGB > 0 {

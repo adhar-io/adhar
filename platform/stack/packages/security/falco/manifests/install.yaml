@@ -8,7 +8,7 @@ metadata:
   name: falco-falcosidekick-ui
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -16,7 +16,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: ui
   annotations:
-
 ---
 # Source: falco/charts/falcosidekick/templates/rbac.yaml
 apiVersion: v1
@@ -24,7 +23,6 @@ kind: ServiceAccount
 metadata:
   name: falco-falcosidekick
   namespace: adhar-system
-
 ---
 # Source: falco/charts/k8s-metacollector/templates/serviceaccount.yaml
 apiVersion: v1
@@ -33,13 +31,12 @@ metadata:
   name: falco-k8s-metacollector
   namespace: adhar-system
   labels:
-    helm.sh/chart: k8s-metacollector-0.1.10
+    helm.sh/chart: k8s-metacollector-0.3.3
     app.kubernetes.io/name: k8s-metacollector
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.1.1"
+    app.kubernetes.io/version: "0.1.5"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: "metadata-collector"
-
 ---
 # Source: falco/templates/serviceaccount.yaml
 apiVersion: v1
@@ -48,12 +45,11 @@ metadata:
   name: falco
   namespace: adhar-system
   labels:
-    helm.sh/chart: falco-9.1.0
+    helm.sh/chart: falco-9.2.2
     app.kubernetes.io/name: falco
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.44.1"
+    app.kubernetes.io/version: "0.45.2"
     app.kubernetes.io/managed-by: Helm
-
 ---
 # Source: falco/charts/falcosidekick/templates/secrets-ui.yaml
 apiVersion: v1
@@ -62,7 +58,7 @@ metadata:
   name: falco-falcosidekick-ui
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -73,7 +69,6 @@ metadata:
 type: Opaque
 data:
   FALCOSIDEKICK_UI_USER: "YWRtaW46YWRtaW4="
-
 ---
 # Source: falco/charts/falcosidekick/templates/secrets-ui.yaml
 apiVersion: v1
@@ -82,7 +77,7 @@ metadata:
   name: falco-falcosidekick-ui-redis
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -92,7 +87,6 @@ metadata:
   annotations:
 type: Opaque
 data:
-
 ---
 # Source: falco/charts/falcosidekick/templates/secrets.yaml
 apiVersion: v1
@@ -101,7 +95,7 @@ metadata:
   name: falco-falcosidekick
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -619,7 +613,7 @@ metadata:
   name: falco-falcosidekick-ui-redis
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -643,7 +637,6 @@ data:
       sleep 3
     done
     exit 1
-
 ---
 # Source: falco/templates/configmap.yaml
 apiVersion: v1
@@ -652,10 +645,10 @@ metadata:
   name: falco
   namespace: adhar-system
   labels:
-    helm.sh/chart: falco-9.1.0
+    helm.sh/chart: falco-9.2.2
     app.kubernetes.io/name: falco
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.44.1"
+    app.kubernetes.io/version: "0.45.2"
     app.kubernetes.io/managed-by: Helm
 data:
   falco.yaml: |-
@@ -815,7 +808,6 @@ data:
       ssl_certificate: /etc/falco/falco.pem
       ssl_enabled: false
       threadiness: 0
-
 ---
 # Source: falco/templates/falcoctl-configmap.yaml
 apiVersion: v1
@@ -824,10 +816,10 @@ metadata:
   name: falco-falcoctl
   namespace: adhar-system
   labels:
-    helm.sh/chart: falco-9.1.0
+    helm.sh/chart: falco-9.2.2
     app.kubernetes.io/name: falco
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.44.1"
+    app.kubernetes.io/version: "0.45.2"
     app.kubernetes.io/managed-by: Helm
 data:
   falcoctl.yaml: |-
@@ -847,15 +839,14 @@ data:
         pluginsDir: /plugins
         refs:
         - falco-rules:5
-        - ghcr.io/falcosecurity/plugins/plugin/k8smeta:0.4.1
-        - ghcr.io/falcosecurity/plugins/plugin/container:0.7.1
+        - ghcr.io/falcosecurity/plugins/plugin/k8smeta:0.4.2
+        - ghcr.io/falcosecurity/plugins/plugin/container:0.7.6
         resolveDeps: true
         rulesfilesDir: /rulesfiles
         stateDir: /artifactstate
     indexes:
     - name: falcosecurity
       url: https://falcosecurity.github.io/falcoctl/index.yaml
-
 ---
 # Source: falco/templates/rules-configmap.yaml
 apiVersion: v1
@@ -864,10 +855,10 @@ metadata:
   name: falco-rules
   namespace: adhar-system
   labels:
-    helm.sh/chart: falco-9.1.0
+    helm.sh/chart: falco-9.2.2
     app.kubernetes.io/name: falco
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.44.1"
+    app.kubernetes.io/version: "0.45.2"
     app.kubernetes.io/managed-by: Helm
 data:
   adhar-platform.yaml: |-
@@ -947,10 +938,10 @@ kind: ClusterRole
 metadata:
   name: falco-k8s-metacollector
   labels:
-    helm.sh/chart: k8s-metacollector-0.1.10
+    helm.sh/chart: k8s-metacollector-0.3.3
     app.kubernetes.io/name: k8s-metacollector
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.1.1"
+    app.kubernetes.io/version: "0.1.5"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: "metadata-collector"
 rules:
@@ -984,7 +975,6 @@ rules:
       - get
       - list
       - watch
-
 ---
 # Source: falco/charts/k8s-metacollector/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -992,10 +982,10 @@ kind: ClusterRoleBinding
 metadata:
   name: falco-k8s-metacollector
   labels:
-    helm.sh/chart: k8s-metacollector-0.1.10
+    helm.sh/chart: k8s-metacollector-0.3.3
     app.kubernetes.io/name: k8s-metacollector
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.1.1"
+    app.kubernetes.io/version: "0.1.5"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: "metadata-collector"
 roleRef:
@@ -1006,7 +996,6 @@ subjects:
   - kind: ServiceAccount
     name: falco-k8s-metacollector
     namespace: adhar-system
-
 ---
 # Source: falco/charts/falcosidekick/templates/rbac-ui.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1015,7 +1004,7 @@ metadata:
   name: falco-falcosidekick-ui
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -1024,7 +1013,6 @@ metadata:
     app.kubernetes.io/component: ui
   annotations:
 rules: []
-
 ---
 # Source: falco/charts/falcosidekick/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1033,7 +1021,7 @@ metadata:
   name: falco-falcosidekick
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -1048,7 +1036,6 @@ rules:
     - endpoints
   verbs:
     - get
-
 ---
 # Source: falco/charts/falcosidekick/templates/rbac-ui.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1057,7 +1044,7 @@ metadata:
   name: falco-falcosidekick-ui
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -1071,7 +1058,6 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: falco-falcosidekick-ui
-
 ---
 # Source: falco/charts/falcosidekick/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1080,7 +1066,7 @@ metadata:
   name: falco-falcosidekick
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -1094,7 +1080,6 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: falco-falcosidekick
-
 ---
 # Source: falco/charts/falcosidekick/templates/service-ui.yaml
 apiVersion: v1
@@ -1103,7 +1088,7 @@ metadata:
   name: falco-falcosidekick-ui
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -1122,7 +1107,6 @@ spec:
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/component: ui
-
 ---
 # Source: falco/charts/falcosidekick/templates/service-ui.yaml
 apiVersion: v1
@@ -1131,7 +1115,7 @@ metadata:
   name: falco-falcosidekick-ui-redis
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -1149,7 +1133,6 @@ spec:
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/component: ui-redis
-
 ---
 # Source: falco/charts/falcosidekick/templates/service.yaml
 apiVersion: v1
@@ -1158,7 +1141,7 @@ metadata:
   name: falco-falcosidekick
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -1182,7 +1165,6 @@ spec:
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/component: core
-
 ---
 # Source: falco/charts/k8s-metacollector/templates/service.yaml
 apiVersion: v1
@@ -1191,10 +1173,10 @@ metadata:
   name: falco-k8s-metacollector
   namespace: adhar-system
   labels:
-    helm.sh/chart: k8s-metacollector-0.1.10
+    helm.sh/chart: k8s-metacollector-0.3.3
     app.kubernetes.io/name: k8s-metacollector
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.1.1"
+    app.kubernetes.io/version: "0.1.5"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: "metadata-collector"
 spec:
@@ -1215,7 +1197,6 @@ spec:
   selector:
     app.kubernetes.io/name: k8s-metacollector
     app.kubernetes.io/instance: falco
-
 ---
 # Source: falco/templates/service.yaml
 apiVersion: v1
@@ -1224,10 +1205,10 @@ metadata:
   name: falco-metrics
   namespace: adhar-system
   labels:
-    helm.sh/chart: falco-9.1.0
+    helm.sh/chart: falco-9.2.2
     app.kubernetes.io/name: falco
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.44.1"
+    app.kubernetes.io/version: "0.45.2"
     app.kubernetes.io/managed-by: Helm
     type: "falco-metrics"
 spec:
@@ -1240,7 +1221,6 @@ spec:
   selector:
     app.kubernetes.io/name: falco
     app.kubernetes.io/instance: falco
-
 ---
 # Source: falco/templates/daemonset.yaml
 apiVersion: apps/v1
@@ -1249,10 +1229,10 @@ metadata:
   name: falco
   namespace: adhar-system
   labels:
-    helm.sh/chart: falco-9.1.0
+    helm.sh/chart: falco-9.2.2
     app.kubernetes.io/name: falco
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.44.1"
+    app.kubernetes.io/version: "0.45.2"
     app.kubernetes.io/managed-by: Helm
 spec:
   selector:
@@ -1266,19 +1246,17 @@ spec:
         app.kubernetes.io/name: falco
         app.kubernetes.io/instance: falco
       annotations:
-        checksum/config: 2c4847638b023736bce1ecdbca1a7dca662b239978d7133b792811b82855c1d9
-        checksum/rules: 0f139d89e154d901c7afc9231fc9df2691546a141af81a4a4dcd226247775c78
+        checksum/config: 2ceddcd84097e85edfb87da6a544b93d9b70a159003fde169371c21b1269679a
+        checksum/rules: 77596653e6250a4fc0871f42e79a4f59319111feb98b69a0793121ccfdcaa51c
         checksum/certs: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
     spec:
       serviceAccountName: falco
       tolerations:
         - effect: NoSchedule
-          key: node-role.kubernetes.io/master
-        - effect: NoSchedule
-          key: node-role.kubernetes.io/control-plane
+          operator: Exists
       containers:
         - name: falco
-          image: docker.io/falcosecurity/falco:0.44.1
+          image: docker.io/falcosecurity/falco:0.45.2
           imagePullPolicy: IfNotPresent
           resources:
             limits:
@@ -1332,26 +1310,29 @@ spec:
               path: /healthz
               port: 8765
           volumeMounts:
-            - mountPath: /host/var/run/docker.sock
+            - mountPath: /host/var/run
               name: container-engine-socket-0
-            - mountPath: /host/run/podman/podman.sock
+            - mountPath: /host/run/podman
               name: container-engine-socket-1
-            - mountPath: /host/run/host-containerd/containerd.sock
+            - mountPath: /host/run/host-containerd
               name: container-engine-socket-2
-            - mountPath: /host/run/containerd/containerd.sock
+            - mountPath: /host/run/containerd
               name: container-engine-socket-3
-            - mountPath: /host/run/crio/crio.sock
+            - mountPath: /host/run/crio
               name: container-engine-socket-4
-            - mountPath: /host/run/k3s/containerd/containerd.sock
+            - mountPath: /host/run/k3s/containerd
               name: container-engine-socket-5
             - mountPath: /etc/falco
               name: rulesfiles-install-dir
             - mountPath: /usr/share/falco/plugins
               name: plugins-install-dir
+            - mountPath: /etc/falco/config.d
+              name: specialized-falco-configs
             - mountPath: /root/.falco
               name: root-falco-fs
             - mountPath: /host/proc
               name: proc-fs
+              readOnly: true
             - mountPath: /host/etc
               name: etc-fs
               readOnly: true
@@ -1364,7 +1345,7 @@ spec:
             - mountPath: /etc/falco/rules.d
               name: rules-volume
         - name: falcoctl-artifact-follow
-          image: docker.io/falcosecurity/falcoctl:0.13.0
+          image: docker.io/falcosecurity/falcoctl:0.14.3
           imagePullPolicy: IfNotPresent
           args:
             - artifact
@@ -1382,7 +1363,7 @@ spec:
               name: artifact-state-dir
       initContainers:
         - name: falcoctl-artifact-install
-          image: docker.io/falcosecurity/falcoctl:0.13.0
+          image: docker.io/falcosecurity/falcoctl:0.14.3
           imagePullPolicy: IfNotPresent
           args:
             - artifact
@@ -1400,23 +1381,25 @@ spec:
               name: artifact-state-dir
       volumes:
         - hostPath:
-            path: /var/run/docker.sock
+            path: /var/run
           name: container-engine-socket-0
         - hostPath:
-            path: /run/podman/podman.sock
+            path: /run/podman
           name: container-engine-socket-1
         - hostPath:
-            path: /run/host-containerd/containerd.sock
+            path: /run/host-containerd
           name: container-engine-socket-2
         - hostPath:
-            path: /run/containerd/containerd.sock
+            path: /run/containerd
           name: container-engine-socket-3
         - hostPath:
-            path: /run/crio/crio.sock
+            path: /run/crio
           name: container-engine-socket-4
         - hostPath:
-            path: /run/k3s/containerd/containerd.sock
+            path: /run/k3s/containerd
           name: container-engine-socket-5
+        - name: specialized-falco-configs
+          emptyDir: {}
         - name: plugins-install-dir
           emptyDir: {}
         - name: rulesfiles-install-dir
@@ -1444,7 +1427,7 @@ spec:
           hostPath:
             path: /proc
         - name: falcoctl-config-volume
-          configMap: 
+          configMap:
             name: falco-falcoctl
             items:
               - key: falcoctl.yaml
@@ -1460,7 +1443,6 @@ spec:
             name: falco-rules
   updateStrategy:
     type: RollingUpdate
-
 ---
 # Source: falco/charts/falcosidekick/templates/deployment-ui.yaml
 apiVersion: apps/v1
@@ -1469,7 +1451,7 @@ metadata:
   name: falco-falcosidekick-ui
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -1487,7 +1469,7 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: falcosidekick-0.12.1
+        helm.sh/chart: falcosidekick-0.14.1
         app.kubernetes.io/name: falcosidekick
         app.kubernetes.io/instance: falco
         app.kubernetes.io/version: "2.31.1"
@@ -1501,7 +1483,7 @@ spec:
         runAsUser: 1234
       initContainers:
         - name: wait-redis
-          image: "docker.io/redis/redis-stack:7.2.0-v11"
+          image: "docker.io/redis/redis-stack-server:7.2.0-v11"
           command:
             - sh
             - -c
@@ -1554,7 +1536,6 @@ spec:
             items:
               - key: ping-redis.sh
                 path: ping-redis.sh
-
 ---
 # Source: falco/charts/falcosidekick/templates/deployment.yaml
 apiVersion: apps/v1
@@ -1563,7 +1544,7 @@ metadata:
   name: falco-falcosidekick
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -1581,7 +1562,7 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: falcosidekick-0.12.1
+        helm.sh/chart: falcosidekick-0.14.1
         app.kubernetes.io/name: falcosidekick
         app.kubernetes.io/instance: falco
         app.kubernetes.io/version: "2.31.1"
@@ -1589,7 +1570,7 @@ spec:
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/component: core
       annotations:
-        checksum/config: 9498550172220831c4097aa4a0a09aec529ca0f153b96298c6846896562ad9f7
+        checksum/config: 974c0996ef12495ba9e0b862805062e9c6ac5e196fe50ccb95cf625b11577b7e
     spec:
       serviceAccountName: falco-falcosidekick
       securityContext:
@@ -1597,7 +1578,7 @@ spec:
         runAsUser: 1234
       containers:
         - name: falcosidekick
-          image: "docker.io/falcosecurity/falcosidekick:2.32.0"
+          image: "docker.io/falcosecurity/falcosidekick:2.35.1"
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -1643,7 +1624,6 @@ spec:
               value: ""
           resources:
             {}
-
 ---
 # Source: falco/charts/k8s-metacollector/templates/deployment.yaml
 apiVersion: apps/v1
@@ -1652,10 +1632,10 @@ metadata:
   name: falco-k8s-metacollector
   namespace: adhar-system
   labels:
-    helm.sh/chart: k8s-metacollector-0.1.10
+    helm.sh/chart: k8s-metacollector-0.3.3
     app.kubernetes.io/name: k8s-metacollector
     app.kubernetes.io/instance: falco
-    app.kubernetes.io/version: "0.1.1"
+    app.kubernetes.io/version: "0.1.5"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: "metadata-collector"
 spec:
@@ -1682,7 +1662,7 @@ spec:
             capabilities:
               drop:
               - ALL
-          image: "docker.io/falcosecurity/k8s-metacollector:0.1.1"
+          image: "docker.io/falcosecurity/k8s-metacollector:0.1.5"
           imagePullPolicy: IfNotPresent
           command:
             - /meta-collector
@@ -1714,7 +1694,6 @@ spec:
             timeoutSeconds: 5
           resources:
             {}
-
 ---
 # Source: falco/charts/falcosidekick/templates/deployment-ui.yaml
 apiVersion: apps/v1
@@ -1723,7 +1702,7 @@ metadata:
   name: falco-falcosidekick-ui-redis
   namespace: adhar-system
   labels:
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/name: falcosidekick
     app.kubernetes.io/instance: falco
     app.kubernetes.io/version: "2.31.1"
@@ -1741,7 +1720,7 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: falcosidekick-0.12.1
+        helm.sh/chart: falcosidekick-0.14.1
         app.kubernetes.io/name: falcosidekick
         app.kubernetes.io/instance: falco
         app.kubernetes.io/version: "2.31.1"
@@ -1752,7 +1731,7 @@ spec:
       serviceAccountName: falco-falcosidekick-ui
       containers:
         - name: redis
-          image: "docker.io/redis/redis-stack:7.2.0-v11"
+          image: "docker.io/redis/redis-stack-server:7.2.0-v11"
           imagePullPolicy: IfNotPresent
           args: []
           ports:
@@ -1800,7 +1779,7 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: falcosidekick
-    helm.sh/chart: falcosidekick-0.12.1
+    helm.sh/chart: falcosidekick-0.14.1
     app.kubernetes.io/instance: falco
     app.kubernetes.io/managed-by: Helm
   annotations:
@@ -1808,8 +1787,7 @@ metadata:
 spec:
   containers:
     - name: curl
-      image: appropriate/curl
+      image: curlimages/curl
       command: ['curl']
-      args:  ["-X", "POST", 'falco-falcosidekick:2801/ping']
+      args:  ["-X", "POST", 'falco-falcosidekick:2801/healthz']
   restartPolicy: Never
-

@@ -555,7 +555,6 @@ spec:
       image: ghcr.io/sigstore/cosign/cosign:v2.4.1
       env:
         - {name: COSIGN_PASSWORD, value: adhar}
-        - {name: COSIGN_REPOSITORY, value: "harbor-core.adhar-system.svc.cluster.local/library/sample-app"}
         # Same HTTPS-with-private-CA story as cosign-sign / trivy-scan.
         - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/harbor-ca"}
       args:

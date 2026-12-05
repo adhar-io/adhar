@@ -48,16 +48,17 @@ func TestGCPDefaultsOnlyWhenUnset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.controlPlaneSize(nil); got != "e2-standard-4" {
-		t.Errorf("default control plane = %s (was e2-standard-2)", got)
+	if got := cfg.controlPlaneSize(nil); got != "e2-highmem-4" {
+		t.Errorf("default control plane = %s (was e2-standard-4)", got)
 	}
-	if got := cfg.workerSize("", "", false); got != "e2-standard-4" {
-		t.Errorf("default worker = %s (was e2-standard-2)", got)
+	if got := cfg.workerSize("", "", false); got != "e2-highmem-8" {
+		t.Errorf("default worker = %s (was e2-standard-4)", got)
 	}
-	// 1 control plane + 2 workers must fit a new project's 12-vCPU cap.
+	// 1 control plane + 2 workers: 4 + 16 = 20 vCPU. A new project's 12-vCPU
+	// CPUS_ALL_REGIONS fits no shape that runs the platform; the quota check names it.
 	spec := &types.ClusterSpec{NodeGroups: []types.NodeGroupSpec{{Name: "workers", Replicas: 2}}}
-	if cpus, shape, ok := cfg.plannedCPUs(spec); !ok || cpus != 12 {
-		t.Errorf("default cluster = %d vCPU (%s), want 12", cpus, shape)
+	if cpus, shape, ok := cfg.plannedCPUs(spec); !ok || cpus != 20 {
+		t.Errorf("default cluster = %d vCPU (%s), want 20", cpus, shape)
 	}
 }
 
@@ -115,9 +116,27 @@ func TestGCPShippedConfigsBuildTheSameMachines(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// The operator's file keeps its e2-standard-8 and 4 prod workers;
+				// the example ships the defaults (2026-12-05): e2-highmem-8, 3.
+				size := "e2-standard-8"
+				if file == "examples/gcp-config.yaml" {
+					size = "e2-highmem-8"
+					if env == "prod" {
+						workers = 3
+					}
+				}
 				got := []interface{}{cfg.controlPlaneSize(spec), cfg.workerSize(spec.NodeGroups[0].InstanceType, "", false),
 					spec.NodeGroups[0].Replicas, cfg.DiskSize, cfg.DiskType, cfg.Zone, cfg.SubnetCIDR, cfg.ImageFamily}
-				want := []interface{}{"e2-standard-8", "e2-standard-8", workers, int32(100), "pd-standard", "asia-southeast1-a", "10.20.0.0/16", "ubuntu-2404-lts-amd64"}
+				// The example ships `disk_type: auto` (disk_auto.go, 2026-12-05);
+				// the operator's own config.gcp.yaml may still pin pd-standard
+				// until it is switched.
+				disk := DiskTypeAuto
+				if file == "config.gcp.yaml" && cfg.DiskType == "pd-standard" {
+					disk = "pd-standard"
+				}
+				// 300 GB boot disks (2026-12-06): pd-standard throughput scales
+				// with size, and 100 GB stalled containerd under CI load.
+				want := []interface{}{size, size, workers, int32(300), disk, "asia-southeast1-a", "10.20.0.0/16", "ubuntu-2404-lts-amd64"}
 				for i := range want {
 					if got[i] != want[i] {
 						t.Errorf("resolved %v, built %v before", got, want)

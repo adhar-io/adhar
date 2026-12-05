@@ -78,7 +78,7 @@ func TestTheCiToolchainComesFromTheRepository(t *testing.T) {
 	// The buildpack build honours the detected JDK and a wrapper-pinned Maven
 	// before falling back to its own default.
 	for _, want := range []string{
-		`elif [ -n "$(params.jdkVersion)" ]; then`,
+		`elif [ -n "${PARAM_JDK_VERSION}" ]; then`,
 		`> /platform/env/BP_MAVEN_VERSION`,
 	} {
 		if !strings.Contains(build, want) {
@@ -121,7 +121,7 @@ func TestARetriedBuildStartsFromTheCheckout(t *testing.T) {
 	// building at /build-app gave JVM images CNB_APP_DIR=/build-app over a
 	// reused JRE layer still pointing at /workspace/source, and they exited 82
 	// at start (AWS, 2026-10-31).
-	if !strings.Contains(build, `"-app=/workspace/source/$(params.subdirectory)"`) ||
+	if !strings.Contains(build, `"-app=/workspace/source/${PARAM_SUBDIRECTORY}"`) ||
 		!strings.Contains(build, "- {name: build-app, mountPath: /workspace/source}") ||
 		!strings.Contains(build, "- {name: source, mountPath: /workspace/checkout}") {
 		t.Error("the lifecycle no longer builds at /workspace/source on a private copy; reused layers would point at a different app path")

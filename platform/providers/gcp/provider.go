@@ -432,12 +432,16 @@ type Config struct {
 	DiskSize         int32  `json:"diskSize"`
 	// DiskType is the boot disk: pd-standard, pd-balanced, pd-ssd… or `auto`
 	// (the default), resolved at create time against SSD_TOTAL_GB (disk_auto.go).
-	DiskType string `json:"diskType"`
+	DiskType     string `json:"diskType"`
+	ImageFamily  string `json:"imageFamily"`
+	ImageProject string `json:"imageProject"`
+
 	// resolvedCPDiskType / resolvedWorkerDiskType are what `auto` resolved to
 	// (or a scale path inherited from the cluster's workers).
 	resolvedCPDiskType, resolvedWorkerDiskType string
-	ImageFamily      string `json:"imageFamily"`
-	ImageProject     string `json:"imageProject"`
+	// resolvedPdStandardGB is the size `auto` gives a pd-standard boot disk it
+	// chose (0 = DiskSize): pd-standard throughput scales with size (disk_auto.go).
+	resolvedPdStandardGB int64
 }
 
 // NewProvider creates a new GCP provider instance
@@ -1637,7 +1641,8 @@ func (c *Config) quotaProblems(spec *types.ClusterSpec, limits, usage map[string
 	// pd-standard counts against DISKS_TOTAL_GB. Everything else is SSD — and
 	// a node group may carry its own disk (the models pool's pd-balanced), so
 	// the need is summed per metric, group by group (gcpDiskNeeds).
-	diskNeeds := gcpDiskNeeds(spec, diskPerNode, c.controlPlaneDiskType(), c.workerDiskType())
+	cpGB, workerGB := c.bootDiskGB(c.controlPlaneDiskType(), diskPerNode), c.bootDiskGB(c.workerDiskType(), diskPerNode)
+	diskNeeds := gcpDiskNeeds(spec, cpGB, workerGB, c.controlPlaneDiskType(), c.workerDiskType())
 
 	var problems []string
 	for _, diskMetric := range []string{"DISKS_TOTAL_GB", "SSD_TOTAL_GB"} {
@@ -1652,7 +1657,7 @@ func (c *Config) quotaProblems(spec *types.ClusterSpec, limits, usage map[string
 		if available := limit - usage[diskMetric]; float64(diskNeeded) > available {
 			problems = append(problems, fmt.Sprintf(
 				"%s: need %d GB (%s), %.0f GB available of %.0f GB limit — lower disk_size_gb, or use disk_type: pd-standard which counts against DISKS_TOTAL_GB instead, or request a quota increase",
-				diskMetric, diskNeeded, gcpDiskShape(spec, diskPerNode, c.controlPlaneDiskType(), c.workerDiskType(), diskMetric), available, limit))
+				diskMetric, diskNeeded, gcpDiskShape(spec, cpGB, workerGB, c.controlPlaneDiskType(), c.workerDiskType(), diskMetric), available, limit))
 		}
 	}
 
@@ -2427,10 +2432,9 @@ func (p *Provider) createComputeInstance(ctx context.Context, clusterName, insta
 	if diskSizeGb <= 0 {
 		diskSizeGb = int64(provider.MachineDefaultsFor("gcp").DiskSizeGB)
 	}
-	diskTypeName := p.config.workerDiskType()
-	if isMaster {
-		diskTypeName = p.config.controlPlaneDiskType()
-	}
+	diskTypeName := p.config.bootDiskType(isMaster)
+	// A pd-standard disk `auto` chose is sized for throughput (disk_auto.go).
+	diskSizeGb = p.config.bootDiskGB(diskTypeName, diskSizeGb)
 	// A models-pool node gets the pool's SSD-class disk whatever the general
 	// workers use: on pd-standard (the default) a model's weights load at
 	// ~14 MB/s (provider.ModelPoolDisk).
@@ -3034,7 +3038,9 @@ func (p *Provider) UpdateCluster(ctx context.Context, clusterID string, spec *ty
 			}
 		}
 		machineType := p.config.workerSize(groupType, workersMachineType(cluster.WorkerNodes, ""), false)
-		p.config.inheritAutoDiskType(cluster.WorkerNodes, "")
+		// Under `disk_type: auto`: SSD while the quota holds the new workers,
+		// else pd-standard with a warning (disk_auto.go).
+		p.resolveScaleDiskType(ctx, cluster.WorkerNodes, "", desiredWorkers-currentWorkers)
 
 		switch {
 		case desiredWorkers > currentWorkers:
@@ -3497,9 +3503,10 @@ func (p *Provider) scaleWorkers(ctx context.Context, clusterID, nodeGroupName, m
 		// e2-standard-4 ones.
 		// An EMPTY batch pool takes the pool's own type (scaleWorkerSize).
 		machineType = p.config.scaleWorkerSize(nodeGroupName, machineType, workersMachineType(infra.WorkerNodes, prefix))
-		// Under `disk_type: auto` the disk its workers already run, never a
-		// fresh resolution (disk_auto.go).
-		p.config.inheritAutoDiskType(infra.WorkerNodes, prefix)
+		// Under `disk_type: auto`: SSD while the quota holds the new workers,
+		// else pd-standard with a warning; the type the group runs when the
+		// quotas cannot be read (disk_auto.go).
+		p.resolveScaleDiskType(ctx, infra.WorkerNodes, prefix, len(plan.Add))
 		for _, name := range plan.Add {
 			nodeInfo, err := p.createComputeInstance(ctx, clusterName, name, subnetURL, machineType, false, sshPubKey, startupScript)
 			if err != nil {

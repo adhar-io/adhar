@@ -9,9 +9,10 @@ package adharplatform
 // devcontainer's postCreateCommand. These guards hold the seams that
 // nothing else checks before a cluster does:
 //
-//   - the seed names `data "coder_external_auth" "gitea"`, which Coder refuses
-//     to push until oidc-reload (wave 13) restarts it with the provider — so
-//     the seed runs in a LATER wave and still carries the no-provider fallback;
+//   - the init container clones with the person's PLATFORM-ISSUED Gitea
+//     credential and the template names no Coder external auth provider, so
+//     nobody is asked to link Gitea (coder_git_credentials_test.go holds the
+//     credential itself);
 //   - the Console creates a repository's workspace from the template named
 //     `devcontainer` with `git_repo` set and opens /home/coder/<repo>;
 //   - the builder image is pinned to a release, never `latest`.
@@ -71,39 +72,37 @@ func hookWave(t *testing.T, manifest, job string) int {
 	return 0
 }
 
-// Coder refuses `templates push` for a template naming an external auth
-// provider it has not loaded, and it loads the Gitea provider only when
-// oidc-reload restarts it (templates-seed.yaml learned this the hard way on
-// 2026-10-28). The devcontainer template needs the provider — the clone
-// happens in an init container, before any agent's GIT_ASKPASS exists — so its
-// seed must run after that restart AND cope with a platform where the provider
-// never arrives.
-func TestDevcontainerSeedRunsAfterCoderLoadsItsGiteaProvider(t *testing.T) {
-	mainTF, runSH, wave := coderDevcontainerTemplate(t)
-	reload := hookWave(t, coderReloadManifest, "coder-oidc-reload")
-	if wave <= reload {
-		t.Errorf("coder-devcontainer-template-seed runs at wave %d, coder-oidc-reload at %d: the seed names the gitea provider, so it must run after the reload loads it", wave, reload)
-	}
-
+// The init container clones before any agent exists. It used to take the
+// person's token from `data "coder_external_auth" "gitea"` (optional), which
+// tied the seed to oidc-reload, made Coder's own create-workspace page offer a
+// "Login with Gitea" step and left an unlinked person's private repository
+// uncloned. Now it uses the platform-issued credential mounted from the
+// owner's Secret, through the same helper the IDEs use (2026-12-05).
+func TestDevcontainerCloneNeedsNoGiteaLink(t *testing.T) {
+	mainTF, runSH, _ := coderDevcontainerTemplate(t)
 	tf := withoutComments(mainTF)
-	if !strings.Contains(tf, `data "coder_external_auth" "gitea"`) {
-		t.Fatal("main.tf declares no coder_external_auth gitea data source; the init container's clone has no token for private repositories")
+	if strings.Contains(tf, "coder_external_auth") || strings.Contains(tf, "GIT_TOKEN") {
+		t.Error("main.tf still takes the clone's token from Coder's Gitea external auth; a person who never linked Gitea cannot clone a private repository")
 	}
-	if !regexp.MustCompile(`data "coder_external_auth" "gitea" \{[^}]*optional\s*=\s*true`).MatchString(tf) {
-		t.Error("the gitea external auth must be optional = true, or every workspace build fails until its owner has linked Gitea")
+	if !strings.Contains(tf, `-c "credential.helper=$GIT_CREDENTIAL_HELPER"`) ||
+		!regexp.MustCompile(`name\s*=\s*"GIT_CREDENTIAL_HELPER"\s*value\s*=\s*"/opt/adhar/git/git-credential-adhar-gitea"`).MatchString(tf) {
+		t.Error("the init container's clone must go through the platform's credential helper")
 	}
-	if !strings.Contains(tf, "data.coder_external_auth.gitea.access_token") {
-		t.Error("the token is never handed to the init container (GIT_TOKEN)")
+	start := strings.Index(tf, "init_container {")
+	if start < 0 {
+		t.Fatal("main.tf has no init_container")
 	}
-	// The fallback the seed applies with sed must find its markers.
-	for _, marker := range []string{"# adhar:gitea-auth:begin", "# adhar:gitea-auth:end"} {
-		if !strings.Contains(mainTF, marker) {
-			t.Errorf("main.tf lacks the %q marker the seed's no-provider fallback deletes between", marker)
+	init := tf[start:]
+	if end := regexp.MustCompile(`\n\s+container \{`).FindStringIndex(init); end != nil {
+		init = init[:end[0]]
+	}
+	for _, mount := range []string{`mount_path = "/opt/adhar/gitea"`, `mount_path = "/opt/adhar/git"`} {
+		if !strings.Contains(init, mount) {
+			t.Errorf("the init container must mount %s: it clones before the agent exists", mount)
 		}
 	}
-	sh := withoutComments(runSH)
-	if !strings.Contains(sh, "not configured") || !strings.Contains(sh, "adhar:gitea-auth:begin") || !strings.Contains(sh, "-no-gitea-auth") {
-		t.Error("run.sh must push a provider-less copy (stamped -no-gitea-auth) when Coder answers that the gitea provider is not configured")
+	if sh := withoutComments(runSH); strings.Contains(sh, "no-gitea-auth") || strings.Contains(sh, "adhar:gitea-auth") {
+		t.Error("run.sh still carries the provider-less fallback for a provider the template no longer names")
 	}
 }
 

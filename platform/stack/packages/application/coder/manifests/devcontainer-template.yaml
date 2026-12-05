@@ -12,9 +12,10 @@
 # platform's half of it. What a workspace does, in order:
 #
 #   1. an init container clones the repository from Gitea into
-#      /home/coder/<repo> on the workspace's home volume (as the person, through
-#      Coder's Gitea external auth; a public repository clones without a link)
-#      and writes a build copy of its devcontainer.json;
+#      /home/coder/<repo> on the workspace's home volume (as the person, with
+#      the Gitea credential the platform issued them — git-credentials.yaml;
+#      a public repository clones without one) and writes a build copy of its
+#      devcontainer.json;
 #   2. envbuilder (ghcr.io/coder/envbuilder, Coder's daemonless devcontainer
 #      builder) builds the Dockerfile and the Features from that copy, with a
 #      layer cache on the home volume so a restart replays the build; a
@@ -30,7 +31,7 @@
 #      `.vscode/extensions.json` (+ customizations.vscode.extensions) are
 #      installed from Open VSX, and customizations.vscode.settings applied;
 #   5. the devcontainer's postCreateCommand runs once per version of
-#      `.devcontainer/`, after the editors are reachable, with the agent's git
+#      `.devcontainer/`, after the editors are reachable, with the person's git
 #      credentials in its environment;
 #   6. the IntelliJ plugins from `.idea/externalDependencies.xml`
 #      (+ customizations.jetbrains.plugins) are installed into every JetBrains
@@ -52,16 +53,20 @@
 # starts, which is why the clone happens in an init container and not in
 # envbuilder's own clone step.
 #
+# Git credentials (2026-12-05): the workspace pod mounts its OWNER'S Gitea
+# credential — Secret coder-git-<sha256(lowercased owner email)[:20]>, issued by
+# the platform (git-credentials.yaml), optional — and the platform's credential
+# helper, and the agent's environment points git at that helper. So the clone,
+# every IDE and postCreateCommand reach Gitea as the person with no link step.
+# The template used to name `data "coder_external_auth" "gitea"` (optional) for
+# the init container's clone; that made Coder's own create-workspace page offer
+# a "Login with Gitea" step and tied the seed to oidc-reload, and it is gone.
+# The pod mounts no ServiceAccount token.
+#
 # Same seed mechanism as templates-seed.yaml: a PostSync Job signs in as the
 # bootstrap owner and pushes the template, idempotently (the description
-# carries the revision). It runs at wave 14, AFTER oidc-reload (13) restarts
-# Coder with its Gitea external auth provider, because this template DOES name
-# `data "coder_external_auth" "gitea"` (optional): the clone needs a token
-# before any agent exists. Coder refuses to push a template naming a provider
-# it has not loaded, so the seed also carries a fallback — when the push is
-# refused for exactly that reason it pushes a copy without the provider (public
-# repositories only) and stamps the revision `-no-gitea-auth`, so the next sync
-# tries the real one again. Guards: coder_devcontainer_template_test.go.
+# carries the revision). Guards: coder_devcontainer_template_test.go,
+# coder_git_credentials_test.go.
 #
 # The Console (modules/develop/src/data/coder.ts) creates a repository's
 # workspace from the template named `devcontainer` when it exists, `kubernetes`
@@ -139,16 +144,6 @@ data:
     data "coder_workspace" "me" {}
     data "coder_workspace_owner" "me" {}
 
-    # adhar:gitea-auth:begin
-    # The person's Gitea token, for the clone the init container makes before
-    # any agent (and so any GIT_ASKPASS) exists. Optional: an account that has
-    # not linked Gitea still builds, and clones public repositories. The seed
-    # removes this block when Coder has not loaded the provider yet.
-    data "coder_external_auth" "gitea" {
-      id       = "gitea"
-      optional = true
-    }
-    # adhar:gitea-auth:end
 
     data "coder_parameter" "git_repo" {
       name         = "git_repo"
@@ -229,6 +224,10 @@ data:
       prepare_image       = "docker.io/alpine/k8s:1.37.1"
       code_server_version = "4.145.2"
       deployment_name     = "coder-${lower(data.coder_workspace.me.id)}"
+      # The owner's Gitea credential (git-credentials.yaml): named from the
+      # OWNER'S email, which a person cannot change in Coder — never from a
+      # parameter they could set.
+      gitea_credential_secret = "coder-git-${substr(sha256(lower(data.coder_workspace_owner.me.email)), 0, 20)}"
 
       # Runs as root in the init container, PVC mounted at /home/coder. Values
       # arrive as environment variables so this heredoc has no interpolation.
@@ -264,21 +263,25 @@ data:
           if [ -s /etc/adhar-ca/adhar-gateway.crt ]; then
             cat /etc/ssl/certs/ca-certificates.crt /etc/adhar-ca/adhar-gateway.crt > /tmp/ca.pem 2>/dev/null && CA=/tmp/ca.pem
           fi
-          # The token (if the person linked Gitea) answers git's credential
-          # prompt; nothing is written to the volume.
+          # The platform's credential helper answers with the person's own
+          # token (mounted from their Secret); nothing is written to the
+          # volume. Without a credential it stops git at once with a message.
           say "cloning $GIT_REPO into $WORKSPACE_FOLDER"
-          if GIT_TOKEN="$GIT_TOKEN" timeout 600 git -c "http.sslCAInfo=$CA" \
-               -c 'credential.helper=!f() { echo "username=oauth2"; echo "password=$GIT_TOKEN"; }; f' \
+          if timeout 600 git -c "http.sslCAInfo=$CA" \
+               -c "credential.helper=$GIT_CREDENTIAL_HELPER" \
                clone "$GIT_REPO" "$WORKSPACE_FOLDER"; then
             chown -R 1000:1000 "$WORKSPACE_FOLDER"
           else
-            say "clone failed — if $GIT_REPO is private, link Gitea once under Coder -> Account -> External Authentication, then restart the workspace"
+            if [ -s /opt/adhar/gitea/token ]; then
+              why="The repository may not exist, or your Gitea account may not have access to it."
+            else
+              why="Your Gitea credential has not been issued yet; the platform issues one a few minutes after your Gitea account exists."
+            fi
+            say "clone failed: $why Restart the workspace to try again."
             mkdir -p "$WORKSPACE_FOLDER"
             printf '%s\n' "# Not checked out yet" "" \
-              "Coder could not clone $GIT_REPO into this folder." "" \
-              "If the repository is private, link your Gitea account once:" \
-              "Coder -> your avatar -> Account -> External Authentication -> Gitea." \
-              "Then restart the workspace: the clone and the devcontainer build run on every start." > "$WORKSPACE_FOLDER/README-ADHAR.md"
+              "Coder could not clone $GIT_REPO into this folder." "" "$why" "" \
+              "Restart the workspace: the clone and the devcontainer build run on every start." > "$WORKSPACE_FOLDER/README-ADHAR.md"
             chown -R 1000:1000 "$WORKSPACE_FOLDER"
             plain clone-failed
             exit 0
@@ -367,6 +370,13 @@ data:
         ADHAR_WORKSPACE_FOLDER    = local.workspace_folder
         ADHAR_CODE_SERVER_VERSION = local.code_server_version
         ADHAR_OWNER_EMAIL         = data.coder_workspace_owner.me.email
+        # Every session, script and IDE reaches Gitea through the platform's
+        # credential helper (git-credentials.yaml): the person's own token,
+        # read from the mounted Secret on every call. Env, not ~/.gitconfig,
+        # so nothing is written to the volume.
+        GIT_CONFIG_COUNT   = "1"
+        GIT_CONFIG_KEY_0   = "credential.helper"
+        GIT_CONFIG_VALUE_0 = "/opt/adhar/git/git-credential-adhar-gitea"
       }
 
       metadata {
@@ -430,8 +440,8 @@ data:
         git config --global --get user.name  >/dev/null 2>&1 || git config --global user.name "$OWNER"
         git config --global --get user.email >/dev/null 2>&1 || git config --global user.email "$ADHAR_OWNER_EMAIL"
         # The checkout was cloned by root and chowned; a restored volume may
-        # not match either. No credential helper: GIT_ASKPASS (the agent's)
-        # answers with the person's live Gitea token.
+        # not match either. Credentials come from the platform's helper
+        # (GIT_CONFIG_* in the agent's environment), not from ~/.gitconfig.
         git config --global --add safe.directory '*'
 
         # ── 2. code-server, on the volume, pinned ──
@@ -478,7 +488,7 @@ data:
 
         # ── 4. The devcontainer's postCreateCommand, once per version ──
         # After the editors are up, as this user, with HOME on the volume and
-        # the agent's GIT_ASKPASS in the environment. The version is the
+        # the platform's credential helper in the environment. The version is the
         # content of .devcontainer/ (and a root devcontainer.json); the marker
         # is written only when the command succeeds, so a failed run is tried
         # again on the next start.
@@ -685,6 +695,10 @@ data:
             # anything decoding env strictly. Nothing here needs them.
             enable_service_links = false
             security_context {}
+            # A shell in this pod must not be able to ask the API for anything:
+            # every Secret on the platform, every person's Gitea credential
+            # included, lives in this namespace.
+            automount_service_account_token = false
 
             init_container {
               name              = "prepare"
@@ -696,8 +710,8 @@ data:
                 value = data.coder_parameter.git_repo.value
               }
               env {
-                name  = "GIT_TOKEN"
-                value = data.coder_external_auth.gitea.access_token
+                name  = "GIT_CREDENTIAL_HELPER"
+                value = "/opt/adhar/git/git-credential-adhar-gitea"
               }
               env {
                 name  = "WORKSPACE_FOLDER"
@@ -731,6 +745,16 @@ data:
               volume_mount {
                 mount_path = "/etc/adhar-ca"
                 name       = "adhar-ca"
+                read_only  = true
+              }
+              volume_mount {
+                mount_path = "/opt/adhar/gitea"
+                name       = "adhar-gitea-credential"
+                read_only  = true
+              }
+              volume_mount {
+                mount_path = "/opt/adhar/git"
+                name       = "adhar-git-helper"
                 read_only  = true
               }
             }
@@ -808,6 +832,18 @@ data:
                 name       = "home"
                 read_only  = false
               }
+              # Mount points survive envbuilder's build (it skips every mount,
+              # as it does /home/coder), so the agent sees both.
+              volume_mount {
+                mount_path = "/opt/adhar/gitea"
+                name       = "adhar-gitea-credential"
+                read_only  = true
+              }
+              volume_mount {
+                mount_path = "/opt/adhar/git"
+                name       = "adhar-git-helper"
+                read_only  = true
+              }
             }
 
             volume {
@@ -828,6 +864,27 @@ data:
                   key  = "tls.crt"
                   path = "adhar-gateway.crt"
                 }
+              }
+            }
+            # The owner's Gitea credential (token + username) and the platform's
+            # credential helper. Optional: a workspace started before the
+            # platform issued the credential still starts, and the file fills
+            # in without a restart. 0444/0555: the agent runs as whatever user
+            # the devcontainer names, and this pod is one person's.
+            volume {
+              name = "adhar-gitea-credential"
+              secret {
+                secret_name  = local.gitea_credential_secret
+                optional     = true
+                default_mode = "0444"
+              }
+            }
+            volume {
+              name = "adhar-git-helper"
+              config_map {
+                name         = "coder-git-credential-helper"
+                optional     = true
+                default_mode = "0555"
               }
             }
 
@@ -901,17 +958,13 @@ data:
     export CODER_SESSION_TOKEN
 
     # 3. Idempotency, revision-aware (as templates-seed.yaml): the description
-    #    carries ${TEMPLATE_REVISION}. Stamped `-no-gitea-auth`, the template
-    #    was pushed without its Gitea provider (step 5) and is tried again
-    #    with it; stamped exactly, there is nothing to do.
+    #    carries ${TEMPLATE_REVISION}; stamped exactly, there is nothing to do.
     TPL_JSON=$(/opt/coder templates list -o json 2>/dev/null || echo '[]')
-    HAVE=""
     if echo "${TPL_JSON}" | grep -q "\"name\": *\"${TEMPLATE_NAME}\""; then
       if echo "${TPL_JSON}" | grep -q "(${TEMPLATE_REVISION})"; then
         echo "template ${TEMPLATE_NAME} is already at ${TEMPLATE_REVISION}; nothing to do"
         exit 0
       fi
-      echo "${TPL_JSON}" | grep -q "(${TEMPLATE_REVISION}-no-gitea-auth)" && HAVE=no-gitea-auth
       echo "template ${TEMPLATE_NAME} is not at ${TEMPLATE_REVISION}; pushing a new version"
     fi
 
@@ -930,28 +983,12 @@ data:
       ! grep -qiE 'error|failed' /tmp/push.log
     }
 
+    # 5. Push. The template names no external auth provider (Gitea
+    #    credentials are platform-issued, git-credentials.yaml), so nothing
+    #    here depends on what Coder has loaded.
     STAMP="${TEMPLATE_REVISION}"
-    if ! push "Adhar platform ${TEMPLATE_REVISION}: devcontainer workspaces (envbuilder), extensions from .vscode/extensions.json, IntelliJ plugins from .idea/externalDependencies.xml, postCreateCommand once per version, 1h idle autostop"; then
-      # 5. Coder refuses a template naming a provider it has not loaded
-      #    (`external auth provider "gitea" is not configured`). On a platform
-      #    where the Gitea app is not registered yet, push without it rather
-      #    than leave no devcontainer template at all: public repositories
-      #    still clone, and the next sync tries the real one.
-      if grep -qi 'not configured' /tmp/push.log; then
-        if [ "${HAVE}" = no-gitea-auth ]; then
-          echo "Coder still has no gitea external auth provider; the ${TEMPLATE_REVISION}-no-gitea-auth version stays"
-          exit 0
-        fi
-        echo "Coder has no gitea external auth provider yet; pushing without it"
-        sed -i '/# adhar:gitea-auth:begin/,/# adhar:gitea-auth:end/d; s/data\.coder_external_auth\.gitea\.access_token/""/g' "/tmp/tpl/${TEMPLATE_NAME}/main.tf"
-        STAMP="${TEMPLATE_REVISION}-no-gitea-auth"
-        push "Adhar platform ${STAMP}: devcontainer workspaces without Gitea credentials (provider not loaded yet)" \
-          || { echo "push without the provider failed too; failing so the Job retries"; exit 1; }
-      else
-        echo "push failed; failing so the Job retries"
-        exit 1
-      fi
-    fi
+    push "Adhar platform ${TEMPLATE_REVISION}: devcontainer workspaces (envbuilder), platform-issued Gitea credentials (no link step), extensions from .vscode/extensions.json, IntelliJ plugins from .idea/externalDependencies.xml, postCreateCommand once per version, 1h idle autostop" \
+      || { echo "push failed; failing so the Job retries"; exit 1; }
 
     # 6. Stamp the revision and the idle autostop (as the kubernetes template:
     #    --default-ttl + --activity-bump = one hour after the person stops).
@@ -972,8 +1009,8 @@ metadata:
   annotations:
     argocd.argoproj.io/hook: PostSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-    # After oidc-reload (13): the template names the Gitea external auth
-    # provider, which Coder loads only when that hook restarts it.
+    # After oidc-reload (13), as it always ran. The template no longer names
+    # the Gitea external auth provider, so the order is no longer load-bearing.
     argocd.argoproj.io/sync-wave: "14"
 spec:
   backoffLimit: 10
@@ -1005,9 +1042,11 @@ spec:
             - name: TEMPLATE_NAME
               value: devcontainer
             # Bumped whenever main.tf changes. The template's description
-            # carries this marker (step 3 of run.sh).
+            # carries this marker (step 3 of run.sh). v2: platform-issued Gitea
+            # credentials, no coder_external_auth, no ServiceAccount token
+            # (2026-12-05).
             - name: TEMPLATE_REVISION
-              value: adhar-devcontainer-v1
+              value: adhar-devcontainer-v2
           # Both scripts live in tracked ConfigMaps: Argo CD leaves PostSync
           # hooks out of sync status, so a change made only inside this Job
           # never re-runs it (templates-seed.yaml, 2026-10-27).

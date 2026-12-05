@@ -63,7 +63,7 @@ func TestCIRunsE2EAndIntegrationSuitesBeforeSigning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(build), `printf '%s' "$(params.e2e)"           > "$(results.e2e.path)"`) {
+	if !strings.Contains(string(build), `printf '%s' "${PARAM_E2E}"           > "$(results.e2e.path)"`) {
 		t.Error("buildpacks-build does not pass the e2e flag through to its results")
 	}
 	passed := false

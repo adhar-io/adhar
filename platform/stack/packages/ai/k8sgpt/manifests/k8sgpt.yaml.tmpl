@@ -173,6 +173,13 @@ rules:
   - apiGroups: [aquasecurity.github.io]
     resources: [vulnerabilityreports, configauditreports]
     verbs: [get, list, watch]
+  # The Security analyzer walks RoleBindings and Roles (and their cluster
+  # twins) for wildcard grants. Without these it logged `cannot list resource
+  # "rolebindings" … at the cluster scope` on every run and reported nothing
+  # (GCP, 2026-12-05). RBAC objects only — never Secrets.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+    verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -212,6 +219,14 @@ spec:
     language: english
     # Retry a failed explanation with backoff instead of hammering the gateway
     # (and the budget) when a model is briefly unavailable.
+    #
+    # The backoff is a LATCH in operator v0.2.29: after maxRetries failed
+    # Analyze calls it sets a process-global `allowBackendAIRequest = false`
+    # and nothing ever sets it back. Results keep coming, with empty
+    # `details`, until the operator pod restarts. On GCP (2026-12-05) the
+    # thinking `fast` model tripped it on the first night and k8sgpt then
+    # explained nothing; recovery was `kubectl rollout restart` of
+    # k8sgpt-k8sgpt-operator-controller-manager once the model was fixed.
     backOff:
       enabled: true
       maxRetries: 5

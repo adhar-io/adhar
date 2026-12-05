@@ -349,19 +349,9 @@ func TestISMPoliciesCarryNoZeroValuesTheAPIServerDrops(t *testing.T) {
 	}
 }
 
-// The trivy node-collector runs once per node, the control plane included, and
-// the control plane is tainted NoSchedule: with no toleration its collector sat
-// Pending, was timed out and re-created, forever, and the master was never
-// assessed.
-func TestTrivyNodeCollectorToleratesTheControlPlane(t *testing.T) {
-	install := readStackFile(t, "security/trivy/manifests/install.yaml")
-	if !strings.Contains(install, `nodeCollector.tolerations: "[{\"effect\":\"NoSchedule\",\"key\":\"node-role.kubernetes.io/control-plane\",\"operator\":\"Exists\"}]"`) {
-		t.Error("trivy-operator's config gives the node-collector no control-plane toleration")
-	}
-	if !strings.Contains(readStackFile(t, "security/trivy/values.yaml"), "key: node-role.kubernetes.io/control-plane") {
-		t.Error("security/trivy/values.yaml lacks the node-collector toleration; regenerating would drop it")
-	}
-}
+// The trivy node-collector's tolerations (control plane, models and batch
+// pools) are guarded semantically by TestTrivyNodeCollectorToleratesEveryNodePool
+// (trivy_node_collector_test.go), in both the rendered ConfigMap and values.yaml.
 
 /* ───── helpers ───── */
 

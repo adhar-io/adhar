@@ -1,341 +1,154 @@
-# Adhar on Civo — a complete, working configuration.
+# Adhar on Civo — managed Kubernetes (k3s), autoscaled
 #
-# This is the whole file. Copy it, change `defaultHost`, `email` and `region`,
-# and run:
+# One platform cluster on Civo for dev, test and prod.
+# Every value is a placeholder: set defaultHost, email and the region before the
+# first run. Credentials never go in this file.
 #
-#   export CIVO_TOKEN="…"
-#   adhar up -f examples/civo-config.yaml --env dev --dry-run   # validate, no spend
-#   adhar up -f examples/civo-config.yaml --env dev             # deploy
-#   adhar down -f examples/civo-config.yaml --env dev           # tear down
+#   adhar config validate -f examples/civo-config.yaml            # check the file, print resolved sizes
+#   adhar up   -f examples/civo-config.yaml --dry-run              # preview, no spend
+#   adhar up   -f examples/civo-config.yaml                        # ONE cluster carrying dev, test and prod
+#   adhar up   -f examples/civo-config.yaml --env prod             # just one environment
+#   adhar down -f examples/civo-config.yaml                        # tear down
 #
-# Everything the platform installs (Cilium, the Gateway, ArgoCD, Gitea,
-# Crossplane and the stack packages) comes from the repository, not from here.
-# This file only describes the CLUSTER: where it runs, how big it starts, and
-# how far it may grow.
-#
-# Instance sizes and image names differ per region. Confirm them with
-# `civo instance size` and `civo diskimage ls` before the first run rather than
-# trusting the values below — a size that does not exist in your region fails at
-# create time, after the network and firewall already exist.
-#
-# See docs/CIVO_PROVIDER.md for the field reference and day-2 guide.
+# Before the first run:
+#   1. Token in CIVO_TOKEN.
+#   2. Quota: the account's cores and RAM must hold the pool at maxWorkers (3 x
+#      g4c.kube.small = 24 cores / 48 GB) plus the models node (64 GB).
+#   3. DNS: defaultHost is a zone in Civo DNS, delegated to ns0/ns1.civo.com.
+#   4. Sizes and images differ per region: check `civo kubernetes size` first.
 
+# ─── 1. Global settings ─────────────────────────────────────────────────────
+# Every URL is <app>.<defaultHost>; external-dns manages that zone and
+# cert-manager issues its wildcard certificate through the dnsProvider.
 globalSettings:
   adharContext: adhar-mgmt              # kube-context name prefix and Cilium cluster name
-  defaultHost: platform.example.com     # every platform URL derives from this
+  defaultHost: platform.example.com    # a DNS zone that already exists and is delegated
   defaultHttpPort: 80
-  defaultHttpsPort: 443                 # 443 behind a cloud LB, so URLs carry no port
-  enableHAMode: true                    # ArgoCD x2 + redis-ha x3, CNPG 2 instances, PDBs
-  email: admin@example.com              # Let's Encrypt (ACME) account
+  defaultHttpsPort: 443                 # 443 behind the cloud load balancer
+  enableHAMode: true                  # true: 2x Argo CD, 3x redis-ha, 2 CNPG instances, PDBs (~1 CPU / 2 GiB more)
+  email: "admin@example.com"           # Let's Encrypt (ACME) account
+  dnsProvider: civo                   # DNS for external-dns + the DNS-01 solver; `none` = self-signed TLS
 
-  # external-dns publishes records to Civo DNS, and cert-manager issues the
-  # Let's Encrypt wildcard through DNS-01 using the Civo webhook solver
-  # (civo-dns-webhook.yaml.tmpl, okteto/cert-manager-webhook-civo), which the
-  # cert-manager package installs only when dnsProvider is civo. cert-manager has
-  # no BUILT-IN Civo solver, so this is a pinned third-party webhook; to avoid
-  # it, host the zone on Cloudflare and set `dnsProvider: cloudflare` with
-  # CLOUDFLARE_API_TOKEN. `none` disables edge DNS entirely.
-  dnsProvider: civo
-  # AI: the platform serves its OWN models (primary), and an external provider
-  # can be the secondary. On by default on every cloud (off on kind). The
-  # external API key is NEVER written here — export ADHAR_AI_LLM_API_KEY before
-  # `adhar up`, or run `adhar ai key set` afterwards. A Hugging Face token (for
-  # gated models such as Llama and Gemma) comes from ADHAR_HF_TOKEN the same way.
+  # AI. The platform serves its own models (local/*) through agentgateway; an
+  # external provider is the secondary. Keys never live here: export
+  # ADHAR_AI_LLM_API_KEY before `adhar up` (or `adhar ai key set` later), and
+  # ADHAR_HF_TOKEN for gated models (Llama, Gemma).
   ai:
     models:
       enabled: true
-      # auto: a GPU node when the account has GPU quota (vLLM, FP8 weights),
-      # else a high-memory CPU node (llama.cpp, GGUF ~4-bit). gpu | cpu force one.
-      placement: auto
-      # Models pool node size. Empty = the provider's default for the placement;
-      # `adhar up` refuses a model that does not fit and names the type to set.
-      machineType: ""
+      placement: auto      # auto: a GPU node when the account has GPU quota, else a CPU node; gpu | cpu force one
+      machineType: ""      # models node size; empty = the provider's default (8 vCPU / 64 GiB CPU)
       gpuMachineType: ""
       nodes: 1
-      # The catalog entry that ALSO answers `local/default` (a chat model).
-      default: qwen4
-      # What the platform serves. Leave it out for exactly this list. Each item
-      # is a built-in name, a built-in name with fields overridden, or a whole
-      # new model; `adhar up` checks every entry against Hugging Face (repo and
-      # pinned revision exist, licence, gated, weight size) and computes the
-      # memory a new model needs. `adhar ai models list --available` shows every
-      # built-in and preset with its licence and measured memory.
-      # To change this list on a running platform, edit it and re-run
-      # `adhar up -f <this file>`; `adhar upgrade` does not read this file.
+      default: qwen4       # the catalog entry that also answers local/default
+      # Re-run `adhar up -f <this file>` to change the catalog on a running
+      # platform; `adhar upgrade` does not read this file.
       catalog:
-        - qwen4        # Qwen4 35B-A3B -> local/qwen4 + local/default
-        - fast         # small Qwen instruct -> local/fast (k8sgpt, query rewrite, titles)
-        - embedding    # Qwen3 embedding -> local/embedding (knowledge search)
-        # Presets — any open model deploys; add one by name:
-        # - llama      # Llama instruct, 8B class: fits the CPU node or one GPU.
-        #              # GATED: accept Meta's licence on huggingface.co, then
-        #              # export ADHAR_HF_TOKEN=<token> before `adhar up`.
-        # - deepseek   # a DeepSeek-R1 distill: one GPU node, or the CPU node at 4-bit.
-        # - kimi       # Kimi K2 (1T-parameter MoE): a MULTI-GPU node only —
-        #              # gpuMachineType an 8-GPU type, and the entry `gpus: 8`.
-        # A built-in with fields overridden:
-        # - name: fast
-        #   contextLength: 16384
-        # A model of your own (every field; revisions are 40-character commit SHAs):
-        # - name: coder
+        - qwen4            # Qwen4 35B-A3B -> local/qwen4 + local/default
+        - fast             # small instruct -> local/fast (k8sgpt, query rewrite)
+        - embedding        # -> local/embedding (knowledge search)
+        # Any open model; `adhar ai models list --available` lists the presets:
+        # - llama          # GATED: needs ADHAR_HF_TOKEN
+        # - deepseek
+        # - kimi           # 8-GPU node only: gpuMachineType + `gpus: 8`
+        # - name: coder    # your own model: task, servedNames, source, contextLength
         #   task: chat
         #   servedNames: [local/coder]
         #   source:
-        #     huggingface: { repo: <owner>/<repo>, revision: <sha> }        # GPU (vLLM)
+        #     huggingface: { repo: <owner>/<repo>, revision: <40-char sha> }       # GPU (vLLM)
         #     gguf: { repo: <owner>/<repo>-GGUF, file: <file>.gguf, revision: <sha> }  # CPU (llama.cpp)
-        #   contextLength: 32768
-    # The external provider, as the SECONDARY model (the primary when models
-    # are off). provider/model/endpoint here win over ADHAR_AI_LLM_PROVIDER /
-    # _MODEL / _ENDPOINT; the key is never configuration.
+    # External provider: the SECONDARY model, behind the platform's own.
     external:
       enabled: false
-      # provider: openrouter        # anthropic | openai | openrouter | openai-compatible
-      # model: openai/gpt-4o-mini
-      # endpoint: ""                # required for openai-compatible
+      # provider: openrouter     # anthropic | openai | openrouter | openai-compatible; default: from the key's prefix
+      # model: <model id>        # default: the provider's default
+      # endpoint: ""             # required for openai-compatible
 
+# ─── 2. Providers ───────────────────────────────────────────────────────────
 providers:
   civo:
     type: civo
-    region: LON1                        # LON1 / NYC1 / FRA1 / PHX1 — see `civo region ls`
-    primary: true                       # only the primary cloud's Crossplane providers are installed
-    useEnvironment: true                # read the token from CIVO_TOKEN
-    # token: "…"                        # or inline — avoid in a committed file
-    # tokenFile: /path/to/token         # or from disk
-    # clusterMode: the platform has THREE modes, the same three for every
-    # provider — `compute` (kubeadm on raw Civo instances), `managed` (Civo's
-    # hosted Kubernetes, k3s) and `provided` (an existing cluster, see below). The service name is implied by the provider, so the
-    # old spellings (`cluster_mode: k3s`, `useManagedK8s: true`) are gone and are
-    # now rejected rather than mapped.
-    #
-    # managed, because it is the only Civo mode where the platform's URLs work from
-    # a browser: Civo runs a cloud-controller-manager, so the Gateway's Service gets
-    # a real public load-balancer address and external-dns publishes an A record for
-    # it. Measured on a live compute-mode cluster (2026-10-06): no LB address, no A
-    # record, nothing on 443, and the provider firewall opens only 22, 6443 and the
-    # node-port range.
-    #
-    # NOTE sizes come from a different family in managed mode: g4s.kube.* /
-    # g3.k3s.* / g4m.kube.*, not the Instance list (g3.*). A g3.* size fails at
-    # create.
-    #
-    # The THIRD mode is `provided`: the cluster ALREADY EXISTS and the platform
-    # only installs itself onto it, reached through the kubeconfig named below.
-    # Nothing is created, and — the part that matters — nothing is ever deleted:
-    # `adhar down` removes nothing and leaves the cluster running. The cluster
-    # must either already run Cilium with gatewayAPI.enabled=true (the platform
-    # leaves that Cilium exactly as configured), or have no CNI at all, in which
-    # case the platform installs Cilium itself. A cluster running a different CNI
-    # is REFUSED by the preflight rather than having its networking replaced.
-    #
-    #   clusterMode: provided
-    #   kubeconfig: ~/.kube/config       # default: $KUBECONFIG, then ~/.kube/config
-    #   kubeContext: my-existing-cluster # default: the file's current context
-    #
+    region: LON1                        # `civo region ls`
+    primary: true
+    useEnvironment: true                # token from CIVO_TOKEN
+    # token: "…"                      # or inline; avoid it in a committed file
+    # managed (the Civo default): Civo's cloud-controller-manager gives the Gateway
+    # a public load balancer. compute (kubeadm on instances) has no CCM, so the
+    # edge is served from the nodes (host-network Gateway). provided: an existing
+    # cluster. In managed mode the node-local StorageClass is NOT the default:
+    # Civo's block class is, so every volume is a Civo volume (quota: disk_gb).
     clusterMode: managed
     config:
-      network_label: adhar-network
-      reuse_existing_network: true      # reuse a network with a matching CIDR instead of creating one
-      cidr: 10.7.0.0/16                 # must not overlap a cluster you intend to mesh with
-      # g4s.kube.large = 4 vCPU / 8 GB / 60 GB disk, sized against the account
-      # quota measured on 2026-10-07: 63 GB RAM and 50 cores in total. Three
-      # nodes is 24 GB and five (maxWorkers) is 40 GB, so the autoscaler has room
-      # it can actually use — the compute-mode cluster hit "RAM MB quota limit
-      # exceeded" trying for a fourth 16 GB node. The 60 GB disk matters because
-      # node-local `adhar-local` is the default StorageClass and platform volumes
-      # live on the node filesystem; the g3.k3s.* sizes carry only 15 GB.
-      size: g4s.kube.large
-      disk_image: ubuntu-24.04
-      default_node_count: 3
-      tags:                             # applied to every instance, on top of the per-cluster tag
+      network_label: adhar-network           # compute mode; or network_id: an existing network
+      # Machines, once for the whole cluster. Managed pools take KUBE sizes; the
+      # k3s server runs ON a pool node, so 4-vCPU nodes starved it (2026-10-09).
+      controlPlaneMachineType: g3.2xlarge    # compute mode only (an instance size)
+      workerMachineType: g4c.kube.small      # 8 vCPU / 16 GB (default); compute default g3.2xlarge
+      # image: ubuntu-jammy               # compute-mode instance image
+      tags:                             # managed pools only
         - adhar
         - adhar-mgmt
-      # purge_orphaned_volumes: true    # let teardown also remove unattached pvc-* volumes that no
-                                        # other cluster claims. Off by default and never inferred:
-                                        # an unattached CSI volume looks identical whether its
-                                        # cluster is gone or is being rebuilt, so it is your call.
-                                        # Prefer the flag: `adhar down --purge-orphaned-volumes`.
 
-# Templates exist to share defaults between environments. Both keys below are
-# REQUIRED by config validation even though neither installs anything on this
-# path: the foundation ships as embedded manifests, so the chart coordinates
-# here are recorded, printed by --dry-run, and otherwise inert. Do not spend
-# time tuning them.
-# ─── Sizing keys (optional; see examples/config.yaml "Machine sizing") ───────
-# Under providers.civo.config (values shown are the built-in defaults):
-#
-#   controlPlaneMachineType: g3.large           # compute mode only (instance size)
-#   workerMachineType: g4s.kube.large           # managed pools take KUBE sizes;
-#                                               # compute default g3.xlarge
-#   image: ubuntu-jammy                         # compute-mode instance image
-#
-# size above is the legacy single size. disk_image and cidr are not read by either
-# mode (Civo picks the OS and network range for managed clusters).
-
+# ─── 3. Environment templates ───────────────────────────────────────────────
+# Defaults every environment inherits (its own entries win). coreServices is
+# required by validation but inert at install: the foundation is embedded.
 environmentTemplates:
-  nonprod-defaults:
-    clusterConfig:
-      - key: autoScale
-        value: "true"
+  defaults:
     coreServices:
       cilium:
         chart:
-          repoURL: https://helm.cilium.io/
+          repoURL: "https://helm.cilium.io/"
           name: cilium
           version: 1.15.7
 
-# `adhar up -f <file>` with no --env provisions EVERY environment listed here,
-# so keep this list to environments you actually want. A leftover sample block
-# sized for another cloud will create an orphan instance and then fail.
-# Three environments, the same three on every provider: dev, test and prod.
-#
-# `isolation` decides what an environment physically IS:
-#
-#   namespace (the default) — a namespace on ONE shared platform cluster.
-#   cluster                 — a cluster of its own, with its own platform.
-#
-# All three are namespaces here, so `adhar up -f <this file>` builds ONE cluster
-# and creates the `dev`, `test` and `prod` namespaces on it. That is the whole
-# point of the default: three clusters meant three platform installs and three
-# bills, and on a default GCP quota (CPUS_ALL_REGIONS 64 against ~40 for one
-# production cluster) it did not even fit.
-#
-# To give an environment hard isolation — its own API server, its own etcd, its
-# own blast radius — set `isolation: cluster` on it. That is usually prod and
-# nothing else:
-#
-#   prod:
-#     isolation: cluster
-#
-# The cluster that hosts the namespace environments is sized from the
-# production-type one among them, because it has to carry production's load.
-# `clusterConfig` and `autoscaling` on a namespace environment describe that
-# shared cluster; on a `cluster` environment they describe its own.
-# Additional node groups beside `workers` go in an environment's `nodeGroups:` —
-#   nodeGroups:
-#     - {name: highmem, machineType: g4s.kube.xlarge, count: 1}
-# (validated: DNS-1123 name <= 20 chars, count >= 1; see examples/config.yaml).
+# ─── 4. Environments ────────────────────────────────────────────────────────
+# dev, test and prod, the same three on every provider. `isolation: namespace`
+# (the default) makes each a namespace on ONE shared cluster, sized from the
+# production-type environment (prod); `isolation: cluster` gives one its own
+# cluster. nodeCount is the starting worker count; autoscaling moves it between
+# minWorkers and maxWorkers (maxWorkers is the spend ceiling the quota must hold).
 environments:
   dev:
     isolation: namespace
     type: non-production
     provider: civo
-    template: nonprod-defaults
+    template: defaults
     clusterConfig:
-      - key: name
+      - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-dev
-      # COMPUTE MODE ONLY. Under cluster_mode: k3s this key is inert — Civo runs
-      # the control plane and does not bill or expose it as an instance.
-      # g3.large (4 vCPU, 8 GB), not g3.medium. A g3.medium control plane
-      # bootstraps fine and then stops answering its API and SSH altogether once
-      # Argo CD starts reconciling the full profile — measured on a live mum1
-      # bring-up (2026-10-06). It is RAM that runs out first: etcd plus the API
-      # server's watch cache on 4 GB with ~85 pods' worth of watchers thrashes.
-      - key: controlPlaneMachineType
-        value: g3.large
-      - key: nodeSize
-        value: g4s.kube.large
       - key: nodeCount
         value: '3'
     autoscaling:
       enabled: true
       minWorkers: 2
-      maxWorkers: 10
+      maxWorkers: 4
 
   test:
     isolation: namespace
     type: non-production
     provider: civo
-    template: nonprod-defaults
+    template: defaults
     clusterConfig:
-      - key: name
+      - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-test
-      # COMPUTE MODE ONLY. Under cluster_mode: k3s this key is inert — Civo runs
-      # the control plane and does not bill or expose it as an instance.
-      # g3.large (4 vCPU, 8 GB), not g3.medium. A g3.medium control plane
-      # bootstraps fine and then stops answering its API and SSH altogether once
-      # Argo CD starts reconciling the full profile — measured on a live mum1
-      # bring-up (2026-10-06). It is RAM that runs out first: etcd plus the API
-      # server's watch cache on 4 GB with ~85 pods' worth of watchers thrashes.
-      - key: controlPlaneMachineType
-        value: g3.large
-      - key: nodeSize
-        value: g4s.kube.large
       - key: nodeCount
         value: '3'
     autoscaling:
       enabled: true
       minWorkers: 2
-      maxWorkers: 10
+      maxWorkers: 4
 
   prod:
     isolation: namespace
     type: production
     provider: civo
-    template: nonprod-defaults
+    template: defaults
     clusterConfig:
-      - key: name
+      - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-prod
-      # COMPUTE MODE ONLY. Under cluster_mode: k3s this key is inert — Civo runs
-      # the control plane and does not bill or expose it as an instance.
-      # g3.large (4 vCPU, 8 GB), not g3.medium. A g3.medium control plane
-      # bootstraps fine and then stops answering its API and SSH altogether once
-      # Argo CD starts reconciling the full profile — measured on a live mum1
-      # bring-up (2026-10-06). It is RAM that runs out first: etcd plus the API
-      # server's watch cache on 4 GB with ~85 pods' worth of watchers thrashes.
-      - key: controlPlaneMachineType
-        value: g3.large
-      - key: nodeSize
-        value: g4s.kube.large
       - key: nodeCount
         value: '3'
     autoscaling:
       enabled: true
-      minWorkers: 3
-      maxWorkers: 10
-
-# ---------------------------------------------------------------------------
-# A note on storage, because it decides how many workers you need
-#
-# The default StorageClass on every self-managed cloud is `adhar-local`
-# (local-path-provisioner), NOT the cloud's block class. A block volume occupies
-# one of the instance's data-disk attach slots and that budget is small, while
-# the enabled packages ask for far more PersistentVolumeClaims than a handful of
-# nodes can attach. Sizing for block storage meant buying CPU nobody needed just
-# to get attach slots.
-#
-# So platform volumes live on the node filesystem, `adhar-block` stays installed
-# but demoted, and anything that genuinely needs a block device (or a volume
-# larger than a node's filesystem) names `adhar-block` explicitly. A node-local
-# volume does not survive its node — durability is CNPG replication plus backups
-# into the object store.
-#
-# If you see `exceed max volume count` on Pending pods, something is still asking
-# for `adhar-block`; that message is an attach-slot shortage, never a CPU one.
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# Agentic capabilities (Adhar AI)
-#
-# Two steps, and NEITHER puts the LLM key in this file — git carries pointers,
-# the secrets backend carries values (ADR-0009):
-#
-#   1. Enable the two AI packages for the environment. They go together:
-#      `adhar-ai` is the agent layer, `agentgateway` serves its LLM + MCP
-#      endpoints, and adhar-ai has no LLM path of its own.
-#
-#        platform/stack/adhar-appset-production.yaml   (and the mirrored
-#        platform/stack/environments/prod/config.yaml)
-#          - name: "adhar-ai"      -> enabled: "true"
-#          - name: "agentgateway"  -> enabled: "true"
-#
-#   2. After `adhar up`, seed the key. ESO projects it with no redeploy:
-#
-#        export ADHAR_AI_LLM_API_KEY='sk-ant-...'
-#        hack/seed-adhar-ai-llm.sh                       # Anthropic (default)
-#        ADHAR_AI_LLM_PROVIDER=openrouter \
-#          hack/seed-adhar-ai-llm.sh                     # OpenRouter / OpenAI-compatible
-#
-# Enabling the packages WITHOUT a key is a supported state: the seven MCP tool
-# servers and the agent runtime come up and report themselves unkeyed, and
-# nothing else on the platform is affected.
-# ---------------------------------------------------------------------------
+      minWorkers: 2
+      maxWorkers: 4

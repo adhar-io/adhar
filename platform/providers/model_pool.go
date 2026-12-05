@@ -265,6 +265,11 @@ type ModelNeed struct {
 	MinGPUMemoryGiB float64
 	// GPUOnly is a model pinned to vLLM, which has no CPU path here.
 	GPUOnly bool
+	// OnCPUNode / OnGPUNode are what the serving container REQUESTS of a
+	// models node without / with a GPU (models.HostRequests: the
+	// composition's own numbers). Zero = not stated: memory then counts as
+	// MinMemoryGiB, CPU as nothing.
+	OnCPUNode, OnGPUNode models.HostRequest
 }
 
 // ModelNeedsFrom reads the sizing facts out of resolved model specs.
@@ -280,6 +285,8 @@ func ModelNeedsFrom(specs []models.Spec) []ModelNeed {
 			MinMemoryGiB:    quantityGiB(s.MinMemory),
 			MinGPUMemoryGiB: quantityGiB(s.MinGPUMemory),
 			GPUOnly:         s.Engine == models.EngineVLLM || gpus > 1,
+			OnCPUNode:       models.HostRequests(s, false),
+			OnGPUNode:       models.HostRequests(s, models.RunsOnVLLMOnGPUNode(s)),
 		})
 	}
 	return out
@@ -460,7 +467,7 @@ func PlanModelPoolWithin(ctx context.Context, req ModelPoolRequest, probe GPUQuo
 			cpu = ModelMachine{Type: t, VCPU: EstimateVCPU(provName, t), MemoryGiB: EstimateMemoryGiB(provName, t)}
 		}
 	}
-	cpuMisfits := cpuMisfits(cpu, req.Models)
+	cpuMisfits := cpuMisfits(cpu, nodes, req.Models)
 
 	plan := func(m ModelMachine, gpu bool, summary string, status CheckStatus) ModelPoolPlan {
 		p := ModelPoolPlan{Build: true, GPU: gpu, Machine: m, Nodes: nodes, DiskGB: cloud.DiskGB, DiskType: cloud.DiskType, Summary: summary}
@@ -546,6 +553,17 @@ func PlanModelPoolWithin(ctx context.Context, req ModelPoolRequest, probe GPUQuo
 	}
 
 	candidates, overrideNote := gpuCandidates(cloud, managed, provName, req.GPUMachineType, need)
+	// A GPU node also runs the catalog's llama.cpp models on its CPUs, and
+	// vLLM's own host share: every model's requests must pack onto it too.
+	hostFit := candidates[:0:0]
+	for _, c := range candidates {
+		if mis := packMisfits(c, nodes, req.Models, func(m ModelNeed) models.HostRequest { return m.OnGPUNode }); len(mis) > 0 {
+			overrideNote += fmt.Sprintf("; %s does not hold the catalog's requests: %s", c.Type, strings.Join(mis, ", "))
+			continue
+		}
+		hostFit = append(hostFit, c)
+	}
+	candidates = hostFit
 	if len(candidates) == 0 {
 		why := fmt.Sprintf("no GPU type on %s holds %s (%.0f GiB of GPU memory)%s", req.Provider, largest, need, overrideNote)
 		if placement == config.AIPlacementAuto {
@@ -598,17 +616,104 @@ func PlanModelPoolWithin(ctx context.Context, req ModelPoolRequest, probe GPUQuo
 
 // cpuMisfits names the models the CPU node cannot hold. An unknown machine
 // size holds everything: the operator named it, and nothing says it is small.
-func cpuMisfits(cpu ModelMachine, needs []ModelNeed) []string {
+// Beyond each model alone, the WHOLE catalog must pack onto `nodes` nodes by
+// what the serving containers REQUEST: every model of the catalog runs on
+// this pool at once, and a per-model check passed a catalog asking 9 CPU of a
+// node offering 7.5 (GCP n2-highmem-8, 2026-12-05: qwen4 Pending for hours).
+func cpuMisfits(cpu ModelMachine, nodes int, needs []ModelNeed) []string {
 	var out []string
+	var rest []ModelNeed
 	for _, m := range needs {
 		switch {
 		case m.GPUOnly:
 			out = append(out, m.Name+" (vLLM/multi-GPU only)")
 		case cpu.MemoryGiB > 0 && m.MinMemoryGiB > float64(cpu.MemoryGiB)*modelNodeMemoryShare:
 			out = append(out, fmt.Sprintf("%s (needs %.0f GiB)", m.Name, m.MinMemoryGiB))
+		default:
+			rest = append(rest, m)
 		}
 	}
-	return out
+	if len(out) > 0 {
+		return out
+	}
+	return packMisfits(cpu, nodes, rest, func(m ModelNeed) models.HostRequest { return m.OnCPUNode })
+}
+
+// modelNodeCPUReserveMilli is the CPU of a models node the models may NOT
+// count on: the kubelet's reserve (500m of an 8-vCPU node, measured on GCP)
+// and the DaemonSets every node runs (Cilium, Tetragon, node-exporter, CSI:
+// ~200m requested).
+const modelNodeCPUReserveMilli = 1000
+
+// packMisfits packs the models' requests onto `nodes` nodes of this machine,
+// largest memory first (first-fit decreasing — the scheduler places each pod
+// whole on one node), and names what does not fit, with the totals asked for
+// against what each node offers. An unknown machine size (0) is not checked.
+func packMisfits(m ModelMachine, nodes int, needs []ModelNeed, req func(ModelNeed) models.HostRequest) []string {
+	if m.VCPU <= 0 || m.MemoryGiB <= 0 || len(needs) == 0 {
+		return nil
+	}
+	if nodes < 1 {
+		nodes = 1
+	}
+	cpuCap := int64(m.VCPU)*1000 - modelNodeCPUReserveMilli
+	memCap := float64(m.MemoryGiB) * modelNodeMemoryShare
+	type item struct {
+		name string
+		cpu  int64
+		mem  float64
+	}
+	items := make([]item, 0, len(needs))
+	var totalCPU int64
+	var totalMem float64
+	for _, n := range needs {
+		r := req(n)
+		mem := float64(r.MemoryBytes) / float64(1<<30)
+		if r.MemoryBytes == 0 {
+			mem = n.MinMemoryGiB
+		}
+		items = append(items, item{name: n.Name, cpu: r.CPUMilli, mem: mem})
+		totalCPU += r.CPUMilli
+		totalMem += mem
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].mem != items[j].mem {
+			return items[i].mem > items[j].mem
+		}
+		return items[i].cpu > items[j].cpu
+	})
+	freeCPU := make([]int64, nodes)
+	freeMem := make([]float64, nodes)
+	for i := range freeCPU {
+		freeCPU[i], freeMem[i] = cpuCap, memCap
+	}
+	var unplaced []string
+	for _, it := range items {
+		placed := false
+		for i := range freeCPU {
+			if it.cpu <= freeCPU[i] && it.mem <= freeMem[i] {
+				freeCPU[i] -= it.cpu
+				freeMem[i] -= it.mem
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			unplaced = append(unplaced, fmt.Sprintf("%s (requests %s CPU / %.0f GiB)", it.name, milliString(it.cpu), it.mem))
+		}
+	}
+	if len(unplaced) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("%s — the catalog requests %s CPU / %.0f GiB in all; %d node(s) offer %s CPU / %.0f GiB each to models",
+		strings.Join(unplaced, ", "), milliString(totalCPU), totalMem, nodes, milliString(cpuCap), memCap)}
+}
+
+func milliString(m int64) string {
+	if m%1000 == 0 {
+		return fmt.Sprintf("%d", m/1000)
+	}
+	return fmt.Sprintf("%.1f", float64(m)/1000)
 }
 
 // gpuCandidates are the GPU types able to hold `need` GiB on one node, smallest

@@ -86,6 +86,49 @@ spec:
           image: docker.io/tolgee/tolgee:v3.236.1
           ports:
             - {name: http, containerPort: 8080}
+          # Release a STALE Liquibase lock, then start Tolgee exactly as the
+          # image would (its ENTRYPOINT is /app/cmd.sh).
+          #
+          # Liquibase takes a row lock (databasechangeloglock) for the whole
+          # migration and releases it only on a clean exit. A JVM the kubelet
+          # kills mid-migration leaves it held, and every later start fails with
+          # "Could not acquire change log lock. Currently locked by
+          # <pod> (<ip>)": on GCP (2026-12-05) the startup probe killed the
+          # first boot at 10 minutes, 771 changesets in, and Tolgee then
+          # crash-looped for twelve hours behind its own dead lock. Nothing in
+          # Tolgee or Liquibase ever releases it.
+          #
+          # This runs in the MAIN container, not an init container, because a
+          # probe kill restarts the container and init containers do not run
+          # again. A lock is released only when its holder cannot be alive:
+          #   - it names THIS pod: the pod has one tolgee container and it is
+          #     the one starting now, so the holder was its killed predecessor;
+          #   - or it is older than the startup budget (STALE_AFTER below MUST
+          #     equal startupProbe periodSeconds × failureThreshold): Liquibase
+          #     runs only during start-up, so any holder that started migrating
+          #     longer ago than that was killed by its own probe.
+          # A lock another pod took within the budget is left alone (a rollout's
+          # new pod waits for the old one's migration). A failed check (a fresh
+          # database has no lock table yet) never blocks the start. The password
+          # reaches psql through the environment, never the command line.
+          command: [/bin/bash, -c]
+          args:
+            - |
+              STALE_AFTER=1800
+              export PGPASSWORD="$SPRING_DATASOURCE_PASSWORD" PGCONNECT_TIMEOUT=10
+              if out=$(psql -h tolgee-db-rw.adhar-system.svc.cluster.local -U "$SPRING_DATASOURCE_USERNAME" -d tolgee -XAtq -v ON_ERROR_STOP=1 -c "
+                UPDATE databasechangeloglock l SET locked = false, lockgranted = NULL, lockedby = NULL
+                  FROM databasechangeloglock was
+                 WHERE l.id = 1 AND was.id = l.id AND l.locked
+                   AND (l.lockedby LIKE '${HOSTNAME} %'
+                        OR l.lockgranted < (now() AT TIME ZONE 'UTC') - interval '${STALE_AFTER} seconds')
+                RETURNING 'released a stale Liquibase lock held by ' || coalesce(was.lockedby, '?') || ' since ' || coalesce(was.lockgranted::text, '?')" 2>&1); then
+                [ -n "$out" ] && echo "$out"
+              else
+                echo "Liquibase lock check skipped: $out"
+              fi
+              unset PGPASSWORD
+              exec /app/cmd.sh
           env:
             # ── JVM ── a bounded heap inside the container limit: 60% of 2 GiB
             # is ~1.2 GiB heap, the rest is metaspace, threads and direct buffers.
@@ -155,9 +198,13 @@ spec:
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
           # Spring Boot + Liquibase/Hibernate: a first start migrates an empty
-          # schema and was the slow case. 60 × 10 s = 10 minutes, honest for a
-          # JVM booting on a shared node; liveness only takes over afterwards,
-          # so a slow boot is never killed half-way through a migration.
+          # schema (~800 changesets) and is the slow case. 180 × 10 s = 30
+          # minutes. The old 10 minutes was NOT enough on a loaded GCP node
+          # (2026-12-05): 5.5 minutes of JVM boot before Liquibase, then the
+          # probe killed the migration half-way and left its lock held (see the
+          # command above). A generous budget costs nothing, because the probe
+          # stops the moment readiness answers; liveness only takes over
+          # afterwards. STALE_AFTER in the command MUST equal this budget.
           # Spring Boot enables the liveness/readiness health groups by itself
           # when it detects Kubernetes; liveness deliberately excludes the
           # database, so a Postgres failover is not answered with a restart.
@@ -165,7 +212,7 @@ spec:
             httpGet: {path: /actuator/health/readiness, port: http}
             periodSeconds: 10
             timeoutSeconds: 5
-            failureThreshold: 60
+            failureThreshold: 180
           readinessProbe:
             httpGet: {path: /actuator/health/readiness, port: http}
             periodSeconds: 15
