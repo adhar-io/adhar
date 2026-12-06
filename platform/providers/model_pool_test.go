@@ -269,21 +269,29 @@ func TestTheModelPoolNodeGroupCarriesLabelTaintAndDisk(t *testing.T) {
 
 func TestModelPoolDiskIsSSDClassAndFitsTheGCPSSDQuota(t *testing.T) {
 	for _, p := range []string{"gcp", "aws", "azure"} {
-		gb, dt, ok := ModelPoolDisk(p, globals.ModelNodeGroupName)
-		if !ok || gb < 100 {
-			t.Errorf("%s models disk = %d GB %q (ok=%v)", p, gb, dt, ok)
-		}
-		switch dt {
-		case "pd-standard", "Standard_LRS", "standard", "st1", "sc1", "":
-			t.Errorf("%s models disk type %q is not SSD-class", p, dt)
+		cloud, _ := modelCloudFor(p)
+		for _, m := range append([]ModelMachine{cloud.CPU}, cloud.GPUs...) {
+			gb, dt, ok := ModelPoolDisk(p, globals.ModelNodeGroupName, m.Type)
+			if !ok || gb < 100 {
+				t.Errorf("%s %s models disk = %d GB %q (ok=%v)", p, m.Type, gb, dt, ok)
+			}
+			switch dt {
+			case "pd-standard", "Standard_LRS", "standard", "st1", "sc1", "":
+				t.Errorf("%s models disk type %q is not SSD-class", p, dt)
+			}
 		}
 	}
 	// GCP's default SSD_TOTAL_GB is 250 GB: the models disk must leave room.
-	if gb, _, _ := ModelPoolDisk("gcp", globals.ModelNodeGroupName); gb > 250 {
+	if gb, _, _ := ModelPoolDisk("gcp", globals.ModelNodeGroupName, "a2-ultragpu-1g"); gb > 250 {
 		t.Errorf("GCP models disk %d GB exceeds the 250 GB default SSD_TOTAL_GB on its own", gb)
 	}
-	if _, _, ok := ModelPoolDisk("gcp", "workers"); ok {
+	if _, _, ok := ModelPoolDisk("gcp", "workers", "n2-highmem-8"); ok {
 		t.Error("a general worker got the models disk")
+	}
+	for _, p := range []string{"digitalocean", "civo"} {
+		if _, _, ok := ModelPoolDisk(p, globals.ModelNodeGroupName, "m-8vcpu-64gb"); ok {
+			t.Errorf("%s's models disk is the droplet's/instance's own; nothing may resize it", p)
+		}
 	}
 }
 

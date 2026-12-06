@@ -4,6 +4,8 @@
 # EventListener, which starts the `app-ci` Pipeline:
 #
 #   clone → build (buildpacks, auto-detects Java/Go/Node/Python) → Harbor
+#           (ending with npm/corepack/pip whited out of the runtime's launch
+#            layer; every stage below names the resulting digest)
 #             ├─ test (unit tests, toolchain auto-detected)      ┐
 #             ├─ secrets (gitleaks on the source)                │ independent,
 #             ├─ scan-policy → source-scan (deps CVEs + deploy/) │ in parallel
@@ -237,6 +239,14 @@ spec:
         - {name: e2e, value: "$(tasks.toolchain.results.e2e)"}
       workspaces: [{name: source, workspace: shared}]
 
+    # ── every later stage judges ONE digest: the build's ────────────────────
+    # buildpacks-build ends by whiting npm/corepack/pip out of the runtime's
+    # launch layer (its `strip` step) and reports the digest it finally
+    # pushed. Scan, scan-attest, SBOM, sign, attest and verify all name the
+    # image as <repo>:<revision>@<that digest>: the digest decides what is
+    # pulled (the tag is only for a reader), so nothing downstream can see the
+    # lifecycle's pre-strip image or a concurrent build that moved the tag.
+    #
     # ── one fan-out: five independent gates, in parallel ────────────────────
     # None of these depends on another, so they all start the moment the image
     # exists. Three judge the source (tests, committed secrets, dependency and
@@ -293,7 +303,7 @@ spec:
       runAfter: [scan-policy]
       taskRef: {name: trivy-scan}
       params:
-        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)"}
+        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)@$(tasks.build.results.digest)"}
         - {name: blocking, value: "false"}
         - {name: severity, value: "$(tasks.scan-policy.results.failOnSeverity)"}
         - {name: scanners, value: "$(tasks.scan-policy.results.imageScanners)"}
@@ -308,7 +318,7 @@ spec:
       runAfter: [scan]
       taskRef: {name: scan-attest}
       params:
-        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)"}
+        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)@$(tasks.build.results.digest)"}
         - {name: app, value: "$(params.repo-name)"}
         - {name: pipelinerun, value: "$(context.pipelineRun.name)"}
       workspaces: [{name: source, workspace: shared}]
@@ -331,7 +341,7 @@ spec:
       retries: 2
       runAfter: [build]
       taskRef: {name: syft-sbom}
-      params: [{name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)"}]
+      params: [{name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)@$(tasks.build.results.digest)"}]
       workspaces: [{name: source, workspace: shared}]
 
     # ── every gate green → sign, attest, prove, deploy ──────────────────────
@@ -347,13 +357,13 @@ spec:
       taskRef: {name: cosign-sign}
       params:
         - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name)"}
-        - {name: tag, value: "$(params.revision)"}
+        - {name: tag, value: "$(params.revision)@$(tasks.build.results.digest)"}
     - name: attest
       retries: 2
       runAfter: [sign]
       taskRef: {name: cosign-attest-sbom}
       params:
-        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)"}
+        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)@$(tasks.build.results.digest)"}
         - {name: sbom, value: "sbom.cdx.json"}
         - {name: type, value: cyclonedx}
       workspaces: [{name: source, workspace: shared}]
@@ -364,7 +374,7 @@ spec:
       runAfter: [attest]
       taskRef: {name: cosign-verify-attested}
       params:
-        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)"}
+        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)@$(tasks.build.results.digest)"}
         - {name: type, value: cyclonedx}
     - name: deploy
       retries: 2

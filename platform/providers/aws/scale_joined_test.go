@@ -77,11 +77,37 @@ func TestAWSWorkersAreMatchedToNodesByAddress(t *testing.T) {
 }
 
 func TestAWSRetiresTheNodeByItsRegisteredName(t *testing.T) {
-	n := NodeInfo{PrivateDNSName: "ip-10-0-1-80.ap-southeast-1.compute.internal"}
-	if got := awsNodeName("dev-workers-1", n); got != n.PrivateDNSName {
-		t.Errorf("got %s; the node is registered under the private DNS name", got)
+	legacy := awsNodeNaming{cluster: "dev", legacy: true}
+	simple := awsSimpleNaming("dev")
+	n := NodeInfo{Name: "dev-workers-1", PrivateIP: "10.0.1.80", PrivateDNSName: "ip-10-0-1-80.ap-southeast-1.compute.internal"}
+	// What the control plane reports wins, whatever the scheme says.
+	joined := provider.JoinedNodes{
+		Names:     map[string]bool{n.PrivateDNSName: true},
+		Addresses: map[string]bool{"10.0.1.80": true},
+		NodeAt:    map[string]string{"10.0.1.80": n.PrivateDNSName},
 	}
-	if got := awsNodeName("dev-workers-1", NodeInfo{}); got != "dev-workers-1" {
+	for _, naming := range []awsNodeNaming{legacy, simple} {
+		if got := awsRegisteredNodeName(joined, naming, n); got != n.PrivateDNSName {
+			t.Errorf("legacy=%v: got %s; the control plane says the node is %s", naming.legacy, got, n.PrivateDNSName)
+		}
+	}
+	// A simple-named node is found under its Name tag.
+	joined = provider.JoinedNodes{
+		Names:     map[string]bool{"dev-workers-1": true},
+		Addresses: map[string]bool{"10.0.1.80": true},
+		NodeAt:    map[string]string{"10.0.1.80": "dev-workers-1"},
+	}
+	if got := awsRegisteredNodeName(joined, simple, n); got != "dev-workers-1" {
+		t.Errorf("got %s, want dev-workers-1", got)
+	}
+	// The control plane could not be asked: the scheme decides.
+	if got := awsRegisteredNodeName(provider.JoinedNodes{}, legacy, n); got != n.PrivateDNSName {
+		t.Errorf("legacy fallback: got %s; a legacy node is registered under the private DNS name", got)
+	}
+	if got := awsRegisteredNodeName(provider.JoinedNodes{}, simple, n); got != "dev-workers-1" {
+		t.Errorf("simple fallback: got %s; a simple node is registered under its Name tag", got)
+	}
+	if got := awsRegisteredNodeName(provider.JoinedNodes{}, legacy, NodeInfo{Name: "dev-workers-1"}); got != "dev-workers-1" {
 		t.Errorf("with no DNS name the tag is the only name there is; got %s", got)
 	}
 }
@@ -93,9 +119,9 @@ func TestAWSScaleNodeGroupPlansAgainstJoinedNodes(t *testing.T) {
 		t.Error("ScaleNodeGroup still plans from the instance list (WorkerScalePlan); an unjoined instance then counts as a worker forever")
 	}
 	ji := strings.Index(body, "provider.KubeadmJoinedNodes(")
-	pi := strings.Index(body, "provider.PlanJoinedWorkers(prefix, awsWorkerVMs(")
+	pi := strings.Index(body, "provider.PlanJoinedGroup(group, awsWorkerVMs(")
 	if ji < 0 || pi < 0 || ji > pi {
-		t.Fatal("ScaleNodeGroup must ask the control plane for its nodes and then plan with PlanJoinedWorkers over awsWorkerVMs")
+		t.Fatal("ScaleNodeGroup must ask the control plane for its nodes and then plan with PlanJoinedGroup over awsWorkerVMs")
 	}
 	d := strings.Index(body, "range plan.Discard")
 	if d < 0 {
@@ -118,8 +144,8 @@ func TestAWSScaleNodeGroupPlansAgainstJoinedNodes(t *testing.T) {
 	if !strings.Contains(failed, "InstanceIds: []string{node.InstanceId}") {
 		t.Error("a worker whose join failed must be terminated before returning, or it becomes the next orphan")
 	}
-	if !strings.Contains(body, "provider.RetireWorker(signer, awsSSHUser, masterIP, awsNodeName(name, members[name]))") {
-		t.Error("a removed worker must be retired under its node name (private DNS), not its Name tag")
+	if !strings.Contains(body, "provider.RetireWorker(signer, awsSSHUser, masterIP, awsRegisteredNodeName(joined, naming, members[name]))") {
+		t.Error("a removed worker must be retired under its REGISTERED node name (a legacy node's private DNS name), not blindly its Name tag")
 	}
 }
 

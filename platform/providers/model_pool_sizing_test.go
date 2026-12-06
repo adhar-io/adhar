@@ -91,7 +91,7 @@ func TestAGPUNodeMustHoldTheCatalogsHostRequests(t *testing.T) {
 	}
 	tiny := ModelMachine{Type: "tiny-gpu", VCPU: 2, MemoryGiB: 16, GPUs: 1, GPUMemoryGiB: 80}
 	if mis := packMisfits(tiny, 1, needs, func(m ModelNeed) models.HostRequest { return m.OnGPUNode }); len(mis) == 0 {
-		t.Error("a 2-vCPU / 16 GiB GPU host passed a catalog requesting 4.5 CPU / 49 GiB")
+		t.Error("a 2-vCPU / 16 GiB GPU host passed the default catalog")
 	}
 }
 

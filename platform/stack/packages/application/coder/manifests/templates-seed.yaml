@@ -55,10 +55,14 @@ data:
     #    from the UI still wins because pushing a new version never
     #    touches their running workspaces (those stay on the version
     #    they were built from until someone updates them).
+    #    The stamp is the revision PLUS a hash of this script, which is
+    #    the template's source: a fix without a hand-bumped IDE_REVISION
+    #    was reported "already at" and never reached Coder (2026-12-06).
+    REV="${IDE_REVISION}+$(sha256sum /opt/coder-templates-seed/run.sh | cut -c1-8)"
     TPL_JSON=$(/opt/coder templates list -o json 2>/dev/null || echo '[]')
     if echo "${TPL_JSON}" | grep -q "\"name\": *\"${TEMPLATE_NAME}\""; then
-      if echo "${TPL_JSON}" | grep -q "${IDE_REVISION}"; then
-        echo "template ${TEMPLATE_NAME} is already at ${IDE_REVISION}; nothing to do"
+      if echo "${TPL_JSON}" | grep -qF "(${REV})"; then
+        echo "template ${TEMPLATE_NAME} is already at ${REV}; nothing to do"
         exit 0
       fi
       echo "template ${TEMPLATE_NAME} predates ${IDE_REVISION}; pushing a new version with the IDE apps"
@@ -173,6 +177,37 @@ data:
         # Stop git from refusing the checkout when the home volume's
         # ownership does not match (a restored PVC, a changed fsGroup).
         git config --global --add safe.directory '*'
+
+        # Maven global settings (MAVEN_ARGS -gs, platform-owned, rewritten on
+        # every start): no http blocker, everything through the platform Nexus.
+        # The repository's own settings.xml, which ~/.m2/settings.xml may link
+        # to, cannot disable the blocker by itself: a `*` mirror there still
+        # loses to the global blocker (reproduced in a workspace, 2026-12-06).
+        mkdir -p "$HOME/.m2"
+        printf '%s\n' '<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">' \
+          '  <mirrors>' \
+          '    <mirror><id>maven-default-http-blocker</id><mirrorOf>dummy</mirrorOf><name>disabled by the platform</name><url>http://0.0.0.0/</url></mirror>' \
+          '    <mirror><id>nexus-public</id><mirrorOf>*</mirrorOf><name>Adhar platform Maven</name><url>http://nexus.adhar-system.svc.cluster.local:8081/repository/maven-public/</url></mirror>' \
+          '  </mirrors>' \
+          '</settings>' > "$HOME/.m2/adhar-global-settings.xml"
+
+        # Maven: the platform's registry, configured exactly as app-ci does.
+        # Maven 3.8+ blocks every http:// repository (maven-default-http-blocker),
+        # and the platform's Nexus is in-cluster http, so `mvn` in a terminal
+        # failed on adhar-kit-parent while CI passed (2026-12-06). Written only
+        # when there is no ~/.m2/settings.xml, or it is ours (the marker), so a
+        # person's own file is never overwritten. Reads need no credential.
+        MS="$HOME/.m2/settings.xml"
+        if [ ! -f "$MS" ] || grep -q 'adhar-platform-managed' "$MS"; then
+          mkdir -p "$HOME/.m2"
+          printf '%s\n' '<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">' \
+            '  <!-- adhar-platform-managed: rewritten on every start; delete this line to keep your own edits -->' \
+            '  <mirrors>' \
+            '    <mirror><id>maven-default-http-blocker</id><mirrorOf>dummy</mirrorOf><name>disabled by the platform</name><url>http://0.0.0.0/</url></mirror>' \
+            '    <mirror><id>nexus-public</id><mirrorOf>*</mirrorOf><name>Adhar platform Maven</name><url>http://nexus.adhar-system.svc.cluster.local:8081/repository/maven-public/</url></mirror>' \
+            '  </mirrors>' \
+            '</settings>' > "$MS"
+        fi
 
         # Open the workspace, not the Welcome tab.
         #
@@ -290,6 +325,16 @@ data:
         GIT_CONFIG_COUNT   = "1"
         GIT_CONFIG_KEY_0   = "credential.helper"
         GIT_CONFIG_VALUE_0 = "/opt/adhar/git/git-credential-adhar-gitea"
+        # Maven reads the platform's GLOBAL settings (written at start, below),
+        # which replace the distribution's conf/settings.xml and with it the
+        # maven-default-http-blocker that refused the in-cluster http Nexus.
+        # A repository's own settings.xml (~/.m2 links to it) still applies on top.
+        MAVEN_ARGS         = "-gs /home/coder/.m2/adhar-global-settings.xml"
+        # Dev servers open on <port>--main--<ws>--<owner>.coder.<host>
+        # (CODER_WILDCARD_ACCESS_URL); Vite 6+ refuses a Host it was not told
+        # about, and adds this variable to server.allowedHosts. Derived from
+        # the access URL (the wildcard is `*.` + its host), never a literal.
+        "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" = ".${lower(regex("^[a-zA-Z][a-zA-Z0-9+.-]*://([^/:]+)", data.coder_workspace.me.access_url)[0])}"
       }
     TF
     cat > ${T}/pod.snip <<'TF'
@@ -387,6 +432,22 @@ data:
     # Terraform sees column-0 HCL.
     sed -i 's/^              //' /tmp/tpl/${TEMPLATE_NAME}/adhar-ide-apps.tf
 
+    # 5c. Where a dev server opens (the starter's README says nothing).
+    cat >> /tmp/tpl/${TEMPLATE_NAME}/README.md <<'MD'
+
+    ## Dev servers (Adhar platform)
+
+    Every port the workspace listens on opens on its own origin,
+    `https://<port>--main--<workspace>--<you>.coder.<platform host>/`: from the
+    workspace page in Coder (the ports button), code-server's **Ports** view or
+    "Open in Browser" prompt, or the Console's environment drawer. Pages, assets
+    and live reload work there; `localhost`, `127.0.0.1` and `::1` are all
+    reached, so nothing needs `--host`. Vite apps need no change (the workspace
+    sets `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`); Next.js 15.2+ needs
+    `allowedDevOrigins: ['*.coder.<platform host>']` in `next.config`. Do not
+    use code-server's `/proxy/<port>/` path: absolute asset paths escape it.
+    MD
+
     # 6. Push, then stamp the revision so step 3 can recognise it.
     /opt/coder templates push "${TEMPLATE_NAME}" \
       --directory "/tmp/tpl/${TEMPLATE_NAME}" \
@@ -408,11 +469,11 @@ data:
     # Both flags are in the AGPL CLI. Dormancy and auto-deletion are
     # enterprise-only and deliberately not used here.
     /opt/coder templates edit "${TEMPLATE_NAME}" \
-      --description "Adhar cloud development environment (${IDE_REVISION})" \
+      --description "Adhar cloud development environment (${REV})" \
       --default-ttl 1h \
       --activity-bump 1h \
       --yes || echo "could not stamp the description/TTL; the next sync will re-push"
-    echo "template ${TEMPLATE_NAME} pushed at ${IDE_REVISION}"
+    echo "template ${TEMPLATE_NAME} pushed at ${REV}"
 ---
 apiVersion: batch/v1
 kind: Job

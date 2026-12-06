@@ -168,6 +168,8 @@ spec:
               fieldPath: status.podIP
         - name: CODER_ACCESS_URL
           value: https://coder.adhar.localtest.me:8443
+        - name: CODER_WILDCARD_ACCESS_URL
+          value: '*.coder.adhar.localtest.me'
         - name: CODER_OIDC_ISSUER_URL
           value: https://keycloak.adhar.localtest.me:8443/realms/adhar
         - name: CODER_OIDC_CLIENT_ID

@@ -35,6 +35,12 @@ var consoleWatchedResources = []groupResource{
 	{"kargo.akuity.io", "freights"},
 	{"kargo.akuity.io", "promotions"},
 	{"kargo.akuity.io", "stages"},
+	// Durable workflows (design 0029 §6.6): the request objects' refusals and
+	// outcomes (events/durable-sources.ts), and the definitions §6.6 names.
+	{"workflows.adhar.io", "durableapprovals"},
+	{"workflows.adhar.io", "durablerunactions"},
+	{"workflows.adhar.io", "durableruns"},
+	{"workflows.adhar.io", "durableworkflows"},
 }
 
 const consoleEventWatcherRole = "console-event-watcher"

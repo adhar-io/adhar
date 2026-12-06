@@ -204,19 +204,29 @@ func (w *Watcher) handleRun(ctx, life context.Context, u *unstructured.Unstructu
 	// A code-first type, declared by a DurableWorker in this namespace (D-32).
 	typ, _, _ := unstructured.NestedString(u.Object, "spec", "workflow", "type")
 	tq, _, _ := unstructured.NestedString(u.Object, "spec", "workflow", "taskQueue")
-	declared, queue, err := w.declared(ctx, typ, tq)
+	entry, err := w.catalog(ctx, typ, tq)
 	if err != nil {
 		requestErrors.WithLabelValues("durableruns").Inc()
 		return
 	}
-	if !declared {
-		w.refuse(ctx, GVRDurableRun, u, "NotDeclared", fmt.Sprintf("no DurableWorker in %s declares workflow type %q", w.A.Namespace, typ))
+	if entry == nil {
+		w.refuse(ctx, GVRDurableRun, u, ReasonNotDeclared, fmt.Sprintf("no DurableWorker in %s declares workflow type %q", w.A.Namespace, typ))
 		return
 	}
+	queue := entry.Queue
 	input, _, _ := unstructured.NestedMap(u.Object, "spec", "input")
 	if b, _ := json.Marshal(input); len(b) > MaxInputBytes {
-		w.refuse(ctx, GVRDurableRun, u, "InvalidRequest", fmt.Sprintf("input is %d bytes; the cap is %d", len(b), MaxInputBytes))
+		w.refuse(ctx, GVRDurableRun, u, ReasonInvalidRequest, fmt.Sprintf("input is %d bytes; the cap is %d", len(b), MaxInputBytes))
 		return
+	}
+	// The input is validated against the schema the worker declares (§6.6).
+	if entry.Input != nil && input != nil {
+		if m, _ := jsonObject(input); m != nil {
+			if err := checkSchema(entry.resolve(entry.Input), m); err != nil {
+				w.refuse(ctx, GVRDurableRun, u, ReasonInvalidRequest, fmt.Sprintf("input does not fit the schema DurableWorker %s declares for %s: %v", entry.Worker, typ, err))
+				return
+			}
+		}
 	}
 	var args []any
 	if input != nil {
@@ -236,30 +246,6 @@ func (w *Watcher) handleRun(ctx, life context.Context, u *unstructured.Unstructu
 	requestsTotal.WithLabelValues("durableruns", "accepted").Inc()
 	w.setStatus(ctx, GVRDurableRun, u, map[string]any{"phase": PhaseAccepted, "workflowId": run.GetID(), "runId": run.GetRunID(), "temporalNamespace": w.A.Namespace})
 	w.await(life, u, run.GetID(), run.GetRunID(), w.A.Namespace)
-}
-
-// declared checks the code-first catalogue: a DurableWorker in this namespace
-// lists the type; the task queue is the worker's (or the one the request
-// names, which must match).
-func (w *Watcher) declared(ctx context.Context, typ, tq string) (bool, string, error) {
-	list, err := w.A.Dynamic.Resource(GVRDurableWorker).Namespace(w.A.Namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return false, "", err
-	}
-	for _, dw := range list.Items {
-		p, _, _ := unstructured.NestedMap(dw.Object, "spec", "parameters")
-		queue, _ := p["taskQueue"].(string)
-		if queue == "" {
-			queue, _ = p["application"].(string)
-		}
-		types, _ := p["workflowTypes"].([]any)
-		for _, t := range types {
-			if m, ok := t.(map[string]any); ok && m["name"] == typ && (tq == "" || tq == queue) {
-				return true, queue, nil
-			}
-		}
-	}
-	return false, "", nil
 }
 
 // await settles a run's DurableRun when its execution closes.
@@ -303,15 +289,18 @@ func (w *Watcher) await(life context.Context, u *unstructured.Unstructured, wid,
 	}()
 }
 
-// handleApproval carries a DurableApproval to Update adhar.decide, whose id is
-// the object's uid (a retry is deduplicated by the server).
+// handleApproval carries a DurableApproval to Update adhar.decide (a canvas
+// run) or to the Update a code-first run's worker declares (codefirst.go); the
+// Update id is the object's uid either way, so a retry is deduplicated by the
+// server.
 func (w *Watcher) handleApproval(ctx context.Context, u *unstructured.Unstructured) {
 	if phase(u) != "" && phase(u) != PhasePending {
 		return
 	}
 	scope, _, _ := unstructured.NestedString(u.Object, "spec", "run", "scope")
 	if scope == "code" {
-		w.refuse(ctx, GVRDurableApproval, u, "NotSupported", "approvals of code-first runs arrive with the kit (T4)")
+		// A code-first run: the Update its worker declares (T4, §7.6).
+		w.handleCodeApproval(ctx, u)
 		return
 	}
 	wid, _, _ := unstructured.NestedString(u.Object, "spec", "run", "workflowId")
@@ -344,7 +333,9 @@ func (w *Watcher) transient(err error) bool {
 	}
 	var unavailable *serviceerror.Unavailable
 	var deadline *serviceerror.DeadlineExceeded
-	return errors.As(err, &unavailable) || errors.As(err, &deadline) || errors.Is(err, context.DeadlineExceeded)
+	var updateTimeout *client.WorkflowUpdateServiceTimeoutOrCanceledError
+	var later retryLater
+	return errors.As(err, &later) || errors.As(err, &unavailable) || errors.As(err, &deadline) || errors.As(err, &updateTimeout) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func cause(err error) string {
@@ -380,7 +371,7 @@ func (w *Watcher) handleAction(ctx context.Context, u *unstructured.Unstructured
 		name, _, _ := unstructured.NestedString(u.Object, "spec", "signal", "name")
 		payload, _, _ := unstructured.NestedMap(u.Object, "spec", "signal", "payload")
 		if scope == "code" {
-			err = c.SignalWorkflow(ctx, wid, runID, name, payload)
+			err = w.codeSignal(ctx, u, wid, runID, name, payload, why)
 			break
 		}
 		var h client.WorkflowUpdateHandle
@@ -393,7 +384,7 @@ func (w *Watcher) handleAction(ctx context.Context, u *unstructured.Unstructured
 			err = h.Get(ctx, nil)
 		}
 	case "cancel":
-		err = c.CancelWorkflow(ctx, wid, runID)
+		err = cancelRun(ctx, c, tns, wid, runID, string(u.GetUID()), why)
 	case "terminate":
 		err = c.TerminateWorkflow(ctx, wid, runID, why)
 	case "reset":
@@ -404,6 +395,11 @@ func (w *Watcher) handleAction(ctx context.Context, u *unstructured.Unstructured
 	}
 	if w.transient(err) {
 		requestErrors.WithLabelValues("durablerunactions").Inc()
+		return
+	}
+	var rf *refusal
+	if errors.As(err, &rf) {
+		w.refuse(ctx, GVRDurableRunAction, u, rf.reason, rf.msg)
 		return
 	}
 	if err != nil {

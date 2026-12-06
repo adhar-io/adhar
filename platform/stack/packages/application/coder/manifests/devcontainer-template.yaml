@@ -103,6 +103,32 @@ data:
       downloads it, and take effect when it next restarts.
     - `postCreateCommand` runs once per version of `.devcontainer/`, after the
       editors are reachable, with the agent's git credentials.
+
+    ## Dev servers (`npm run dev`, `ng serve`, `mvn spring-boot:run`)
+
+    Every port the workspace listens on opens on its own origin:
+
+        https://<port>--main--<workspace>--<you>.coder.<platform host>/
+
+    e.g. `https://5173--main--reactapp--you.coder.example.com/`. Open it from
+    the workspace page in Coder (the ports button lists what is listening),
+    from code-server's **Ports** view or its "Open in Browser" prompt, or from
+    the Console's environment drawer. The page, its assets and its live
+    reload (Vite HMR, Next.js Fast Refresh) all work there, because each is
+    served from the root of that origin. Nothing needs `--host`: the platform
+    reaches a server on `localhost`, `127.0.0.1` or `::1` alike.
+
+    Do NOT use code-server's `/proxy/<port>/` path: a dev server's absolute
+    paths (`/@vite/client`, `/src/main.tsx`, `/_next/…`) escape the prefix and
+    land on Coder, and Vite refuses that host.
+
+    - Vite (React, Vue, Angular's dev server, TanStack Start): works as
+      shipped; the workspace sets `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`.
+    - Next.js 15.2+: add `allowedDevOrigins: ['*.coder.<platform host>']` to
+      `next.config` (it has no environment variable), or Fast Refresh's
+      websocket is refused.
+    - Spring Boot devtools: restarts work as usual; reload the page (the
+      LiveReload browser extension's port 35729 is not proxied).
   main.tf: |
     # ─── Adhar platform: devcontainer workspaces on Kubernetes ───
     # Seeded from application/coder/manifests/devcontainer-template.yaml; the
@@ -219,8 +245,10 @@ data:
       state_dir = "/home/coder/.adhar/devcontainer"
       state     = local.repo_name == "" ? "workspace" : local.repo_name
 
-      # Pinned to a release; `latest` changes under a running platform.
-      envbuilder_image    = "ghcr.io/coder/envbuilder:v1.3.0"
+      # Pinned to a release; `latest` changes under a running platform. The
+      # tags carry NO "v" (1.3.0): `v1.3.0` does not exist, and every cloud
+      # environment sat in ImagePullBackOff on it (2026-12-06).
+      envbuilder_image    = "ghcr.io/coder/envbuilder:1.3.0"
       prepare_image       = "docker.io/alpine/k8s:1.37.1"
       code_server_version = "4.145.2"
       deployment_name     = "coder-${lower(data.coder_workspace.me.id)}"
@@ -377,6 +405,21 @@ data:
         GIT_CONFIG_COUNT   = "1"
         GIT_CONFIG_KEY_0   = "credential.helper"
         GIT_CONFIG_VALUE_0 = "/opt/adhar/git/git-credential-adhar-gitea"
+        # Maven reads the platform's GLOBAL settings (written at start, below),
+        # which replace the distribution's conf/settings.xml and with it the
+        # maven-default-http-blocker that refused the in-cluster http Nexus.
+        # A repository's own settings.xml (~/.m2 links to it) still applies on top.
+        MAVEN_ARGS         = "-gs /home/coder/.m2/adhar-global-settings.xml"
+        # Dev servers open on their own origin, <port>--main--<ws>--<owner>.coder.<host>
+        # (CODER_WILDCARD_ACCESS_URL), and Vite 6+ refuses any Host it was not
+        # told about ("Blocked request. This host is not allowed"). Vite adds
+        # this variable to server.allowedHosts (6.0.9+; a comma list from 7), so
+        # every Vite app — React, Vue, Angular's dev server, TanStack Start —
+        # accepts the platform's port hosts and nothing else, with no change to
+        # any repository. The leading dot is Vite's "and every subdomain".
+        # Derived from the access URL, never a literal host: the wildcard is
+        # always `*.` + that host (TestCoderPortsAreServedOnTheirOwnOrigin).
+        "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" = ".${lower(regex("^[a-zA-Z][a-zA-Z0-9+.-]*://([^/:]+)", data.coder_workspace.me.access_url)[0])}"
       }
 
       metadata {
@@ -443,6 +486,37 @@ data:
         # not match either. Credentials come from the platform's helper
         # (GIT_CONFIG_* in the agent's environment), not from ~/.gitconfig.
         git config --global --add safe.directory '*'
+
+        # Maven global settings (MAVEN_ARGS -gs, platform-owned, rewritten on
+        # every start): no http blocker, everything through the platform Nexus.
+        # The repository's own settings.xml, which ~/.m2/settings.xml may link
+        # to, cannot disable the blocker by itself: a `*` mirror there still
+        # loses to the global blocker (reproduced in a workspace, 2026-12-06).
+        mkdir -p "$HOME/.m2"
+        printf '%s\n' '<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">' \
+          '  <mirrors>' \
+          '    <mirror><id>maven-default-http-blocker</id><mirrorOf>dummy</mirrorOf><name>disabled by the platform</name><url>http://0.0.0.0/</url></mirror>' \
+          '    <mirror><id>nexus-public</id><mirrorOf>*</mirrorOf><name>Adhar platform Maven</name><url>http://nexus.adhar-system.svc.cluster.local:8081/repository/maven-public/</url></mirror>' \
+          '  </mirrors>' \
+          '</settings>' > "$HOME/.m2/adhar-global-settings.xml"
+
+        # Maven: the platform's registry, configured exactly as app-ci does.
+        # Maven 3.8+ blocks every http:// repository (maven-default-http-blocker),
+        # and the platform's Nexus is in-cluster http, so `mvn` in a terminal
+        # failed on adhar-kit-parent while CI passed (2026-12-06). Written only
+        # when there is no ~/.m2/settings.xml, or it is ours (the marker), so a
+        # person's own file is never overwritten. Reads need no credential.
+        MS="$HOME/.m2/settings.xml"
+        if [ ! -f "$MS" ] || grep -q 'adhar-platform-managed' "$MS"; then
+          mkdir -p "$HOME/.m2"
+          printf '%s\n' '<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">' \
+            '  <!-- adhar-platform-managed: rewritten on every start; delete this line to keep your own edits -->' \
+            '  <mirrors>' \
+            '    <mirror><id>maven-default-http-blocker</id><mirrorOf>dummy</mirrorOf><name>disabled by the platform</name><url>http://0.0.0.0/</url></mirror>' \
+            '    <mirror><id>nexus-public</id><mirrorOf>*</mirrorOf><name>Adhar platform Maven</name><url>http://nexus.adhar-system.svc.cluster.local:8081/repository/maven-public/</url></mirror>' \
+            '  </mirrors>' \
+            '</settings>' > "$MS"
+        fi
 
         # ── 2. code-server, on the volume, pinned ──
         V="$ADHAR_CODE_SERVER_VERSION"; CS="$HOME/.local/lib/code-server-$V/bin/code-server"
@@ -796,9 +870,23 @@ data:
                 name  = "ENVBUILDER_LAYER_CACHE_DIR"
                 value = "${local.home}/.cache/envbuilder"
               }
+              # Setting this REPLACES envbuilder's defaults, so they are
+              # repeated. /opt/adhar holds the two read-only mounts below (the
+              # owner's Gitea credential and the helper): before building,
+              # envbuilder 1.3.0 bind-mounts every READ-ONLY mount it is not
+              # told to ignore to /.envbuilder/mnt (ebutil.TempRemount; rw mounts
+              # such as /home/coder are skipped), and an unprivileged container
+              # may not mount — "temp remount: bind mount /opt/adhar/gitea =>
+              # /.envbuilder/mnt/opt/adhar/gitea: permission denied" (AppArmor
+              # on the nodes; EPERM elsewhere), so every devcontainer workspace
+              # crashed before its agent started (2026-12-06). Ignored, the
+              # mounts are left where they are through the build, which keeps
+              # the kubelet's live view of the Secret: a rotated token arrives
+              # without a restart. Every read-only mount of this container must
+              # sit under a path here (TestDevcontainerBuilderLeavesReadOnlyMountsAlone).
               env {
                 name  = "ENVBUILDER_IGNORE_PATHS"
-                value = "/product_name,/product_uuid,/var/run"
+                value = "/product_name,/product_uuid,/var/run,/opt/adhar"
               }
               env {
                 name  = "ENVBUILDER_SETUP_SCRIPT"
@@ -832,8 +920,10 @@ data:
                 name       = "home"
                 read_only  = false
               }
-              # Mount points survive envbuilder's build (it skips every mount,
-              # as it does /home/coder), so the agent sees both.
+              # Read-only, so envbuilder would move them out of the way before
+              # building — which an unprivileged container cannot do. They are
+              # under /opt/adhar, which ENVBUILDER_IGNORE_PATHS names, so the
+              # build leaves them in place and the agent sees both.
               volume_mount {
                 mount_path = "/opt/adhar/gitea"
                 name       = "adhar-gitea-credential"
@@ -959,10 +1049,15 @@ data:
 
     # 3. Idempotency, revision-aware (as templates-seed.yaml): the description
     #    carries ${TEMPLATE_REVISION}; stamped exactly, there is nothing to do.
+    #    The stamp is the revision PLUS a hash of the template files and
+    #    this script: the envbuilder tag fix (v1.3.0 -> 1.3.0) changed
+    #    main.tf without a hand-bumped TEMPLATE_REVISION, was reported
+    #    "already at", and every environment kept the broken image.
+    REV="${TEMPLATE_REVISION}+$(cat /opt/coder-devcontainer-template/main.tf /opt/coder-devcontainer-template/README.md /opt/coder-devcontainer-template-seed/run.sh | sha256sum | cut -c1-8)"
     TPL_JSON=$(/opt/coder templates list -o json 2>/dev/null || echo '[]')
     if echo "${TPL_JSON}" | grep -q "\"name\": *\"${TEMPLATE_NAME}\""; then
-      if echo "${TPL_JSON}" | grep -q "(${TEMPLATE_REVISION})"; then
-        echo "template ${TEMPLATE_NAME} is already at ${TEMPLATE_REVISION}; nothing to do"
+      if echo "${TPL_JSON}" | grep -qF "(${REV})"; then
+        echo "template ${TEMPLATE_NAME} is already at ${REV}; nothing to do"
         exit 0
       fi
       echo "template ${TEMPLATE_NAME} is not at ${TEMPLATE_REVISION}; pushing a new version"
@@ -986,7 +1081,7 @@ data:
     # 5. Push. The template names no external auth provider (Gitea
     #    credentials are platform-issued, git-credentials.yaml), so nothing
     #    here depends on what Coder has loaded.
-    STAMP="${TEMPLATE_REVISION}"
+    STAMP="${REV}"
     push "Adhar platform ${TEMPLATE_REVISION}: devcontainer workspaces (envbuilder), platform-issued Gitea credentials (no link step), extensions from .vscode/extensions.json, IntelliJ plugins from .idea/externalDependencies.xml, postCreateCommand once per version, 1h idle autostop" \
       || { echo "push failed; failing so the Job retries"; exit 1; }
 

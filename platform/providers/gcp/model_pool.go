@@ -16,27 +16,20 @@ import (
 // The models node pool on GCP (platform/providers/model_pool.go).
 
 // gcpModelPoolDisk is the boot disk of a models-pool instance, by its name
-// (`<cluster>-worker-models-<n>`, the create and the scale path alike).
-func gcpModelPoolDisk(instanceName string) (int32, string, bool) {
+// (`<cluster>-worker-models-<n>`, the create and the scale path alike) and its
+// machine type (a GPU node's disk is larger: provider.ModelPoolDisk).
+func gcpModelPoolDisk(instanceName, machineType string) (int32, string, bool) {
 	if !provider.IsModelPoolMachine(instanceName) {
 		return 0, "", false
 	}
-	return provider.ModelPoolDisk("gcp", globals.ModelNodeGroupName)
+	return provider.ModelPoolDisk("gcp", globals.ModelNodeGroupName, machineType)
 }
 
 // gcpMachineHasGPU reports whether a machine type carries a GPU: the
 // models-pool table's GPU types, and every accelerator-optimised family
 // (a2, a3, a4, g2), whose GPUs are implied by the type.
 func gcpMachineHasGPU(machineType string) bool {
-	if provider.IsGPUMachineType("gcp", machineType) {
-		return true
-	}
-	for _, family := range []string{"a2-", "a3-", "a4-", "g2-"} {
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(machineType)), family) {
-			return true
-		}
-	}
-	return false
+	return provider.ModelMachineIsGPU("gcp", machineType)
 }
 
 // gcpGPUScheduling is the scheduling block of an instance: nil for a CPU

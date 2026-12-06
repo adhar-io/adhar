@@ -89,6 +89,10 @@ spec:
                    batch; design 0025 §6.6). A completed run pod reports Ready=False/PodCompleted,
                    so the pod and Rollout checks would fail every one of them. */ -}}
             {{- $batches := dict -}}
+            {{- /* And durable workers (the label adhar.io/workload: durable-worker; design 0029
+                   §6.5, §10.4): a Deployment that serves no traffic, so there is no Rollout to
+                   read and no Service for the resilience gate to load. */ -}}
+            {{- $workers := dict -}}
             {{- range (default (list) (getExtraResources . "applications")) -}}
             {{-   $a := default (dict) .resource -}}
             {{-   $am := default (dict) (get $a "metadata") -}}
@@ -102,6 +106,9 @@ spec:
             {{-     end -}}
             {{-     if or (eq (toString (dig "spec" "parameters" "type" "" $a)) "batch") (eq (toString (dig "metadata" "labels" "adhar.io/workload" "" $a)) "batch") -}}
             {{-       $_ := set $batches (get $am "name") true -}}
+            {{-     end -}}
+            {{-     if eq (toString (dig "metadata" "labels" "adhar.io/workload" "" $a)) "durable-worker" -}}
+            {{-       $_ := set $workers (get $am "name") true -}}
             {{-     end -}}
             {{-   end -}}
             {{- end -}}
@@ -1257,6 +1264,75 @@ spec:
                             address: {{ $prom }}
                             query: {{ quote (replace "$NAMESPACE" $ens .) }}
                       {{- end }}
+                      {{- else if get $workers $app }}
+                      {{- /* A DURABLE WORKER (design 0029 §10.4): pods Ready, AND the worker's
+                             Temporal SDK metrics present within five minutes, AND no
+                             workflow-task failure over the window. A Deployment, not a Rollout,
+                             so rollout_info would pass on silence; its pods are still
+                             <app>-<rs>-<pod>. The SDK series carry the Kubernetes namespace and
+                             pod (the DurableWorker's PodMonitor renames the SDK's own
+                             `namespace` to temporal_namespace), so they are selected like the
+                             pods. A workflow task failing is how non-determinism shows: the run
+                             does not fail, its task retries for ever, so only this catches a
+                             release that cannot replay the runs in flight. The names are pinned
+                             to a real scrape by TestDurableWorkerVerificationQueriesOnlyExportedMetrics. */ -}}
+                      {{- $wdelay := "5m" }}
+                      - name: {{ quote (printf "%s-pods-ready" $app) }}
+                        initialDelay: {{ $vd }}
+                        interval: {{ $vi }}
+                        count: {{ $vc }}
+                        failureLimit: {{ $vf }}
+                        successCondition: result[0] < 1
+                        provider:
+                          prometheus:
+                            address: {{ $prom }}
+                            query: {{ quote (printf "count((kube_pod_status_ready{namespace=\"%s\",pod=~\"%s\",condition=\"false\"} == 1) and on(namespace, pod) ((time() - kube_pod_created{namespace=\"%s\",pod=~\"%s\"}) > %d)) or vector(0)" $ens $pods $ens $pods $vs) }}
+                      - name: {{ quote (printf "%s-no-restarts" $app) }}
+                        initialDelay: {{ $vd }}
+                        interval: {{ $vi }}
+                        count: {{ $vc }}
+                        failureLimit: {{ $vf }}
+                        successCondition: result[0] < 1
+                        provider:
+                          prometheus:
+                            address: {{ $prom }}
+                            query: {{ quote (printf "sum(increase(kube_pod_container_status_restarts_total{namespace=\"%s\",pod=~\"%s\",container!=\"POD\"}[5m])) or vector(0)" $ens $pods) }}
+                      # Polling: a worker that started but never reached its Temporal namespace
+                      # (no credential, a NetworkPolicy, a wrong task queue) publishes no
+                      # slot gauge. Checked from five minutes in, so a JVM boot is not a failure.
+                      - name: {{ quote (printf "%s-worker-polling" $app) }}
+                        initialDelay: {{ $wdelay }}
+                        interval: {{ $vi }}
+                        count: {{ $vc }}
+                        failureLimit: {{ $vf }}
+                        successCondition: result[0] >= 1
+                        provider:
+                          prometheus:
+                            address: {{ $prom }}
+                            query: {{ quote (printf "count(temporal_worker_task_slots_available{namespace=\"%s\",pod=~\"%s\"}) or vector(0)" $ens $pods) }}
+                      # Non-determinism: any workflow-task failure in the window fails the Stage.
+                      - name: {{ quote (printf "%s-no-workflow-task-failures" $app) }}
+                        initialDelay: {{ $vd }}
+                        interval: {{ $vi }}
+                        count: {{ $vc }}
+                        failureLimit: {{ $vf }}
+                        successCondition: result[0] < 1
+                        provider:
+                          prometheus:
+                            address: {{ $prom }}
+                            query: {{ quote (printf "sum(increase(temporal_workflow_task_execution_failed_total{namespace=\"%s\",pod=~\"%s\"}[%ds])) or vector(0)" $ens $pods $vs) }}
+                      {{- with (get $v "errorRateQuery") }}
+                      - name: {{ quote (printf "%s-error-rate" $app) }}
+                        initialDelay: {{ $vd }}
+                        interval: {{ $vi }}
+                        count: {{ $vc }}
+                        failureLimit: {{ $vf }}
+                        successCondition: {{ quote (printf "result[0] < %v" (default 0.01 (get $v "errorRateThreshold"))) }}
+                        provider:
+                          prometheus:
+                            address: {{ $prom }}
+                            query: {{ quote (replace "$NAMESPACE" $ens .) }}
+                      {{- end }}
                       {{- else if get $functions $app }}
                       {{- /* A FUNCTION (Knative). It has no Rollout, so rollout_info says
                              nothing, and its pods are revisions named
@@ -1390,7 +1466,11 @@ spec:
                              learns Knative workloads. */ -}}
                       {{- /* Nor for a batch application, which has neither either (design 0025 §6.6).
                              Its resilience check is the chaos restart test (Phase 3). */ -}}
-                      {{- if and (eq $tier "test") (not (get $functions $app)) (not (get $batches $app)) }}
+                      {{- /* Nor for a durable worker: it has a Deployment but serves no traffic, and
+                             the runner records "no Service named after the application" with no
+                             verdict, which the gate reads as a failure, so a worker would never
+                             reach prod. Its checks above are its gate (design 0029 §10.4). */ -}}
+                      {{- if and (eq $tier "test") (not (get $functions $app)) (not (get $batches $app)) (not (get $workers $app)) }}
                       # THE PROMOTION GATE. In the environment before prod, a build
                       # is verified only once the application's own load test and
                       # chaos suite pass against it here: this Job starts the

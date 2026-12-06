@@ -262,8 +262,12 @@ type NodeInfo struct {
 	// under the short hostname is simply "instance not found" — which leaves
 	// every node tainted uninitialized and the whole cluster unschedulable.
 	PrivateDNSName string
-	InstanceType   string
-	Role           string // "master" or "worker"
+	// AvailabilityZone is the instance's placement zone (ap-southeast-1a). With
+	// InstanceId it makes the providerID a simple-named node registers with
+	// (awsProviderID); empty when unknown.
+	AvailabilityZone string
+	InstanceType     string
+	Role             string // "master" or "worker"
 	// CreatedAt is the instance's EC2 LaunchTime; zero when unknown. A scale
 	// decision never discards a worker it cannot date.
 	CreatedAt time.Time

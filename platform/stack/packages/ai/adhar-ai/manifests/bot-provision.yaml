@@ -18,9 +18,10 @@
 # and before the wave-8 ExternalSecret that consumes it.
 #
 # Idempotent in all three steps: the user is created only when absent, the token
-# is ROTATED on each run (Gitea will not reveal an existing token's value, so
-# there is no way to reuse one — delete and recreate is the only convergent
-# option), and the backend write is a plain put.
+# is KEPT while the one already projected into Secret adhar-ai-bot still signs
+# in as the bot, and ROTATED otherwise (Gitea will not reveal an existing
+# token's value, so a lost one can only be deleted and recreated), and the
+# backend write is a plain put.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -99,7 +100,33 @@ spec:
                 }" >/dev/null
               fi
 
-              # 2. a fresh PAT. Gitea returns sha1 ONLY at creation, so an
+              # 2a. KEEP a token that still works. This Job is not a hook: its
+              # ttlSecondsAfterFinished deletes it, Argo CD sees it Missing and
+              # selfHeal re-creates it -- so it runs every ~30 minutes, and it
+              # used to rotate every time. The runtime reads the token as an
+              # env var at start, so each rotation left it with a DELETED token
+              # and every Gitea call (propose_change, the packages/environments
+              # knowledge trees) answered 401 until the next restart (GCP,
+              # 2026-12-06: Secret adhar-ai-bot rewritten every ~30 min, the
+              # runtime 401ing from 13:25). The token the platform already holds
+              # is the one ESO projected into Secret adhar-ai-bot; if Gitea
+              # still accepts it AS THE BOT, there is nothing to do. Any other
+              # answer (absent, 401, a different user, Gitea not answering
+              # /user) falls through to rotation, which is always safe.
+              # Guard: TestTheBotTokenIsNotRotatedWhileItWorks.
+              CURRENT=$(kubectl -n adhar-system get secret adhar-ai-bot \
+                -o jsonpath='{.data.GITEA_BOT_TOKEN}' 2>/dev/null | base64 -d 2>/dev/null || true)
+              if [ -n "${CURRENT}" ]; then
+                WHO=$(curl -sS --max-time 10 -H "Authorization: token ${CURRENT}" "${GITEA}/api/v1/user" \
+                  | python3 -c 'import sys,json;print(json.load(sys.stdin).get("login",""))' 2>/dev/null || true)
+                if [ "${WHO}" = "${BOT_USER}" ]; then
+                  echo "the platform's ${TOKEN_NAME} token for ${BOT_USER} still works; not rotating"
+                  exit 0
+                fi
+                echo "the projected token no longer works for ${BOT_USER}; rotating"
+              fi
+
+              # 2b. a fresh PAT. Gitea returns sha1 ONLY at creation, so an
               # existing token of the same name is unusable to us -- delete it
               # and mint a new one. Scope is the minimum propose_change needs:
               # read/write repository (branch + PR) and read user.
@@ -190,7 +217,8 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["gitea-credential", "openbao-keys"]
+    # adhar-ai-bot: the token already projected, kept while it still works.
+    resourceNames: ["gitea-credential", "openbao-keys", "adhar-ai-bot"]
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["pods"]

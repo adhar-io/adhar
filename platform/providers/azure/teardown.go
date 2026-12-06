@@ -93,9 +93,10 @@ func (p *Provider) trackerFor(ctx context.Context, clusterID string) (*ResourceT
 
 // discoverClusterResources rebuilds a tracker by scanning the subscription.
 //
-// VMs are the anchor because they are the one resource whose name carries the
-// cluster (`<cluster>-master-N` / `<cluster>-worker-N`) AND whose id carries the
-// resource group — which is what the rest of the teardown needs.
+// VMs are the anchor because they are the one resource that names the cluster
+// (its adharCluster tag, or `<cluster>-master-N` / `<cluster>-worker-…` on one
+// built before simple names) AND whose id carries the resource group — which is
+// what the rest of the teardown needs.
 func (p *Provider) discoverClusterResources(ctx context.Context, clusterName string) (*ResourceTracker, error) {
 	if p.virtualMachineClient == nil {
 		return nil, fmt.Errorf("virtual machine client not initialized")
@@ -137,10 +138,14 @@ func (p *Provider) discoverClusterResources(ctx context.Context, clusterName str
 
 // vmBelongsToCluster decides whether a VM is part of a named cluster.
 //
-// Both halves are required. The tag alone would claim every Adhar cluster in the
-// subscription, and the name alone would claim a VM someone else happened to call
-// `adhar-worker-1`. The name test requires the cluster name to be followed by a
-// role separator, so cluster "adhar" does not swallow "adhar-staging".
+// The managedBy tag is required: the name alone would claim a VM someone else
+// happened to call `adhar-worker-1`. Then the adharCluster tag decides, when the
+// VM has one — every VM created since simple names does, and a simple name
+// cannot be attributed from the name alone (`adhar-dev-cp-0` is cluster
+// `adhar-dev`'s control plane, or a worker of cluster `adhar`'s group `dev-cp`).
+// A VM without it is read from its name: the cluster name followed by a role
+// separator, so cluster "adhar" does not swallow "adhar-staging", or an exact
+// simple control-plane name `<cluster>-cp-<n>`.
 func vmBelongsToCluster(vmName string, tags map[string]*string, clusterName string) bool {
 	if clusterName == "" {
 		return false
@@ -151,6 +156,12 @@ func vmBelongsToCluster(vmName string, tags map[string]*string, clusterName stri
 	}
 	if !managed {
 		return false
+	}
+	if c := tagValue(tags, azureClusterTag); c != "" {
+		return c == clusterName
+	}
+	if provider.IsControlPlaneMachine(clusterName, vmName) {
+		return true
 	}
 	for _, sep := range []string{"-master-", "-worker-", "-control-plane-"} {
 		if idx := strings.Index(vmName, sep); idx > 0 && vmName[:idx] == clusterName {
@@ -247,8 +258,14 @@ func (p *Provider) deleteClusterResources(ctx context.Context, t *ResourceTracke
 // provider creates is named, and it deliberately does not require the
 // `managedBy` tag: a resource created just before a failure may never have been
 // tagged, and those are exactly the ones that leak.
+//
+// The prefix is not the whole test (ownsByPrefix). A resource tagged with its
+// cluster belongs to that cluster, and an untagged one named after a SIBLING
+// cluster in the same group (`adhar-dev-…` while deleting or scaling `adhar`)
+// is the sibling's: without that, `adhar down` in a shared group deleted
+// `adhar-dev`'s VMs, and a scale of `adhar` counted them.
 func (p *Provider) mergeDiscoveredResources(ctx context.Context, rg, clusterName string, t *ResourceTracker) {
-	prefix := clusterName + "-"
+	siblings := p.siblingClustersIn(ctx, rg, clusterName)
 	add := func(have []string, name string) []string {
 		for _, h := range have {
 			if strings.EqualFold(h, name) {
@@ -267,7 +284,7 @@ func (p *Provider) mergeDiscoveredResources(ctx context.Context, rg, clusterName
 				break
 			}
 			for _, v := range page.Value {
-				if v != nil && v.Name != nil && strings.HasPrefix(*v.Name, prefix) {
+				if v != nil && v.Name != nil && ownsByPrefix(*v.Name, v.Tags, clusterName, siblings) {
 					t.VirtualMachines = add(t.VirtualMachines, *v.Name)
 				}
 			}
@@ -281,7 +298,7 @@ func (p *Provider) mergeDiscoveredResources(ctx context.Context, rg, clusterName
 				break
 			}
 			for _, n := range page.Value {
-				if n != nil && n.Name != nil && strings.HasPrefix(*n.Name, prefix) {
+				if n != nil && n.Name != nil && ownsByPrefix(*n.Name, n.Tags, clusterName, siblings) {
 					t.NetworkInterfaces = add(t.NetworkInterfaces, *n.Name)
 				}
 			}
@@ -295,7 +312,7 @@ func (p *Provider) mergeDiscoveredResources(ctx context.Context, rg, clusterName
 				break
 			}
 			for _, g := range page.Value {
-				if g != nil && g.Name != nil && strings.HasPrefix(*g.Name, prefix) {
+				if g != nil && g.Name != nil && ownsByPrefix(*g.Name, g.Tags, clusterName, siblings) {
 					t.NetworkSecurityGroups = add(t.NetworkSecurityGroups, *g.Name)
 				}
 			}
@@ -309,7 +326,7 @@ func (p *Provider) mergeDiscoveredResources(ctx context.Context, rg, clusterName
 				break
 			}
 			for _, v := range page.Value {
-				if v != nil && v.Name != nil && strings.HasPrefix(*v.Name, prefix) {
+				if v != nil && v.Name != nil && ownsByPrefix(*v.Name, v.Tags, clusterName, siblings) {
 					t.VirtualNetworks = add(t.VirtualNetworks, *v.Name)
 				}
 			}
@@ -327,7 +344,7 @@ func (p *Provider) mergeDiscoveredResources(ctx context.Context, rg, clusterName
 					break
 				}
 				for _, sn := range page.Value {
-					if sn != nil && sn.Name != nil && strings.HasPrefix(*sn.Name, prefix) {
+					if sn != nil && sn.Name != nil && ownsByPrefix(*sn.Name, nil, clusterName, siblings) {
 						t.Subnets = add(t.Subnets, *sn.Name)
 					}
 				}
@@ -345,7 +362,7 @@ func (p *Provider) mergeDiscoveredResources(ctx context.Context, rg, clusterName
 				break
 			}
 			for _, ip := range page.Value {
-				if ip != nil && ip.Name != nil && strings.HasPrefix(*ip.Name, prefix) {
+				if ip != nil && ip.Name != nil && ownsByPrefix(*ip.Name, ip.Tags, clusterName, siblings) {
 					t.PublicIPs = add(t.PublicIPs, *ip.Name)
 				}
 			}

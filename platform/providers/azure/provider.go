@@ -62,6 +62,10 @@ type ClusterInfrastructure struct {
 	WorkerNodes              []NodeInfo `json:"workerNodes"`
 	LoadBalancerName         string     `json:"loadBalancerName"`
 	PublicIPName             string     `json:"publicIPName"`
+
+	// naming is how this cluster's VMs are named: decided once, from what the
+	// resource group already holds, before any VM is created.
+	naming vmNaming
 }
 
 // NodeInfo represents information about a cluster node in Azure
@@ -1092,10 +1096,15 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	}
 	// External cloud provider: the kubelet defers node initialisation to
 	// cloud-provider-azure, installed right after the joins.
-	if err := provider.EnableExternalCloudProvider(signer, azureSSHUser, master.PublicIP, master.PrivateIP, true, false); err != nil {
+	//
+	// The node registers under its VM name (simple-named clusters), which is
+	// what cloud-provider-azure maps back to the VM; a legacy cluster keeps the
+	// machine's hostname, which on Azure is that same VM name.
+	naming := infrastructure.naming
+	if err := provider.EnableExternalCloudProvider(signer, azureSSHUser, master.PublicIP, master.PrivateIP, true, false, naming.identity(master.VMName)...); err != nil {
 		return nil, fmt.Errorf("control plane %s: %w", master.VMName, err)
 	}
-	joinCmd, err := provider.KubeadmInitMaster(signer, azureSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs)
+	joinCmd, err := provider.KubeadmInitMaster(signer, azureSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, naming.nodeName(master.VMName)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1108,10 +1117,10 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		if err := provider.WaitForNodePrep(ctx, signer, azureSSHUser, w.PublicIP, 15*time.Minute); err != nil {
 			return nil, fmt.Errorf("worker %s not ready: %w", w.VMName, err)
 		}
-		if err := provider.EnableWorkerKubelet(signer, azureSSHUser, w.PublicIP, w.PrivateIP, true, true, provider.WorkerRegistration(w.VMName)); err != nil {
+		if err := provider.EnableWorkerKubelet(signer, azureSSHUser, w.PublicIP, w.PrivateIP, true, true, provider.WorkerRegistration(w.VMName), naming.identity(w.VMName)...); err != nil {
 			return nil, fmt.Errorf("worker %s: %w", w.VMName, err)
 		}
-		if err := provider.KubeadmJoinWorker(signer, azureSSHUser, w.PublicIP, joinCmd); err != nil {
+		if err := provider.KubeadmJoinWorker(signer, azureSSHUser, w.PublicIP, joinCmd, naming.nodeName(w.VMName)...); err != nil {
 			return nil, fmt.Errorf("worker %s: %w", w.VMName, err)
 		}
 	}
@@ -1218,8 +1227,19 @@ func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName 
 	}
 	startupScript := provider.KubeadmNodePrepScript(provider.K8sMinorFromVersion(spec.Version))
 
+	// Simple names for a new cluster, the names it was built with for an
+	// existing one. Decided from what the group HOLDS before anything is
+	// created: deciding wrong on a re-run of `adhar up` would create a second
+	// control plane (`<cluster>-cp-0` beside `<cluster>-master-0`) running its
+	// own `kubeadm init`, and a second copy of every worker.
+	naming, err := p.existingNaming(ctx, resourceGroupName, clusterName)
+	if err != nil {
+		return nil, err
+	}
+	infrastructure.naming = naming
+
 	// Create master nodes
-	masterNodes, err := p.createMasterNodes(ctx, resourceGroupName, vnetName, subnetName, nsgName, clusterName, spec, sshPubKey, startupScript)
+	masterNodes, err := p.createMasterNodes(ctx, resourceGroupName, vnetName, subnetName, nsgName, clusterName, spec, sshPubKey, startupScript, naming)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create master nodes: %w", err)
 	}
@@ -1227,7 +1247,7 @@ func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName 
 
 	// Create worker nodes if specified
 	if len(spec.NodeGroups) > 0 {
-		workerNodes, err := p.createWorkerNodes(ctx, resourceGroupName, vnetName, subnetName, nsgName, clusterName, spec, sshPubKey, startupScript)
+		workerNodes, err := p.createWorkerNodes(ctx, resourceGroupName, vnetName, subnetName, nsgName, clusterName, spec, sshPubKey, startupScript, naming)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create worker nodes: %w", err)
 		}
@@ -1506,15 +1526,15 @@ func toPtrBool(b bool) *bool {
 }
 
 // createMasterNodes creates master nodes for the Kubernetes cluster using Azure SDK
-func (p *Provider) createMasterNodes(ctx context.Context, resourceGroupName, vnetName, subnetName, nsgName, clusterName string, spec *types.ClusterSpec, sshPubKey, startupScript string) ([]NodeInfo, error) {
+func (p *Provider) createMasterNodes(ctx context.Context, resourceGroupName, vnetName, subnetName, nsgName, clusterName string, spec *types.ClusterSpec, sshPubKey, startupScript string, naming vmNaming) ([]NodeInfo, error) {
 	log.Printf("Creating master nodes for cluster: %s", clusterName)
 
 	var masterNodes []NodeInfo
 
 	for i := 0; i < spec.ControlPlane.Replicas; i++ {
-		vmName := fmt.Sprintf("%s-master-%d", clusterName, i)
+		vmName := naming.controlPlane(i)
 
-		nodeInfo, err := p.createVirtualMachine(ctx, resourceGroupName, vnetName, subnetName, nsgName, vmName, spec.ControlPlane.InstanceType, true, sshPubKey, startupScript)
+		nodeInfo, err := p.createVirtualMachine(ctx, resourceGroupName, vnetName, subnetName, nsgName, clusterName, vmName, spec.ControlPlane.InstanceType, true, sshPubKey, startupScript)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create master node %s: %w", vmName, err)
 		}
@@ -1527,7 +1547,7 @@ func (p *Provider) createMasterNodes(ctx context.Context, resourceGroupName, vne
 }
 
 // createWorkerNodes creates worker nodes for the Kubernetes cluster using Azure SDK
-func (p *Provider) createWorkerNodes(ctx context.Context, resourceGroupName, vnetName, subnetName, nsgName, clusterName string, spec *types.ClusterSpec, sshPubKey, startupScript string) ([]NodeInfo, error) {
+func (p *Provider) createWorkerNodes(ctx context.Context, resourceGroupName, vnetName, subnetName, nsgName, clusterName string, spec *types.ClusterSpec, sshPubKey, startupScript string, naming vmNaming) ([]NodeInfo, error) {
 	log.Printf("Creating worker nodes for cluster: %s", clusterName)
 
 	var workerNodes []NodeInfo
@@ -1535,9 +1555,9 @@ func (p *Provider) createWorkerNodes(ctx context.Context, resourceGroupName, vne
 	for _, nodeGroup := range spec.NodeGroups {
 		vmSize := p.config.workerSize(nodeGroup.InstanceType, "", false)
 		for i := 0; i < nodeGroup.Replicas; i++ {
-			vmName := fmt.Sprintf("%s-worker-%s-%d", clusterName, nodeGroup.Name, i)
+			vmName := naming.worker(nodeGroup.Name, i)
 
-			nodeInfo, err := p.createVirtualMachine(ctx, resourceGroupName, vnetName, subnetName, nsgName, vmName, vmSize, false, sshPubKey, startupScript)
+			nodeInfo, err := p.createVirtualMachine(ctx, resourceGroupName, vnetName, subnetName, nsgName, clusterName, vmName, vmSize, false, sshPubKey, startupScript)
 			if err != nil {
 				return nil, fmt.Errorf("failed to create worker node %s: %w", vmName, err)
 			}
@@ -1551,7 +1571,11 @@ func (p *Provider) createWorkerNodes(ctx context.Context, resourceGroupName, vne
 }
 
 // createVirtualMachine creates a virtual machine using Azure SDK
-func (p *Provider) createVirtualMachine(ctx context.Context, resourceGroupName, vnetName, subnetName, nsgName, vmName, vmSize string, isMaster bool, sshPubKey, startupScript string) (*NodeInfo, error) {
+//
+// clusterName is recorded as the adharCluster tag on the VM, its NIC and its
+// public IP: a simple VM name (`adhar-dev-cp-0`) does not say on its own which
+// cluster it belongs to.
+func (p *Provider) createVirtualMachine(ctx context.Context, resourceGroupName, vnetName, subnetName, nsgName, clusterName, vmName, vmSize string, isMaster bool, sshPubKey, startupScript string) (*NodeInfo, error) {
 	log.Printf("Creating virtual machine: %s with VM size: %s", vmName, vmSize)
 	log.Printf("VM configuration: Image=%s:%s:%s, DiskSize=%dGB", p.config.ImagePublisher, p.config.ImageOffer, p.config.ImageSKU, p.config.DiskSizeGB)
 
@@ -1567,21 +1591,21 @@ func (p *Provider) createVirtualMachine(ctx context.Context, resourceGroupName, 
 
 	// Create public IP
 	publicIPName := fmt.Sprintf("%s-pip", vmName)
-	err := p.createPublicIP(ctx, resourceGroupName, publicIPName)
+	err := p.createPublicIP(ctx, resourceGroupName, clusterName, publicIPName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create public IP: %w", err)
 	}
 
 	// Create network interface
 	nicName := fmt.Sprintf("%s-nic", vmName)
-	err = p.createNetworkInterface(ctx, resourceGroupName, nicName, vnetName, subnetName, nsgName, publicIPName)
+	err = p.createNetworkInterface(ctx, resourceGroupName, clusterName, nicName, vnetName, subnetName, nsgName, publicIPName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create network interface: %w", err)
 	}
 
 	// A models-pool VM gets the pool's Premium SSD whatever the provider's
 	// (Standard_LRS, an HDD, by default): azureModelPoolDisk.
-	osDiskGB, osDiskType := azureModelPoolDisk(vmName, p.config.DiskSizeGB, p.config.DiskType)
+	osDiskGB, osDiskType := azureModelPoolDisk(vmName, vmSize, p.config.DiskSizeGB, p.config.DiskType)
 
 	// cloud-init runs the node-preparation script delivered via CustomData
 	// (Azure requires it base64-encoded)
@@ -1645,9 +1669,7 @@ func (p *Provider) createVirtualMachine(ctx context.Context, resourceGroupName, 
 				},
 			},
 		},
-		Tags: map[string]*string{
-			"managedBy": stringPtr("adhar-platform"),
-			"purpose":   stringPtr("kubernetes-cluster"),
+		Tags: clusterTags(clusterName, map[string]*string{
 			"role": stringPtr(func() string {
 				if isMaster {
 					return "master"
@@ -1655,7 +1677,7 @@ func (p *Provider) createVirtualMachine(ctx context.Context, resourceGroupName, 
 					return "worker"
 				}
 			}()),
-		},
+		}),
 	}
 
 	log.Printf("Starting VM creation for: %s", vmName)
@@ -1722,7 +1744,7 @@ func (p *Provider) createVirtualMachine(ctx context.Context, resourceGroupName, 
 }
 
 // createPublicIP creates a public IP address using Azure SDK
-func (p *Provider) createPublicIP(ctx context.Context, resourceGroupName, publicIPName string) error {
+func (p *Provider) createPublicIP(ctx context.Context, resourceGroupName, clusterName, publicIPName string) error {
 	log.Printf("Creating public IP: %s", publicIPName)
 
 	publicIP := armnetwork.PublicIPAddress{
@@ -1733,10 +1755,7 @@ func (p *Provider) createPublicIP(ctx context.Context, resourceGroupName, public
 		SKU: &armnetwork.PublicIPAddressSKU{
 			Name: toPtr(armnetwork.PublicIPAddressSKUNameStandard), // Use Standard SKU instead of Basic
 		},
-		Tags: map[string]*string{
-			"managedBy": stringPtr("adhar-platform"),
-			"purpose":   stringPtr("kubernetes-cluster"),
-		},
+		Tags: clusterTags(clusterName, nil),
 	}
 
 	poller, err := p.publicIPClient.BeginCreateOrUpdate(ctx, resourceGroupName, publicIPName, publicIP, nil)
@@ -1754,7 +1773,7 @@ func (p *Provider) createPublicIP(ctx context.Context, resourceGroupName, public
 }
 
 // createNetworkInterface creates a network interface using Azure SDK
-func (p *Provider) createNetworkInterface(ctx context.Context, resourceGroupName, nicName, vnetName, subnetName, nsgName, publicIPName string) error {
+func (p *Provider) createNetworkInterface(ctx context.Context, resourceGroupName, clusterName, nicName, vnetName, subnetName, nsgName, publicIPName string) error {
 	log.Printf("Creating network interface: %s", nicName)
 
 	subnetID := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Network/virtualNetworks/%s/subnets/%s",
@@ -1785,10 +1804,7 @@ func (p *Provider) createNetworkInterface(ctx context.Context, resourceGroupName
 				ID: &nsgID,
 			},
 		},
-		Tags: map[string]*string{
-			"managedBy": stringPtr("adhar-platform"),
-			"purpose":   stringPtr("kubernetes-cluster"),
-		},
+		Tags: clusterTags(clusterName, nil),
 	}
 
 	poller, err := p.networkInterfaceClient.BeginCreateOrUpdate(ctx, resourceGroupName, nicName, nic, nil)
@@ -2065,19 +2081,14 @@ func (p *Provider) discoverClustersByNetwork(ctx context.Context, known []*types
 			}
 		}
 	}
-	// Public IPs and NICs are named after the NODE (`<cluster>-master-0-pip`), not
-	// after the cluster, so the suffix test above cannot see them. They are worth
-	// their own pass: a teardown that removed the network but not these left two
+	// Public IPs and NICs are named after the NODE (`<cluster>-cp-0-pip`,
+	// `<cluster>-master-0-pip` on a cluster built before simple names), not after
+	// the cluster, so the suffix test above cannot see them. They are worth their
+	// own pass: a teardown that removed the network but not these left two
 	// addresses billing, and with the vnet gone nothing could find the cluster to
-	// try again (2026-09-26).
-	nodePart := func(name string) string {
-		for _, marker := range []string{"-master-", "-worker-"} {
-			if i := strings.Index(name, marker); i > 0 {
-				return name[:i]
-			}
-		}
-		return ""
-	}
+	// try again (2026-09-26). Their adharCluster tag names the cluster; an
+	// untagged one is read from its name (nodeResourceCluster).
+	nodePart := nodeResourceCluster
 	if p.publicIPClient != nil {
 		ipPager := p.publicIPClient.NewListPager(rg, nil)
 		for ipPager.More() {
@@ -2089,7 +2100,7 @@ func (p *Provider) discoverClustersByNetwork(ctx context.Context, known []*types
 				if ip == nil || ip.Name == nil {
 					continue
 				}
-				if c := nodePart(*ip.Name); c != "" && !seen[c] {
+				if c := nodePart(*ip.Name, ip.Tags); c != "" && !seen[c] {
 					found[c] = true
 				}
 			}
@@ -2106,7 +2117,7 @@ func (p *Provider) discoverClustersByNetwork(ctx context.Context, known []*types
 				if n == nil || n.Name == nil {
 					continue
 				}
-				if c := nodePart(*n.Name); c != "" && !seen[c] {
+				if c := nodePart(*n.Name, n.Tags); c != "" && !seen[c] {
 					found[c] = true
 				}
 			}
@@ -2172,21 +2183,10 @@ func (p *Provider) discoverExistingClusters(ctx context.Context) ([]*types.Clust
 			// Check if this VM matches our cluster naming pattern or has managedBy tag
 			var clusterName string
 
-			// Check for managedBy tag
+			// An Adhar VM names its cluster in its adharCluster tag; one built
+			// before that tag existed, by the `-master-` / `-worker-` in its name.
 			if managedBy, ok := vm.Tags["managedBy"]; ok && managedBy != nil && *managedBy == "adhar-platform" {
-				// Try to extract cluster name from VM name pattern
-				// Pattern: {cluster-name}-{node-type}-{index}
-				parts := strings.Split(vmName, "-")
-				if len(parts) >= 3 {
-					if strings.Contains(vmName, "-master-") || strings.Contains(vmName, "-worker-") {
-						// Find the cluster name part (everything before -master- or -worker-)
-						if idx := strings.Index(vmName, "-master-"); idx > 0 {
-							clusterName = vmName[:idx]
-						} else if idx := strings.Index(vmName, "-worker-"); idx > 0 {
-							clusterName = vmName[:idx]
-						}
-					}
-				}
+				clusterName = vmCluster(vmName, vm.Tags)
 			}
 
 			if clusterName != "" && !trackedClusterNames[clusterName] {
@@ -2206,13 +2206,14 @@ func (p *Provider) discoverExistingClusters(ctx context.Context) ([]*types.Clust
 		workerCount := 0
 		var masterVM *armcompute.VirtualMachine
 
+		naming := vmNaming{cluster: clusterName}
 		for _, vm := range vms {
-			if strings.Contains(*vm.Name, "-master-") {
+			if naming.isControlPlane(*vm.Name) {
 				masterCount++
 				if masterVM == nil {
 					masterVM = vm
 				}
-			} else if strings.Contains(*vm.Name, "-worker-") {
+			} else if naming.isWorker(*vm.Name) {
 				workerCount++
 			}
 		}
@@ -2317,9 +2318,11 @@ func (p *Provider) AddNodeGroup(ctx context.Context, clusterID string, nodeGroup
 	}
 	joinCmd = strings.TrimSpace(joinCmd)
 
-	// Create additional worker nodes for the new node group
+	// Create additional worker nodes for the new node group, named the way
+	// this cluster names its VMs.
+	naming := namingFor(cluster.Name, resourceTracker.VirtualMachines)
 	for i := 0; i < nodeGroup.Replicas; i++ {
-		vmName := fmt.Sprintf("%s-worker-%s-%d", cluster.Name, nodeGroup.Name, i)
+		vmName := naming.worker(nodeGroup.Name, i)
 
 		// Extract infrastructure details from metadata
 		resourceGroupName := resourceTracker.ResourceGroup
@@ -2327,15 +2330,14 @@ func (p *Provider) AddNodeGroup(ctx context.Context, clusterID string, nodeGroup
 		subnetName := resourceTracker.Subnets[0]            // Use first subnet
 		nsgName := resourceTracker.NetworkSecurityGroups[0] // Use first NSG
 
-		nodeInfo, err := p.createVirtualMachine(ctx, resourceGroupName, vnetName, subnetName, nsgName, vmName, nodeGroup.InstanceType, false, sshPubKey, startupScript)
+		nodeInfo, err := p.createVirtualMachine(ctx, resourceGroupName, vnetName, subnetName, nsgName, cluster.Name, vmName, nodeGroup.InstanceType, false, sshPubKey, startupScript)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create worker node %s: %w", vmName, err)
 		}
 
-		if err := provider.WaitForNodePrep(ctx, signer, azureSSHUser, nodeInfo.PublicIP, 15*time.Minute); err != nil {
-			return nil, fmt.Errorf("new worker %s not ready: %w", vmName, err)
-		}
-		if err := provider.KubeadmJoinWorker(signer, azureSSHUser, nodeInfo.PublicIP, joinCmd); err != nil {
+		// The same prep, kubelet flags (external CCM, pool registration, node
+		// name) and join every other worker gets.
+		if err := p.prepareAndJoinWorker(ctx, signer, nodeInfo, joinCmd, naming); err != nil {
 			return nil, fmt.Errorf("new worker %s: %w", vmName, err)
 		}
 
@@ -2367,10 +2369,11 @@ func (p *Provider) RemoveNodeGroup(ctx context.Context, clusterID string, nodeGr
 
 	resourceTracker := p.resourceTrackers[clusterID]
 
-	// Find and delete VMs belonging to this node group
+	// Find and delete VMs belonging to this node group, under either name form.
+	group := namingFor(cluster.Name, resourceTracker.VirtualMachines).group(nodeGroupName)
 	var remainingVMs []string
 	for _, vmName := range resourceTracker.VirtualMachines {
-		if fmt.Sprintf("%s-worker-%s-", cluster.Name, nodeGroupName) == vmName[:len(fmt.Sprintf("%s-worker-%s-", cluster.Name, nodeGroupName))] {
+		if group.IsMember(vmName) {
 			// Delete this VM
 			poller, err := p.virtualMachineClient.BeginDelete(ctx, resourceTracker.ResourceGroup, vmName, nil)
 			if err != nil {
@@ -2398,8 +2401,8 @@ func (p *Provider) RemoveNodeGroup(ctx context.Context, clusterID string, nodeGr
 // whatever its existing members run. Falls back to the configured size only
 // when the group is empty (a group scaled to zero and back) — for the batch
 // pool, the pool's own size (emptyGroupSize).
-func (p *Provider) workerVMSize(ctx context.Context, tracker *ResourceTracker, prefix, nodeGroup string) string {
-	return pickWorkerVMSize(tracker.VirtualMachines, prefix, p.config.emptyGroupSize(nodeGroup), func(vmName string) string {
+func (p *Provider) workerVMSize(ctx context.Context, tracker *ResourceTracker, group provider.GroupNaming, nodeGroup string) string {
+	return pickWorkerVMSize(tracker.VirtualMachines, group, p.config.emptyGroupSize(nodeGroup), func(vmName string) string {
 		vm, err := p.virtualMachineClient.Get(ctx, tracker.ResourceGroup, vmName, nil)
 		if err != nil || vm.Properties == nil || vm.Properties.HardwareProfile == nil || vm.Properties.HardwareProfile.VMSize == nil {
 			return ""
@@ -2417,9 +2420,9 @@ func (p *Provider) workerVMSize(ctx context.Context, tracker *ResourceTracker, p
 // Standard_E4bds_v5 grew Standard_E2bds_v5 nodes — half the vCPU and, because
 // an Azure VM's data-disk budget scales with its size, half the volume attach
 // slots (4 instead of 8) the new node was supposed to bring.
-func pickWorkerVMSize(vms []string, prefix, fallback string, sizeOf func(string) string) string {
+func pickWorkerVMSize(vms []string, group provider.GroupNaming, fallback string, sizeOf func(string) string) string {
 	for _, vmName := range vms {
-		if !strings.HasPrefix(vmName, prefix) {
+		if !group.IsMember(vmName) {
 			continue
 		}
 		if size := sizeOf(vmName); size != "" {
@@ -2437,8 +2440,10 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 	// DigitalOcean's — new VMs are prepared and joined through the shared
 	// kubeadm helpers, retired ones are drained and removed from the cluster
 	// before the VM is deleted, and the node group's members are whatever VMs
-	// carry the `<cluster>-worker-<group>-` prefix, so the count is real, not a
-	// stub. (This used to log "Successfully scaled" without touching a VM.)
+	// carry the group's name (`<cluster>-<group>-<n>`, or `<cluster>-worker-
+	// <group>-<n>` on a cluster built before simple names), so the count is
+	// real, not a stub. (This used to log "Successfully scaled" without
+	// touching a VM.)
 	log.Printf("Scaling node group %s in cluster %s to %d replicas", nodeGroupName, clusterID, replicas)
 
 	// Resolved from the CLOUD when local state has no record.
@@ -2466,8 +2471,12 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 	// actually in the group before planning — the same by-prefix search the
 	// teardown trusts.
 	p.mergeDiscoveredResources(ctx, tracker.ResourceGroup, cluster.Name, tracker)
-	prefix := fmt.Sprintf("%s-worker-%s-", cluster.Name, nodeGroupName)
-	add, remove := provider.WorkerScalePlan(prefix, tracker.VirtualMachines, replicas)
+	// A cluster keeps the names it was built with: new VMs take its form, and
+	// members are counted under BOTH forms, so neither a legacy VM nor a simple
+	// one is ever invisible to the plan (doubling the group) or an orphan.
+	naming := namingFor(cluster.Name, tracker.VirtualMachines)
+	group := naming.group(nodeGroupName)
+	add, remove := group.Plan(tracker.VirtualMachines, replicas)
 	signer, sshPubKey, err := provider.EnsureClusterSSHKey(cluster.Name)
 	if err != nil {
 		return fmt.Errorf("failed to load cluster SSH key: %w", err)
@@ -2482,7 +2491,7 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 	// so every later tick concluded "already at 4 workers" while the cluster
 	// had three, two pods stayed Pending and the VM billed for nothing. Such a
 	// VM is joined here, and discarded if it cannot be.
-	orphans := p.unjoinedWorkers(ctx, signer, masterIP, tracker, prefix)
+	orphans := p.unjoinedWorkers(ctx, signer, masterIP, tracker, group)
 	if len(add) == 0 && len(remove) == 0 && len(orphans) == 0 {
 		log.Printf("Node group %s already at %d workers", nodeGroupName, replicas)
 		return nil
@@ -2499,7 +2508,7 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 				return fmt.Errorf("orphaned worker %s: %w", vmName, err)
 			}
 			log.Printf("Worker VM %s exists but is not a node of cluster %s; joining it", vmName, cluster.Name)
-			if err := p.prepareAndJoinWorker(ctx, signer, nodeInfo, joinCmd); err != nil {
+			if err := p.prepareAndJoinWorker(ctx, signer, nodeInfo, joinCmd, naming); err != nil {
 				p.discardHalfJoinedWorker(ctx, tracker.ResourceGroup, vmName)
 				tracker.VirtualMachines = withoutName(tracker.VirtualMachines, vmName)
 				return fmt.Errorf("orphaned worker %s: %w", vmName, err)
@@ -2528,12 +2537,12 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 		// gained half the CPU and half the data-disk slots the autoscaler had
 		// counted on, and the preflight's quota budget no longer matched what
 		// was built.
-		vmSize := p.workerVMSize(ctx, tracker, prefix, nodeGroupName)
+		vmSize := p.workerVMSize(ctx, tracker, group, nodeGroupName)
 		if len(tracker.VirtualNetworks) == 0 || len(tracker.Subnets) == 0 || len(tracker.NetworkSecurityGroups) == 0 {
 			return fmt.Errorf("cluster %s tracker lacks network resources; cannot add workers", clusterID)
 		}
 		for _, vmName := range add {
-			nodeInfo, err := p.createVirtualMachine(ctx, tracker.ResourceGroup, tracker.VirtualNetworks[0], tracker.Subnets[0], tracker.NetworkSecurityGroups[0], vmName, vmSize, false, sshPubKey, startupScript)
+			nodeInfo, err := p.createVirtualMachine(ctx, tracker.ResourceGroup, tracker.VirtualNetworks[0], tracker.Subnets[0], tracker.NetworkSecurityGroups[0], cluster.Name, vmName, vmSize, false, sshPubKey, startupScript)
 			if err != nil {
 				return fmt.Errorf("failed to create worker node %s: %w", vmName, err)
 			}
@@ -2543,7 +2552,7 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 			// before the join, and returned — the VM ran for eight hours while
 			// 32 pods sat Pending for the capacity it was supposed to be. From
 			// here on, a failure before the node exists discards the VM.
-			if err := p.prepareAndJoinWorker(ctx, signer, nodeInfo, joinCmd); err != nil {
+			if err := p.prepareAndJoinWorker(ctx, signer, nodeInfo, joinCmd, naming); err != nil {
 				p.discardHalfJoinedWorker(ctx, tracker.ResourceGroup, vmName)
 				return fmt.Errorf("new worker %s: %w", vmName, err)
 			}
@@ -2589,9 +2598,9 @@ func (p *Provider) GetNodeGroup(ctx context.Context, clusterID string, nodeGroup
 	}
 	replicas := 0
 	if tracker := p.resourceTrackers[clusterID]; tracker != nil {
-		prefix := fmt.Sprintf("%s-worker-%s-", cluster.Name, nodeGroupName)
+		group := namingFor(cluster.Name, tracker.VirtualMachines).group(nodeGroupName)
 		for _, vm := range tracker.VirtualMachines {
-			if strings.HasPrefix(vm, prefix) {
+			if group.IsMember(vm) {
 				replicas++
 			}
 		}
@@ -3237,8 +3246,9 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 	// Resolve worker public IPs from the tracked VM names (<vm>-pip resources).
 	var workerIPs []string
 	if tracker, ok := p.resourceTrackers[clusterID]; ok {
+		naming := namingFor(cluster.Name, tracker.VirtualMachines)
 		for _, vmName := range tracker.VirtualMachines {
-			if !strings.Contains(vmName, "-worker-") {
+			if !naming.isWorker(vmName) {
 				continue
 			}
 			pip, err := p.publicIPClient.Get(ctx, tracker.ResourceGroup, fmt.Sprintf("%s-pip", vmName), nil)
@@ -3668,10 +3678,17 @@ func (p *Provider) GetKubeconfig(ctx context.Context, clusterID string) (string,
 		} else if p.config.ResourceGroup != "" {
 			resourceGroupName = p.config.ResourceGroup
 		}
-		publicIPName := fmt.Sprintf("%s-master-0-pip", clusterName)
+		// The control plane's address under the simple name, then under the
+		// name a cluster built before simple names carries.
+		publicIPName := provider.ControlPlaneNodeName(clusterName, 0) + "-pip"
 		publicIP, err := p.publicIPClient.Get(ctx, resourceGroupName, publicIPName, nil)
 		if err != nil {
-			return "", fmt.Errorf("failed to resolve control-plane public IP %s: %w", publicIPName, err)
+			legacyName := legacyControlPlanePrefix(clusterName) + "0-pip"
+			var lerr error
+			if publicIP, lerr = p.publicIPClient.Get(ctx, resourceGroupName, legacyName, nil); lerr != nil {
+				return "", fmt.Errorf("failed to resolve control-plane public IP %s or %s: %w", publicIPName, legacyName, lerr)
+			}
+			publicIPName = legacyName
 		}
 		if publicIP.Properties == nil || publicIP.Properties.IPAddress == nil {
 			return "", fmt.Errorf("control-plane public IP %s has no address", publicIPName)
@@ -3858,16 +3875,19 @@ func (p *Provider) clusterFor(ctx context.Context, clusterID string) (*types.Clu
 // prepareAndJoinWorker takes a freshly created VM through node prep, the
 // external cloud-provider kubelet flags and kubeadm join — the same steps a
 // worker from `adhar up` gets.
-func (p *Provider) prepareAndJoinWorker(ctx context.Context, signer ssh.Signer, nodeInfo *NodeInfo, joinCmd string) error {
+//
+// naming decides the name the node registers under: its VM name on a
+// simple-named cluster, the machine's hostname (unchanged) on a legacy one.
+func (p *Provider) prepareAndJoinWorker(ctx context.Context, signer ssh.Signer, nodeInfo *NodeInfo, joinCmd string, naming vmNaming) error {
 	if err := provider.WaitForNodePrep(ctx, signer, azureSSHUser, nodeInfo.PublicIP, 15*time.Minute); err != nil {
 		return fmt.Errorf("not ready: %w", err)
 	}
 	// cloud-provider-azure initialises the node, the disk CSI node plugin
 	// lifts the taint.
-	if err := provider.EnableWorkerKubelet(signer, azureSSHUser, nodeInfo.PublicIP, nodeInfo.PrivateIP, true, true, provider.WorkerRegistration(nodeInfo.VMName)); err != nil {
+	if err := provider.EnableWorkerKubelet(signer, azureSSHUser, nodeInfo.PublicIP, nodeInfo.PrivateIP, true, true, provider.WorkerRegistration(nodeInfo.VMName), naming.identity(nodeInfo.VMName)...); err != nil {
 		return err
 	}
-	return provider.KubeadmJoinWorker(signer, azureSSHUser, nodeInfo.PublicIP, joinCmd)
+	return provider.KubeadmJoinWorker(signer, azureSSHUser, nodeInfo.PublicIP, joinCmd, naming.nodeName(nodeInfo.VMName)...)
 }
 
 // unjoinedWorkers returns the worker VMs of the node group that the control
@@ -3877,18 +3897,26 @@ func (p *Provider) prepareAndJoinWorker(ctx context.Context, signer ssh.Signer, 
 // "every VM is an orphan": the only thing worse than a never-joined VM is
 // re-joining (and on failure deleting) every healthy worker because one SSH
 // call timed out.
-func (p *Provider) unjoinedWorkers(ctx context.Context, signer ssh.Signer, masterIP string, tracker *ResourceTracker, prefix string) []string {
+func (p *Provider) unjoinedWorkers(ctx context.Context, signer ssh.Signer, masterIP string, tracker *ResourceTracker, group provider.GroupNaming) []string {
 	joined := provider.KubeadmJoinedNodes(signer, azureSSHUser, masterIP)
 	if len(joined.Names) == 0 {
 		return nil
 	}
+	return unjoinedVMs(tracker.VirtualMachines, group, joined)
+}
+
+// unjoinedVMs is unjoinedWorkers without the SSH call: the group's VMs, under
+// either name form, that no node is named after. An Azure node's name IS its
+// VM name in both forms (the VM's computer name, or the explicit node name),
+// compared case-insensitively and without any DNS domain.
+func unjoinedVMs(vms []string, group provider.GroupNaming, joined provider.JoinedNodes) []string {
 	known := map[string]bool{}
 	for name := range joined.Names {
-		known[strings.ToLower(name)] = true
+		known[strings.ToLower(provider.ShortNodeName(name))] = true
 	}
 	var orphans []string
-	for _, vm := range tracker.VirtualMachines {
-		if strings.HasPrefix(vm, prefix) && !known[strings.ToLower(vm)] {
+	for _, vm := range vms {
+		if group.IsMember(vm) && !known[strings.ToLower(vm)] {
 			orphans = append(orphans, vm)
 		}
 	}

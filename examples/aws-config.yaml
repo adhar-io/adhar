@@ -93,8 +93,12 @@ providers:
     config:
       controlPlaneMachineType: r6i.xlarge   # 4 vCPU / 32 GiB (default r6i.xlarge)
       workerMachineType: r6i.2xlarge  # default r6i.2xlarge, 8 vCPU / 64 GiB
-      diskSizeGb: 256                    # OS disk; node-local volumes and the image cache live here
-      diskType: gp3                       # SSD, 3000 IOPS floor
+      # OS disk: the ~40 GB image cache and the small node-local volumes. The
+      # stores that keep growing (RustFS, Harbor's registry, Loki) are gp3
+      # volumes of their own (adhar-block), so 128 is enough; gp3's 3,000 IOPS /
+      # 125 MB/s baseline does not depend on the size, so 256 bought nothing.
+      diskSizeGb: 128
+      diskType: gp3
       # ami: ami-0123456789abcdef0     # pin an image; default: newest Ubuntu 24.04 (imageNameFilter/imageOwner/imageArchitecture refine it)
 
 # ─── 3. Environment templates ───────────────────────────────────────────────

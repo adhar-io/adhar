@@ -235,9 +235,11 @@ func TestTheImageShipsTheRuntimeTheTestsRanOn(t *testing.T) {
 	for _, s := range task.Spec.Steps {
 		order = append(order, s.Name)
 	}
-	if strings.Join(order, ",") != "toolchain,prepare,runtime,build" {
-		t.Fatalf("buildpacks-build steps are %v, want toolchain, prepare, runtime, build: the runtime check must run "+
-			"after prepare chose the versions and before the lifecycle reads them", order)
+	// strip-tools and strip follow the lifecycle: they fix the image it exported
+	// (build_tool_strip_test.go).
+	if strings.Join(order, ",") != "toolchain,prepare,runtime,build,strip-tools,strip" {
+		t.Fatalf("buildpacks-build steps are %v, want toolchain, prepare, runtime, build, strip-tools, strip: the "+
+			"runtime check must run after prepare chose the versions and before the lifecycle reads them", order)
 	}
 	runtime := task.step(t, "runtime")
 	if runtime.Image != "$(params.builder)" || fmt.Sprint(runtime.SecurityContext["runAsUser"]) != "0" {

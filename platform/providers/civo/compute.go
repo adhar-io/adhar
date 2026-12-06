@@ -324,11 +324,34 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 		return nil, err
 	}
 
-	// Control-plane instance
-	masterSize := p.config.controlPlaneSize(spec)
-	master, err := p.createComputeInstance(ctx, fmt.Sprintf("adhar-%s-master-1", name), networkID, firewallID, sshKeyID, imageID, masterSize, userData, []string{tag, computeMasterTag})
+	// What the cluster already has. A re-run adopts it — the control plane by
+	// its role tag, workers by hostname — instead of building a second control
+	// plane (a second `kubeadm init`, a second cluster) beside the first; and the
+	// naming scheme follows it, so a cluster built before simple names keeps
+	// adhar-<cluster>-master-1 and its workers' names.
+	existing, err := p.computeClusterInstances(name)
 	if err != nil {
 		return nil, err
+	}
+	naming := computeNamingFor(name, existing)
+	existingByName := map[string]*civogo.Instance{}
+	var master *civogo.Instance
+	for i := range existing {
+		existingByName[existing[i].Hostname] = &existing[i]
+		if master == nil && isComputeMaster(&existing[i]) {
+			master = &existing[i]
+		}
+	}
+
+	// Control-plane instance
+	masterSize := p.config.controlPlaneSize(spec)
+	if master == nil {
+		master, err = p.createComputeInstance(ctx, naming.masterName(), networkID, firewallID, sshKeyID, imageID, masterSize, userData, []string{tag, computeMasterTag})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		log.Printf("Adopting existing control-plane instance %s", master.Hostname)
 	}
 
 	// Worker instances (default pool when the spec declares none)
@@ -343,18 +366,23 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 		if count <= 0 {
 			count = 1
 		}
-		for i := 1; i <= count; i++ {
-			workers = append(workers, workerReq{fmt.Sprintf("adhar-%s-%s-%d", name, ng.Name, i), size})
+		for _, wn := range naming.createNames(ng.Name, count) {
+			workers = append(workers, workerReq{wn, size})
 		}
 	}
 	if len(workers) == 0 {
-		for i := 1; i <= 2; i++ {
-			workers = append(workers, workerReq{fmt.Sprintf("adhar-%s-worker-%d", name, i), p.config.workerSize("", "", false)})
+		for _, wn := range naming.createNames(naming.defaultGroup(), 2) {
+			workers = append(workers, workerReq{wn, p.config.workerSize("", "", false)})
 		}
 	}
 
 	workerInstances := make([]*civogo.Instance, 0, len(workers))
 	for _, w := range workers {
+		if inst := existingByName[w.name]; inst != nil {
+			log.Printf("Adopting existing worker instance %s", w.name)
+			workerInstances = append(workerInstances, inst)
+			continue
+		}
 		instance, err := p.createComputeInstance(ctx, w.name, networkID, firewallID, sshKeyID, imageID, w.size, userData, []string{tag, computeWorkerTag})
 		if err != nil {
 			return nil, err
@@ -378,10 +406,10 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 	// past Cilium. The comment this replaces promised "the Civo
 	// cloud-controller-manager installed right after the joins", which stopped
 	// being true when compute mode dropped the CCM.
-	if err := provider.EnableExternalCloudProvider(signer, computeSSHUser, master.PublicIP, master.PrivateIP, civoComputeHasExternalCCM, civoComputeHasExternalCCM); err != nil {
+	if err := provider.EnableExternalCloudProvider(signer, computeSSHUser, master.PublicIP, master.PrivateIP, civoComputeHasExternalCCM, civoComputeHasExternalCCM, naming.identity(master.Hostname)...); err != nil {
 		return nil, fmt.Errorf("control plane %s: %w", master.Hostname, err)
 	}
-	joinCmd, err := provider.KubeadmInitMaster(signer, computeSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs)
+	joinCmd, err := provider.KubeadmInitMaster(signer, computeSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, naming.nodeName(master.Hostname)...)
 	if err != nil {
 		return nil, err
 	}
@@ -399,10 +427,10 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 		// lifted through a CSINode, a CSINode needs .spec.providerID, and that
 		// needs the CCM compute mode does not run. Requesting it anyway left both
 		// workers Ready and permanently empty.
-		if err := provider.EnableWorkerKubelet(signer, computeSSHUser, instance.PublicIP, instance.PrivateIP, civoComputeHasExternalCCM, civoComputeHasExternalCCM, provider.WorkerRegistration(instance.Hostname)); err != nil {
+		if err := provider.EnableWorkerKubelet(signer, computeSSHUser, instance.PublicIP, instance.PrivateIP, civoComputeHasExternalCCM, civoComputeHasExternalCCM, provider.WorkerRegistration(instance.Hostname), naming.identity(instance.Hostname)...); err != nil {
 			return nil, fmt.Errorf("worker %s: %w", instance.Hostname, err)
 		}
-		if err := provider.KubeadmJoinWorker(signer, computeSSHUser, instance.PublicIP, joinCmd); err != nil {
+		if err := provider.KubeadmJoinWorker(signer, computeSSHUser, instance.PublicIP, joinCmd, naming.nodeName(instance.Hostname)...); err != nil {
 			return nil, fmt.Errorf("worker %s: %w", instance.Hostname, err)
 		}
 	}
@@ -725,10 +753,10 @@ func (p *Provider) upgradeComputeCluster(ctx context.Context, clusterID, version
 // ahead of "adhar-c-workers-1" and a general worker added by the autoscaler came
 // up at the pool's machine size (and a pool node at the general size). Empty when
 // the group has no member with a known size.
-func civoGroupMembersSize(prefix string, byName map[string]civogo.Instance) string {
+func civoGroupMembersSize(group provider.GroupNaming, byName map[string]civogo.Instance) string {
 	names := make([]string, 0, len(byName))
 	for n := range byName {
-		if strings.HasPrefix(n, prefix) {
+		if group.IsMember(n) {
 			names = append(names, n)
 		}
 	}
@@ -745,8 +773,10 @@ func civoGroupMembersSize(prefix string, byName map[string]civogo.Instance) stri
 // the lifecycle DigitalOcean established (platform/providers helpers): a fresh
 // join token, prepared-then-joined instances, drain-then-delete on the way
 // down. Workers are the cluster's instances tagged adhar-role-worker whose
-// hostnames carry the `adhar-<cluster>-<group>-` prefix (the default group is
-// named "worker"), so the count is real. Civo compute clusters used to reach
+// hostnames carry the group's prefix under either naming scheme
+// (computeNaming.group: `<cluster>-<group>-` or legacy `adhar-<cluster>-<group>-`;
+// the default group is `workers`, or `worker` on a legacy cluster), so the count
+// is real, and new instances take the cluster's own scheme. Civo compute clusters used to reach
 // the managed node-pool API here and fail with "pool not found".
 func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroupName string, desired int) error {
 	name := computeClusterName(clusterID)
@@ -754,10 +784,11 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 	if err != nil {
 		return err
 	}
+	naming := computeNamingFor(name, instances)
 	if nodeGroupName == "" {
-		nodeGroupName = "worker"
+		nodeGroupName = naming.defaultGroup()
 	}
-	prefix := fmt.Sprintf("adhar-%s-%s-", name, nodeGroupName)
+	group := naming.group(nodeGroupName)
 	byName := map[string]civogo.Instance{}
 	var workers []civogo.Instance
 	for _, inst := range instances {
@@ -782,7 +813,7 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 	// no-op (provider.PlanJoinedWorkers).
 	now := time.Now()
 	joined := provider.KubeadmJoinedNodes(signer, computeSSHUser, masterIP)
-	plan := provider.PlanJoinedWorkers(prefix, civoWorkerVMs(prefix, workers, now), joined, desired)
+	plan := provider.PlanJoinedGroup(group, civoWorkerVMs(group, workers, now), joined, desired)
 	if len(plan.Add) == 0 && len(plan.Remove) == 0 && len(plan.Discard) == 0 {
 		log.Printf("Node group %s of %s already at %d workers", nodeGroupName, name, desired)
 		return nil
@@ -816,7 +847,7 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 			return err
 		}
 		// An EMPTY batch pool takes the pool's own size (scaleWorkerSize).
-		size := p.config.scaleWorkerSize(nodeGroupName, civoGroupMembersSize(prefix, byName))
+		size := p.config.scaleWorkerSize(nodeGroupName, civoGroupMembersSize(group, byName))
 		// The node-prep script of the running control plane's minor, so a
 		// scaled cluster cannot skew.
 		minor := provider.K8sMinorFromVersion("")
@@ -830,7 +861,7 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 			if err != nil {
 				return err
 			}
-			if err := prepareAndJoinCivoWorker(ctx, signer, inst, joinCmd); err != nil {
+			if err := prepareAndJoinCivoWorker(ctx, signer, inst, joinCmd, naming); err != nil {
 				// An instance that did not join is not capacity, only cost —
 				// and left behind, the next decision would count it.
 				if _, derr := p.client.DeleteInstance(inst.ID); derr != nil {
@@ -842,7 +873,7 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 		}
 	}
 	for _, host := range plan.Remove {
-		if err := provider.RetireWorker(signer, computeSSHUser, masterIP, host); err != nil {
+		if err := provider.RetireWorker(signer, computeSSHUser, masterIP, civoInstanceNodeName(byName[host], joined)); err != nil {
 			log.Printf("Warning: %v", err)
 		}
 		if _, err := p.client.DeleteInstance(byName[host].ID); err != nil {

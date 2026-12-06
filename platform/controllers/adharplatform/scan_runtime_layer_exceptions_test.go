@@ -15,24 +15,30 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Runtime-layer exceptions: build tools that arrive inside a runtime's LAUNCH
-// layer and that the running application never executes —
+// Runtime-layer exceptions: findings in what a buildpack puts in a LAUNCH
+// layer that nothing can remove —
 //
-//	class (2) the npm CLI node-engine bundles next to node, excused by
+//	class (2) a launch-layer exec.d binary, which the CNB launcher runs at
+//	          every container start (so the strip cannot remove it), excused by
 //	          Trivy's ignore.yaml at its exact path;
-//	class (3) the pip inside the prebuilt CPython, excused by runtime-layers.yaml
-//	          in trivy-scan's evaluate step, because Trivy reports it from pip's
-//	          own SBOM with no path to scope by.
+//	class (3) a build tool's packages reported from an SBOM inside a launch
+//	          layer, excused by runtime-layers.yaml in trivy-scan's evaluate
+//	          step, because such a finding has no path to scope by.
 //
-// Both refused every Node and Python template image (node-svc, deno-func,
-// py-service on AWS, 2026-10-31; re-measured for every template on 2026-11-03).
-// The user authorised exceptions ONLY where nothing removes the findings —
-// no Node, npm, CPython or pip release does yet, and no buildpack setting keeps
-// npm or pip out of the launch layer — and only narrow, justified and short.
-// These tests hold each of those words:
+// Until 2026-12-06 these classes held the npm CLI next to node and the pip
+// inside CPython (every Node and Python template image, 2026-10-31 and
+// 2026-11-03). Both are now whited out of the image by buildpacks-build's
+// `strip` step (build_tool_strip_test.go), so their findings are gone rather
+// than waived, and runtime-layers.yaml is empty. What remains is
+// GHSA-8r27-mm5g-38ww in npm-install's exec.d/0-setup-symlinks, which runs at
+// start and has no fixed release. The user authorised exceptions ONLY where
+// nothing removes the findings, and only narrow, justified and short. These
+// tests hold each of those words:
 //
-//   - narrow: an exact id at an exact package location, never a severity, a
-//     package type or a glob, and never a match on the application's own copy;
+//   - narrow: an exact id at an exact location, never a severity, a package
+//     type or a glob, and never a match on the application's own copy — nor on
+//     anything the strip already removes (an exception there is dead weight
+//     that would wake up if the strip ever stopped);
 //   - justified: why the running image cannot reach it, and which upstream
 //     release removes it — or, when the advisory names no patched version at
 //     all (GHSA-fc5q-39xc-vjpf, picomatch through its newest release,
@@ -51,15 +57,8 @@ const (
 // Pinned: excusing one more finding is a decision a reviewer must see here,
 // not a line slipped into a ConfigMap.
 var runtimeLayerExceptionIDs = map[string][]string{
-	"npm (class 2, ignore.yaml)": {
-		"CVE-2026-102276", "CVE-2026-102278", "CVE-2026-109383",
-		"CVE-2026-109869", "CVE-2026-19534", "CVE-2026-87018",
-		"CVE-2026-112366",
-	},
-	"pip (class 3, runtime-layers.yaml)": {
-		"CVE-2025-47273", "CVE-2026-114613", "CVE-2026-97687",
-		"CVE-2026-97689", "GHSA-6v7p-g79w-8964",
-	},
+	"launch-layer binaries (class 2, ignore.yaml)":      {"GHSA-8r27-mm5g-38ww"},
+	"sbom-only packages (class 3, runtime-layers.yaml)": {},
 }
 
 type npmRuntimeException struct {
@@ -127,13 +126,10 @@ func loadRuntimeLayerExceptions(t *testing.T) runtimeLayerExceptions {
 
 var (
 	advisoryID = regexp.MustCompile(`^(CVE-\d{4}-\d{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3})$`)
-	// One package.json directly under npm's own node_modules: no nesting (a
-	// dependency of a dependency is a different copy) and no glob.
-	// One package.json in npm's own tree: a package npm bundles, or one nested
-	// under it (npm/node_modules/tinyglobby/node_modules/picomatch). Exact, so
-	// it still names exactly one location; never a glob.
-	ghsaID         = regexp.MustCompile(`GHSA(-[23456789cfghjmpqrvwx]{4}){3}`)
-	npmPackageJSON = regexp.MustCompile(`^((@[a-z0-9._-]+/)?[a-z0-9._-]+/node_modules/)*(@[a-z0-9._-]+/)?[a-z0-9._-]+/package\.json$`)
+	ghsaID     = regexp.MustCompile(`GHSA(-[23456789cfghjmpqrvwx]{4}){3}`)
+	// One binary in one buildpack's launch-layer exec.d: what the CNB launcher
+	// runs at container start. Exact, never a glob.
+	launchExecDBinary = regexp.MustCompile(`^layers/paketo-buildpacks_[a-z0-9-]+/[a-z0-9-]+/exec\.d/[A-Za-z0-9._-]+$`)
 	// pkg:pypi/<name>@<exact version>, nothing else: no qualifiers, no subpath,
 	// no range.
 	exactPypiPURL = regexp.MustCompile(`^pkg:pypi/[a-z0-9._-]+@[0-9][0-9A-Za-z.+!-]*$`)
@@ -166,31 +162,34 @@ func TestRuntimeLayerExceptionsAreNarrowJustifiedAndShortLived(t *testing.T) {
 		}
 	}
 
-	var npmIDs []string
-	seenNpm := map[string]bool{}
+	var binIDs []string
+	seenBin := map[string]bool{}
 	for _, v := range ex.npm {
-		npmIDs = append(npmIDs, v.ID)
+		binIDs = append(binIDs, v.ID)
 		if !advisoryID.MatchString(v.ID) {
 			t.Errorf("%q is not one advisory id; an exception names exactly one finding", v.ID)
 		}
 		if len(v.Paths) != 1 || len(v.PURLs) != 0 {
-			t.Errorf("%s has %d paths and %d purls; an npm exception names exactly ONE location, its path",
+			t.Errorf("%s has %d paths and %d purls; a class-2 exception names exactly ONE location, its path",
 				v.ID, len(v.Paths), len(v.PURLs))
 		}
 		for _, p := range v.Paths {
-			rest, ok := strings.CutPrefix(p, npmBundledInNodeEngine)
-			if !ok || !npmPackageJSON.MatchString(rest) {
-				t.Errorf("%s is scoped to %q; it may only name one package.json directly under %s — the "+
-					"npm CLI node-engine bundles — exactly, with no glob", v.ID, p, npmBundledInNodeEngine)
+			if !launchExecDBinary.MatchString(p) {
+				t.Errorf("%s is scoped to %q; it may only name one buildpack's launch-layer exec.d binary — "+
+					"what runs at start and so cannot be stripped — exactly, with no glob", v.ID, p)
 			}
-			if seenNpm[v.ID+" "+p] {
+			if stripRemoves(t, p) {
+				t.Errorf("%s at %s: buildpacks-build's strip already removes that path; excusing it is dead "+
+					"weight that would silently take over if the strip ever stopped", v.ID, p)
+			}
+			if seenBin[v.ID+" "+p] {
 				t.Errorf("%s at %s is listed twice", v.ID, p)
 			}
-			seenNpm[v.ID+" "+p] = true
+			seenBin[v.ID+" "+p] = true
 		}
 		s := strings.Join(strings.Fields(v.Statement), " ")
-		if len(s) < 80 || !strings.Contains(s, "npm") || !(strings.Contains(s, "never") || strings.Contains(s, "not ")) {
-			t.Errorf("%s: %q does not say why the running image cannot reach npm's copy", v.ID, s)
+		if len(s) < 80 || !strings.Contains(s, "exec.d") || !(strings.Contains(s, "never") || strings.Contains(s, "not ")) {
+			t.Errorf("%s: %q does not say which exec.d helper carries it and why that helper cannot reach it", v.ID, s)
 		}
 		if !strings.Contains(s, "Fixed in") && !(strings.Contains(s, "No fixed release") && ghsaID.MatchString(s)) {
 			t.Errorf("%s: the statement must name the upstream release that removes it (\"Fixed in …\"), "+
@@ -234,14 +233,14 @@ func TestRuntimeLayerExceptionsAreNarrowJustifiedAndShortLived(t *testing.T) {
 	}
 
 	for class, got := range map[string][]string{
-		"npm (class 2, ignore.yaml)":         npmIDs,
-		"pip (class 3, runtime-layers.yaml)": pipIDs,
+		"launch-layer binaries (class 2, ignore.yaml)":      binIDs,
+		"sbom-only packages (class 3, runtime-layers.yaml)": pipIDs,
 	} {
 		got = slices.Clone(got)
 		slices.Sort(got)
 		want := slices.Clone(runtimeLayerExceptionIDs[class])
 		slices.Sort(want)
-		if !slices.Equal(got, want) {
+		if !slices.Equal(got, want) && (len(got) > 0 || len(want) > 0) {
 			t.Errorf("%s excuses %v, the reviewed set is %v: add or drop one here, deliberately", class, got, want)
 		}
 	}
@@ -394,10 +393,7 @@ func TestAnExpiredRuntimeLayerExceptionFailsTheGateAgain(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq not installed")
 	}
-	ex := loadRuntimeLayerExceptions(t)
-	if len(ex.layers) == 0 {
-		t.Fatal("runtime-layers.yaml lists nothing; this guard is checking nothing")
-	}
+	ex := withSyntheticLayerExceptions(loadRuntimeLayerExceptions(t))
 	var fs []synthFinding
 	for _, e := range ex.layers {
 		fs = append(fs, pipFinding(e, e.PURL, "", diffCPython))
@@ -484,24 +480,29 @@ func trivyIgnores(entries []npmRuntimeException, id, target, pkgPath string, now
 	return false
 }
 
-// The same advisory on the same package anywhere the APPLICATION put it — its
-// pip-install layer, its own layer, CPython's site-packages, another version,
-// an image without the CNB label; its node_modules, a nested copy, corepack's —
+// The same advisory anywhere the APPLICATION put it — its own binary, another
+// helper, its node_modules; for class (3) its pip-install layer, its own layer,
+// CPython's site-packages, another version, an image without the CNB label —
 // is still judged and still fails.
 func TestNoRuntimeLayerExceptionExcusesAnApplicationDependency(t *testing.T) {
 	ex := loadRuntimeLayerExceptions(t)
 	for _, v := range ex.npm {
 		for _, p := range v.Paths {
-			pkg := strings.TrimSuffix(strings.TrimPrefix(p, npmBundledInNodeEngine), "/package.json")
+			dir, name := filepath.Split(p)
 			for _, own := range []string{
-				"layers/paketo-buildpacks_npm-install/launch-modules/node_modules/" + pkg + "/package.json",
-				"layers/paketo-buildpacks_npm-install/build-modules/node_modules/" + pkg + "/package.json",
-				"workspace/source/node_modules/" + pkg + "/package.json",
-				"layers/paketo-buildpacks_node-engine/node/lib/node_modules/corepack/node_modules/" + pkg + "/package.json",
-				npmBundledInNodeEngine + "some-dependency/node_modules/" + pkg + "/package.json",
+				// The same module linked into the application's own binary.
+				"workspace/source/" + name,
+				"workspace/source/bin/" + name,
+				// Another helper beside it, or another buildpack's.
+				dir + "1-" + name,
+				"layers/paketo-buildpacks_node-engine/node/exec.d/" + name,
+				"layers/paketo-buildpacks_npm-install/build-modules/exec.d/" + name,
+				// Something under it, or a copy of it in the application's modules.
+				p + "/x",
+				"layers/paketo-buildpacks_npm-install/launch-modules/node_modules/.bin/" + name,
 			} {
-				if trivyIgnores(ex.npm, v.ID, "Node.js", own, ex.reviewed) {
-					t.Errorf("%s at %s is excused; only node-engine's own npm copy may be", v.ID, own)
+				if trivyIgnores(ex.npm, v.ID, own, own, ex.reviewed) {
+					t.Errorf("%s at %s is excused; only %s itself may be", v.ID, own, p)
 				}
 			}
 		}
@@ -509,6 +510,7 @@ func TestNoRuntimeLayerExceptionExcusesAnApplicationDependency(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq not installed")
 	}
+	ex = withSyntheticLayerExceptions(ex)
 	rl := runtimeLayersJSON(t, ex)
 	now := ex.reviewed.Add(time.Hour)
 	for _, e := range ex.layers {
@@ -587,4 +589,55 @@ func TestTheImageScanAppliesRuntimeLayerExceptionsBeforeJudging(t *testing.T) {
 		!strings.Contains(e, "waived: ($x | length)") {
 		t.Error("evaluate.jq must count ExperimentalModifiedFindings as waived: an excused finding is reported, not hidden")
 	}
+}
+
+// withSyntheticLayerExceptions: runtime-layers.yaml is empty since the strip
+// removed pip (2026-12-06), but the mechanism stays for the next build tool
+// nothing can remove. Its guards run against the last entries it held — pip's
+// vendored urllib3 and msgpack — dated inside the current review's box, so the
+// narrowness and expiry rules keep being exercised rather than passing vacuously.
+func withSyntheticLayerExceptions(ex runtimeLayerExceptions) runtimeLayerExceptions {
+	if len(ex.layers) > 0 {
+		return ex
+	}
+	empty := ""
+	exp := ex.reviewed.AddDate(0, 0, 10).Format("2006-01-02")
+	for _, e := range []struct{ id, purl string }{
+		{"CVE-2026-97687", "pkg:pypi/urllib3@2.7.0"},
+		{"CVE-2026-114613", "pkg:pypi/msgpack@1.1.2"},
+	} {
+		ex.layers = append(ex.layers, layerRuntimeException{
+			ID: e.id, PURL: e.purl, Layer: cpythonLaunchLayer, PkgPath: &empty,
+			Statement: "synthetic: a vendored copy inside a build tool in the CPython launch layer",
+			Upstream:  "synthetic", ExpiredAt: exp,
+		})
+	}
+	return ex
+}
+
+// stripRemoves: does buildpacks-build's strip white this image path out of a
+// paketo image (a rule's layer directory + one of its paths, `*` within a
+// segment, or anything under it)?
+func stripRemoves(t *testing.T, path string) bool {
+	t.Helper()
+	var rules struct {
+		Rules []struct {
+			Layer string   `json:"layer"`
+			Paths []string `json:"paths"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal([]byte(shippedStripRules(t)), &rules); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rules.Rules {
+		bp, layer := filepath.Split(r.Layer)
+		dir := "layers/" + strings.ReplaceAll(strings.TrimSuffix(bp, "/"), "/", "_") + "/" + layer + "/"
+		for _, p := range r.Paths {
+			re := regexp.MustCompile("^" + strings.ReplaceAll(regexp.QuoteMeta(dir+p), `\*`, `[^/]*`) + "(/.*)?$")
+			if re.MatchString(path) {
+				return true
+			}
+		}
+	}
+	return false
 }

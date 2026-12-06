@@ -67,6 +67,12 @@ spec:
                       environment) deployed from the same overlays. Its pods are runs, which finish:
                       the dashboard is batch-jvm, and the delivery checks read run failures rather
                       than pod readiness, since a completed pod reports Ready=False.
+                      A durable worker is a `worker` (or any type) labelled adhar.io/workload:
+                      durable-worker: a long-running Temporal worker that serves no traffic and
+                      declares a platform.adhar.io DurableWorker in its overlays (design 0029
+                      §6.5). It deploys as an ordinary container; the dashboard is temporal-jvm,
+                      and the delivery checks read its Temporal worker metrics rather than a
+                      Rollout or a Service (design 0029 §10.4).
                     enum: [service, web, worker, data, ai, function, batch]
                     default: service
                   dashboard:
@@ -85,11 +91,15 @@ spec:
                           Prometheus or OTLP metrics, runtime panels), `frontend` (SPA / static:
                           Faro real-user monitoring, what nginx served) or `fullstack` (TanStack
                           Start: both) or `batch-jvm` (Spring Batch: runs by outcome, duration,
-                          items, dead letters, last commit, JVM over OTLP). `auto` (the default) uses
+                          items, dead letters, last commit, JVM over OTLP) or `temporal-jvm` (a Temporal
+                          Java worker: workflow and activity outcomes and latency, schedule-to-start,
+                          task slots, pollers, sticky cache, the workflow-task failures that mean
+                          non-determinism, JVM). `auto` (the default) uses
                           the label adhar.io/dashboard-type, else `frontend` for a browser app (type
                           `web` or label adhar.io/frontend: "true"), else `backend-generic`. A batch
-                          application always gets `batch-jvm`.
-                        enum: [auto, backend-jvm, backend-generic, frontend, fullstack, batch-jvm]
+                          application always gets `batch-jvm`, a durable worker (label
+                          adhar.io/workload: durable-worker) `temporal-jvm`.
+                        enum: [auto, backend-jvm, backend-generic, frontend, fullstack, batch-jvm, temporal-jvm]
                         default: auto
                   ai:
                     type: object

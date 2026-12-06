@@ -470,7 +470,7 @@ packages:
     manifestPath: "application/argo-workflows/manifests/platform"
   # temporal: the durable workflow engine (docs/design/0029). Opt-in (D-30, Q-6).
   - name: "temporal"
-    enabled: "false"
+    enabled: "true"
     namespace: "adhar-system"
     category: "application"
     manifestPath: "application/temporal/manifests/platform"

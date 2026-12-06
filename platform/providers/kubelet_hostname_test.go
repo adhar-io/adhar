@@ -22,7 +22,7 @@ import (
 // that; these tests pin the flag construction, which is the part that is testable
 // without a cluster.
 func TestKubeletFlagsIncludeTheHostnameOverrideWhenGiven(t *testing.T) {
-	got := kubeletExtraArgs(true, true, "10.0.1.80", "ip-10-0-1-80.ap-southeast-1.compute.internal")
+	got := kubeletExtraArgs(true, true, "10.0.1.80", NodeIdentity{Name: "ip-10-0-1-80.ap-southeast-1.compute.internal"})
 	for _, want := range []string{
 		ExternalCloudProviderFlag,
 		"--node-ip=10.0.1.80",
@@ -40,10 +40,10 @@ func TestKubeletFlagsOmitTheOverrideWhenNotGiven(t *testing.T) {
 	if got := kubeletExtraArgs(true, false, "10.0.1.80"); strings.Contains(got, "hostname-override") {
 		t.Errorf("no override was requested, yet one was written: %s", got)
 	}
-	if got := kubeletExtraArgs(true, false, "10.0.1.80", ""); strings.Contains(got, "hostname-override") {
+	if got := kubeletExtraArgs(true, false, "10.0.1.80", NodeIdentity{}); strings.Contains(got, "hostname-override") || strings.Contains(got, "provider-id") {
 		t.Errorf("an empty override must be ignored, not written: %s", got)
 	}
-	if got := kubeletExtraArgs(true, false, "10.0.1.80", "   "); strings.Contains(got, "hostname-override") {
+	if got := kubeletExtraArgs(true, false, "10.0.1.80", NodeIdentity{Name: "   ", ProviderID: " "}); strings.Contains(got, "hostname-override") || strings.Contains(got, "provider-id") {
 		t.Errorf("a whitespace override must be ignored: %s", got)
 	}
 }

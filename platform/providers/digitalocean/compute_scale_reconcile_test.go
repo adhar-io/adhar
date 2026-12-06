@@ -61,17 +61,23 @@ func TestTheOrphanIsFoundByAddressNotName(t *testing.T) {
 	}
 }
 
+// legacyGroup is a group of a cluster built before simple names, exactly as the
+// scale path numbered it then.
+func legacyGroup(prefix string) provider.GroupNaming {
+	return provider.GroupNaming{Prefix: prefix, First: 1}
+}
+
 // Numbering from the droplet COUNT reused workers-4 when workers-3 was gone.
 func TestNewWorkersTakeNamesNothingUses(t *testing.T) {
 	inUse := []string{"adhar-adhar-workers-1", "adhar-adhar-workers-2", "adhar-adhar-workers-4", "adhar-adhar-workers-5", "adhar-adhar-master-1"}
-	if got := nextWorkerNames("adhar-adhar-workers", inUse, 2); !reflect.DeepEqual(got, []string{"adhar-adhar-workers-6", "adhar-adhar-workers-7"}) {
+	if got := nextWorkerNames(legacyGroup("adhar-adhar-workers-"), inUse, 2); !reflect.DeepEqual(got, []string{"adhar-adhar-workers-6", "adhar-adhar-workers-7"}) {
 		t.Errorf("got %v", got)
 	}
-	if got := nextWorkerNames("adhar-adhar-workers", nil, 1); !reflect.DeepEqual(got, []string{"adhar-adhar-workers-1"}) {
+	if got := nextWorkerNames(legacyGroup("adhar-adhar-workers-"), nil, 1); !reflect.DeepEqual(got, []string{"adhar-adhar-workers-1"}) {
 		t.Errorf("first worker got %v", got)
 	}
 	// Another group's indices are not this group's.
-	if got := nextWorkerNames("adhar-adhar-gpu", inUse, 1); !reflect.DeepEqual(got, []string{"adhar-adhar-gpu-1"}) {
+	if got := nextWorkerNames(legacyGroup("adhar-adhar-gpu-"), inUse, 1); !reflect.DeepEqual(got, []string{"adhar-adhar-gpu-1"}) {
 		t.Errorf("gpu group got %v", got)
 	}
 }
@@ -100,7 +106,7 @@ func TestScaleComputeWorkersReconcilesBeforeDeciding(t *testing.T) {
 		"current := len(set.Members) + len(set.InFlight)",
 		"nextWorkerNames(",
 		"p.client.Droplets.Delete(ctx, d.ID)",
-		"p.retireComputeWorker(ctx, signer, masterIP, set.Members[i])",
+		"p.retireComputeWorker(ctx, signer, masterIP, set.Members[i], dropletNodeName(set.Members[i], joined))",
 	} {
 		if !strings.Contains(fn, want) {
 			t.Errorf("scaleComputeWorkers lacks %q", want)

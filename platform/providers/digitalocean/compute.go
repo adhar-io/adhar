@@ -330,22 +330,32 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 		return nil, err
 	}
 	existingByName := map[string]*godo.Droplet{}
+	var existingMaster *godo.Droplet
 	for i := range existing {
 		existingByName[existing[i].Name] = &existing[i]
+		if isComputeMasterDroplet(existing[i]) && existingMaster == nil {
+			existingMaster = &existing[i]
+		}
 	}
+	// The cluster's naming scheme, decided from what already exists: a cluster
+	// built before simple names keeps adhar-<cluster>-master-1 and its workers'
+	// names, so this re-run adopts them rather than building a second control
+	// plane and a second set of workers beside them.
+	naming := computeNamingFor(name, existing)
 
 	// Adopt already-provisioned droplets so an interrupted `adhar up` can be
 	// re-run without duplicating infrastructure; kubeadm init/join and the
-	// cloud-integration steps below are individually idempotent.
-	masterName := fmt.Sprintf("adhar-%s-master-1", name)
-	master := existingByName[masterName]
+	// cloud-integration steps below are individually idempotent. The control
+	// plane is adopted by its role tag, whatever it is called.
+	masterName := naming.masterName()
+	master := existingMaster
 	if master == nil {
 		master, err = p.createComputeDroplet(ctx, masterName, vpcUUID, key.ID, masterSize, userData, []string{tag, computeMasterTag})
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		log.Printf("Adopting existing control-plane droplet %s", masterName)
+		log.Printf("Adopting existing control-plane droplet %s", master.Name)
 	}
 	masterIP, _ := master.PublicIPv4()
 	masterPrivateIP, _ := master.PrivateIPv4()
@@ -362,13 +372,13 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 		if count <= 0 {
 			count = 1
 		}
-		for i := 1; i <= count; i++ {
-			workers = append(workers, workerReq{fmt.Sprintf("adhar-%s-%s-%d", name, ng.Name, i), size})
+		for _, wn := range naming.createNames(ng.Name, count) {
+			workers = append(workers, workerReq{wn, size})
 		}
 	}
 	if len(workers) == 0 {
-		for i := 1; i <= 2; i++ {
-			workers = append(workers, workerReq{fmt.Sprintf("adhar-%s-worker-%d", name, i), p.config.workerSize("", "", false)})
+		for _, wn := range naming.defaultWorkers() {
+			workers = append(workers, workerReq{wn, p.config.workerSize("", "", false)})
 		}
 	}
 
@@ -391,10 +401,10 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 		return nil, fmt.Errorf("control-plane node not ready: %w", err)
 	}
 
-	if err := provider.EnableExternalCloudProvider(signer, computeSSHUser, masterIP, masterPrivateIP, true, false); err != nil {
+	if err := provider.EnableExternalCloudProvider(signer, computeSSHUser, masterIP, masterPrivateIP, true, false, naming.identity(master.Name)...); err != nil {
 		return nil, fmt.Errorf("failed to enable external cloud provider on master: %w", err)
 	}
-	joinCmd, err := provider.KubeadmInitMaster(signer, computeSSHUser, masterIP, masterPrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs)
+	joinCmd, err := provider.KubeadmInitMaster(signer, computeSSHUser, masterIP, masterPrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, naming.nodeName(master.Name)...)
 	if err != nil {
 		return nil, err
 	}
@@ -411,10 +421,10 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 		if err := provider.WaitForNodePrep(ctx, signer, computeSSHUser, ip, 15*time.Minute); err != nil {
 			return nil, fmt.Errorf("worker %s not ready: %w", d.Name, err)
 		}
-		if err := provider.EnableWorkerKubelet(signer, computeSSHUser, ip, privIP, true, true, provider.WorkerRegistration(d.Name)); err != nil {
+		if err := provider.EnableWorkerKubelet(signer, computeSSHUser, ip, privIP, true, true, provider.WorkerRegistration(d.Name), naming.identity(d.Name)...); err != nil {
 			return nil, fmt.Errorf("worker %s: %w", d.Name, err)
 		}
-		if err := provider.KubeadmJoinWorker(signer, computeSSHUser, ip, joinCmd); err != nil {
+		if err := provider.KubeadmJoinWorker(signer, computeSSHUser, ip, joinCmd, naming.nodeName(d.Name)...); err != nil {
 			return nil, fmt.Errorf("worker %s: %w", d.Name, err)
 		}
 	}
@@ -968,10 +978,12 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 		return err
 	}
 
-	// Workers are named adhar-<cluster>-<nodeGroup>-<n> at create time; keep
-	// the same scheme (and the same droplet size as the existing workers) so a
+	// New workers take the cluster's own naming scheme (computeNamingFor: the
+	// simple <cluster>-<group>-<n>, or adhar-<cluster>-<group>-<n> on a cluster
+	// built before it) and the same droplet size as the existing workers, so a
 	// scaled cluster stays homogeneous. Only this group's droplets count: the
 	// batch node pool is a group of its own (nodeGroupDroplets).
+	naming := computeNamingFor(name, droplets)
 	workers = sortedByIndex(nodeGroupDroplets(workers, nodeGroup))
 	membersSize := ""
 	if len(workers) > 0 {
@@ -1027,12 +1039,12 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 		}
 		joinCmd = strings.TrimSpace(joinCmd)
 		tag := computeClusterTag(name)
-		for _, nodeName := range nextWorkerNames(fmt.Sprintf("adhar-%s-%s", name, nodeGroup), inUse, desired-current) {
+		for _, nodeName := range nextWorkerNames(naming.group(nodeGroup), inUse, desired-current) {
 			d, err := p.createComputeDroplet(ctx, nodeName, vpcUUID, key.ID, size, userData, []string{tag, computeWorkerTag})
 			if err != nil {
 				return err
 			}
-			if err := p.prepareAndJoinComputeWorker(ctx, signer, d, joinCmd); err != nil {
+			if err := p.prepareAndJoinComputeWorker(ctx, signer, d, joinCmd, naming); err != nil {
 				// A droplet that did not join is not capacity, only cost, and
 				// left behind it is counted as a worker by the next decision.
 				if _, derr := p.client.Droplets.Delete(ctx, d.ID); derr != nil {
@@ -1046,7 +1058,7 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 		// left to finish): drain + remove from the cluster on the control
 		// plane, then delete the droplet.
 		for i := len(set.Members) - 1; i >= 0 && len(set.InFlight)+i >= desired; i-- {
-			if err := p.retireComputeWorker(ctx, signer, masterIP, set.Members[i]); err != nil {
+			if err := p.retireComputeWorker(ctx, signer, masterIP, set.Members[i], dropletNodeName(set.Members[i], joined)); err != nil {
 				return err
 			}
 		}
@@ -1058,28 +1070,29 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 
 // prepareAndJoinComputeWorker takes a fresh droplet through node prep, the
 // external cloud-provider kubelet flags and kubeadm join.
-func (p *Provider) prepareAndJoinComputeWorker(ctx context.Context, signer ssh.Signer, d *godo.Droplet, joinCmd string) error {
+func (p *Provider) prepareAndJoinComputeWorker(ctx context.Context, signer ssh.Signer, d *godo.Droplet, joinCmd string, naming computeNaming) error {
 	ip, _ := d.PublicIPv4()
 	if err := provider.WaitForNodePrep(ctx, signer, computeSSHUser, ip, 15*time.Minute); err != nil {
 		return fmt.Errorf("not ready: %w", err)
 	}
 	privIP, _ := d.PrivateIPv4()
-	if err := provider.EnableWorkerKubelet(signer, computeSSHUser, ip, privIP, true, true, provider.WorkerRegistration(d.Name)); err != nil {
+	if err := provider.EnableWorkerKubelet(signer, computeSSHUser, ip, privIP, true, true, provider.WorkerRegistration(d.Name), naming.identity(d.Name)...); err != nil {
 		return err
 	}
-	return provider.KubeadmJoinWorker(signer, computeSSHUser, ip, joinCmd)
+	return provider.KubeadmJoinWorker(signer, computeSSHUser, ip, joinCmd, naming.nodeName(d.Name)...)
 }
 
 // retireComputeWorker takes one worker out of service: drained and deleted
 // from the Kubernetes cluster via the control plane's admin kubeconfig, then
 // the droplet itself. A drain that reports an error is not fatal — the node is
 // going away regardless and blocking here would leave a cordoned node and a
-// billed droplet behind.
-func (p *Provider) retireComputeWorker(ctx context.Context, signer ssh.Signer, masterIP string, d godo.Droplet) error {
+// billed droplet behind. nodeName is the name the node REALLY carries
+// (dropletNodeName), which a drain must use.
+func (p *Provider) retireComputeWorker(ctx context.Context, signer ssh.Signer, masterIP string, d godo.Droplet, nodeName string) error {
 	// Drain + delete the Node object first (shared with every raw-compute
 	// provider), then the droplet. A failed drain is logged, not fatal: the
 	// droplet is going away regardless.
-	if err := provider.RetireWorker(signer, computeSSHUser, masterIP, d.Name); err != nil {
+	if err := provider.RetireWorker(signer, computeSSHUser, masterIP, nodeName); err != nil {
 		log.Printf("Warning: %v", err)
 	}
 	if _, err := p.client.Droplets.Delete(ctx, d.ID); err != nil {
@@ -1118,7 +1131,7 @@ func (p *Provider) RemoveWorkerNode(ctx context.Context, clusterID string, nodeN
 			masterIP, _ = d.PublicIPv4()
 			continue
 		}
-		if d.Name == nodeName {
+		if removalTarget(d, nodeName) {
 			target = &droplets[i]
 		}
 	}
@@ -1137,7 +1150,7 @@ func (p *Provider) RemoveWorkerNode(ctx context.Context, clusterID string, nodeN
 		return err
 	}
 	log.Printf("Removing worker %q from cluster %q", nodeName, name)
-	return p.retireComputeWorker(ctx, signer, masterIP, *target)
+	return p.retireComputeWorker(ctx, signer, masterIP, *target, nodeName)
 }
 
 // DigitalOcean cloud integration for self-managed clusters: the external

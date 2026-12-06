@@ -595,37 +595,50 @@ func (vc *validation) dag(p string, t *Template) {
 	if cyc := findCycle(deps); cyc != "" {
 		v.errf(p, "the tasks form a cycle through %q", cyc)
 	}
-	// Arguments may read only tasks the task (transitively) depends on.
+	// Arguments — and a code workflow's input, whose strings are resolved the
+	// same way (T4) — may read only tasks the task (transitively) depends on.
 	for i := range d.Tasks {
 		tk := &d.Tasks[i]
 		anc := ancestors(tk.Name, deps)
-		var strs []string
+		var args []string
 		if tk.Arguments != nil {
 			for _, a := range tk.Arguments.Parameters {
 				if a.Value != nil {
-					strs = append(strs, *a.Value)
+					args = append(args, *a.Value)
 				}
 			}
 		}
-		for _, s := range strs {
-			refs, err := tokensIn(s)
-			if err != nil {
-				v.errf(fmt.Sprintf("%s.tasks[%d].arguments", p, i), "%v", err)
-				continue
-			}
-			for _, r := range refs {
-				switch r.kind {
-				case "task-param", "task-result":
-					if !anc[r.task] {
-						v.errf(fmt.Sprintf("%s.tasks[%d].arguments", p, i), "task %q reads task %q, which it does not depend on", tk.Name, r.task)
-					}
-				case "item":
-					if len(tk.WithItems) == 0 {
-						v.errf(fmt.Sprintf("%s.tasks[%d].arguments", p, i), "{{item}} outside a withItems task")
-					}
-				case "workflow":
-					if _, ok := vc.params[r.name]; !ok {
-						v.errf(fmt.Sprintf("%s.tasks[%d].arguments", p, i), "{{workflow.parameters.%s}}: no such workflow parameter", r.name)
+		groups := []struct {
+			path string
+			strs []string
+		}{{fmt.Sprintf("%s.tasks[%d].arguments", p, i), args}}
+		if tk.Workflow != nil {
+			groups = append(groups, struct {
+				path string
+				strs []string
+			}{fmt.Sprintf("%s.tasks[%d].workflow.input", p, i), stringsIn(tk.Workflow.Input)})
+		}
+		for _, g := range groups {
+			for _, s := range g.strs {
+				refs, err := tokensIn(s)
+				if err != nil {
+					v.errf(g.path, "%v", err)
+					continue
+				}
+				for _, r := range refs {
+					switch r.kind {
+					case "task-param", "task-result":
+						if !anc[r.task] {
+							v.errf(g.path, "task %q reads task %q, which it does not depend on", tk.Name, r.task)
+						}
+					case "item":
+						if len(tk.WithItems) == 0 {
+							v.errf(g.path, "{{item}} outside a withItems task")
+						}
+					case "workflow":
+						if _, ok := vc.params[r.name]; !ok {
+							v.errf(g.path, "{{workflow.parameters.%s}}: no such workflow parameter", r.name)
+						}
 					}
 				}
 			}

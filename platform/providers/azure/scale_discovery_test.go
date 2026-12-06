@@ -244,9 +244,9 @@ func TestScaleJoinsWorkerVMsTheClusterDoesNotKnow(t *testing.T) {
 	body := azureFunc(t, "ScaleNodeGroup")
 	for _, want := range []string{
 		"p.mergeDiscoveredResources(ctx, tracker.ResourceGroup, cluster.Name, tracker)",
-		"orphans := p.unjoinedWorkers(ctx, signer, masterIP, tracker, prefix)",
+		"orphans := p.unjoinedWorkers(ctx, signer, masterIP, tracker, group)",
 		"len(add) == 0 && len(remove) == 0 && len(orphans) == 0",
-		"p.prepareAndJoinWorker(ctx, signer, nodeInfo, joinCmd)",
+		"p.prepareAndJoinWorker(ctx, signer, nodeInfo, joinCmd, naming)",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("ScaleNodeGroup lost %q — a never-joined VM would block every later scale-up", want)

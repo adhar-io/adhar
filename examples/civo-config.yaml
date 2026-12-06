@@ -75,8 +75,10 @@ providers:
     # managed (the Civo default): Civo's cloud-controller-manager gives the Gateway
     # a public load balancer. compute (kubeadm on instances) has no CCM, so the
     # edge is served from the nodes (host-network Gateway). provided: an existing
-    # cluster. In managed mode the node-local StorageClass is NOT the default:
-    # Civo's block class is, so every volume is a Civo volume (quota: disk_gb).
+    # cluster. Storage, in both modes: the node-local class is the default (an
+    # account holds 40 Civo volumes; the platform claims ~90), and adhar-block —
+    # what RustFS, Harbor's registry, Loki and Nexus ask for — is an alias of it,
+    # so they live on the node's own NVMe disk and spend no volume quota.
     clusterMode: managed
     config:
       network_label: adhar-network           # compute mode; or network_id: an existing network

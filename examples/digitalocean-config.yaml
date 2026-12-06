@@ -77,7 +77,10 @@ providers:
     clusterMode: compute
     config:
       vpc_cidr: 10.3.0.0/16               # or vpc_uuid: an existing VPC; must not overlap a meshed cluster
-      # Machines, once for the whole cluster; disks come with the size (NVMe).
+      # Machines, once for the whole cluster; disks come with the size (NVMe). The
+      # stores that keep growing (RustFS, Harbor's registry, Loki, Nexus) are DO
+      # volumes of their own (adhar-block): 4 attachments across the cluster
+      # against 7 per droplet, so they never fill a droplet's disk.
       controlPlaneMachineType: m-4vcpu-32gb  # 4 dedicated vCPU / 32 GiB (default); 16 GiB hit MemoryPressure
       workerMachineType: g-8vcpu-32gb        # 8 dedicated vCPU / 32 GiB (default)
       image: ubuntu-24-04-x64               # compute mode

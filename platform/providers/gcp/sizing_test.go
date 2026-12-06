@@ -116,17 +116,18 @@ func TestGCPShippedConfigsBuildTheSameMachines(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// The operator's file keeps its e2-standard-8 and 4 prod workers;
-				// the example ships the defaults (2026-12-05): e2-highmem-8, 3.
-				size := "e2-standard-8"
+				// Both files run three e2-highmem-8 workers in prod (2026-12-06:
+				// the cost of four e2-standard-8, twice the memory per node); the
+				// operator's file keeps its e2-standard-8 control plane.
+				cpSize := "e2-standard-8"
 				if file == "examples/gcp-config.yaml" {
-					size = "e2-highmem-8"
-					if env == "prod" {
-						workers = 3
-					}
+					cpSize = "e2-highmem-8"
+				}
+				if env == "prod" {
+					workers = 3
 				}
 				got := []interface{}{cfg.controlPlaneSize(spec), cfg.workerSize(spec.NodeGroups[0].InstanceType, "", false),
-					spec.NodeGroups[0].Replicas, cfg.DiskSize, cfg.DiskType, cfg.Zone, cfg.SubnetCIDR, cfg.ImageFamily}
+					spec.NodeGroups[0].Replicas, cfg.DiskSize, cfg.ControlPlaneDiskSize, cfg.DiskType, cfg.Zone, cfg.SubnetCIDR, cfg.ImageFamily}
 				// The example ships `disk_type: auto` (disk_auto.go, 2026-12-05);
 				// the operator's own config.gcp.yaml may still pin pd-standard
 				// until it is switched.
@@ -134,9 +135,11 @@ func TestGCPShippedConfigsBuildTheSameMachines(t *testing.T) {
 				if file == "config.gcp.yaml" && cfg.DiskType == "pd-standard" {
 					disk = "pd-standard"
 				}
-				// 300 GB boot disks (2026-12-06): pd-standard throughput scales
-				// with size, and 100 GB stalled containerd under CI load.
-				want := []interface{}{size, size, workers, int32(300), disk, "asia-southeast1-a", "10.20.0.0/16", "ubuntu-2404-lts-amd64"}
+				// 100 GB worker / 50 GB control-plane boot disks (2026-12-06):
+				// small enough that they fit pd-balanced inside a 500 GB
+				// SSD_TOTAL_GB (disk_auto.go), now that RustFS, Harbor's registry
+				// and Loki are block volumes rather than node-local.
+				want := []interface{}{cpSize, "e2-highmem-8", workers, int32(100), int32(50), disk, "asia-southeast1-a", "10.20.0.0/16", "ubuntu-2404-lts-amd64"}
 				for i := range want {
 					if got[i] != want[i] {
 						t.Errorf("resolved %v, built %v before", got, want)

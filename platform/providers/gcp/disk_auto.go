@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"adhar-io/adhar/globals"
 	"adhar-io/adhar/platform/logger"
 	"adhar-io/adhar/platform/types"
 )
@@ -26,11 +25,13 @@ import (
 // at create time and takes pd-balanced where it fits:
 //
 //   - the workers at their STARTING size (replicas / minWorkers) plus the
-//     models pool's disk (already on SSD) plus the SSD already in use fit:
-//     workers get pd-balanced, and the control plane too if it also fits. Until
-//     2026-12-05 this counted the workers at maxWorkers, which on the live GCP
-//     cluster (maxWorkers 10) denied SSD to every node although the starting
-//     four fitted; a warning now says when maxWorkers does not fit;
+//     models pool's disk (already on SSD) plus the SSD already in use plus
+//     ssdHeadroomGB left free fit: workers get pd-balanced, and the control
+//     plane too if it also fits. Until 2026-12-05 this counted the workers at
+//     maxWorkers, which on the live GCP cluster (maxWorkers 10) denied SSD to
+//     every node although the starting four fitted; a DEBUG note now says when
+//     maxWorkers does not fit (it is not a problem with this bring-up, and the
+//     scale path warns when a worker it adds actually falls back);
 //   - otherwise every boot disk stays pd-standard, with a WARNING naming
 //     SSD_TOTAL_GB have vs need, the number to raise it to, and the explicit
 //     alternative;
@@ -50,6 +51,16 @@ import (
 
 // DiskTypeAuto is the disk_type that resolves at create time.
 const DiskTypeAuto = "auto"
+
+// ssdHeadroomGB is the SSD_TOTAL_GB that boot disks never take, at create or at
+// scale: what the cluster itself draws at runtime. Every CI workspace is a
+// persistent disk of its own on adhar-ci, which is pd-balanced on GCP
+// (adharplatform.ciStorageParameters: pd-standard ran the kit's tests
+// 100-1000× slower), and Tekton keeps a finished run's workspace until the run
+// is pruned. Boot disks that filled the quota to the last GB would leave every
+// new CI workspace Pending on QUOTA_EXCEEDED — a build outage that names no
+// disk. 50 GB holds a handful of runs; a busy CI needs SSD_TOTAL_GB raised.
+const ssdHeadroomGB = 50
 
 const (
 	diskPdStandard = "pd-standard"
@@ -112,7 +123,9 @@ const pdStandardFloorGB = 300
 type autoDiskDecision struct {
 	controlPlane, workers string
 	pdStandardGB          int64
-	warning               string
+	// warning is a problem with THIS cluster (logged as a warning); note is
+	// what may happen later (logged as info).
+	warning, note string
 }
 
 // startingSize is a node group's size when the cluster is created: its
@@ -144,7 +157,11 @@ func fullSize(g types.NodeGroupSpec) int64 {
 // workers fitted. A worker added later takes pd-balanced while the quota still
 // holds it, and pd-standard with a warning once it does not
 // (resolveScaleDiskType). The cluster stays on SSD wherever the quota allows.
-func resolveAutoDiskTypes(spec *types.ClusterSpec, diskGB int64, limits, usage map[string]float64, ok bool, region string) autoDiskDecision {
+//
+// cpDiskGB is the control plane's boot disk (control_plane_disk_size_gb; <= 0 =
+// diskGB): it holds etcd, the control-plane images and the DaemonSets', not
+// node-local volumes, so it can be a fraction of a worker's.
+func resolveAutoDiskTypes(spec *types.ClusterSpec, diskGB, cpDiskGB int64, limits, usage map[string]float64, ok bool, region string) autoDiskDecision {
 	const consequence = "pd-standard caps at ~12-15 MB/s per 100 GB, which under CI load stalls containerd: slow builds and nodes going NotReady"
 	limit, has := limits["SSD_TOTAL_GB"]
 
@@ -175,7 +192,10 @@ func resolveAutoDiskTypes(spec *types.ClusterSpec, diskGB int64, limits, usage m
 	if cp <= 0 {
 		cp = 1
 	}
-	cpGB := cp * diskGB
+	if cpDiskGB <= 0 {
+		cpDiskGB = diskGB
+	}
+	cpGB := cp * cpDiskGB
 
 	// Every pd-standard boot disk auto chooses gets the throughput floor when
 	// DISKS_TOTAL_GB holds it for every node that could be pd-standard (the
@@ -204,28 +224,32 @@ func resolveAutoDiskTypes(spec *types.ClusterSpec, diskGB int64, limits, usage m
 			"%s.%s Set disk_type: pd-balanced once SSD_TOTAL_GB is known to hold the cluster", region, consequence, sized)
 		return standard
 	}
+	// The headroom CI workspaces draw at runtime is never given to a boot disk.
 	avail := limit - usage["SSD_TOTAL_GB"]
+	room := avail - ssdHeadroomGB
 
 	var d autoDiskDecision
 	switch {
-	case float64(fixed+workers+cpGB) <= avail:
+	case float64(fixed+workers+cpGB) <= room:
 		d = autoDiskDecision{controlPlane: diskPdBalanced, workers: diskPdBalanced}
-	case float64(fixed+workers) <= avail:
+	case float64(fixed+workers) <= room:
 		d = autoDiskDecision{controlPlane: diskPdStandard, workers: diskPdBalanced, pdStandardGB: standard.pdStandardGB}
 	default:
 		need := fixed + workers
-		raiseTo := usage["SSD_TOTAL_GB"] + float64(fixed+workersFull+cpGB)
+		raiseTo := usage["SSD_TOTAL_GB"] + float64(fixed+workersFull+cpGB+ssdHeadroomGB)
 		standard.warning = fmt.Sprintf("disk_type auto: SSD_TOTAL_GB in %s has %.0f GB available of %.0f, and pd-balanced workers need %d GB "+
-			"(starting workers %d GB + models pool %d GB), so the boot disks stay pd-standard. %s.%s "+
-			"Fix: raise SSD_TOTAL_GB to at least %.0f GB (the whole cluster at maxWorkers), or pass disk_type: pd-balanced",
-			region, avail, limit, need, workers, fixed, consequence, sized, raiseTo)
+			"(starting workers %d GB + models pool %d GB) with %d GB left free for CI workspaces, so the boot disks stay pd-standard. %s.%s "+
+			"Fix: raise SSD_TOTAL_GB to at least %.0f GB (the whole cluster at maxWorkers), lower disk_size_gb, or pass disk_type: pd-balanced once it is raised",
+			region, avail, limit, need, workers, fixed, ssdHeadroomGB, consequence, sized, raiseTo)
 		return standard
 	}
-	// The starting cluster fits; say so when the autoscaler's full size does not.
-	if float64(fixed+workersFull) > avail-float64(boolGB(d.controlPlane == diskPdBalanced, cpGB)) {
-		d.warning = fmt.Sprintf("disk_type auto: SSD_TOTAL_GB in %s holds the starting workers on pd-balanced but not all %d at maxWorkers; "+
-			"workers the autoscaler adds beyond it take pd-standard (warned when it happens). Raise SSD_TOTAL_GB to at least %.0f GB to keep every worker on SSD",
-			region, nodesFull, usage["SSD_TOTAL_GB"]+float64(fixed+workersFull+boolGB(d.controlPlane == diskPdBalanced, cpGB)))
+	// The starting cluster fits; note (logAutoDiskDecision) when the
+	// autoscaler's full size does not: nothing is wrong with this bring-up, and
+	// the scale path warns when a worker it adds actually falls back.
+	if float64(fixed+workersFull) > room-float64(boolGB(d.controlPlane == diskPdBalanced, cpGB)) {
+		d.note = fmt.Sprintf("disk_type auto: SSD_TOTAL_GB in %s holds the starting workers on pd-balanced but not all %d at maxWorkers; "+
+			"workers the autoscaler adds beyond it take pd-standard (warned when it happens). SSD_TOTAL_GB of at least %.0f GB keeps every worker on SSD",
+			region, nodesFull, usage["SSD_TOTAL_GB"]+float64(fixed+workersFull+boolGB(d.controlPlane == diskPdBalanced, cpGB)+ssdHeadroomGB))
 	}
 	return d
 }
@@ -245,12 +269,24 @@ func (p *Provider) resolveAutoDiskType(ctx context.Context, spec *types.ClusterS
 		return
 	}
 	limits, usage, ok := p.readQuotas(ctx)
-	d := resolveAutoDiskTypes(spec, p.diskSizeGB(), limits, usage, ok, p.config.Region)
+	d := resolveAutoDiskTypes(spec, p.diskSizeGB(), p.controlPlaneDiskSizeGB(), limits, usage, ok, p.config.Region)
 	p.config.resolvedCPDiskType, p.config.resolvedWorkerDiskType = d.controlPlane, d.workers
 	p.config.resolvedPdStandardGB = d.pdStandardGB
-	if d.warning != "" {
+	logAutoDiskDecision(d)
+}
+
+// logAutoDiskDecision reports a decision through the logger (which `adhar up`
+// routes above its checklist): a warning only when THIS cluster's boot disks
+// fall back to pd-standard. That the autoscaler's workers past the SSD quota
+// would fall back is a debug note: the bring-up is fine, and the scale path
+// warns when a worker it adds actually does (scaleDiskDecision).
+func logAutoDiskDecision(d autoDiskDecision) {
+	switch {
+	case d.warning != "":
 		logger.Warnf("%s", d.warning)
-	} else {
+	case d.note != "":
+		logger.Debugf("%s", d.note)
+	default:
 		logger.Debugf("disk_type auto: control plane %s, workers %s (SSD_TOTAL_GB holds them)", d.controlPlane, d.workers)
 	}
 }
@@ -268,8 +304,9 @@ func (c *Config) bootDiskGB(diskType string, base int64) int64 {
 // cluster, from the type its workers were created with (inherited) and the
 // quotas now. Pure, so every branch is a test:
 //
-//   - SSD_TOTAL_GB holds the new disks: pd-balanced — also for a group that
-//     started on pd-standard because the quota was short then (raised since);
+//   - SSD_TOTAL_GB holds the new disks with ssdHeadroomGB still free:
+//     pd-balanced — also for a group that started on pd-standard because the
+//     quota was short then (raised since);
 //   - it does not: pd-standard, at the throughput floor where DISKS_TOTAL_GB
 //     holds it, with a warning naming the quota;
 //   - the quotas cannot be read: the inherited type at its configured size, as
@@ -285,7 +322,7 @@ func scaleDiskDecision(inherited string, adding int, diskGB int64, limits, usage
 	}
 	need := int64(adding) * diskGB
 	avail := limit - usage["SSD_TOTAL_GB"]
-	if float64(need) <= avail {
+	if float64(need) <= avail-ssdHeadroomGB {
 		return autoDiskDecision{workers: diskPdBalanced}
 	}
 	d := autoDiskDecision{workers: diskPdStandard}
@@ -298,9 +335,9 @@ func scaleDiskDecision(inherited string, adding int, diskGB int64, limits, usage
 	if d.pdStandardGB > 0 {
 		size = d.pdStandardGB
 	}
-	d.warning = fmt.Sprintf("disk_type auto: SSD_TOTAL_GB in %s has %.0f GB available of %.0f and %d new worker(s) need %d GB, so they take %d GB pd-standard boot disks "+
-		"(slower: ~%d MB/s each). Raise SSD_TOTAL_GB to at least %.0f GB to keep new workers on SSD",
-		region, avail, limit, adding, need, size, size*12/100, usage["SSD_TOTAL_GB"]+float64(need))
+	d.warning = fmt.Sprintf("disk_type auto: SSD_TOTAL_GB in %s has %.0f GB available of %.0f and %d new worker(s) need %d GB with %d GB left free for CI workspaces, "+
+		"so they take %d GB pd-standard boot disks (slower: ~%d MB/s each). Raise SSD_TOTAL_GB to at least %.0f GB to keep new workers on SSD",
+		region, avail, limit, adding, need, ssdHeadroomGB, size, size*12/100, usage["SSD_TOTAL_GB"]+float64(need+ssdHeadroomGB))
 	return d
 }
 
@@ -330,6 +367,20 @@ func (p *Provider) diskSizeGB() int64 {
 	return 50
 }
 
+// controlPlaneDiskSizeGB is the control plane's boot-disk size:
+// control_plane_disk_size_gb, else the provider's.
+func (p *Provider) controlPlaneDiskSizeGB() int64 {
+	return p.config.controlPlaneDiskGB(p.diskSizeGB())
+}
+
+// controlPlaneDiskGB is ControlPlaneDiskSize when set, else base.
+func (c *Config) controlPlaneDiskGB(base int64) int64 {
+	if c.ControlPlaneDiskSize > 0 {
+		return int64(c.ControlPlaneDiskSize)
+	}
+	return base
+}
+
 // inheritAutoDiskType gives a scale path the boot disk its cluster runs: under
 // `auto`, the type recorded on the group's existing workers (else any general
 // worker's), never a fresh resolution; pd-standard when none recorded one (a
@@ -357,7 +408,7 @@ func workersDiskType(nodes []NodeInfo, prefix string) string {
 		if n.DiskType == "" || !strings.HasPrefix(n.InstanceName, prefix) {
 			continue
 		}
-		if prefix == "" && strings.Contains(n.InstanceName, "-worker-"+globals.ModelNodeGroupName+"-") {
+		if prefix == "" && isModelsWorker(n.InstanceName) {
 			continue
 		}
 		return n.DiskType

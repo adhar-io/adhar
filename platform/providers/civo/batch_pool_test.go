@@ -15,18 +15,19 @@ import (
 // first worker by name across both put "adhar-c-batch-1"'s size on a new general
 // worker.
 func TestAScaledWorkerTakesItsOwnGroupsSize(t *testing.T) {
+	legacyC := computeNaming{cluster: "c", legacy: true}
 	byName := map[string]civogo.Instance{
 		"adhar-c-batch-1":   {Hostname: "adhar-c-batch-1", Size: "g3.xlarge"},
 		"adhar-c-workers-1": {Hostname: "adhar-c-workers-1", Size: "g3.large"},
 		"adhar-c-workers-2": {Hostname: "adhar-c-workers-2", Size: "g3.large"},
 	}
-	if got := civoGroupMembersSize("adhar-c-workers-", byName); got != "g3.large" {
+	if got := civoGroupMembersSize(legacyC.group("workers"), byName); got != "g3.large" {
 		t.Errorf("general worker size = %q, want g3.large", got)
 	}
-	if got := civoGroupMembersSize("adhar-c-batch-", byName); got != "g3.xlarge" {
+	if got := civoGroupMembersSize(legacyC.group("batch"), byName); got != "g3.xlarge" {
 		t.Errorf("pool node size = %q, want g3.xlarge", got)
 	}
-	if got := civoGroupMembersSize("adhar-c-gpu-", byName); got != "" {
+	if got := civoGroupMembersSize(legacyC.group("gpu"), byName); got != "" {
 		t.Errorf("an empty group borrowed another group's size: %q", got)
 	}
 }

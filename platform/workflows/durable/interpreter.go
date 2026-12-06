@@ -625,7 +625,7 @@ func (r *run) runOne(ctx workflow.Context, tk *Task, path string, sc Scope, sem 
 			return TaskOutputs{Phase: NodeFailed}, err
 		}
 		defer sem.release()
-		return r.codeWorkflow(ctx, tk.Workflow, path)
+		return r.codeWorkflow(ctx, tk.Workflow, path, sc)
 	case tk.WorkflowRef != nil:
 		return r.child(ctx, tk.WorkflowRef, path, args)
 	}
@@ -861,11 +861,34 @@ func (r *run) jobStep(t *Template, path string, sc Scope) (JobStep, error) {
 	return s, nil
 }
 
+// VersionCodeInputTokens is the workflow.GetVersion change id of T4's token
+// substitution in a code workflow's input (INV-T10): a run recorded before it
+// replays with its input as written, a new run gets the tokens resolved.
+const VersionCodeInputTokens = "adhar.code-workflow-input-tokens"
+
 // codeWorkflow starts a declared code-first type in `<ns>` and waits for it.
-func (r *run) codeWorkflow(ctx workflow.Context, w *CodeWorkflow, path string) (TaskOutputs, error) {
+// Its input is the task's `workflow.input` with every {{…}} token in a string
+// resolved from the task's scope — run parameters, the outputs of tasks it
+// depends on, the item — exactly as a step's arguments are; values stay the
+// JSON types they were written as (SubstituteValue).
+func (r *run) codeWorkflow(ctx workflow.Context, w *CodeWorkflow, path string, sc Scope) (TaskOutputs, error) {
 	timeout := 24 * time.Hour
 	if d, err := argoDuration(w.Timeout); err == nil && d > 0 {
 		timeout = d
+	}
+	input := w.Input
+	// Only an input that holds a token asks for the version: the snapshot is
+	// frozen, so the question is asked identically on every replay.
+	if w.Input != nil && hasToken(w.Input) &&
+		workflow.GetVersion(ctx, VersionCodeInputTokens, workflow.DefaultVersion, 1) >= 1 {
+		v, err := SubstituteValue(w.Input, sc)
+		if err != nil {
+			return TaskOutputs{Phase: NodeErrored}, temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s: workflow.input: %v", path, err), InvalidStep, nil)
+		}
+		input, _ = v.(map[string]any)
+		if b, _ := json.Marshal(input); len(b) > MaxInputBytes {
+			return TaskOutputs{Phase: NodeErrored}, temporal.NewNonRetryableApplicationError(fmt.Sprintf("%s: workflow.input is %d bytes once resolved; the cap is %d", path, len(b), MaxInputBytes), InvalidStep, nil)
+		}
 	}
 	actx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		ActivityID:          path + "@0",
@@ -877,12 +900,22 @@ func (r *run) codeWorkflow(ctx workflow.Context, w *CodeWorkflow, path string) (
 	var res StepResult
 	err := workflow.ExecuteActivity(actx, ActivityCodeWorkflow, CodeStep{
 		WorkflowID: r.wid + "." + strings.NewReplacer("/", ".", "[", ".", "]", "").Replace(path),
-		Type:       w.Type, TaskQueue: w.TaskQueue, Input: w.Input, Submitter: r.start.Submitter,
+		Type:       w.Type, TaskQueue: w.TaskQueue, Input: input, Submitter: r.start.Submitter,
 	}).Get(ctx, &res)
 	if err != nil {
 		return TaskOutputs{Phase: phaseOf(TaskOutputs{}, err)}, err
 	}
 	return TaskOutputs{Phase: NodeSucceeded, Result: res.Result}, nil
+}
+
+// hasToken reports whether any string of v holds a {{…}} token.
+func hasToken(v any) bool {
+	for _, s := range stringsIn(v) {
+		if tokenRE.MatchString(s) {
+			return true
+		}
+	}
+	return false
 }
 
 // child runs another DurableWorkflow as a child interpreter run, with the

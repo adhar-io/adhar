@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"golang.org/x/crypto/ssh"
 
 	provider "adhar-io/adhar/platform/providers"
@@ -43,18 +45,23 @@ func awsWorkerVMs(prefix string, members map[string]NodeInfo, now time.Time) []p
 	return vms
 }
 
-// awsNodeName is the Kubernetes node name of a worker: its private DNS name
-// (what KubeadmJoinWorker registers it as), or the Name tag when unknown.
-func awsNodeName(tagName string, n NodeInfo) string {
-	if n.PrivateDNSName != "" {
-		return n.PrivateDNSName
+// awsRegisteredNodeName is the Kubernetes node name a worker instance is
+// registered under, as the control plane reports it (found by address, so a
+// legacy node's private DNS name and a simple node's Name tag are both right),
+// falling back to the name the cluster's scheme gives it when the control plane
+// could not be asked.
+func awsRegisteredNodeName(joined provider.JoinedNodes, naming awsNodeNaming, n NodeInfo) string {
+	if name := joined.NodeName(n.Name, n.PrivateIP, n.PublicIP, n.PrivateDNSName); name != "" {
+		return name
 	}
-	return tagName
+	return naming.nodeName(n)
 }
 
 // prepareAndJoinAWSWorker takes a fresh instance through node prep, the
 // external cloud-provider kubelet flags and kubeadm join, registering it under
-// its private DNS name.
+// the name its cluster's scheme gives it (awsNodeNaming.identity): the Name tag
+// with a providerID, or — in a cluster built before simple names — its private
+// DNS name.
 //
 // The EBS CSI driver is a platform addon on AWS, so a worker carries the CSI
 // startup taint until its CSINode registers; no cloud-controller-manager is
@@ -73,12 +80,24 @@ func awsNodeName(tagName string, n NodeInfo) string {
 // The visible result is an autoscaled node that is Ready and completely EMPTY
 // while pods stay Pending: measured at 5 nodes with two sitting at 3% CPU and
 // 27 pods unschedulable.
-func prepareAndJoinAWSWorker(ctx context.Context, signer ssh.Signer, node *NodeInfo, joinCmd string) error {
+func prepareAndJoinAWSWorker(ctx context.Context, signer ssh.Signer, node *NodeInfo, joinCmd string, naming awsNodeNaming) error {
+	id, nodeName, err := naming.identity(*node)
+	if err != nil {
+		return err
+	}
 	if err := provider.WaitForNodePrep(ctx, signer, awsSSHUser, node.PublicIP, 15*time.Minute); err != nil {
 		return fmt.Errorf("not ready: %w", err)
 	}
-	if err := provider.EnableWorkerKubelet(signer, awsSSHUser, node.PublicIP, node.PrivateIP, true, true, provider.WorkerRegistration(node.Name), node.PrivateDNSName); err != nil {
+	if err := provider.EnableWorkerKubelet(signer, awsSSHUser, node.PublicIP, node.PrivateIP, true, true, provider.WorkerRegistration(node.Name), id); err != nil {
 		return err
 	}
-	return provider.KubeadmJoinWorker(signer, awsSSHUser, node.PublicIP, joinCmd, node.PrivateDNSName)
+	return provider.KubeadmJoinWorker(signer, awsSSHUser, node.PublicIP, joinCmd, nodeName)
+}
+
+// instanceZone is an instance's availability zone, "" when EC2 did not say.
+func instanceZone(inst ec2types.Instance) string {
+	if inst.Placement == nil {
+		return ""
+	}
+	return aws.ToString(inst.Placement.AvailabilityZone)
 }

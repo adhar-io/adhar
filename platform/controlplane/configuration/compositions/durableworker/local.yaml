@@ -241,7 +241,7 @@ spec:
                         description: {{ printf "No pod of application %s exposes worker metrics; task queue %s in Temporal namespace %s is not being polled." $app $queue $ns | quote }}
                     {{- end }}
                     - alert: DurableWorkerTaskFailures
-                      expr: {{ printf "sum(rate(temporal_workflow_task_execution_failed{temporal_namespace=\"%s\",task_queue=\"%s\"}[10m])) > 0" $ns $queue | quote }}
+                      expr: {{ printf "sum(rate({__name__=~\"temporal_workflow_task_execution_failed(_total)?\",temporal_namespace=\"%s\",task_queue=\"%s\"}[10m])) > 0" $ns $queue | quote }}
                       for: 15m
                       labels: { severity: warning, adhar_io_application: {{ $app | quote }} }
                       annotations:

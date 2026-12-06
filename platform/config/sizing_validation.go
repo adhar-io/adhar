@@ -192,6 +192,9 @@ func (v *SchemaValidator) validateAutoscaling(field string, as *AutoscalingConfi
 	if as.NodeGroup != "" && !dns1123Label.MatchString(as.NodeGroup) {
 		v.addError(field+".nodeGroup", as.NodeGroup, "must be a lower-case DNS-1123 label")
 	}
+	if as.NodeGroup == globals.ControlPlaneNodeRole || as.NodeGroup == globals.LegacyControlPlaneNodeRole {
+		v.addError(field+".nodeGroup", as.NodeGroup, "names the control plane, not a node group; the autoscaler only grows workers")
+	}
 }
 
 // validateNodeGroups checks a nodeGroups list.
@@ -206,6 +209,8 @@ func (v *SchemaValidator) validateNodeGroups(field string, groups []NodeGroupCon
 			v.addError(path+".name", g.Name, fmt.Sprintf("%q is reserved for the batch node pool; declare it with batchPool (machineType, minNodes, maxNodes), which also gives it the pool's label and taint", BatchNodeGroupName))
 		case g.Name == globals.ModelNodeGroupName:
 			v.addError(path+".name", g.Name, fmt.Sprintf("%q is reserved for the models node pool; size it with globalSettings.ai.models (placement, machineType, gpuMachineType, nodes), which also gives it the pool's label and taint", globals.ModelNodeGroupName))
+		case g.Name == globals.ControlPlaneNodeRole || g.Name == globals.LegacyControlPlaneNodeRole:
+			v.addError(path+".name", g.Name, fmt.Sprintf("%q names the control plane: a compute-mode machine is named <cluster>-<group>-<n>, so a group called %q would be named like the control plane (<cluster>-%s-<n>)", g.Name, g.Name, g.Name))
 		case g.Name == PrimaryNodeGroupName:
 			v.addError(path+".name", g.Name, fmt.Sprintf("%q is the primary node group; size it with clusterConfig machineType/nodeCount and the autoscaling block, and use nodeGroups only for ADDITIONAL groups", PrimaryNodeGroupName))
 		case !dns1123Label.MatchString(g.Name) || len(g.Name) > maxNodeGroupNameLength:

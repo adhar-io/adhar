@@ -136,6 +136,18 @@ type Approval struct {
 	WorkflowID string `json:"workflowId"`
 }
 
+// CodeDecision is the one argument of a CODE-FIRST run's approval Update
+// (§7.6): the Update the worker's catalogue declares, named by the
+// DurableApproval's spec.node. The actor is copied from the admitted object —
+// P5 made it the API server's userInfo at creation, and spec is immutable — and
+// never from anything a client sends Temporal. The interpreter is the caller
+// Temporal sees (principal propagation stamps it); the person is this field.
+type CodeDecision struct {
+	Actor    Actor  `json:"actor"`
+	Decision string `json:"decision"`
+	Comment  string `json:"comment,omitempty"`
+}
+
 // SignalArgs are the arguments of Update adhar.signal.
 type SignalArgs struct {
 	Name       string         `json:"name"`

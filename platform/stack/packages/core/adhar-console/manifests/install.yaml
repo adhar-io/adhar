@@ -315,6 +315,23 @@ rules:
   - get
   - list
   - watch
+# Durable workflows (design 0029 §6.6): the request objects people create —
+# a run, an approval, an action on a run — turn into notifications when the
+# interpreter refuses or settles them (events/durable-sources.ts). The
+# definitions are watched for nothing yet but are named by §6.6. Without the
+# temporal package the CRDs are absent: the watcher disables those sources on
+# the 404 until the console next restarts.
+- apiGroups:
+  - workflows.adhar.io
+  resources:
+  - durableapprovals
+  - durablerunactions
+  - durableruns
+  - durableworkflows
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - platform.adhar.io
   resources:
@@ -665,7 +682,7 @@ spec:
           readOnly: true
       containers:
       - name: adhar-console
-        image: ghcr.io/adhar-io/adhar-console:0.1.198
+        image: ghcr.io/adhar-io/adhar-console:0.1.199
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 3000
@@ -707,6 +724,19 @@ spec:
             secretKeyRef:
               name: adhar-ai-llm
               key: PRIMARY_MODEL
+              optional: true
+        # What answers when the primary does not (a 5xx, a timeout, no
+        # connection, before anything streamed): the keyed external model when
+        # the platform serves its own, else local/fast; empty = no failover.
+        # Both are read at start, so ai/adhar-ai/manifests/secret-reload.yaml
+        # restarts the console when adhar-ai-llm appears or changes — they were
+        # unset on every cluster whose console started before ESO wrote the
+        # Secret, and the console sent the literal `default` (GCP, 2026-12-06).
+        - name: AI_SECONDARY_MODEL
+          valueFrom:
+            secretKeyRef:
+              name: adhar-ai-llm
+              key: SECONDARY_MODEL
               optional: true
         - name: ADHAR_AI_URL
           value: http://adhar-ai-runtime.adhar-system.svc.cluster.local:8080

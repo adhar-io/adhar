@@ -3,7 +3,6 @@ package civo
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/civo/civogo"
@@ -32,12 +31,12 @@ func civoWorkerYoung(inst civogo.Instance, now time.Time) bool {
 }
 
 // civoWorkerVMs is one node group's worker instances as a scale decision sees
-// them. Instances of another group (another hostname prefix) are not members
-// and must neither count nor be discarded here.
-func civoWorkerVMs(prefix string, workers []civogo.Instance, now time.Time) []provider.WorkerVM {
+// them, under either naming scheme (computeNaming.group). Instances of another
+// group are not members and must neither count nor be discarded here.
+func civoWorkerVMs(group provider.GroupNaming, workers []civogo.Instance, now time.Time) []provider.WorkerVM {
 	var vms []provider.WorkerVM
 	for _, inst := range workers {
-		if !strings.HasPrefix(inst.Hostname, prefix) {
+		if !group.IsMember(inst.Hostname) {
 			continue
 		}
 		vms = append(vms, provider.WorkerVM{Name: inst.Hostname, Addrs: civoWorkerAddrs(inst), Young: civoWorkerYoung(inst, now)})
@@ -76,12 +75,15 @@ func civoInstancesToDiscard(names []string, workers []civogo.Instance, joined pr
 // justified `true` by saying cloud_integration.go installs the Civo CCM and
 // CSI — it did once, and stopped (see civoComputeHasExternalCCM); the argument
 // outlived the code.
-func prepareAndJoinCivoWorker(ctx context.Context, signer ssh.Signer, inst *civogo.Instance, joinCmd string) error {
+//
+// naming gives a simple-named cluster's node its explicit name; a legacy
+// cluster's registers exactly as before.
+func prepareAndJoinCivoWorker(ctx context.Context, signer ssh.Signer, inst *civogo.Instance, joinCmd string, naming computeNaming) error {
 	if err := provider.WaitForNodePrep(ctx, signer, computeSSHUser, inst.PublicIP, 15*time.Minute); err != nil {
 		return fmt.Errorf("not ready: %w", err)
 	}
-	if err := provider.EnableWorkerKubelet(signer, computeSSHUser, inst.PublicIP, inst.PrivateIP, civoComputeHasExternalCCM, civoComputeHasExternalCCM, provider.WorkerRegistration(inst.Hostname)); err != nil {
+	if err := provider.EnableWorkerKubelet(signer, computeSSHUser, inst.PublicIP, inst.PrivateIP, civoComputeHasExternalCCM, civoComputeHasExternalCCM, provider.WorkerRegistration(inst.Hostname), naming.identity(inst.Hostname)...); err != nil {
 		return err
 	}
-	return provider.KubeadmJoinWorker(signer, computeSSHUser, inst.PublicIP, joinCmd)
+	return provider.KubeadmJoinWorker(signer, computeSSHUser, inst.PublicIP, joinCmd, naming.nodeName(inst.Hostname)...)
 }

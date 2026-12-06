@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -37,6 +38,15 @@ import (
 // ~14 MB/s on 2026-12-04 and image pulls took minutes; a 57 GB model on that
 // disk is a quarter of an hour per (re)start. adhar-local, the default
 // StorageClass, keeps a model cache on this same disk.
+//
+// Its SIZE follows the node, not one worst case (2026-12-06): a CPU node holds
+// the catalog's GGUF quantisations and the llama.cpp image (~37 GB for the
+// default catalog), a GPU node vLLM's safetensors checkpoint plus vLLM's own
+// ~20 GB image. 200 GB for every placement spent 100 GB of GCP's SSD_TOTAL_GB
+// on a CPU node that never used it, which on a 500 GB quota pushed every other
+// boot disk off SSD. ModelPoolDisk decides by the machine type, so the plan,
+// the create and a scale path size the same node the same way; CatalogDiskGB is
+// the rule the sizes are checked against (TestModelsDiskHoldsTheCatalogItServes).
 
 // ModelMachine is one machine type the models pool may be built from.
 type ModelMachine struct {
@@ -85,11 +95,11 @@ type modelCloud struct {
 	// node), smallest total GPU memory first; ManagedGPUs replaces them in
 	// managed mode where the catalogue differs (Civo).
 	GPUs, ManagedGPUs []ModelMachine
-	// DiskGB and DiskType are the models node's boot disk, which also holds
-	// the node-local model cache. 0 / "" = implied by the machine (the
-	// droplet's or instance's own NVMe).
-	DiskGB   int32
-	DiskType string
+	// CPUDiskGB / GPUDiskGB and DiskType are the models node's boot disk on a
+	// CPU / GPU machine; it also holds the node-local model cache. 0 / "" =
+	// implied by the machine (the droplet's or instance's own NVMe).
+	CPUDiskGB, GPUDiskGB int32
+	DiskType             string
 }
 
 // modelClouds is THE models-pool table. Every identifier carries its source in
@@ -111,12 +121,14 @@ var modelClouds = map[string]modelCloud{
 			{Type: "a2-ultragpu-8g", VCPU: 96, MemoryGiB: 1360, GPUs: 8, GPUMemoryGiB: 80, GPUModel: "A100-80GB", Quota: "NVIDIA_A100_80GB_GPUS", Verified: true},
 			{Type: "a3-highgpu-8g", VCPU: 208, MemoryGiB: 1872, GPUs: 8, GPUMemoryGiB: 80, GPUModel: "H100-80GB", Quota: "NVIDIA_H100_GPUS", Verified: true},
 		},
-		// pd-balanced counts against SSD_TOTAL_GB, which is 250 GB by default in
-		// many regions while the general workers sit on pd-standard
-		// (DISKS_TOTAL_GB). 200 GB holds a 57 GB FP8 checkpoint twice over plus
-		// the engine image, and leaves 50 GB of the default SSD quota.
-		DiskGB:   200,
-		DiskType: "pd-balanced",
+		// pd-balanced counts against SSD_TOTAL_GB (250-500 GB by default),
+		// which the general workers' boot disks share (disk_auto.go). A GPU node
+		// holds a 57 GB FP8 checkpoint twice over plus vLLM's image in 200 GB; a
+		// CPU node holds the ~37 GB GGUF catalog in 100. pd-balanced's 3,000
+		// IOPS / 140 MB/s baseline does not depend on the size.
+		CPUDiskGB: 100,
+		GPUDiskGB: 200,
+		DiskType:  "pd-balanced",
 	},
 	// AWS: https://aws.amazon.com/ec2/instance-types/p5/ — p5.4xlarge (1× H100)
 	// is On-Demand in eu-west-2, ap-south-1, ap-southeast-3, ap-northeast-1 and
@@ -129,8 +141,10 @@ var modelClouds = map[string]modelCloud{
 			{Type: "p4de.24xlarge", VCPU: 96, MemoryGiB: 1152, GPUs: 8, GPUMemoryGiB: 80, GPUModel: "A100-80GB", Quota: awsPInstancesQuota, Verified: true},
 			{Type: "p5.48xlarge", VCPU: 192, MemoryGiB: 2048, GPUs: 8, GPUMemoryGiB: 80, GPUModel: "H100-80GB", Quota: awsPInstancesQuota, Verified: true},
 		},
-		DiskGB:   200,
-		DiskType: "gp3",
+		// gp3's 3,000 IOPS / 125 MB/s baseline does not depend on the size.
+		CPUDiskGB: 100,
+		GPUDiskGB: 200,
+		DiskType:  "gp3",
 	},
 	// Azure: https://learn.microsoft.com/azure/virtual-machines/sizes/gpu-accelerated/
 	// Every NC A100 v4 / NCads H100 v5 size is Gen2-only. Quota = the size's
@@ -147,9 +161,12 @@ var modelClouds = map[string]modelCloud{
 			{Type: "Standard_ND96isr_H100_v5", VCPU: 96, MemoryGiB: 1900, GPUs: 8, GPUMemoryGiB: 80, GPUModel: "H100-80GB", Quota: "StandardNDSH100v5Family", Verified: true},
 		},
 		// Premium SSD: the provider's default OS disk is Standard_LRS (HDD).
-		// 256 GiB is exactly a P15, the tier 200 GiB would be billed at anyway.
-		DiskGB:   256,
-		DiskType: "Premium_LRS",
+		// Premium is billed and performs by TIER, so each size is a whole tier:
+		// 128 GiB is a P10 (CPU: what 100 GB would be billed at anyway), 256 GiB
+		// a P15 (GPU: what 200 GB would be).
+		CPUDiskGB: 128,
+		GPUDiskGB: 256,
+		DiskType:  "Premium_LRS",
 	},
 	// DigitalOcean: https://docs.digitalocean.com/products/droplets/details/features/
 	// GPU droplets in NYC2, AMS3 and TOR1, open to every account. Disks are
@@ -224,21 +241,96 @@ func IsGPUMachineType(providerName, machineType string) bool {
 	return ok && m.IsGPU()
 }
 
-// ModelPoolDisk is the boot disk a models-pool node is created with on a cloud
-// that lets us choose: size (GB) and type, ok false where the disk is implied
-// by the machine (DigitalOcean, Civo) or the group is not the models pool.
-// Every compute-mode create AND scale path calls it with the node group's name,
-// so a models node the autoscaler adds gets the same disk as the first.
-func ModelPoolDisk(providerName, nodeGroup string) (sizeGB int32, diskType string, ok bool) {
+// ModelPoolDisk is the boot disk a models-pool node of this machine type is
+// created with on a cloud that lets us choose: size (GB) and type, ok false
+// where the disk is implied by the machine (DigitalOcean, Civo) or the group is
+// not the models pool. A GPU machine (ModelMachineIsGPU) gets the GPU size, any
+// other the CPU size. PlanModelPool, every compute-mode create AND every scale
+// path call it with the node group's name and the machine type, so the plan
+// budgets (GCP's SSD_TOTAL_GB, disk_auto.go) exactly the disk that is built,
+// and a models node the autoscaler adds gets the same disk as the first.
+func ModelPoolDisk(providerName, nodeGroup, machineType string) (sizeGB int32, diskType string, ok bool) {
 	if nodeGroup != globals.ModelNodeGroupName {
 		return 0, "", false
 	}
 	c, found := modelCloudFor(providerName)
-	if !found || c.DiskGB == 0 {
+	if !found {
 		return 0, "", false
 	}
-	return c.DiskGB, c.DiskType, true
+	gb := c.CPUDiskGB
+	if ModelMachineIsGPU(providerName, machineType) {
+		gb = c.GPUDiskGB
+	}
+	if gb == 0 {
+		return 0, "", false
+	}
+	return gb, c.DiskType, true
 }
+
+// gpuMachineFamilies are the name prefixes of each cloud's GPU machine
+// families, for a type the models-pool table does not list (an operator's
+// gpuMachineType): their GPUs are implied by the type.
+var gpuMachineFamilies = map[string][]string{
+	"gcp":          {"a2-", "a3-", "a4-", "g2-"},
+	"aws":          {"p3.", "p3dn.", "p4d.", "p4de.", "p5.", "p5e.", "p5en.", "p6-", "g4dn.", "g4ad.", "g5.", "g5g.", "g6.", "g6e.", "gr6."},
+	"azure":        {"standard_nc", "standard_nd", "standard_nv", "standard_ng"},
+	"digitalocean": {"gpu-"},
+	"civo":         {"an.g1.", "g4g."},
+}
+
+// ModelMachineIsGPU reports whether a machine type carries a GPU: the
+// models-pool table's GPU types, and the cloud's GPU families by name.
+func ModelMachineIsGPU(providerName, machineType string) bool {
+	if IsGPUMachineType(providerName, machineType) {
+		return true
+	}
+	t := strings.ToLower(strings.TrimSpace(machineType))
+	if t == "" {
+		return false
+	}
+	for _, prefix := range gpuMachineFamilies[CanonicalProviderName(providerName)] {
+		if strings.HasPrefix(t, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// What a models node's disk holds besides the weights, for CatalogDiskGB:
+// the OS, the DaemonSets' images, logs and the kubelet's eviction headroom
+// (modelNodeSystemGB), and the serving engines' images — llama.cpp's server
+// alone on a CPU node, vLLM's (~20 GB unpacked) and llama.cpp's CUDA build on a
+// GPU node.
+const (
+	modelNodeSystemGB     = 40
+	modelEngineCPUImageGB = 2
+	modelEngineGPUImageGB = 30
+)
+
+// CatalogDiskGB is the disk a models node needs to serve this catalog, rounded
+// up to 10 GB: the system and engine share above plus every model's weights as
+// that node serves them. A model's weights are counted at its stated memory
+// floor on that node — minMemory for llama.cpp's GGUF, minGPUMemory for vLLM's
+// checkpoint on a GPU node — because platform/modelcheck sets both from the
+// weights (×1.2 plus KV headroom), so they bound the download from above; a
+// model that states neither is counted at its cacheSize.
+func CatalogDiskGB(needs []ModelNeed, gpu bool) int {
+	gb := float64(modelNodeSystemGB + modelEngineCPUImageGB)
+	if gpu {
+		gb = float64(modelNodeSystemGB + modelEngineGPUImageGB)
+	}
+	for _, n := range needs {
+		if gpu {
+			gb += n.WeightsOnGPUNodeGiB * gibToGB
+		} else {
+			gb += n.WeightsOnCPUNodeGiB * gibToGB
+		}
+	}
+	return int(math.Ceil(gb/10) * 10)
+}
+
+// gibToGB converts the catalog's GiB into the GB clouds size disks in.
+const gibToGB = 1.073741824
 
 // KeyModelMachineType carries the models pool's chosen machine type in a
 // provider map, for a scale path that finds the pool empty (the same reason
@@ -270,6 +362,9 @@ type ModelNeed struct {
 	// composition's own numbers). Zero = not stated: memory then counts as
 	// MinMemoryGiB, CPU as nothing.
 	OnCPUNode, OnGPUNode models.HostRequest
+	// WeightsOnCPUNodeGiB / WeightsOnGPUNodeGiB bound the weights the node's
+	// disk holds for this model (CatalogDiskGB).
+	WeightsOnCPUNodeGiB, WeightsOnGPUNodeGiB float64
 }
 
 // ModelNeedsFrom reads the sizing facts out of resolved model specs.
@@ -280,16 +375,32 @@ func ModelNeedsFrom(specs []models.Spec) []ModelNeed {
 		if s.GPUs != nil {
 			gpus = *s.GPUs
 		}
+		onCPU := firstPositive(quantityGiB(s.MinMemory), quantityGiB(s.CacheSize))
+		onGPU := onCPU
+		if models.RunsOnVLLMOnGPUNode(s) {
+			onGPU = firstPositive(quantityGiB(s.MinGPUMemory), quantityGiB(s.CacheSize))
+		}
 		out = append(out, ModelNeed{
-			Name:            s.Name,
-			MinMemoryGiB:    quantityGiB(s.MinMemory),
-			MinGPUMemoryGiB: quantityGiB(s.MinGPUMemory),
-			GPUOnly:         s.Engine == models.EngineVLLM || gpus > 1,
-			OnCPUNode:       models.HostRequests(s, false),
-			OnGPUNode:       models.HostRequests(s, models.RunsOnVLLMOnGPUNode(s)),
+			Name:                s.Name,
+			MinMemoryGiB:        quantityGiB(s.MinMemory),
+			MinGPUMemoryGiB:     quantityGiB(s.MinGPUMemory),
+			GPUOnly:             s.Engine == models.EngineVLLM || gpus > 1,
+			OnCPUNode:           models.HostRequests(s, false),
+			OnGPUNode:           models.HostRequests(s, models.RunsOnVLLMOnGPUNode(s)),
+			WeightsOnCPUNodeGiB: onCPU,
+			WeightsOnGPUNodeGiB: onGPU,
 		})
 	}
 	return out
+}
+
+func firstPositive(vs ...float64) float64 {
+	for _, v := range vs {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
 }
 
 func quantityGiB(s string) float64 {
@@ -470,7 +581,21 @@ func PlanModelPoolWithin(ctx context.Context, req ModelPoolRequest, probe GPUQuo
 	cpuMisfits := cpuMisfits(cpu, nodes, req.Models)
 
 	plan := func(m ModelMachine, gpu bool, summary string, status CheckStatus) ModelPoolPlan {
-		p := ModelPoolPlan{Build: true, GPU: gpu, Machine: m, Nodes: nodes, DiskGB: cloud.DiskGB, DiskType: cloud.DiskType, Summary: summary}
+		p := ModelPoolPlan{Build: true, GPU: gpu, Machine: m, Nodes: nodes, Summary: summary}
+		if gb, dt, ok := ModelPoolDisk(provName, globals.ModelNodeGroupName, m.Type); ok {
+			p.DiskGB, p.DiskType = gb, dt
+			// A catalog bigger than the node's disk is said now, not found
+			// as an evicted model pod; a large model's cache can be put on a
+			// block volume instead (cacheStorageClass: adhar-block).
+			if need := CatalogDiskGB(req.Models, ModelMachineIsGPU(provName, m.Type)); need > int(gb) {
+				if status == CheckPass {
+					status = CheckWarn
+				}
+				summary += fmt.Sprintf("; the catalog needs ~%d GB of the node's %d GB disk — set cacheStorageClass: %s on its largest models",
+					need, gb, globals.BlockStorageClass)
+				p.Summary = summary
+			}
+		}
 		p.Check = Check{Name: modelPoolCheckName, Status: status, Detail: summary}
 		return p
 	}

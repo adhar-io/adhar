@@ -327,6 +327,33 @@ data:
     | map(. + {origin: $origin} | with_entries(select(.value != null)))
     | unique_by([.kind, .id, .pkg, .target])
     | sort_by((.severity | rank), .id)
+  fit-findings.jq: |
+    # The `findings` RESULT: the longest prefix of findings.json (most severe
+    # first) that fits $budget bytes AS TEKTON CARRIES IT — a JSON string inside
+    # the step's termination message, so every quote costs two bytes. The full
+    # list stays in .git/adhar-scan/findings.json and in the scan's step log.
+    #
+    # Why a budget and not "under 4 KiB": a step's message carries EVERY result
+    # file present when it ends (scan-gate's `gate` step re-sends `findings`
+    # beside summary, decision and state), and the kubelet cuts a pod's
+    # messages to 12 KiB shared by all its containers — 3 KiB each in a
+    # four-container pod. node-func's 27 findings (GCP, 2026-12-06) filled the
+    # 3000-byte raw cap of the old loop: the findings step's message was cut
+    # mid-string at 3072 bytes and the gate step's exceeded 4096, so the run
+    # failed with "Termination message is above max allowed size 4096" and the
+    # Console got no results at all. Input: the findings array. Args:
+    # --argjson budget <bytes>.
+    def enc: tojson | tojson | length - 2;
+    [foreach .[] as $f (4; . + ($f | enc) + 1; [., $f])]
+    | map(select(.[0] <= $budget) | .[1])
+  fit-summary.jq: |
+    # The `summary` RESULT: the summary.jq document with the reviewer's free
+    # text bounded, so the result has a ceiling whatever a reviewer typed. The
+    # annotation adhar.io/scan-summary keeps the full text.
+    if (.gate | type) == "object" then
+      .gate |= (if (.comment | type) == "string" then .comment |= .[:120] else . end
+                | if (.by | type) == "string" then .by |= .[:64] else . end)
+    else . end
 ---
 # The identity of the governance tasks (scan-policy, scan-gate, scan-report),
 # set per task through taskRunSpecs in the TriggerTemplates. It is NOT
@@ -826,8 +853,14 @@ spec:
       - {name: PARAM_PIPELINERUN, value: "$(params.pipelinerun)"}
       - {name: PARAM_SOURCE_VERDICT, value: "$(params.sourceVerdict)"}
   steps:
-    # Its own step, BEFORE the decision: results travel in a step's termination
-    # message (4 KiB each), and the gate step may exit 1.
+    # Its own step, BEFORE the decision, because the gate step may exit 1. Every
+    # result travels in a step's termination message, and a message carries
+    # ALL the result files present when its step ends — so `gate` re-sends
+    # `findings` too. The kubelet cuts a pod's messages to 12 KiB shared by its
+    # containers (3 KiB each here: two init containers, two steps), so the
+    # results are held to SCAN_RESULTS_BUDGET bytes together, as encoded
+    # (fit-findings.jq, fit-summary.jq and fit_results below;
+    # TestScanGateResultsFitATerminationMessage).
     - name: findings
       image: alpine/k8s:1.31.1
       volumeMounts:
@@ -849,14 +882,11 @@ spec:
           | jq -c -s 'add // [] | sort_by(({"CRITICAL":0,"HIGH":1,"MEDIUM":2,"LOW":3}[.severity] // 4), .id)' > "$OUT/findings.json" \
           || echo '[]' > "$OUT/findings.json"
         echo "$(jq length "$OUT/findings.json") finding(s) fail the gate"
-        # Largest prefix that fits a result; the full list is in the reports.
-        n=$(jq length "$OUT/findings.json")
-        while :; do
-          jq -c --argjson n "$n" '.[:$n]' "$OUT/findings.json" > /tmp/f
-          [ "$(wc -c < /tmp/f)" -le 3000 ] || [ "$n" -eq 0 ] && break
-          n=$((n * 3 / 4))
-        done
+        # The most severe that fit the result's share of the budget; the full
+        # list is in $OUT/findings.json, and the scan's log names every one.
+        jq -c --argjson budget 768 -f /lib/adhar-scan/fit-findings.jq "$OUT/findings.json" > /tmp/f 2>/dev/null || echo '[]' > /tmp/f
         tr -d '\n' < /tmp/f > "$(results.findings.path)"
+        echo "scan-findings result: $(jq length /tmp/f) of $(jq length "$OUT/findings.json") (full list: .git/adhar-scan/findings.json)"
     - name: gate
       image: alpine/k8s:1.31.1
       volumeMounts:
@@ -873,6 +903,24 @@ spec:
         approval() { kubectl get pipelinerun "$PR" -n adhar-system -o "jsonpath={.metadata.annotations.adhar\.io/scan-approval$1}" 2>/dev/null; }
         sf() { [ -s "$1" ] && echo "$1" || echo /dev/null; }
         state() { case "$1" in pass|approved) echo passed ;; warn) echo warned ;; pending) echo awaiting-approval ;; *) echo failed ;; esac; }
+        # Every result file is re-sent in THIS step's termination message, so
+        # their encoded total is what must fit. Over budget, the findings
+        # result — the only list — gives way: the full list is in
+        # $OUT/findings.json and the counts are in the summary.
+        SCAN_RESULTS_BUDGET=2048
+        fit_results() {
+          local dir f name total=0
+          dir=$(dirname "$(results.findings.path)")
+          for f in "$dir"/*; do   # each: {"key":"<name>","value":<encoded>,"type":1}
+            [ -f "$f" ] || continue
+            name="${f##*/}"
+            total=$((total + $(jq -Rs 'tojson | length' < "$f") + ${#name} + 24))
+          done
+          if [ "$total" -gt "$SCAN_RESULTS_BUDGET" ]; then
+            printf '[]' > "$(results.findings.path)"
+            echo "results were ${total} bytes encoded, over ${SCAN_RESULTS_BUDGET}: scan-findings left empty (full list: .git/adhar-scan/findings.json)" >&2
+          fi
+        }
         publish() {   # publish <decision> [approval] [by] [comment]
           jq -n --arg d "$1" --arg a "${2:-}" --arg by "${3:-}" --arg c "${4:-}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             '{decision: $d, decidedAt: $at} + (if $a != "" then {approval: $a} else {} end)
@@ -881,7 +929,8 @@ spec:
           printf '%s' "$(state "$1")" > "$(results.state.path)"
           SUMMARY=$(jq -c -n --slurpfile policy "$(sf "$OUT/policy.json")" --slurpfile image "$(sf "$OUT/image.summary.json")" \
             --slurpfile source "$(sf "$OUT/source.summary.json")" --slurpfile gate "$(sf "$OUT/gate.json")" -f /lib/adhar-scan/summary.jq)
-          printf '%s' "$SUMMARY" > "$(results.summary.path)"
+          printf '%s' "$SUMMARY" | jq -c -f /lib/adhar-scan/fit-summary.jq | tr -d '\n' > "$(results.summary.path)"
+          fit_results
           annotate "adhar.io/scan-gate=$(state "$1")" "adhar.io/scan-summary=$SUMMARY" \
             || echo "warning: could not annotate PipelineRun/$PR (is the task running as adhar-scan-gate?)" >&2
         }

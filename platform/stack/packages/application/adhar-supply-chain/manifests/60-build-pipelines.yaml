@@ -96,6 +96,54 @@ spec:
         git -C "$DIR" rev-parse HEAD | tr -d '\n' > "$(results.commit.path)"
         echo "cloned ${PARAM_URL}@${PARAM_REVISION}"
 ---
+# The build tools buildpacks-build whites out of a runtime's LAUNCH layer once
+# the lifecycle has exported the image (its `strip` step explains why). A rule
+# applies only when:
+#   layer  — the image's io.buildpacks.lifecycle.metadata label lists this
+#            <buildpack>/<layer> with launch = true;
+#   paths  — relative to that layer's directory, `*` within one path segment;
+#            only entries that EXIST in the layer's own tar are whited out;
+#   tools  — an extended regex of the commands that belong to the tool: when a
+#            launch process (its command, arguments or a script they name)
+#            runs one of them, the rule is skipped and the tool stays.
+# Measured on builder-jammy-base (node-engine 8.12.4, cpython 1.19.2;
+# 2026-12-06): npm is bin/npm, bin/npx and lib/node_modules/npm; corepack is
+# bin/corepack and lib/node_modules/corepack; pip is bin/pip, bin/pip3,
+# bin/pip3.<minor>, lib/python3.<minor>/site-packages/pip and its
+# pip-<version>.dist-info. CPython's ensurepip (stdlib, used by `venv`) and
+# setuptools are NOT build tools of the image and stay.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adhar-build-tool-strip
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "4"}
+data:
+  rules.json: |
+    {
+      "version": 1,
+      "rules": [
+        {
+          "name": "npm",
+          "layer": "paketo-buildpacks/node-engine/node",
+          "paths": ["bin/npm", "bin/npx", "lib/node_modules/npm"],
+          "tools": "npm|npx"
+        },
+        {
+          "name": "corepack",
+          "layer": "paketo-buildpacks/node-engine/node",
+          "paths": ["bin/corepack", "lib/node_modules/corepack"],
+          "tools": "corepack|yarn|yarnpkg|pnpm|pnpx"
+        },
+        {
+          "name": "pip",
+          "layer": "paketo-buildpacks/cpython/cpython",
+          "paths": ["bin/pip", "bin/pip3", "bin/pip3.*", "lib/python3.*/site-packages/pip", "lib/python3.*/site-packages/pip-*.dist-info"],
+          "tools": "pip|pip3|pip3\\.[0-9]+|ensurepip"
+        }
+      ]
+    }
+---
 # Cloud Native Buildpacks build (creator lifecycle) → push to Harbor. No Dockerfile.
 apiVersion: tekton.dev/v1
 kind: Task
@@ -157,6 +205,10 @@ spec:
     - {name: go, description: the Go version the image was built with}
     - {name: python, description: the Python version the image runs}
     - {name: e2e, description: "true when the repository ships a Playwright suite, from detect-toolchain"}
+    # What the task finally pushed, AFTER the strip step below: every later
+    # stage must judge, sign and deploy this digest and no other.
+    - {name: digest, description: "sha256 digest of the image this task pushed (after the build-tool strip)"}
+    - {name: stripped, description: "build tools whited out of the launch layers (e.g. npm,corepack), or none"}
   workspaces:
     # The checkout is mounted HERE, not at Tekton's default /workspace/source:
     # that path belongs to the lifecycle's private copy (see prepare).
@@ -658,6 +710,9 @@ spec:
       # With tag-latest the export stays :latest exactly as before. Without it
       # extra-tag is the only name, so the build starts with no previous image,
       # as every application's first build does.
+      #
+      # -report puts report.toml where the strip step can read the EXACT
+      # digest the lifecycle pushed, rather than re-resolving a tag.
       command: ["/bin/bash", "-c"]
       args:
         - >-
@@ -667,12 +722,205 @@ spec:
           SOURCE_DATE_EPOCH="$(date +%s)" exec /cnb/lifecycle/creator
           "-app=/workspace/source/${PARAM_SUBDIRECTORY}"
           "-platform=/platform"
+          "-report=/build-report/report.toml"
           "$@"
       volumeMounts:
         - {name: harbor-dockercfg, mountPath: /harbor-creds}
         - {name: harbor-ca, mountPath: /etc/harbor-ca, readOnly: true}
         - {name: cnb-platform, mountPath: /platform}
         - {name: build-app, mountPath: /workspace/source}
+        - {name: build-report, mountPath: /build-report}
+    # ── Build tools out of the runtime image ─────────────────────────────────
+    # paketo's node-engine installs node AND the npm (and corepack) that ship
+    # with it into ONE launch layer, and the cpython buildpack unpacks a CPython
+    # whose site-packages already hold pip. Both are build tooling the running
+    # application never executes — npm-start's process is `sh start.sh` running
+    # the start script's `node …` directly, a Python image runs the Procfile's
+    # server — yet their bundled dependencies refused every Node and Python
+    # image at the scan gate: tar, undici, brace-expansion and picomatch inside
+    # npm; urllib3, msgpack and pkg_resources inside pip (node-func: 26 of its
+    # 27 findings, GCP, 2026-12-06). No release of Node, npm, CPython or pip
+    # removes them in time, and no buildpack setting leaves the tool out
+    # (node-engine reads BP_NODE_VERSION, BP_NODE_OPTIMIZE_MEMORY,
+    # BP_NODE_PROJECT_PATH, BP_DISABLE_SBOM and the mirror; cpython's
+    # BP_CPYTHON_RM_SETUPTOOLS removes setuptools, not pip). A buildpack later in
+    # the order may not modify another buildpack's layer (CNB spec), and those
+    # layers are ALSO the build layers npm-install and pip-install need, so
+    # pruning them during the build would break the build.
+    #
+    # So the image is fixed AFTER the lifecycle exported it: one more layer, of
+    # OCI whiteouts only, hides the tool's files (rules: ConfigMap
+    # adhar-build-tool-strip). No buildpack layer is touched, so their DiffIDs,
+    # the io.buildpacks.* labels, layer reuse by the next build and the
+    # creation time all stay exactly as the lifecycle wrote them. Trivy, syft,
+    # containerd and Docker all apply whiteouts, so the tool is gone from the
+    # running filesystem AND from the scan.
+    #
+    # Only what is provably unused is removed: a rule applies only to a layer
+    # the image's own lifecycle label marks launch=true, whites out only paths
+    # that exist in that layer, and is SKIPPED when a launch process — its
+    # command, its arguments, or a script those name (start.sh, a Procfile
+    # command) — invokes one of the rule's tools (`npm start`, `npx …`,
+    # `python -m pip`). A repository that needs one at run time anyway says so
+    # in project.toml: [[build.env]] ADHAR_KEEP_BUILD_TOOLS = "npm" (a rule name,
+    # a comma list, or "all"); the gate then judges that tool like any code.
+    #
+    # The lifecycle's tags are moved onto the stripped image before this task
+    # ends, and its digest is the `digest` result every later app-ci stage pins
+    # (scan, attest, SBOM, sign, verify), so nothing downstream sees the
+    # pre-strip image; that manifest is left untagged and unsigned, which
+    # verify-supply-chain-images refuses at admission.
+    #
+    # crane comes from its own pinned image; the planning needs jq and bash,
+    # which alpine/k8s (already on every node for the governance tasks) has.
+    - name: strip-tools
+      image: docker.io/alpine/crane:0.21.9@sha256:43cc041ab2a496e07f1d08a78b0573ae62cd537ea6867b2d37c0bcd77d5d0178
+      command: ["/bin/cp", "/usr/bin/crane", "/tools/crane"]
+      volumeMounts:
+        - {name: strip-tools, mountPath: /tools}
+    - name: strip
+      image: alpine/k8s:1.31.1
+      computeResources:
+        requests: {cpu: 100m, memory: 128Mi}
+      env:
+        - {name: DOCKER_CONFIG, value: /harbor-creds}
+        - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/harbor-ca"}
+      volumeMounts:
+        - {name: harbor-dockercfg, mountPath: /harbor-creds}
+        - {name: harbor-ca, mountPath: /etc/harbor-ca, readOnly: true}
+        - {name: cnb-platform, mountPath: /platform, readOnly: true}
+        - {name: build-report, mountPath: /build-report, readOnly: true}
+        - {name: strip-tools, mountPath: /tools, readOnly: true}
+        - {name: strip-rules, mountPath: /etc/adhar-strip, readOnly: true}
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+        CRANE=/tools/crane
+        RULES=/etc/adhar-strip/rules.json
+        W=$(mktemp -d)
+        TARGET="${PARAM_IMAGE}:${PARAM_EXTRA_TAG}"
+
+        # The digest the lifecycle pushed, from its own report; re-resolving
+        # the tag could pick up a concurrent build of the same commit.
+        DIGEST=$(sed -n 's/^[[:space:]]*digest[[:space:]]*=[[:space:]]*"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' /build-report/report.toml 2>/dev/null | head -1)
+        if [ -z "$DIGEST" ]; then
+          echo "no digest in the lifecycle report; resolving ${TARGET}"
+          DIGEST=$("$CRANE" digest "$TARGET")
+        fi
+        SRC="${PARAM_IMAGE}@${DIGEST}"
+        done_with() {   # done_with <digest> <stripped>
+          printf '%s' "$1" > "$(results.digest.path)"
+          printf '%s' "${2:0:200}" > "$(results.stripped.path)"
+          echo "image: ${PARAM_IMAGE}@$1 (stripped: $2)"
+          exit 0
+        }
+        "$CRANE" config "$SRC" > "$W/config.json"
+        "$CRANE" manifest "$SRC" > "$W/manifest.json"
+
+        # Which rules meet a LAUNCH layer of this image, read from the image's
+        # own io.buildpacks.lifecycle.metadata label, and that layer's blob.
+        jq -c --slurpfile m "$W/manifest.json" --slurpfile r "$RULES" '
+          (.rootfs.diff_ids // []) as $diffs
+          | ((.config.Labels // {})["io.buildpacks.lifecycle.metadata"] // "{}" | (try fromjson catch {})) as $lm
+          | [ ($lm.buildpacks // [])[]? | .key as $bp | (.layers // {}) | to_entries[]
+              | select(.value.launch == true and (.value.sha // "") != "")
+              | {layer: "\($bp)/\(.key)", dir: "layers/\($bp | gsub("/"; "_"))/\(.key)", diff: .value.sha} ] as $launch
+          | $r[0].rules[] as $rule
+          | $launch[] | select(.layer == $rule.layer)
+          | .diff as $d | ($diffs | index($d)) as $i
+          | select($i != null)
+          | {rule: $rule.name, layer, dir, tools: $rule.tools, paths: $rule.paths,
+             blob: $m[0].layers[$i].digest}' "$W/config.json" > "$W/candidates.jsonl"
+        if [ ! -s "$W/candidates.jsonl" ]; then
+          echo "no launch layer this image carries holds a build tool to strip"
+          done_with "$DIGEST" none
+        fi
+
+        KEEP=$(cat /platform/env/ADHAR_KEEP_BUILD_TOOLS 2>/dev/null || true)
+        kept() { case ",${KEEP// /}," in *,all,*|*,true,*|*",$1,"*) return 0 ;; esac; return 1; }
+
+        # Everything a launch process runs: command, arguments, and the text
+        # of any file in the application layers those name (start.sh).
+        jq -r '(.config.Labels // {})["io.buildpacks.build.metadata"] // "{}" | (try fromjson catch {})
+               | (.processes // [])[] | ((.command // []) + (.args // [])) | join(" ")' "$W/config.json" > "$W/launch.txt"
+        WORKDIR=$(jq -r '.config.WorkingDir // "/workspace"' "$W/config.json")
+        APPDIFFS=$(jq -r '((.config.Labels // {})["io.buildpacks.lifecycle.metadata"] // "{}" | (try fromjson catch {})) | (.app // [])[].sha' "$W/config.json")
+        for tok in $(tr ' ' '\n' < "$W/launch.txt" | grep -E '^/|\.sh$' | sort -u); do
+          case "$tok" in /*) want="${tok#/}" ;; *) want="${WORKDIR#/}/${tok}" ;; esac
+          for d in $APPDIFFS; do
+            blob=$(jq -r --arg d "$d" '(.rootfs.diff_ids | index($d)) as $i | if $i == null then empty else $i end' "$W/config.json")
+            [ -n "$blob" ] || continue
+            blob=$(jq -r --argjson i "$blob" '.layers[$i].digest' "$W/manifest.json")
+            "$CRANE" blob "${PARAM_IMAGE}@${blob}" > "$W/app.tgz"
+            member=$(tar -tzf "$W/app.tgz" | grep -Fx -e "$want" -e "/$want" | head -1 || true)
+            if [ -n "$member" ]; then
+              { echo; tar -xzOf "$W/app.tgz" "$member"; } >> "$W/launch.txt"
+              echo "launch process reads ${member#/}"
+            fi
+          done
+        done
+
+        : > "$W/whiteouts"; STRIPPED=""
+        while IFS= read -r c; do
+          rule=$(jq -r .rule <<<"$c"); dir=$(jq -r .dir <<<"$c"); tools=$(jq -r .tools <<<"$c")
+          if kept "$rule"; then
+            echo "keeping ${rule}: the repository asks for it (ADHAR_KEEP_BUILD_TOOLS=${KEEP})"; continue
+          fi
+          if grep -Eq "(^|[^A-Za-z0-9_.-])(${tools})([^A-Za-z0-9_-]|$)" "$W/launch.txt"; then
+            echo "keeping ${rule}: a launch process runs it ($(grep -Eo "(^|[^A-Za-z0-9_.-])(${tools})([^A-Za-z0-9_-]|$)" "$W/launch.txt" | head -1 | tr -d ' '))"; continue
+          fi
+          # The layer's own entries, so only paths that exist are whited out.
+          "$CRANE" blob "${PARAM_IMAGE}@$(jq -r .blob <<<"$c")" | tar -tzf - \
+            | sed -e 's#^\./##' -e 's#^/##' -e 's#/$##' > "$W/layer.txt"
+          jq -R -r --argjson c "$c" '
+            def re: gsub("(?<x>[.+?^${}()|\\[\\]\\\\])"; "\\\(.x)") | gsub("\\*"; "[^/]*");
+            . as $e | select(any($c.paths[]; ("^" + (($c.dir + "/" + .) | re) + "$") as $rx | $e | test($rx)))
+          ' "$W/layer.txt" | sort -u > "$W/hit.txt"
+          if [ ! -s "$W/hit.txt" ]; then
+            echo "${rule}: not present in ${dir}"; continue
+          fi
+          while IFS= read -r p; do
+            printf '%s/.wh.%s\n' "$(dirname "$p")" "$(basename "$p")" >> "$W/whiteouts"
+            echo "strip ${rule}: /${p}"
+          done < "$W/hit.txt"
+          STRIPPED="${STRIPPED:+${STRIPPED},}${rule}"
+        done < "$W/candidates.jsonl"
+        if [ ! -s "$W/whiteouts" ]; then
+          done_with "$DIGEST" none
+        fi
+
+        # One layer of empty whiteout files, nothing else: no directory
+        # entries (they would re-own the buildpack's directories), a fixed
+        # mtime so the same strip is the same layer.
+        sort -u -o "$W/whiteouts" "$W/whiteouts"
+        mkdir -p "$W/wh"
+        while IFS= read -r f; do
+          mkdir -p "$W/wh/$(dirname "$f")"
+          : > "$W/wh/$f"
+          touch -t 198001010000.01 "$W/wh/$f"
+        done < "$W/whiteouts"
+        (cd "$W/wh" && tar -cf "$W/strip.tar" -T "$W/whiteouts")
+        tar -tvf "$W/strip.tar"
+        NEW=$("$CRANE" append -b "$SRC" -f "$W/strip.tar" -t "$TARGET")
+        NEW="${NEW##*@}"
+        if [ "${PARAM_TAG_LATEST}" = "true" ] && [ "${PARAM_EXTRA_TAG}" != "latest" ]; then
+          "$CRANE" tag "${PARAM_IMAGE}@${NEW}" latest
+        fi
+
+        # Prove it: the tags name the new digest, and the image differs from
+        # the lifecycle's only by that one layer.
+        "$CRANE" config "${PARAM_IMAGE}@${NEW}" > "$W/new.json"
+        jq -e --slurpfile o "$W/config.json" '
+          .config == $o[0].config and .created == $o[0].created
+          and .rootfs.diff_ids[:-1] == $o[0].rootfs.diff_ids
+          and (.rootfs.diff_ids | length) == ($o[0].rootfs.diff_ids | length) + 1' "$W/new.json" >/dev/null \
+          || { echo "the stripped image differs from the lifecycle's by more than one whiteout layer" >&2; exit 1; }
+        for t in "${PARAM_EXTRA_TAG}" $([ "${PARAM_TAG_LATEST}" = "true" ] && echo latest); do
+          got=$("$CRANE" digest "${PARAM_IMAGE}:${t}")
+          [ "$got" = "$NEW" ] || { echo ":${t} resolves to ${got}, not the stripped ${NEW}" >&2; exit 1; }
+        done
+        echo "lifecycle pushed ${DIGEST}; stripped image ${NEW} is now :${PARAM_EXTRA_TAG}$([ "${PARAM_TAG_LATEST}" = "true" ] && echo ' and :latest')"
+        done_with "$NEW" "$STRIPPED"
   volumes:
     # Shared between prepare (writes) and build (reads): the CNB platform dir.
     - name: cnb-platform
@@ -681,6 +929,15 @@ spec:
     # shared workspace stays the source for the tasks that run after this one.
     - name: build-app
       emptyDir: {}
+    # The lifecycle's report.toml (the digest it pushed), for the strip step.
+    - name: build-report
+      emptyDir: {}
+    # crane, copied out of its own image by strip-tools.
+    - name: strip-tools
+      emptyDir: {}
+    - name: strip-rules
+      configMap:
+        name: adhar-build-tool-strip
     - name: harbor-dockercfg
       secret:
         secretName: harbor-dockercfg

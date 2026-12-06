@@ -47,13 +47,16 @@ func TestAzureGPUQuotaVerdict(t *testing.T) {
 }
 
 func TestTheModelsVMGetsAPremiumSSD(t *testing.T) {
-	if gb, dt := azureModelPoolDisk("adhar-worker-models-0", 128, "Standard_LRS"); gb != 256 || dt != "Premium_LRS" {
-		t.Errorf("models VM disk = %d %s, want 256 Premium_LRS", gb, dt)
+	if gb, dt := azureModelPoolDisk("adhar-worker-models-0", "Standard_NC24ads_A100_v4", 128, "Standard_LRS"); gb != 256 || dt != "Premium_LRS" {
+		t.Errorf("GPU models VM disk = %d %s, want 256 (P15) Premium_LRS", gb, dt)
 	}
-	if gb, dt := azureModelPoolDisk("adhar-worker-models-0", 512, "StandardSSD_LRS"); gb != 512 || dt != "StandardSSD_LRS" {
+	if gb, dt := azureModelPoolDisk("adhar-worker-models-0", "Standard_E8bds_v5", 64, "Standard_LRS"); gb != 128 || dt != "Premium_LRS" {
+		t.Errorf("CPU models VM disk = %d %s, want 128 (P10) Premium_LRS", gb, dt)
+	}
+	if gb, dt := azureModelPoolDisk("adhar-worker-models-0", "Standard_NC24ads_A100_v4", 512, "StandardSSD_LRS"); gb != 512 || dt != "StandardSSD_LRS" {
 		t.Errorf("a larger SSD disk was changed: %d %s", gb, dt)
 	}
-	if gb, dt := azureModelPoolDisk("adhar-worker-workers-0", 256, "Standard_LRS"); gb != 256 || dt != "Standard_LRS" {
+	if gb, dt := azureModelPoolDisk("adhar-worker-workers-0", "Standard_E8bds_v5", 256, "Standard_LRS"); gb != 256 || dt != "Standard_LRS" {
 		t.Errorf("a general worker's disk changed: %d %s", gb, dt)
 	}
 }

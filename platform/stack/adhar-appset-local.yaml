@@ -576,7 +576,7 @@ spec:
           # (docs/design/0029). Off in both profiles until T1 acceptance (D-30),
           # and opt-in locally after that (Q-6: ~0.4 CPU idle for the engine).
           - name: "temporal"
-            enabled: "false"
+            enabled: "true"
             namespace: "adhar-system"
             category: "application"
             manifestPath: "application/temporal/manifests/platform"
@@ -942,6 +942,23 @@ spec:
           name: trivy-operator-trivy-config
           jqPathExpressions:
             - '.data["trivy.ignoreFile"]'
+        # A claim's storage class is IMMUTABLE — a PVC's spec.storageClassName,
+        # and a StatefulSet's volumeClaimTemplates. When a package moves a store
+        # to another class (RustFS, the Harbor registry and Loki moved to
+        # adhar-block on 2026-12-06), a cluster that created the claim on the
+        # old class must keep it: the apply is refused, the app's sync fails at
+        # that wave for ever, and no later wave is ever applied. With
+        # RespectIgnoreDifferences=true (below) Argo CD applies the LIVE value
+        # of these fields to an object that exists and Git's to a new one.
+        # Guard: TestAStorageClassMoveCannotWedgeAnExistingCluster.
+        - group: ""
+          kind: PersistentVolumeClaim
+          jsonPointers:
+            - /spec/storageClassName
+        - group: apps
+          kind: StatefulSet
+          jqPathExpressions:
+            - '.spec.volumeClaimTemplates[]?.spec.storageClassName'
       sources:
         - path: "{{ .manifestPath }}"
           repoURL: http://gitea-http.adhar-system.svc.cluster.local:3000/adhar/packages

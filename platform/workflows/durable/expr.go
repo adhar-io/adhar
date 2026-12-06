@@ -97,6 +97,72 @@ func Substitute(s string, sc Scope) (string, error) {
 	return out, firstErr
 }
 
+// SubstituteValue substitutes {{…}} tokens in every STRING of a JSON value — a
+// code workflow's input (§7.3) — and nothing else: object keys, numbers,
+// booleans and null are kept as written, and a token's value is inserted as
+// a string, never parsed, so a run parameter can never add structure to the
+// input or change a value's JSON type. There is no expression language here
+// (the same closed token set as Substitute), so nothing is executed.
+func SubstituteValue(v any, sc Scope) (any, error) {
+	switch t := v.(type) {
+	case string:
+		return Substitute(t, sc)
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys) // the first error reported is the same on every replay
+		for _, k := range keys {
+			x, err := SubstituteValue(t[k], sc)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			out[k] = x
+		}
+		return out, nil
+	case []any:
+		out := make([]any, len(t))
+		for i, e := range t {
+			x, err := SubstituteValue(e, sc)
+			if err != nil {
+				return nil, fmt.Errorf("[%d]: %w", i, err)
+			}
+			out[i] = x
+		}
+		return out, nil
+	}
+	return v, nil
+}
+
+// stringsIn lists every string of a JSON value (keys excluded), in a stable
+// order: what Validate checks the tokens of.
+func stringsIn(v any) []string {
+	switch t := v.(type) {
+	case string:
+		return []string{t}
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var out []string
+		for _, k := range keys {
+			out = append(out, stringsIn(t[k])...)
+		}
+		return out
+	case []any:
+		var out []string
+		for _, e := range t {
+			out = append(out, stringsIn(e)...)
+		}
+		return out
+	}
+	return nil
+}
+
 func (sc Scope) resolve(r tokenRef) (string, error) {
 	switch r.kind {
 	case "inputs":

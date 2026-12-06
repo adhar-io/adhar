@@ -14,14 +14,16 @@ import (
 
 // The models node pool on Azure (platform/providers/model_pool.go).
 
-// azureModelPoolDisk is the OS disk of a VM by its name: a models-pool VM
-// (`<cluster>-worker-models-<n>`) gets at least the pool's size on Premium
-// SSD; every other VM keeps the provider's.
-func azureModelPoolDisk(vmName string, size int32, diskType string) (int32, string) {
+// azureModelPoolDisk is the OS disk of a VM by its name and size: a models-pool
+// VM (`<cluster>-models-<n>`, `<cluster>-worker-models-<n>` on a cluster built
+// before simple names) gets at least the pool's size for its VM
+// size (a GPU VM's is larger: provider.ModelPoolDisk) on Premium SSD; every
+// other VM keeps the provider's.
+func azureModelPoolDisk(vmName, vmSize string, size int32, diskType string) (int32, string) {
 	if !provider.IsModelPoolMachine(vmName) {
 		return size, diskType
 	}
-	gb, dt, ok := provider.ModelPoolDisk("azure", globals.ModelNodeGroupName)
+	gb, dt, ok := provider.ModelPoolDisk("azure", globals.ModelNodeGroupName, vmSize)
 	if !ok {
 		return size, diskType
 	}

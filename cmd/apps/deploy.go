@@ -373,7 +373,7 @@ func pavedRoadApplication(appName, project string, s *scaffoldedRepo, path strin
 	}
 	dashboard := s.TemplateLabels["adhar.io/dashboard-type"]
 	switch dashboard {
-	case "backend-jvm", "backend-generic", "frontend", "fullstack", "batch-jvm":
+	case "backend-jvm", "backend-generic", "frontend", "fullstack", "batch-jvm", "temporal-jvm":
 		labels["adhar.io/dashboard-type"] = dashboard
 	default:
 		dashboard = ""
@@ -388,11 +388,17 @@ func pavedRoadApplication(appName, project string, s *scaffoldedRepo, path strin
 		},
 	}
 	// The Console's applicationTypeOf: a function template deploys a Function
-	// XR per environment, a batch template a BatchJob, a browser app is `web`,
-	// anything else keeps the XRD's default (`service`).
+	// XR per environment, a batch template a BatchJob, a Temporal worker
+	// template is a `worker` labelled durable-worker (design 0029 §6.5: a
+	// Deployment beside its DurableWorker, the temporal-jvm dashboard and the
+	// §10.4 delivery checks), a browser app is `web`, anything else keeps the
+	// XRD's default (`service`).
 	if workload := scaffoldWorkload(s); workload != "" {
 		labels["adhar.io/workload"] = workload
 		params["type"] = workload
+		if workload == durableWorkerWorkload {
+			params["type"] = "worker"
+		}
 	} else if dashboard == "frontend" || dashboard == "fullstack" {
 		params["type"] = "web"
 	}
@@ -421,8 +427,25 @@ func scaffoldWorkload(s *scaffoldedRepo) string {
 		return "batch"
 	case isFunctionTemplate(s):
 		return "function"
+	case isDurableWorkerTemplate(s):
+		return durableWorkerWorkload
 	}
 	return ""
+}
+
+// durableWorkerWorkload is the adhar.io/workload value of a Temporal worker.
+const durableWorkerWorkload = "durable-worker"
+
+// durableWorkerTemplateRe is the Console's isDurableWorkerTemplate name rule
+// (apps/console/app/server/templates.ts).
+var durableWorkerTemplateRe = regexp.MustCompile(`(^|-)temporal-worker(-|$)`)
+
+// isDurableWorkerTemplate says whether a template scaffolds a Temporal worker:
+// its adhar.io/workload: durable-worker label, or a `*temporal-worker*` name
+// (design 0029 §10.3).
+func isDurableWorkerTemplate(s *scaffoldedRepo) bool {
+	return s.TemplateLabels["adhar.io/workload"] == durableWorkerWorkload ||
+		durableWorkerTemplateRe.MatchString(strings.ToLower(strings.TrimSpace(s.TemplateName)))
 }
 
 // batchTemplateRe is the Console's isBatchTemplate name rule

@@ -53,7 +53,7 @@ func TestAnEmptyBatchPoolScalesAtThePoolsMachineType(t *testing.T) {
 		t.Fatal("the scale path was not found")
 	}
 	end := strings.Index(body[start:], "\n}\n")
-	if !strings.Contains(body[start:start+end], "p.config.scaleWorkerSize(nodeGroupName, civoGroupMembersSize(prefix, byName))") {
+	if !strings.Contains(body[start:start+end], "p.config.scaleWorkerSize(nodeGroupName, civoGroupMembersSize(group, byName))") {
 		t.Error("the scale path does not size new nodes with scaleWorkerSize, so an empty batch pool takes the worker size")
 	}
 }

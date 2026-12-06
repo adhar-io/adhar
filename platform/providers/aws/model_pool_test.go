@@ -71,14 +71,17 @@ func TestGPUNodesAreNotChargedToTheStandardQuota(t *testing.T) {
 }
 
 func TestTheModelsNodeRootVolumeIsLargeAndSSD(t *testing.T) {
-	size, vt := awsModelPoolRoot(globals.ModelNodeGroupName, 100, ec2types.VolumeTypeSt1)
+	size, vt := awsModelPoolRoot(globals.ModelNodeGroupName, "p5.4xlarge", 100, ec2types.VolumeTypeSt1)
 	if size != 200 || vt != ec2types.VolumeTypeGp3 {
-		t.Errorf("models root = %d %s, want 200 gp3", size, vt)
+		t.Errorf("GPU models root = %d %s, want 200 gp3", size, vt)
 	}
-	if size, vt := awsModelPoolRoot(globals.ModelNodeGroupName, 256, ec2types.VolumeTypeIo2); size != 256 || vt != ec2types.VolumeTypeIo2 {
+	if size, vt := awsModelPoolRoot(globals.ModelNodeGroupName, "r6i.2xlarge", 50, ec2types.VolumeTypeSt1); size != 100 || vt != ec2types.VolumeTypeGp3 {
+		t.Errorf("CPU models root = %d %s, want 100 gp3", size, vt)
+	}
+	if size, vt := awsModelPoolRoot(globals.ModelNodeGroupName, "p5.4xlarge", 256, ec2types.VolumeTypeIo2); size != 256 || vt != ec2types.VolumeTypeIo2 {
 		t.Errorf("a larger SSD root was shrunk or changed: %d %s", size, vt)
 	}
-	if size, vt := awsModelPoolRoot("workers", 100, ec2types.VolumeTypeSt1); size != 100 || vt != ec2types.VolumeTypeSt1 {
+	if size, vt := awsModelPoolRoot("workers", "r6i.2xlarge", 100, ec2types.VolumeTypeSt1); size != 100 || vt != ec2types.VolumeTypeSt1 {
 		t.Errorf("a general worker's root changed: %d %s", size, vt)
 	}
 }

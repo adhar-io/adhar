@@ -563,10 +563,10 @@ spec:
             category: "application"
             manifestPath: "application/argo-workflows/manifests/platform"
           # temporal: the durable workflow engine beside Argo Workflows
-          # (docs/design/0029). Disabled until T1 acceptance (D-30); T1-9 turns
-          # it on here and in environments/prod/config.yaml together.
+          # (docs/design/0029). On since 2026-12-07 (T1 accepted; the
+          # springboot-temporal-worker template depends on it).
           - name: "temporal"
-            enabled: "false"
+            enabled: "true"
             namespace: "adhar-system"
             category: "application"
             manifestPath: "application/temporal/manifests/platform"
@@ -920,6 +920,24 @@ spec:
         name: trivy-operator-trivy-config
         jqPathExpressions:
         - '.data["trivy.ignoreFile"]'
+      # A claim's storage class is IMMUTABLE — a PVC's spec.storageClassName,
+      # and a StatefulSet's volumeClaimTemplates. When a package moves a store
+      # to another class (RustFS, the Harbor registry and Loki moved to
+      # adhar-block on 2026-12-06), a cluster that created the claim on the old
+      # class must keep it: the apply is refused, the app's sync fails at that
+      # wave for ever, and no later wave is ever applied. With
+      # RespectIgnoreDifferences=true (syncOptions below) Argo CD applies the
+      # LIVE value of these fields to an object that exists and Git's to a new
+      # one. Moving an existing store is a migration; each claim's comment says
+      # how. Guard: TestAStorageClassMoveCannotWedgeAnExistingCluster.
+      - group: ""
+        kind: PersistentVolumeClaim
+        jsonPointers:
+        - /spec/storageClassName
+      - group: apps
+        kind: StatefulSet
+        jqPathExpressions:
+        - '.spec.volumeClaimTemplates[]?.spec.storageClassName'
       project: default
       sources:
         - path: "{{ .manifestPath }}"
@@ -977,3 +995,11 @@ spec:
           # cnpg → keycloak → console chain behind parallel first-boot ordering.
           # With it, valid resources apply now and CRD-dependent ones retry.
           - SkipDryRunOnMissingResource=true
+          # Apply the ignoreDifferences fields during sync too (2026-12-06; the
+          # local profile has always had it). Without it a rule only hides a
+          # diff: the next sync of the app still applies Git's value, so an
+          # immutable storage class is refused and wedges the app, the
+          # autoscaler's replica count is reset to Git's baseline, and the
+          # trivy waiver list is overwritten. No rule may reach into a
+          # schemaless CRD (TestNoIgnoreDifferencesReachIntoASchemalessCRD).
+          - RespectIgnoreDifferences=true

@@ -50,7 +50,9 @@ func (p *Provider) waitForInstanceIPs(ctx context.Context, instanceID string) (*
 }
 
 // createMasterNodes creates EC2 instances for Kubernetes master nodes
-func (p *Provider) createMasterNodes(ctx context.Context, subnetID, sgID, clusterName string, spec *types.ClusterSpec) ([]NodeInfo, error) {
+// naming decides the Name tags (awsNodeNaming): simple for a new cluster, the
+// cluster's own scheme when it already exists.
+func (p *Provider) createMasterNodes(ctx context.Context, subnetID, sgID, clusterName string, spec *types.ClusterSpec, naming awsNodeNaming) ([]NodeInfo, error) {
 	replicas := spec.ControlPlane.Replicas
 	if replicas == 0 {
 		replicas = 1 // Default to 1 master node
@@ -82,7 +84,7 @@ func (p *Provider) createMasterNodes(ctx context.Context, subnetID, sgID, cluste
 
 	// Create the specified number of master nodes
 	for i := 0; i < replicas; i++ {
-		nodeName := fmt.Sprintf("%s-master-%d", clusterName, i+1)
+		nodeName := naming.controlPlaneName(i)
 
 		// Create EC2 instance
 		runResult, err := p.ec2Client.RunInstances(ctx, &ec2.RunInstancesInput{
@@ -118,13 +120,15 @@ func (p *Provider) createMasterNodes(ctx context.Context, subnetID, sgID, cluste
 		}
 
 		masterNodes = append(masterNodes, NodeInfo{
-			InstanceId:     *inst.InstanceId,
-			PrivateIP:      aws.ToString(inst.PrivateIpAddress),
-			PublicIP:       aws.ToString(inst.PublicIpAddress),
-			PrivateDNSName: aws.ToString(inst.PrivateDnsName),
-			CreatedAt:      aws.ToTime(inst.LaunchTime),
-			InstanceType:   instanceType,
-			Role:           "master",
+			InstanceId:       *inst.InstanceId,
+			Name:             nodeName,
+			PrivateIP:        aws.ToString(inst.PrivateIpAddress),
+			PublicIP:         aws.ToString(inst.PublicIpAddress),
+			PrivateDNSName:   aws.ToString(inst.PrivateDnsName),
+			AvailabilityZone: instanceZone(*inst),
+			CreatedAt:        aws.ToTime(inst.LaunchTime),
+			InstanceType:     instanceType,
+			Role:             "master",
 		})
 	}
 
@@ -133,7 +137,7 @@ func (p *Provider) createMasterNodes(ctx context.Context, subnetID, sgID, cluste
 }
 
 // createWorkerNodes creates EC2 instances for Kubernetes worker nodes
-func (p *Provider) createWorkerNodes(ctx context.Context, subnetID, sgID, clusterName string, spec *types.ClusterSpec) ([]NodeInfo, error) {
+func (p *Provider) createWorkerNodes(ctx context.Context, subnetID, sgID, clusterName string, spec *types.ClusterSpec, naming awsNodeNaming) ([]NodeInfo, error) {
 	var workerNodes []NodeInfo
 
 	userData := nodeUserData(spec)
@@ -161,7 +165,7 @@ func (p *Provider) createWorkerNodes(ctx context.Context, subnetID, sgID, cluste
 		instanceType := p.config.workerType(nodeGroup.InstanceType, "", false)
 
 		for i := 0; i < nodeGroup.Replicas; i++ {
-			nodeName := fmt.Sprintf("%s-%s-%d", clusterName, nodeGroup.Name, i+1)
+			nodeName := naming.workerName(nodeGroup.Name, i)
 			node, err := p.runWorkerInstance(ctx, workerInstanceSpec{
 				Name: nodeName, ClusterName: clusterName, NodeGroup: nodeGroup.Name, InstanceType: instanceType,
 				AMI: amiID, KeyName: sshKeyName, SubnetID: subnetID, SecurityGroupID: sgID, UserData: userData,
@@ -204,7 +208,7 @@ type workerInstanceSpec struct {
 //
 // A models-pool node (nodeGroup models) gets at least the pool's disk on an
 // SSD volume type whatever the provider's (awsModelPoolRoot).
-func (p *Provider) rootBlockDevice(ctx context.Context, amiID string, nodeGroup ...string) []ec2types.BlockDeviceMapping {
+func (p *Provider) rootBlockDevice(ctx context.Context, amiID string, groupAndType ...string) []ec2types.BlockDeviceMapping {
 	size := p.config.DiskSizeGB
 	if size <= 0 {
 		size = defaultRootVolumeSizeGB
@@ -213,8 +217,8 @@ func (p *Provider) rootBlockDevice(ctx context.Context, amiID string, nodeGroup 
 	if t := strings.TrimSpace(p.config.DiskType); t != "" {
 		volType = ec2types.VolumeType(t)
 	}
-	if len(nodeGroup) > 0 {
-		size, volType = awsModelPoolRoot(nodeGroup[0], size, volType)
+	if len(groupAndType) == 2 {
+		size, volType = awsModelPoolRoot(groupAndType[0], groupAndType[1], size, volType)
 	}
 
 	deviceName := "/dev/sda1"
@@ -248,7 +252,7 @@ func (p *Provider) runWorkerInstance(ctx context.Context, w workerInstanceSpec) 
 		KeyName:             aws.String(w.KeyName),
 		SubnetId:            aws.String(w.SubnetID),
 		SecurityGroupIds:    []string{w.SecurityGroupID},
-		BlockDeviceMappings: p.rootBlockDevice(ctx, w.AMI, w.NodeGroup),
+		BlockDeviceMappings: p.rootBlockDevice(ctx, w.AMI, w.NodeGroup, w.InstanceType),
 		TagSpecifications: []ec2types.TagSpecification{
 			{
 				ResourceType: ec2types.ResourceTypeInstance,
@@ -271,14 +275,15 @@ func (p *Provider) runWorkerInstance(ctx context.Context, w workerInstanceSpec) 
 		return nil, fmt.Errorf("worker node %s: %w", w.Name, err)
 	}
 	return &NodeInfo{
-		InstanceId:     *inst.InstanceId,
-		Name:           w.Name,
-		PrivateIP:      aws.ToString(inst.PrivateIpAddress),
-		PublicIP:       aws.ToString(inst.PublicIpAddress),
-		PrivateDNSName: aws.ToString(inst.PrivateDnsName),
-		CreatedAt:      aws.ToTime(inst.LaunchTime),
-		InstanceType:   w.InstanceType,
-		Role:           "worker",
+		InstanceId:       *inst.InstanceId,
+		Name:             w.Name,
+		PrivateIP:        aws.ToString(inst.PrivateIpAddress),
+		PublicIP:         aws.ToString(inst.PublicIpAddress),
+		PrivateDNSName:   aws.ToString(inst.PrivateDnsName),
+		AvailabilityZone: instanceZone(*inst),
+		CreatedAt:        aws.ToTime(inst.LaunchTime),
+		InstanceType:     w.InstanceType,
+		Role:             "worker",
 	}, nil
 }
 
@@ -330,14 +335,15 @@ func (p *Provider) getClusterInfrastructure(ctx context.Context, clusterName str
 			}
 
 			nodeInfo := NodeInfo{
-				InstanceId:     *instance.InstanceId,
-				Name:           tagName,
-				PrivateIP:      aws.ToString(instance.PrivateIpAddress),
-				PublicIP:       aws.ToString(instance.PublicIpAddress),
-				PrivateDNSName: aws.ToString(instance.PrivateDnsName),
-				CreatedAt:      aws.ToTime(instance.LaunchTime),
-				InstanceType:   string(instance.InstanceType),
-				Role:           role,
+				InstanceId:       *instance.InstanceId,
+				Name:             tagName,
+				PrivateIP:        aws.ToString(instance.PrivateIpAddress),
+				PublicIP:         aws.ToString(instance.PublicIpAddress),
+				PrivateDNSName:   aws.ToString(instance.PrivateDnsName),
+				AvailabilityZone: instanceZone(instance),
+				CreatedAt:        aws.ToTime(instance.LaunchTime),
+				InstanceType:     string(instance.InstanceType),
+				Role:             role,
 			}
 
 			if role == "master" {
@@ -560,7 +566,7 @@ func (p *Provider) scaleUpMasterNodes(ctx context.Context, infrastructure *Clust
 	sgID := infrastructure.SecurityGroups[0]
 
 	// Create additional master nodes
-	newMasters, err := p.createMasterNodes(ctx, subnetID, sgID, clusterName, spec)
+	newMasters, err := p.createMasterNodes(ctx, subnetID, sgID, clusterName, spec, awsNamingFromMasters(clusterName, infrastructure.MasterNodes))
 	if err != nil {
 		return fmt.Errorf("failed to create additional master nodes: %w", err)
 	}
@@ -619,7 +625,7 @@ func (p *Provider) scaleUpWorkerNodes(ctx context.Context, infrastructure *Clust
 	sgID := infrastructure.SecurityGroups[0]
 
 	// Create additional worker nodes
-	newWorkers, err := p.createWorkerNodes(ctx, subnetID, sgID, clusterName, spec)
+	newWorkers, err := p.createWorkerNodes(ctx, subnetID, sgID, clusterName, spec, awsNamingFromMasters(clusterName, infrastructure.MasterNodes))
 	if err != nil {
 		return fmt.Errorf("failed to create additional worker nodes: %w", err)
 	}
@@ -718,7 +724,13 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 	if err != nil {
 		return err
 	}
-	prefix := fmt.Sprintf("%s-%s-", clusterName, nodeGroupName)
+	// The cluster keeps the scheme it was built with, read from its control
+	// plane's Name tag (awsNodeNaming): a legacy cluster's new worker is
+	// `<c>-<group>-<n>` from 1 and registers under its private DNS name, a
+	// simple one's from 0 under its Name tag with a providerID.
+	naming := awsNamingFromMasters(clusterName, infra.MasterNodes)
+	group := naming.group(nodeGroupName)
+	prefix := group.Prefix
 	// Bare name: the key is written to ~/.adhar/clusters/<name>/id_ed25519 at
 	// create time, so "aws-dev" here looked for a directory that never exists.
 	signer, err := provider.LoadClusterSSHKey(clusterName)
@@ -729,10 +741,10 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 
 	// Plan against NODES, not instances: an instance whose join failed is not
 	// capacity, and counted as one it makes every later "scale to N" a silent
-	// no-op (provider.PlanJoinedWorkers). Nodes here are named by their EC2
-	// hostname, not the Name tag, so they are matched by address.
+	// no-op (provider.PlanJoinedGroup). A legacy node is named by its EC2
+	// hostname, not the Name tag, so membership is decided by address.
 	joined := provider.KubeadmJoinedNodes(signer, awsSSHUser, masterIP)
-	plan := provider.PlanJoinedWorkers(prefix, awsWorkerVMs(prefix, members, time.Now()), joined, replicas)
+	plan := provider.PlanJoinedGroup(group, awsWorkerVMs(prefix, members, time.Now()), joined, replicas)
 	if len(plan.Add) == 0 && len(plan.Remove) == 0 && len(plan.Discard) == 0 {
 		log.Printf("Node group %s already at %d workers", nodeGroupName, replicas)
 		return nil
@@ -783,7 +795,7 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 			if err != nil {
 				return err
 			}
-			if err := prepareAndJoinAWSWorker(ctx, signer, node, joinCmd); err != nil {
+			if err := prepareAndJoinAWSWorker(ctx, signer, node, joinCmd, naming); err != nil {
 				// An instance that did not join is not capacity, only cost —
 				// and left behind, the next decision would count it.
 				if _, derr := p.ec2Client.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: []string{node.InstanceId}}); derr != nil {
@@ -795,9 +807,10 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 		}
 	}
 	for _, name := range plan.Remove {
-		// The node is registered under the instance's private DNS name, not
-		// its Name tag; retiring by the tag drained nothing and left a ghost.
-		if err := provider.RetireWorker(signer, awsSSHUser, masterIP, awsNodeName(name, members[name])); err != nil {
+		// Retire the node under the name it REALLY registered with: a legacy
+		// node's is its private DNS name, not its Name tag, and retiring by the
+		// tag drained nothing and left a ghost.
+		if err := provider.RetireWorker(signer, awsSSHUser, masterIP, awsRegisteredNodeName(joined, naming, members[name])); err != nil {
 			log.Printf("Warning: %v", err)
 		}
 		if _, err := p.ec2Client.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: []string{members[name].InstanceId}}); err != nil {
@@ -850,14 +863,15 @@ func (p *Provider) nodeGroupInstances(ctx context.Context, clusterName, nodeGrou
 				continue
 			}
 			members[name] = NodeInfo{
-				InstanceId:     aws.ToString(inst.InstanceId),
-				Name:           name,
-				PrivateIP:      aws.ToString(inst.PrivateIpAddress),
-				PublicIP:       aws.ToString(inst.PublicIpAddress),
-				PrivateDNSName: aws.ToString(inst.PrivateDnsName),
-				CreatedAt:      aws.ToTime(inst.LaunchTime),
-				InstanceType:   string(inst.InstanceType),
-				Role:           "worker",
+				InstanceId:       aws.ToString(inst.InstanceId),
+				Name:             name,
+				PrivateIP:        aws.ToString(inst.PrivateIpAddress),
+				PublicIP:         aws.ToString(inst.PublicIpAddress),
+				PrivateDNSName:   aws.ToString(inst.PrivateDnsName),
+				AvailabilityZone: instanceZone(inst),
+				CreatedAt:        aws.ToTime(inst.LaunchTime),
+				InstanceType:     string(inst.InstanceType),
+				Role:             "worker",
 			}
 		}
 	}
@@ -950,7 +964,13 @@ func (p *Provider) getClusterMasterNodes(ctx context.Context, clusterName string
 				node.PrivateIP = *instance.PrivateIpAddress
 			}
 			node.PrivateDNSName = aws.ToString(instance.PrivateDnsName)
+			node.AvailabilityZone = instanceZone(instance)
 			node.CreatedAt = aws.ToTime(instance.LaunchTime)
+			for _, tag := range instance.Tags {
+				if aws.ToString(tag.Key) == "Name" {
+					node.Name = aws.ToString(tag.Value)
+				}
+			}
 			if instance.PublicIpAddress != nil {
 				node.PublicIP = *instance.PublicIpAddress
 			}

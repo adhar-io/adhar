@@ -1,0 +1,106 @@
+{
+  "config": {
+    "digest": "sha256:ac54619c6d789c25f16af73e4b0d15aa76a77decc4cfccd54318c1832b64b8db",
+    "mediaType": "application/vnd.docker.container.image.v1+json",
+    "size": 14352
+  },
+  "layers": [
+    {
+      "digest": "sha256:776fc1992491042965db812e63873253c62c8f4c53939bb5c1d1cd3f98ca2d19",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 35220676
+    },
+    {
+      "digest": "sha256:5ce49bd5f686e1b243e93d21a2269ad90b652b833be2c1bba5669af63c76f223",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 13271075
+    },
+    {
+      "digest": "sha256:c552a436f08a9b7d7c84157d0850cb15482d14852da447cac8d7086a054b312f",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 855
+    },
+    {
+      "digest": "sha256:7069b9b3da4e27332c7b698d973ea4fb6b699a455c6d8bc74ebf4387838bd110",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 426
+    },
+    {
+      "digest": "sha256:b4c7381dff3abbe39eec3640c13f54945f4a465aa057b4d9168c0ec8e0e90752",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 2562971
+    },
+    {
+      "digest": "sha256:419181349971b62f77a9babee557b0979ee12614319d9398aee651b0116228d4",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 2687125
+    },
+    {
+      "digest": "sha256:f2f569dc2cd822e9a6914e32b9e4113ed9dac8a963163f33bd1df7f6772d667c",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 404
+    },
+    {
+      "digest": "sha256:e259de85a26aab01ceb48ddd323ecf7502d0bb9ba55ce56549677130db8249a7",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 98666350
+    },
+    {
+      "digest": "sha256:4e529dd0fbb7d1b8e22b4990f60f0f94580ff703b4d0fc06edeb50d070469678",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 294
+    },
+    {
+      "digest": "sha256:5d851a99d27d1f016b9faec05b2736e8b52504221d4c70b73ffb9b6e0c352684",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 271
+    },
+    {
+      "digest": "sha256:f0d36a20f674a6206df57dbaf26605bb8b5ca14bc386ab86014f03aa7e0ed737",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 885288
+    },
+    {
+      "digest": "sha256:7b7099ea7069a9cdda7d516daca06cc76a9af6a672fabc9114785da614e5948b",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 228324283
+    },
+    {
+      "digest": "sha256:9ac83c5327b9e617379ab540f34b0e5eba99260ff7b3174fd3c43676bebf5532",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 160741
+    },
+    {
+      "digest": "sha256:f1a96f347ed7b559984a3f22f92e02007aec407909b05639910e54cb91fa9b1e",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 30
+    },
+    {
+      "digest": "sha256:4a96a5d1f0e9e104009ba16f94d012817e558f46b806f188bb918583d86b9e14",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 20772
+    },
+    {
+      "digest": "sha256:f1a96f347ed7b559984a3f22f92e02007aec407909b05639910e54cb91fa9b1e",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 30
+    },
+    {
+      "digest": "sha256:20c4e8ad96e944d9c5fe79446b108594213db115f789240850b856c696959748",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 1729473
+    },
+    {
+      "digest": "sha256:1609a31ff09eabc1d3d3ef6bf854048ccbb2cfbd8816e310592bf95946d750af",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 727
+    },
+    {
+      "digest": "sha256:45d334c3198244689c275f92d9c97bab48af405bed25ebfd748ff0ff6463d15f",
+      "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "size": 212
+    }
+  ],
+  "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+  "schemaVersion": 2
+}

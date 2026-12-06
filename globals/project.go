@@ -82,6 +82,15 @@ const (
 	BatchNodePoolTaintKey   = "adhar.io/batch"
 	BatchNodePoolTaintValue = "true"
 
+	// ControlPlaneNodeRole is the role segment of a compute-mode control-plane
+	// machine's name, `<cluster>-cp-<n>`, which is also its Kubernetes node name
+	// (platform/providers/node_names.go). LegacyControlPlaneNodeRole is the one
+	// clusters built before simple names carry (`<…>-master-<n>`). Both are
+	// reserved as node-group names: a group called `cp` would name its workers
+	// exactly like the control plane.
+	ControlPlaneNodeRole       = "cp"
+	LegacyControlPlaneNodeRole = "master"
+
 	// The models node pool: the node group self-hosted models are served from
 	// (globalSettings.ai.models). Same shape as the batch pool — the shared
 	// adhar.io/node-pool label with its own value, and its own NoSchedule taint

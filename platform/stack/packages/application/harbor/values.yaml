@@ -181,6 +181,16 @@ persistence:
   persistentVolumeClaim:
     registry:
       size: 100Gi
+      # adhar-block, not the node-local default: the registry grows with every
+      # image the platform builds, so on a node's own disk it competes with the
+      # image cache until the node goes DiskPressure; and a node-local registry
+      # pins harbor-registry to one node for ever (the autoscaler stranded
+      # Harbor's node-local volumes for 30 h, 2026-12-01). The claim's class is
+      # immutable: an existing cluster keeps the class it has (the
+      # ApplicationSets ignore the field and RespectIgnoreDifferences), and
+      # moving it is a migration — replicate the projects out, delete the claim,
+      # sync, replicate back.
+      storageClass: adhar-block
     jobservice:
       jobLog:
         size: 1Gi

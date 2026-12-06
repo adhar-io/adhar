@@ -1,0 +1,220 @@
+# Coder accounts that own workspaces stay ACTIVE (2026-12-06).
+#
+# WHAT WAS WRONG
+# --------------
+# A workspace agent authenticates as the workspace's OWNER, and Coder refuses
+# it when that account is not active:
+#
+#   401: User is not active (status = "dormant"). Contact an admin to
+#   reactivate your account.
+#
+# The workspace builds, reports `running`, and never connects: no IDE, no
+# terminal, nothing in the console but a spinner. Two things put an account
+# there, and Coder 2.37 has no setting for either (read in coderd/enterprise):
+#
+#   1. an account is created `dormant` unless the creator says otherwise —
+#      and the console creates each person's account the first time they open
+#      a cloud environment (adhar-console coder-ide.ts), long before, or
+#      instead of, any sign-in to Coder itself;
+#   2. every 15 minutes the dormancy job (enterprise/coderd/dormancy, started
+#      unconditionally by the server in ghcr.io/coder/coder, threshold a
+#      constant 90 days, no CODER_* flag) marks dormant every ACTIVE account
+#      whose last_seen_at is older than 90 days. An account nobody has used
+#      has last_seen_at = 0001-01-01, and `PUT /users/{id}/status/activate`
+#      does not set it — so an activated account is dormant again within a
+#      quarter of an hour. Seen live: the console activated `tapasjena` at
+#      13:11:11, the job re-marked it dormant at 13:25:20.
+#
+# last_seen_at moves only when one of the person's own keys is used. People
+# reach their environments through the console and an agent token, neither of
+# which is the person's key, so for them it never moves on its own.
+#
+# WHAT THIS DOES
+# --------------
+# Every five minutes, as the Coder bootstrap owner (coder-admin-credentials),
+# for every account that owns at least one workspace and is `dormant`, or
+# `active` but unseen for a week or more (never seen included): mint a key for
+# it, make ONE request with that key (GET /api/v2/users/me) and delete the
+# key. That request is a sign-in as far as Coder is concerned: a dormant
+# account is activated with last_seen_at = now (ActivateDormantUser,
+# UserIsSeen), an active one has last_seen_at refreshed. A week is well inside
+# the 90 days, so a workspace owner is never dormant again.
+#
+# The console does the same, at once, for the person in front of it
+# (wakeCoderAccount, with the same week); this Job covers everyone the console
+# has not seen lately and every cluster whose console predates that fix.
+# `suspended` is an administrator's decision and is never touched. No key
+# outlives its run, the bootstrap owner's session is logged out on exit, and
+# no token is ever printed or put on a command line (curl reads it on stdin).
+#
+# Guards: coder_user_activity_test.go.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coder-user-activity
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: coder
+data:
+  run.sh: |
+    #!/bin/bash
+    # No xtrace: a session token and the people's keys pass through this script.
+    set -e -o pipefail
+    umask 077
+
+    # >>> plan (exercised by coder_user_activity_test.go; keep it self-contained)
+    # Unseen this long, an active account is woken again: well inside Coder's
+    # 90 days, and the same week as the console's SEEN_REFRESH_MS.
+    STALE_SECONDS=$((7 * 86400))
+
+    # plan_wake <users.jsonl> <owner-ids.txt> <now-epoch>
+    # One "<id> <username> <dormant|unseen>" line per account to wake: owners
+    # of at least one workspace that are dormant, or active and unseen for
+    # STALE_SECONDS (never seen = 0001-01-01, or no time at all). Suspended
+    # accounts and accounts owning nothing are left alone.
+    plan_wake() {
+      jq -r --rawfile owners "$2" --argjson now "$3" --argjson stale "${STALE_SECONDS}" '
+        ($owners | split("\n") | map(select(. != ""))) as $own
+        | select(.id as $id | ($own | index($id)) != null)
+        | select(.status == "dormant" or .status == "active")
+        | ((.last_seen_at // "") | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z")
+           | (try fromdateiso8601 catch null)) as $seen
+        | if .status == "dormant" then "\(.id) \(.username) dormant"
+          elif $seen == null or $seen < 0 or ($now - $seen) >= $stale then "\(.id) \(.username) unseen"
+          else empty end' "$1"
+    }
+    # <<< plan
+
+    api() { # api METHOD PATH [JSON] -> HTTP code; body in /tmp/api.out
+      local hdr="header = \"Coder-Session-Token: ${TOKEN}\""
+      if [ -n "${3:-}" ]; then
+        curl -sS -K- -o /tmp/api.out -w '%{http_code}' -X "$1" -H 'Content-Type: application/json' \
+          --data "$3" "${CODER_URL}$2" <<<"${hdr}" || true
+      else
+        curl -sS -K- -o /tmp/api.out -w '%{http_code}' -X "$1" "${CODER_URL}$2" <<<"${hdr}" || true
+      fi
+    }
+
+    # page <path> <array-key> <jq-filter> <out>: every page of a Coder list.
+    page() {
+      local offset=0 n code
+      : > "$4"
+      while :; do
+        code=$(api GET "$1?limit=100&offset=${offset}")
+        [ "${code}" = 200 ] || { echo "WARNING: GET $1 answered ${code}"; return 1; }
+        jq -c ".$2[]? | $3" /tmp/api.out >> "$4"
+        n=$(jq ".$2 | length" /tmp/api.out)
+        [ "${n}" -lt 100 ] && return 0
+        offset=$((offset + 100))
+      done
+    }
+
+    # wake <id> <username>: one request with the person's own key, as a
+    # sign-in would make; the key is deleted whatever the answer.
+    wake() {
+      local code key
+      code=$(api POST "/api/v2/users/$1/keys" '{}')
+      if [ "${code}" != 201 ]; then echo "WARNING: minting a key for $2 answered ${code}"; rm -f /tmp/api.out; return 1; fi
+      key=$(jq -r '.key // ""' /tmp/api.out); rm -f /tmp/api.out
+      [ -n "${key}" ] || return 1
+      code=$(curl -sS -K- -o /dev/null -w '%{http_code}' "${CODER_URL}/api/v2/users/me" \
+        <<<"header = \"Coder-Session-Token: ${key}\"" || true)
+      api DELETE "/api/v2/users/$1/keys/${key%%-*}" >/dev/null
+      key=""
+      [ "${code}" = 200 ] || { echo "WARNING: $2's own key answered ${code}"; return 1; }
+    }
+
+    if [ -z "${ADMIN_EMAIL:-}" ] || [ -z "${ADMIN_PASSWORD:-}" ]; then
+      echo "no Coder owner credential mounted; nothing to do"; exit 0
+    fi
+    code=$(jq -cn --arg e "${ADMIN_EMAIL}" --arg p "${ADMIN_PASSWORD}" '{email: $e, password: $p}' \
+      | curl -sS -o /tmp/login.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+          --data @- "${CODER_URL}/api/v2/users/login" || true)
+    TOKEN=$(jq -r '.session_token // ""' /tmp/login.json 2>/dev/null || true); rm -f /tmp/login.json
+    if [ -z "${TOKEN}" ]; then echo "could not sign in to Coder (${code}); trying again next run"; exit 0; fi
+    # The session ends with the run.
+    trap 'api POST /api/v2/users/logout >/dev/null; rm -f /tmp/api.out' EXIT
+
+    page /api/v2/users users '{id, username, status, last_seen_at}' /tmp/users.jsonl || exit 0
+    page /api/v2/workspaces workspaces '.owner_id' /tmp/owners.json || exit 0
+    jq -r '.' /tmp/owners.json | sort -u > /tmp/owners.txt
+    plan_wake /tmp/users.jsonl /tmp/owners.txt "$(date +%s)" > /tmp/plan.txt
+
+    woken=0 failed=0
+    while read -r id name why; do
+      [ -n "${id}" ] || continue
+      if wake "${id}" "${name}"; then
+        woken=$((woken + 1)); echo "${name}: ${why}, woken"
+      elif [ "${why}" = dormant ] && [ "$(api PUT "/api/v2/users/${id}/status/activate")" = 200 ]; then
+        # Second best: active now; the next run tries to mark it seen again.
+        woken=$((woken + 1)); echo "${name}: dormant, activated (not marked seen)"
+      else
+        failed=$((failed + 1))
+      fi
+    done < /tmp/plan.txt
+    echo "coder user activity: ${woken} woken, ${failed} failed, $(wc -l < /tmp/owners.txt | tr -d ' ') workspace owners"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: coder-user-activity
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: coder-user-activity
+    app.kubernetes.io/part-of: coder
+spec:
+  # Five minutes is the longest a dormant owner's agent waits; the dormancy
+  # job itself runs every fifteen.
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  startingDeadlineSeconds: 120
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 180
+      ttlSecondsAfterFinished: 900
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: coder-user-activity
+        spec:
+          restartPolicy: Never
+          enableServiceLinks: false
+          # Talks only to Coder's API; nothing here needs the Kubernetes one.
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: { type: RuntimeDefault }
+          volumes:
+            - name: script
+              configMap: { name: coder-user-activity }
+            - name: tmp
+              emptyDir: { medium: Memory, sizeLimit: 16Mi }
+          containers:
+            - name: wake
+              image: docker.io/alpine/k8s:1.31.0
+              command: ["/bin/bash", "/var/script/run.sh"]
+              env:
+                - { name: HOME, value: /tmp }
+                - { name: CODER_URL, value: "http://coder.adhar-system.svc.cluster.local:80" }
+                # The bootstrap owner, injected by the kubelet; the password is
+                # handed to curl on stdin, never on a command line.
+                - name: ADMIN_EMAIL
+                  valueFrom: { secretKeyRef: { name: coder-admin-credentials, key: username, optional: true } }
+                - name: ADMIN_PASSWORD
+                  valueFrom: { secretKeyRef: { name: coder-admin-credentials, key: password, optional: true } }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              volumeMounts:
+                - { name: script, mountPath: /var/script, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }

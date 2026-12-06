@@ -1,0 +1,137 @@
+{
+  "architecture": "amd64",
+  "config": {
+    "Entrypoint": [
+      "/cnb/process/web"
+    ],
+    "Env": [
+      "PATH=/cnb/process:/cnb/lifecycle:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "CNB_LAYERS_DIR=/layers",
+      "CNB_APP_DIR=/workspace/source",
+      "CNB_PLATFORM_API=0.12",
+      "CNB_DEPRECATION_MODE=quiet"
+    ],
+    "Labels": {
+      "io.buildpacks.build.metadata": "{\"buildpacks\":[{\"id\":\"paketo-buildpacks/ca-certificates\",\"version\":\"3.14.8\",\"homepage\":\"https://github.com/paketo-buildpacks/ca-certificates\"},{\"id\":\"paketo-buildpacks/bellsoft-liberica\",\"version\":\"11.10.6\",\"homepage\":\"https://github.com/paketo-buildpacks/bellsoft-liberica\"},{\"id\":\"paketo-buildpacks/syft\",\"version\":\"2.44.3\",\"homepage\":\"https://github.com/paketo-buildpacks/syft\"},{\"id\":\"paketo-buildpacks/maven\",\"version\":\"6.26.0\",\"homepage\":\"https://github.com/paketo-buildpacks/maven\"},{\"id\":\"paketo-buildpacks/executable-jar\",\"version\":\"6.17.9\",\"homepage\":\"https://github.com/paketo-buildpacks/executable-jar\"},{\"id\":\"paketo-buildpacks/apache-tomcat\",\"version\":\"8.12.10\",\"homepage\":\"https://github.com/paketo-buildpacks/apache-tomcat\"},{\"id\":\"paketo-buildpacks/apache-tomee\",\"version\":\"1.22.2\",\"homepage\":\"https://github.com/paketo-buildpacks/apache-tomee\"},{\"id\":\"paketo-buildpacks/liberty\",\"version\":\"7.2.9\",\"homepage\":\"https://github.com/paketo-buildpacks/liberty\"},{\"id\":\"paketo-buildpacks/dist-zip\",\"version\":\"5.14.8\",\"homepage\":\"https://github.com/paketo-buildpacks/dist-zip\"},{\"id\":\"paketo-buildpacks/spring-boot\",\"version\":\"5.41.2\",\"homepage\":\"https://github.com/paketo-buildpacks/spring-boot\"}],\"launcher\":{\"version\":\"0.21.30\",\"source\":{\"git\":{\"repository\":\"github.com/buildpacks/lifecycle\",\"commit\":\"1a64ca17\"}}},\"processes\":[{\"type\":\"executable-jar\",\"command\":[\"java\"],\"args\":[\"org.springframework.boot.loader.launch.JarLauncher\"],\"direct\":true,\"buildpackID\":\"paketo-buildpacks/executable-jar\"},{\"type\":\"task\",\"command\":[\"java\"],\"args\":[\"org.springframework.boot.loader.launch.JarLauncher\"],\"direct\":true,\"buildpackID\":\"paketo-buildpacks/executable-jar\"},{\"type\":\"web\",\"command\":[\"java\"],\"args\":[\"org.springframework.boot.loader.launch.JarLauncher\"],\"direct\":true,\"buildpackID\":\"paketo-buildpacks/executable-jar\"}],\"buildpack-default-process-type\":\"web\"}",
+      "io.buildpacks.lifecycle.metadata": "{\"app\":[{\"sha\":\"sha256:c9f1bf520da015cb96b8b6caffbaeceb8c3e14fbde2417d5626cd04254cb261d\"},{\"sha\":\"sha256:a70bab553c5a9c50c3186f289cd3bc4e8745ec61f81589dc5f96105dc326c4c0\"},{\"sha\":\"sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef\"},{\"sha\":\"sha256:27661200b9b938b2aeff599cc80d4f3b21dd4b6815765fa27134a77c3263b5c9\"},{\"sha\":\"sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef\"}],\"sbom\":{\"sha\":\"sha256:523b15d75dffa19b1a92c2a7775138af568b973fcd3b72e6f1046f5f52858d6f\"},\"buildpacks\":[{\"key\":\"paketo-buildpacks/ca-certificates\",\"version\":\"3.14.8\",\"layers\":{\"helper\":{\"sha\":\"sha256:bd810256fbaef36ef2af7812e62bc1a439fa2a09c4d301694d1f777d4be74845\",\"data\":{\"buildpackInfo\":{\"clear-env\":false,\"description\":\"A Cloud Native Buildpack that adds custom CA certificates to a build and a created image\",\"homepage\":\"https://github.com/paketo-buildpacks/ca-certificates\",\"id\":\"paketo-buildpacks/ca-certificates\",\"keywords\":[\"ca-certificates\",\"trust\",\"certificates\"],\"licenses\":[{\"type\":\"Apache-2.0\",\"uri\":\"https://github.com/paketo-buildpacks/ca-certificates/blob/main/LICENSE\"}],\"name\":\"Paketo Buildpack for CA Certificates\",\"sbom-formats\":[\"application/vnd.cyclonedx+json\",\"application/vnd.syft+json\"],\"version\":\"3.14.8\"},\"helperNames\":[\"ca-certificates-helper\"]},\"build\":false,\"launch\":true,\"cache\":false}}},{\"key\":\"paketo-buildpacks/bellsoft-liberica\",\"version\":\"11.10.6\",\"layers\":{\"helper\":{\"sha\":\"sha256:d511f0aec291e0f2b3e32898f91d1a8614740699fe3ebaca2281fed1adaf501e\",\"data\":{\"buildpackInfo\":{\"clear-env\":false,\"description\":\"A Cloud Native Buildpack that provides the Bellsoft Liberica implementations of JREs and JDKs\",\"homepage\":\"https://github.com/paketo-buildpacks/bellsoft-liberica\",\"id\":\"paketo-buildpacks/bellsoft-liberica\",\"keywords\":[\"java\",\"jvm\",\"jre\",\"jdk\"],\"licenses\":[{\"type\":\"Apache-2.0\",\"uri\":\"https://github.com/paketo-buildpacks/bellsoft-liberica/blob/main/LICENSE\"}],\"name\":\"Paketo Buildpack for BellSoft Liberica\",\"sbom-formats\":[\"application/vnd.syft+json\",\"application/vnd.cyclonedx+json\"],\"version\":\"11.10.6\"},\"helperNames\":[\"java-opts\",\"jvm-heap\",\"link-local-dns\",\"memory-calculator\",\"security-providers-configurer\",\"jmx\",\"jfr\",\"openssl-certificate-loader\",\"security-providers-classpath-9\",\"debug-9\",\"nmt\"]},\"build\":false,\"launch\":true,\"cache\":false},\"java-security-properties\":{\"sha\":\"sha256:bea0a3dc2651cac7c9c567a5cb4e7536107b357cb9113e8806f690f050500012\",\"data\":{\"clear-env\":false,\"description\":\"A Cloud Native Buildpack that provides the Bellsoft Liberica implementations of JREs and JDKs\",\"homepage\":\"https://github.com/paketo-buildpacks/bellsoft-liberica\",\"id\":\"paketo-buildpacks/bellsoft-liberica\",\"keywords\":[\"java\",\"jvm\",\"jre\",\"jdk\"],\"licenses\":[{\"type\":\"Apache-2.0\",\"uri\":\"https://github.com/paketo-buildpacks/bellsoft-liberica/blob/main/LICENSE\"}],\"name\":\"Paketo Buildpack for BellSoft Liberica\",\"sbom-formats\":[\"application/vnd.syft+json\",\"application/vnd.cyclonedx+json\"],\"version\":\"11.10.6\"},\"build\":false,\"launch\":true,\"cache\":false},\"jre\":{\"sha\":\"sha256:5f7454b6b41420febad3923f4fe8f726535fb8e34911505cb282d10ce6920d0c\",\"data\":{\"cert-file\":\"64e7c24b0536b525fb19b145768bd5e6e12ced0df3db837c34553ea789acd143\",\"dependency\":{\"cpes\":[\"cpe:2.3:a:oracle:jre:25.0.5:*:*:*:*:*:*:*\"],\"deprecation_date\":\"0001-01-01T00:00:00Z\",\"id\":\"jre\",\"licenses\":[{\"type\":\"GPL-2.0 WITH Classpath-exception-2.0\",\"uri\":\"https://openjdk.java.net/legal/gplv2+ce.html\"}],\"name\":\"BellSoft Liberica JRE\",\"purl\":\"pkg:generic/bellsoft-jre@25.0.5?arch=amd64\",\"sha256\":\"b76a06e75c1910e96eeb32232a14e260b1d374b9433b7e9e3525a65b70cde731\",\"stacks\":[\"*\"],\"uri\":\"https://github.com/bell-sw/Liberica/releases/download/25.0.5.1+5/bellsoft-jre25.0.5.1+5-linux-amd64.tar.gz\",\"version\":\"25.0.5\"}},\"build\":false,\"launch\":true,\"cache\":false}}},{\"key\":\"paketo-buildpacks/syft\",\"version\":\"2.44.3\",\"layers\":{}},{\"key\":\"paketo-buildpacks/maven\",\"version\":\"6.26.0\",\"layers\":{}},{\"key\":\"paketo-buildpacks/executable-jar\",\"version\":\"6.17.9\",\"layers\":{\"classpath\":{\"sha\":\"sha256:837aa0ef9dbff9a7030f14ea1bec225aa3d68dbb7386a6763f8fdc4b5f14c675\",\"data\":{\"classpath\":[\"/workspace/source\"],\"launch\":true},\"build\":true,\"launch\":true,\"cache\":false}}},{\"key\":\"paketo-buildpacks/apache-tomcat\",\"version\":\"8.12.10\",\"layers\":{}},{\"key\":\"paketo-buildpacks/apache-tomee\",\"version\":\"1.22.2\",\"layers\":{}},{\"key\":\"paketo-buildpacks/liberty\",\"version\":\"7.2.9\",\"layers\":{}},{\"key\":\"paketo-buildpacks/dist-zip\",\"version\":\"5.14.8\",\"layers\":{}},{\"key\":\"paketo-buildpacks/spring-boot\",\"version\":\"5.41.2\",\"layers\":{\"web-application-type\":{\"sha\":\"sha256:366ce7d1a7f90f2e4ad08752f87510eee3ffca18736fa63c03823c8c4ebf2925\",\"data\":{\"files\":\"71bcbb25e3330a15e57d82293ec8ae32ee1731cfcc6d26704374fde56ecfa16f\"},\"build\":false,\"launch\":true,\"cache\":false}}}],\"config\":{\"sha\":\"sha256:1cd96f27e52dd76e3c38a96f6d58f2db201988b2d99cd2024ca2c52f0c377a04\"},\"launcher\":{\"sha\":\"sha256:84d9c9fa41d4368ee35d52064a58d189381d5239024a6c239cb43dcf13d88ba7\"},\"process-types\":{\"sha\":\"sha256:1dc94a70dbaa2171fb086500a5d27797f779219b126b0a1eebb9180c2792e80e\"},\"runImage\":{\"topLayer\":\"sha256:09496ace6ef819daac8cf971458e4cb88f6540cebf25f73df891e3bcadea03ef\",\"reference\":\"index.docker.io/paketobuildpacks/run-jammy-base@sha256:eb886a510ce0a27ffa19182124f8848591c007fe18d58ef315b7f922364db52a\",\"image\":\"index.docker.io/paketobuildpacks/run-jammy-base:latest\"},\"stack\":{\"runImage\":{\"image\":\"index.docker.io/paketobuildpacks/run-jammy-base:latest\"}}}",
+      "io.buildpacks.project.metadata": "{}",
+      "io.buildpacks.stack.description": "ubuntu:jammy with some common dependencies like tzdata and openssl",
+      "io.buildpacks.stack.distro.name": "ubuntu",
+      "io.buildpacks.stack.distro.version": "22.04",
+      "io.buildpacks.stack.homepage": "https://github.com/paketo-buildpacks/jammy-base-stack",
+      "io.buildpacks.stack.id": "io.buildpacks.stacks.jammy",
+      "io.buildpacks.stack.maintainer": "Paketo Buildpacks",
+      "io.buildpacks.stack.metadata": "{}",
+      "io.buildpacks.stack.released": "2026-11-28T03:59:01Z",
+      "org.opencontainers.image.source": "https://github.com/paketo-buildpacks/jammy-base-stack",
+      "org.opencontainers.image.title": "transaction-service",
+      "org.opencontainers.image.version": "1.0.0",
+      "org.springframework.boot.version": "4.2.0"
+    },
+    "User": "1002:1000",
+    "WorkingDir": "/workspace/source"
+  },
+  "created": "2026-12-06T13:06:16Z",
+  "history": [
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "/bin/sh -c #(nop) ADD file:577abcbf057cdd5d520b6dbfa56d772c9fb1fa3dd63cb6db8942d63dfc9d902b in / "
+    },
+    {
+      "comment": "buildkit.dockerfile.v0",
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "RUN |3 sources=    deb http://archive.ubuntu.com/ubuntu jammy main universe multiverse\n    deb http://archive.ubuntu.com/ubuntu jammy-updates main universe multiverse\n    deb http://archive.ubuntu.com/ubuntu jammy-security main universe multiverse\n     packages=ca-certificates libexpat1 libssl3 libyaml-0-2 netbase openssl tzdata zlib1g fontconfig  package_args=--no-install-recommends /bin/sh -c echo \"$sources\" > /etc/apt/sources.list &&   echo \"Package: $packages\\nPin: release c=multiverse\\nPin-Priority: -1\\n\\nPackage: $packages\\nPin: release c=restricted\\nPin-Priority: -1\\n\" > /etc/apt/preferences &&   echo \"debconf debconf/frontend select noninteractive\" | debconf-set-selections &&   export DEBIAN_FRONTEND=noninteractive &&   apt-get -y $package_args update &&   apt-get -y $package_args upgrade &&   apt-get -y $package_args install locales &&   locale-gen en_US.UTF-8 &&   update-locale LANG=en_US.UTF-8 LANGUAGE=en_US.UTF-8 LC_ALL=en_US.UTF-8 &&   apt-get -y $package_args install $packages &&   find /usr/share/doc/*/* ! -name copyright | xargs rm -rf &&   rm -rf     /usr/share/man/* /usr/share/info/*     /usr/share/groff/* /usr/share/lintian/* /usr/share/linda/*     /var/lib/apt/lists/* /tmp/* /etc/apt/preferences &&   rm /etc/os-release && cat /usr/lib/os-release |     sed -e 's#PRETTY_NAME=.*#PRETTY_NAME=\"Paketo Buildpacks Base Jammy\"#'         -e 's#HOME_URL=.*#HOME_URL=\"https://github.com/paketo-buildpacks/jammy-base-stack\"#'         -e 's#SUPPORT_URL=.*#SUPPORT_URL=\"https://github.com/paketo-buildpacks/jammy-base-stack/blob/main/README.md\"#'         -e 's#BUG_REPORT_URL=.*#BUG_REPORT_URL=\"https://github.com/paketo-buildpacks/jammy-base-stack/issues/new\"#'   > /etc/os-release && rm /usr/lib/os-release # buildkit"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Layer: 'helper', Created by buildpack: paketo-buildpacks/ca-certificates@3.14.8"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Layer: 'helper', Created by buildpack: paketo-buildpacks/bellsoft-liberica@11.10.6"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Layer: 'java-security-properties', Created by buildpack: paketo-buildpacks/bellsoft-liberica@11.10.6"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Layer: 'jre', Created by buildpack: paketo-buildpacks/bellsoft-liberica@11.10.6"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Layer: 'classpath', Created by buildpack: paketo-buildpacks/executable-jar@6.17.9"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Layer: 'web-application-type', Created by buildpack: paketo-buildpacks/spring-boot@5.41.2"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Software Bill-of-Materials"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Application Slice: 1"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Application Slice: 2"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Application Slice: 3"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Application Slice: 4"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Application Slice: 5"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Buildpacks Application Launcher"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Buildpacks Launcher Config"
+    },
+    {
+      "created": "2026-12-06T13:06:16Z",
+      "created_by": "Buildpacks Process Types"
+    }
+  ],
+  "os": "linux",
+  "rootfs": {
+    "diff_ids": [
+      "sha256:af272fa34b9eaf77b9456d49daa4d157829b4e27b91a79d1fe5602a1556635ad",
+      "sha256:08ffb312f8e22f33b9f08baaf26a2e125fbc2a7e207eaf375afc95a3292213ac",
+      "sha256:0bb65f8f7bf73359da4fa9f9393d661ef73a592e68b4025b9cf6a5c01273f592",
+      "sha256:09496ace6ef819daac8cf971458e4cb88f6540cebf25f73df891e3bcadea03ef",
+      "sha256:bd810256fbaef36ef2af7812e62bc1a439fa2a09c4d301694d1f777d4be74845",
+      "sha256:d511f0aec291e0f2b3e32898f91d1a8614740699fe3ebaca2281fed1adaf501e",
+      "sha256:bea0a3dc2651cac7c9c567a5cb4e7536107b357cb9113e8806f690f050500012",
+      "sha256:5f7454b6b41420febad3923f4fe8f726535fb8e34911505cb282d10ce6920d0c",
+      "sha256:837aa0ef9dbff9a7030f14ea1bec225aa3d68dbb7386a6763f8fdc4b5f14c675",
+      "sha256:366ce7d1a7f90f2e4ad08752f87510eee3ffca18736fa63c03823c8c4ebf2925",
+      "sha256:523b15d75dffa19b1a92c2a7775138af568b973fcd3b72e6f1046f5f52858d6f",
+      "sha256:c9f1bf520da015cb96b8b6caffbaeceb8c3e14fbde2417d5626cd04254cb261d",
+      "sha256:a70bab553c5a9c50c3186f289cd3bc4e8745ec61f81589dc5f96105dc326c4c0",
+      "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+      "sha256:27661200b9b938b2aeff599cc80d4f3b21dd4b6815765fa27134a77c3263b5c9",
+      "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+      "sha256:84d9c9fa41d4368ee35d52064a58d189381d5239024a6c239cb43dcf13d88ba7",
+      "sha256:1cd96f27e52dd76e3c38a96f6d58f2db201988b2d99cd2024ca2c52f0c377a04",
+      "sha256:1dc94a70dbaa2171fb086500a5d27797f779219b126b0a1eebb9180c2792e80e"
+    ],
+    "type": "layers"
+  }
+}

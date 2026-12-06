@@ -34,8 +34,8 @@ func TestAnEmptyBatchPoolScalesAtThePoolsMachineType(t *testing.T) {
 			{"workers", nil, "", "Standard_E4bds_v5"},
 			{"workers", []string{"adhar-worker-workers-1"}, "Standard_E8bds_v5", "Standard_E8bds_v5"},
 		} {
-			prefix := "adhar-worker-" + c.group + "-"
-			got := pickWorkerVMSize(c.vms, prefix, p.config.emptyGroupSize(c.group), func(string) string { return c.members })
+			group := vmNaming{cluster: "adhar", legacy: true}.group(c.group)
+			got := pickWorkerVMSize(c.vms, group, p.config.emptyGroupSize(c.group), func(string) string { return c.members })
 			if got != c.want {
 				t.Errorf("%v: group %s with members %q scales at %q, want %q", where, c.group, c.members, got, c.want)
 			}
@@ -57,7 +57,7 @@ func TestAnEmptyBatchPoolScalesAtThePoolsMachineType(t *testing.T) {
 	}
 	body := string(src)
 	for fn, call := range map[string]string{
-		"func (p *Provider) ScaleNodeGroup(": "p.workerVMSize(ctx, tracker, prefix, nodeGroupName)",
+		"func (p *Provider) ScaleNodeGroup(": "p.workerVMSize(ctx, tracker, group, nodeGroupName)",
 		"func (p *Provider) workerVMSize(":   "p.config.emptyGroupSize(nodeGroup)",
 	} {
 		start := strings.Index(body, fn)

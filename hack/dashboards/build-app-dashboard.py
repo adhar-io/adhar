@@ -26,6 +26,13 @@ each (everything else is shared):
                      fetches by host) and what the pod's nginx served.
     fullstack        TanStack Start: the frontend sections plus the Node.js
                      server's RED (prom-client, Micrometer names) and runtime.
+    batch-jvm        Spring Batch runs (design 0025).
+    temporal-jvm     A Temporal Java worker (design 0029 §10.3, §11.2 item 4):
+                     workflow and activity outcomes and latency, schedule-to-
+                     start, the workflow-task failures that mean non-determinism,
+                     task slots, pollers, sticky cache, the worker's task queue,
+                     its requests to the Temporal frontend, and the JVM. It
+                     serves no traffic, so it has no RED section.
 
 Shared by all: a colour-coded health row on top, Saturation & Resources, Logs,
 Traces and dependencies (Tempo span metrics + service graph), deploy / sync /
@@ -67,10 +74,11 @@ COMPOSITION = os.path.join(ROOT, "platform", "controlplane", "configuration", "c
 BEGIN = "{{- /* BEGIN GENERATED APP DASHBOARD (hack/dashboards/build-app-dashboard.py) */ -}}"
 END = "{{- /* END GENERATED APP DASHBOARD */ -}}"
 
-TYPES = ("backend-jvm", "backend-generic", "frontend", "fullstack", "batch-jvm")
+TYPES = ("backend-jvm", "backend-generic", "frontend", "fullstack", "batch-jvm", "temporal-jvm")
 # Go-template variable each type's JSON is bound to in the composition.
 TEMPLATE_VAR = {"backend-jvm": "$appDashBackendJvm", "backend-generic": "$appDashBackendGeneric",
-                "frontend": "$appDashFrontend", "fullstack": "$appDashFullstack", "batch-jvm": "$appDashBatchJvm"}
+                "frontend": "$appDashFrontend", "fullstack": "$appDashFullstack", "batch-jvm": "$appDashBatchJvm",
+                "temporal-jvm": "$appDashTemporalJvm"}
 
 PROM = {"type": "prometheus", "uid": "prometheus"}
 MIMIR = {"type": "prometheus", "uid": "mimir"}
@@ -1271,7 +1279,7 @@ def logs_section(b, kind):
          "Error-level log lines per interval, per component and pod: one pod erroring alone points at that node or that "
          "pod's state; errors in db/cache/events point below the app.", ds=LOKI, decimals=0, draw="bars", stack=True, w=12,
          no_value="No error lines")
-    if kind in ("backend-jvm", "batch-jvm"):
+    if kind in ("backend-jvm", "batch-jvm", "temporal-jvm"):
         b.table("Top Error Loggers", [(f'topk(10, sum by (logger) {logq(cnt, " | detected_level=~\"error|fatal|warn\" | json logger | __error__=\"\"", "$__range", sel=APP_ONLY)})', "Lines")],
                 "The classes logging the most warnings and errors (adhar-kit's JSON 'logger' field).", w=12, ds=LOKI,
                 rename={"logger": "Logger"}, sort=("Lines", True), no_value="No warnings or errors")
@@ -1446,6 +1454,195 @@ def batch_traces(b):
     b.traces("Runs with Errors", '{resource.adhar.application="__APP__" && status=error}', "Latest spans with an error status.", w=12, no_value="No run with an error span")
 
 
+# ---------------------------------------------------------------- temporal-jvm
+# A Temporal Java worker (design 0029 §6.5, §10.3): a long-running Deployment that
+# serves no traffic and polls its task queue. Everything about the work comes from
+# the Temporal Java SDK's Micrometer meters at /metrics on port `metrics`, scraped
+# by the PodMonitor its DurableWorker composes. That PodMonitor renames the SDK's
+# own `namespace` tag (the TEMPORAL namespace) to temporal_namespace (F-13), so
+# `namespace="$env"` here is the Kubernetes namespace, like every other panel.
+#
+# Metric names are the SDK's, as a running worker publishes them (temporal-sdk
+# 1.41.1, Micrometer's Prometheus naming: counters end _total, timers are
+# histograms in seconds). TestTemporalJvmDashboardQueriesOnlyExportedMetrics holds
+# every temporal_* / jvm_* / process_* / executor_* / logback_* name used here to a
+# real scrape (testdata/temporal-worker-metrics/metrics.txt). Queries follow
+# temporalio/dashboards@4994df2cf98a901ec78217c111eda95ff087480d sdk/java (MIT),
+# the source design 0029 §11.2 names; nothing is vendored. The SDK creates a
+# failure counter the first time it counts one, so a worker that never failed
+# has no *_failed_total series: those panels say so rather than show 0.
+NO_TEMPORAL = ("No Temporal SDK metrics: no pod polls yet, or the DurableWorker's PodMonitor is missing "
+               "(the worker publishes them at /metrics on its port named metrics)")
+NO_WF_FAILURE = "None: the SDK counts its first failure when it happens"
+
+
+def tq(metric, extra="", by="", window=W, fn="rate"):
+    b = f" by ({by})" if by else ""
+    sel = f"{SEL},{extra}" if extra else SEL
+    return f"sum{b} ({fn}({metric}{{{sel}}}[{window}]))"
+
+
+def tq_quantile(q, metric, by="", window=W, extra=""):
+    b = f"{by}, le" if by else "le"
+    sel = f"{SEL},{extra}" if extra else SEL
+    return known(f"histogram_quantile({q}, sum by ({b}) (rate({metric}_bucket{{{sel}}}[{window}])))")
+
+
+WFT_FAILED = "temporal_workflow_task_execution_failed_total"
+POLLERS = f'sum(temporal_num_pollers{{{SEL}}})'
+
+
+def overview_temporal(b):
+    """Delivery, then what the worker is doing, then what it is made of: 3 rows of 24."""
+    overview_delivery(b)                                                    # 9
+    b.stat("Pollers", f"{POLLERS} or vector(0)",
+           "Pollers on the task queue (workflow, sticky and activity). Zero = nothing polls the queue in this "
+           "environment, so its workflows and activities wait on the server.", w=3,
+           th=steps((None, RED), (1, GREEN)), no_value="0")
+    b.stat("Free Task Slots", f'min(temporal_worker_task_slots_available{{{SEL},worker_type=~"WorkflowWorker|ActivityWorker"}})',
+           "The fewest free execution slots of the workflow and activity workers. Zero = the worker is saturated and new "
+           "tasks queue on the server (TemporalWorkerSaturated). The series appearing at all is what the promotion gate checks.",
+           w=3, th=steps((None, RED), (1, AMBER), (10, GREEN)), no_value="No worker reporting")
+    b.stat("Workflows Completed", f"round({tq('temporal_workflow_completed_total', window='$__range', fn='increase')}) or vector(0)",
+           "Workflow executions this worker completed in the selected range.", w=3, th=steps((None, BLUE)))
+    b.stat("Workflows Failed", f"round({tq('temporal_workflow_failed_total', window='$__range', fn='increase')}) or vector(0)",
+           "Workflow executions that ended failed in the selected range: the business outcome after every retry and compensation.",
+           w=3, th=steps((None, GREEN), (1, RED)))
+    b.stat("Workflow Task Failures", f"round({tq(WFT_FAILED, window='$__range', fn='increase')}) or vector(0)",
+           "Workflow TASKS that failed in the selected range. A workflow task failing is not a business failure: it retries "
+           "for ever, and usually means non-determinism after a code change (the replay test catches that before a build "
+           "ships). Any increase fails the promotion gate.", w=3, th=steps((None, GREEN), (1, RED)))
+    b.stat("Activity Failures", f"round({tq('temporal_activity_execution_failed_total', window='$__range', fn='increase')}) or vector(0)",
+           "Activity attempts that failed in the selected range (each retry counts). Retries are normal; a run fails only when "
+           "they are exhausted or the failure is non-retryable.", w=3, th=steps((None, GREEN), (1, AMBER), (20, RED)))
+    b.stat("Workflow Schedule-to-Start p95", tq_quantile(0.95, "temporal_workflow_task_schedule_to_start_latency_seconds"),
+           "How long a workflow task waited on the server for this worker, 95th percentile. Rising = too few pollers or slots.",
+           unit="s", decimals=3, w=3, th=steps((None, GREEN), (1, AMBER), (5, RED)), no_value=f"No workflow tasks {IDLE}")
+    b.stat("Activity Schedule-to-Start p95", tq_quantile(0.95, "temporal_activity_schedule_to_start_latency_seconds"),
+           "How long an activity task waited on the server for this worker, 95th percentile (TemporalScheduleToStartHigh "
+           "fires past 30 s).", unit="s", decimals=3, w=3, th=steps((None, GREEN), (5, AMBER), (30, RED)),
+           no_value=f"No activity tasks {IDLE}")
+    b.stat("Activity p95", tq_quantile(0.95, "temporal_activity_execution_latency_seconds"),
+           "Activity execution time, 95th percentile, across activity types.", unit="s", decimals=3, w=3,
+           th=steps((None, GREEN), (10, AMBER), (60, RED)), no_value=f"No activities {IDLE}")
+    overview_runtime(b, only=("Restarts", "OOMKilled", "CPU / Request", "Memory / Limit", "CPU Throttled"))  # 15 → 24
+    b.stat("Task Queue", f'max by (task_queue) (temporal_num_pollers{{{SEL},task_queue!="none"}})',
+           "The task queue this worker polls, as its DurableWorker declares it. Temporal routes work by queue, so a worker "
+           "polling another name is idle while its queue backs up.", text_mode="name", legend="{{task_queue}}",
+           no_value="Not polling", w=12, th=steps((None, PURPLE)))
+    overview_version(b, w=12)                                                # → 24
+
+
+def temporal_workflows_section(b):
+    b.row("Workflows", collapsed=False)
+    b.ts("Workflow Outcomes by Type", [
+        (tq("temporal_workflow_completed_total", by="workflow_type"), "{{workflow_type}} completed"),
+        (tq("temporal_workflow_failed_total", by="workflow_type"), "{{workflow_type}} failed")],
+        "Workflow executions closed per second, by type and outcome.", unit="ops", decimals=3,
+        no_value=f"No workflow closed {IDLE}")
+    b.ts("Workflow End-to-End p50 / p95", [
+        (tq_quantile(0.5, "temporal_workflow_endtoend_latency_seconds", by="workflow_type"), "{{workflow_type}} p50"),
+        (tq_quantile(0.95, "temporal_workflow_endtoend_latency_seconds", by="workflow_type"), "{{workflow_type}} p95")],
+        "From start to close, per workflow type: durable timers and approvals included, so hours are normal for a saga.",
+        unit="s", decimals=1, no_value=f"No workflow closed {IDLE}")
+    b.ts("Workflow Task Failures (non-determinism)", [
+        (f'sum by (workflow_type) (increase({WFT_FAILED}{{{SEL}}}[{W}])) > 0', "{{workflow_type}}")],
+        "Workflow tasks that failed, per interval and type. The workflow does NOT fail: Temporal retries the task until the "
+        "code can replay its history, so this stays red until a fix is deployed. Read the worker's log for the "
+        "NonDeterministicException. Alert: TemporalWorkflowTaskFailures / DurableWorkerTaskFailures.",
+        draw="bars", decimals=0, w=8, no_value=NO_WF_FAILURE, overrides=[co("{{workflow_type}}", RED)])
+    b.ts("Workflow Task Latency p95", [
+        (tq_quantile(0.95, "temporal_workflow_task_schedule_to_start_latency_seconds"), "schedule-to-start"),
+        (tq_quantile(0.95, "temporal_workflow_task_execution_latency_seconds"), "execution"),
+        (tq_quantile(0.95, "temporal_workflow_task_replay_latency_seconds"), "replay")],
+        "A workflow task: waiting for this worker, running the workflow code, and replaying history when the run was not in "
+        "the sticky cache. Execution near a second blocks the worker's thread.", unit="s", decimals=3, w=8,
+        no_value=f"No workflow tasks {IDLE}")
+    b.ts("Workflow Threads & Tasks Without Completion", [
+        (f'sum(temporal_workflow_active_thread_count{{{SEL}}})', "active workflow threads"),
+        (tq("temporal_workflow_task_no_completion_total"), "tasks with no completion /s")],
+        "Workflow threads alive in the worker (cached runs), and workflow tasks that ended without completing (a failure or "
+        "a timeout before the worker answered).", decimals=2, w=8, no_value=NO_TEMPORAL)
+
+
+def temporal_activities_section(b):
+    b.row("Activities")
+    b.ts("Activity Executions by Type", [
+        (tq("temporal_activity_execution_latency_seconds_count", by="activity_type"), "{{activity_type}}"),
+        (tq("temporal_activity_execution_failed_total", by="activity_type"), "{{activity_type}} failed")],
+        "Activity attempts per second by type, and the failed ones. A retried attempt counts each time.", unit="ops", decimals=3,
+        no_value=f"No activities {IDLE}")
+    b.ts("Activity Latency p95 by Type", [
+        (tq_quantile(0.95, "temporal_activity_execution_latency_seconds", by="activity_type"), "{{activity_type}} execution"),
+        (tq_quantile(0.95, "temporal_activity_succeed_endtoend_latency_seconds", by="activity_type"), "{{activity_type}} end-to-end")],
+        "Execution: one attempt. End-to-end: from first schedule to success, retries and waits included.", unit="s",
+        decimals=3, legend="table", no_value=f"No activities {IDLE}")
+    b.ts("Activity Schedule-to-Start p95", [
+        (tq_quantile(0.95, "temporal_activity_schedule_to_start_latency_seconds", by="activity_type"), "{{activity_type}}")],
+        "How long activity tasks waited on the server for a free activity slot on this worker.", unit="s", decimals=3, w=8,
+        no_value=f"No activities {IDLE}")
+    b.ts("Activity Failures by Reason", [
+        (f'sum by (activity_type, exception) (increase(temporal_activity_execution_failed_total{{{SEL}}}[{W}])) > 0',
+         "{{activity_type}} {{exception}}")],
+        "Failed activity attempts per interval, by type and exception class.", draw="bars", decimals=0, w=8,
+        no_value="No activity failures")
+    b.ts("Local Activities", [
+        (tq("temporal_local_activity_total"), "executed /s"),
+        (tq_quantile(0.95, "temporal_local_activity_execution_latency_seconds"), "p95 execution (s)")],
+        "Local activities run inside the workflow task (no server round trip): keep them short, they hold the task open.",
+        decimals=3, w=8, no_value=f"No local activities {IDLE}")
+
+
+def temporal_worker_section(b):
+    b.row("Worker, Task Queue & Server Calls")
+    b.ts("Task Slots by Worker", [
+        (f'sum by (worker_type) (temporal_worker_task_slots_available{{{SEL}}})', "{{worker_type}} free"),
+        (f'sum by (worker_type) (temporal_worker_task_slots_used{{{SEL}}})', "{{worker_type}} used")],
+        "Execution slots of the workflow, activity, local-activity and Nexus workers. Free reaching 0 = saturated.",
+        decimals=0, no_value=NO_TEMPORAL)
+    b.ts("Pollers by Type", [(f'sum by (poller_type) (temporal_num_pollers{{{SEL}}})', "{{poller_type}}")],
+         "Long-poll requests the worker keeps open on its task queue and its sticky queue.", decimals=0, no_value=NO_TEMPORAL)
+    b.ts("Polls: Tasks vs Empty", [
+        (tq("temporal_workflow_task_queue_poll_succeed_total"), "workflow polls with a task"),
+        (tq("temporal_workflow_task_queue_poll_empty_total"), "workflow polls empty"),
+        (tq("temporal_activity_poll_no_task_total"), "activity polls empty")],
+        "Empty polls are normal on an idle queue; only empty polls while schedule-to-start rises means the worker polls a "
+        "queue the work is not on.", unit="ops", decimals=3, w=8, no_value=NO_TEMPORAL)
+    b.ts("Sticky Cache", [
+        (f'sum(temporal_sticky_cache_size{{{SEL}}})', "cached runs"),
+        (tq("temporal_sticky_cache_hit_total"), "hits /s"),
+        (tq("temporal_sticky_cache_total_forced_eviction_total"), "forced evictions /s")],
+        "Runs kept in memory so their next workflow task needs no replay. Forced evictions = the cache is too small for the "
+        "runs in flight, and every eviction is a full replay later.", decimals=2, w=8, no_value=NO_TEMPORAL)
+    b.ts("Requests to the Temporal Frontend", [
+        (tq("temporal_request_total", by="operation"), "{{operation}}"),
+        (tq("temporal_long_request_total"), "long polls")],
+        "gRPC calls this worker makes, by operation (RespondWorkflowTaskCompleted, StartWorkflowExecution, …).",
+        unit="reqps", decimals=2, legend="table", w=8, no_value=NO_TEMPORAL)
+    b.ts("Request Latency p95", [
+        (tq_quantile(0.95, "temporal_request_latency_seconds", by="operation"), "{{operation}}")],
+        "Latency of the worker's calls to the frontend, by operation. Long polls are excluded (they wait by design).",
+        unit="s", decimals=3, legend="table", w=12, no_value=f"No requests {IDLE}")
+    b.ts("Worker and Poller Starts", [
+        (f'sum(increase(temporal_worker_start_total{{{SEL}}}[{W}])) > 0', "workers started"),
+        (f'sum(increase(temporal_poller_start_total{{{SEL}}}[{W}])) > 0', "pollers started")],
+        "Workers and pollers starting: a pod starting, or a poller restarting after the connection dropped.",
+        draw="bars", decimals=0, w=12, no_value="No starts in this range")
+
+
+def temporal_traces(b):
+    b.row("Traces (Tempo)")
+    # Workflow and activity spans (temporal-opentelemetry interceptors, design 0029 §11.4)
+    # carry the worker's service.name; they are not HTTP server spans, so they are
+    # listed rather than rated.
+    b.traces("Recent Workflow & Activity Spans", '{resource.service.name="__APP__"}',
+             "Latest spans of this worker: RunWorkflow, RunActivity and the calls they make.", w=12,
+             no_value="No traces yet: the worker exports none to the platform collector")
+    b.traces("Spans with Errors", '{resource.service.name="__APP__" && status=error}',
+             "Latest spans with an error status (a failed activity attempt, a failed call).", w=12,
+             no_value="No error spans")
+
+
 # ---------------------------------------------------------------- per type
 def panels(kind):
     b = Board()
@@ -1457,6 +1654,17 @@ def panels(kind):
         batch_saturation(b)
         logs_section(b, kind)
         batch_traces(b)
+        return b.panels
+    if kind == "temporal-jvm":
+        b.row("Overview", collapsed=False)
+        overview_temporal(b)
+        temporal_workflows_section(b)
+        temporal_activities_section(b)
+        temporal_worker_section(b)
+        jvm_section(b)
+        saturation(b)
+        logs_section(b, kind)
+        temporal_traces(b)
         return b.panels
     overview(b, kind)
     if kind == "backend-jvm":
@@ -1489,6 +1697,8 @@ DESCRIPTION = {
     "frontend": "real-user monitoring (Core Web Vitals, JS errors, browser network, pages, releases), what nginx served, resources, logs, traces, delivery",
     "fullstack": "real-user monitoring, the Node.js server's golden signals and runtime, dependencies, resources, logs, traces, delivery",
     "batch-jvm": "runs by outcome, duration, items read and written, dead letters, last commit, JVM, resources, logs, traces",
+    "temporal-jvm": "workflow and activity outcomes and latency, schedule-to-start, workflow-task failures, task slots, "
+                    "pollers, sticky cache, task queue, server calls, JVM, resources, logs, traces, delivery",
 }
 
 
@@ -1514,7 +1724,7 @@ def dashboard(kind):
              "query": {"qryType": 1, "query": 'label_values({__name__=~"adhar_business_.+_(total|count)",namespace="$env",pod=~"$pod"}, __name__)', "refId": "var-business_metric"},
              "includeAll": True, "multi": True, "refresh": 2, "sort": 1, "hide": 2,
              "current": {"text": ["All"], "value": ["$__all"]}, "options": []})
-    if kind not in ("frontend", "batch-jvm"):
+    if kind not in ("frontend", "batch-jvm", "temporal-jvm"):
         variables.append(
             {"name": "slo", "label": "Availability SLO", "type": "custom", "query": "0.99,0.995,0.999",
              "current": {"text": "0.995", "value": "0.995"}, "includeAll": False, "multi": False, "hide": 0,

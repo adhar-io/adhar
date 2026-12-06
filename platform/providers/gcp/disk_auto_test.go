@@ -29,48 +29,63 @@ func ssd(limit, used float64) (map[string]float64, map[string]float64) {
 }
 
 // SSD is budgeted at the STARTING size: 2 workers × 100 + models 200 = 400 GB;
-// the control plane 100 more. At maxWorkers (4) the workers are 400 GB.
+// the control plane 100 more. At maxWorkers (4) the workers are 400 GB. Boot
+// disks never take the last ssdHeadroomGB (50), which CI workspaces draw.
 func TestAutoDiskTypeTakesPdBalancedWhereSSDQuotaHoldsIt(t *testing.T) {
 	limits, usage := ssd(1000, 100) // 900 available: everything fits, even at maxWorkers
-	d := resolveAutoDiskTypes(autoSpec(), 100, limits, usage, true, "us-central1")
+	d := resolveAutoDiskTypes(autoSpec(), 100, 0, limits, usage, true, "us-central1")
 	if d.controlPlane != "pd-balanced" || d.workers != "pd-balanced" || d.warning != "" {
 		t.Errorf("all fits: %+v", d)
 	}
-	limits, usage = ssd(500, 50) // 450: starting workers + models (400) fit, the control plane does not
-	d = resolveAutoDiskTypes(autoSpec(), 100, limits, usage, true, "us-central1")
+	limits, usage = ssd(500, 50) // 450 - 50 headroom: starting workers + models (400) fit, the control plane does not
+	d = resolveAutoDiskTypes(autoSpec(), 100, 0, limits, usage, true, "us-central1")
 	if d.controlPlane != "pd-standard" || d.workers != "pd-balanced" {
 		t.Errorf("workers fit, control plane does not: %+v", d)
 	}
 	// The live GCP case (2026-12-05): maxWorkers far above the starting size
 	// used to deny SSD to the whole cluster. The starting cluster fits, so it is
-	// on SSD, and the warning says what the autoscaler's extra workers get.
-	limits, usage = ssd(600, 0) // start 400 + cp 100 fit; full 600 + cp does not
-	d = resolveAutoDiskTypes(autoSpec(), 100, limits, usage, true, "us-central1")
+	// on SSD, and a note (not a warning: nothing is wrong with this bring-up)
+	// says what the autoscaler's extra workers get.
+	limits, usage = ssd(600, 0) // start 400 + cp 100 + 50 headroom fit; full 600 + cp does not
+	d = resolveAutoDiskTypes(autoSpec(), 100, 0, limits, usage, true, "us-central1")
 	if d.controlPlane != "pd-balanced" || d.workers != "pd-balanced" {
 		t.Fatalf("the starting cluster fits SSD_TOTAL_GB but did not get it: %+v", d)
 	}
-	for _, want := range []string{"not all 4 at maxWorkers", "take pd-standard", "at least 700 GB"} {
-		if !strings.Contains(d.warning, want) {
-			t.Errorf("warning lacks %q: %s", want, d.warning)
+	if d.warning != "" {
+		t.Errorf("a cluster whose starting size fits SSD is warned about: %s", d.warning)
+	}
+	for _, want := range []string{"not all 4 at maxWorkers", "take pd-standard", "at least 750 GB"} {
+		if !strings.Contains(d.note, want) {
+			t.Errorf("note lacks %q: %s", want, d.note)
 		}
+	}
+	// The headroom is real: a cluster that would fill the quota to the last GB
+	// leaves its control plane on pd-standard rather than starve CI.
+	limits, usage = ssd(500, 0) // 400 + 100 = 500 = the whole quota
+	if d := resolveAutoDiskTypes(autoSpec(), 100, 0, limits, usage, true, "r"); d.controlPlane != "pd-standard" || d.workers != "pd-balanced" {
+		t.Errorf("boot disks took the CI workspaces' headroom: %+v", d)
+	}
+	// A smaller control-plane disk is what fits it back (control_plane_disk_size_gb).
+	if d := resolveAutoDiskTypes(autoSpec(), 100, 50, limits, usage, true, "r"); d.controlPlane != "pd-balanced" || d.workers != "pd-balanced" {
+		t.Errorf("a 50 GB control-plane disk was budgeted at the workers' 100: %+v", d)
 	}
 }
 
 func TestAutoDiskTypeFallsBackToPdStandardAndSaysWhy(t *testing.T) {
 	limits, usage := ssd(250, 0) // the default: 400 GB of starting workers + models do not fit
-	d := resolveAutoDiskTypes(autoSpec(), 100, limits, usage, true, "us-central1")
+	d := resolveAutoDiskTypes(autoSpec(), 100, 0, limits, usage, true, "us-central1")
 	if d.controlPlane != "pd-standard" || d.workers != "pd-standard" {
 		t.Fatalf("short quota: %+v", d)
 	}
 	for _, want := range []string{"SSD_TOTAL_GB", "250 GB available of 250", "need 400 GB", "starting workers 200 GB", "models pool 200 GB",
-		"NotReady", "slow builds", "raise SSD_TOTAL_GB to at least 700 GB", "disk_type: pd-balanced"} {
+		"50 GB left free for CI workspaces", "NotReady", "slow builds", "raise SSD_TOTAL_GB to at least 750 GB", "disk_type: pd-balanced"} {
 		if !strings.Contains(d.warning, want) {
 			t.Errorf("warning lacks %q:\n%s", want, d.warning)
 		}
 	}
 	// Usage counts.
 	limits, usage = ssd(1000, 700)
-	if d := resolveAutoDiskTypes(autoSpec(), 100, limits, usage, true, "r"); d.workers != "pd-standard" {
+	if d := resolveAutoDiskTypes(autoSpec(), 100, 0, limits, usage, true, "r"); d.workers != "pd-standard" {
 		t.Errorf("SSD already in use was not counted: %+v", d)
 	}
 }
@@ -82,20 +97,20 @@ func TestAutoPdStandardIsSizedForThroughput(t *testing.T) {
 		return map[string]float64{"SSD_TOTAL_GB": ssdLimit, "DISKS_TOTAL_GB": disksLimit}, map[string]float64{}
 	}
 	limits, usage := quota(250, 4096) // SSD short; 5 nodes at full size × 300 = 1500 fits
-	d := resolveAutoDiskTypes(autoSpec(), 100, limits, usage, true, "r")
+	d := resolveAutoDiskTypes(autoSpec(), 100, 0, limits, usage, true, "r")
 	if d.workers != "pd-standard" || d.pdStandardGB != pdStandardFloorGB || !strings.Contains(d.warning, "300 GB (not 100)") {
 		t.Errorf("pd-standard fallback not sized for throughput: %+v", d)
 	}
 	limits, usage = quota(250, 1000) // DISKS_TOTAL_GB cannot hold 1500: configured size
-	if d := resolveAutoDiskTypes(autoSpec(), 100, limits, usage, true, "r"); d.pdStandardGB != 0 {
+	if d := resolveAutoDiskTypes(autoSpec(), 100, 0, limits, usage, true, "r"); d.pdStandardGB != 0 {
 		t.Errorf("floored past DISKS_TOTAL_GB: %+v", d)
 	}
 	limits, usage = quota(250, 4096) // a disk already at the floor is left alone
-	if d := resolveAutoDiskTypes(autoSpec(), 300, limits, usage, true, "r"); d.pdStandardGB != 0 {
+	if d := resolveAutoDiskTypes(autoSpec(), 300, 0, limits, usage, true, "r"); d.pdStandardGB != 0 {
 		t.Errorf("a 300 GB disk was resized: %+v", d)
 	}
 	limits, usage = quota(450, 4096) // only the control plane is pd-standard, and it is floored
-	if d := resolveAutoDiskTypes(autoSpec(), 100, limits, usage, true, "r"); d.controlPlane != "pd-standard" || d.workers != "pd-balanced" || d.pdStandardGB != pdStandardFloorGB {
+	if d := resolveAutoDiskTypes(autoSpec(), 100, 0, limits, usage, true, "r"); d.controlPlane != "pd-standard" || d.workers != "pd-balanced" || d.pdStandardGB != pdStandardFloorGB {
 		t.Errorf("pd-standard control plane not floored: %+v", d)
 	}
 	// What createComputeInstance and the quota preflight read.
@@ -118,15 +133,19 @@ func TestScaledWorkersStayOnSSDWhereTheQuotaAllows(t *testing.T) {
 	q := func(ssdLimit, ssdUsed float64) (map[string]float64, map[string]float64) {
 		return map[string]float64{"SSD_TOTAL_GB": ssdLimit, "DISKS_TOTAL_GB": 4096}, map[string]float64{"SSD_TOTAL_GB": ssdUsed}
 	}
-	limits, usage := q(500, 400)
+	limits, usage := q(500, 350) // 150 available, 50 of it kept for CI workspaces
 	if d := scaleDiskDecision("pd-balanced", 1, 100, limits, usage, true, "r"); d.workers != "pd-balanced" || d.warning != "" {
 		t.Errorf("one more fits: %+v", d)
+	}
+	// The autoscaler never takes the CI workspaces' headroom either.
+	if d := scaleDiskDecision("pd-balanced", 1, 100, limits, map[string]float64{"SSD_TOTAL_GB": 400}, true, "r"); d.workers != "pd-standard" {
+		t.Errorf("a scale-up took the last 100 GB, leaving CI none: %+v", d)
 	}
 	d := scaleDiskDecision("pd-balanced", 2, 100, limits, usage, true, "r")
 	if d.workers != "pd-standard" || d.pdStandardGB != pdStandardFloorGB {
 		t.Fatalf("over quota: %+v", d)
 	}
-	for _, want := range []string{"100 GB available of 500", "2 new worker(s) need 200 GB", "300 GB pd-standard", "at least 600 GB"} {
+	for _, want := range []string{"150 GB available of 500", "2 new worker(s) need 200 GB", "300 GB pd-standard", "at least 600 GB"} {
 		if !strings.Contains(d.warning, want) {
 			t.Errorf("warning lacks %q: %s", want, d.warning)
 		}
@@ -160,7 +179,7 @@ func TestAnUnreadableSSDQuotaKeepsPdStandardAndWarns(t *testing.T) {
 		"probe error":    {nil, false},
 		"metric missing": {map[string]float64{"CPUS": 24}, true},
 	} {
-		d := resolveAutoDiskTypes(autoSpec(), 100, tc.limits, map[string]float64{}, tc.ok, "us-central1")
+		d := resolveAutoDiskTypes(autoSpec(), 100, 0, tc.limits, map[string]float64{}, tc.ok, "us-central1")
 		if d.workers != "pd-standard" || d.controlPlane != "pd-standard" ||
 			!strings.Contains(d.warning, "could not read the SSD_TOTAL_GB quota") || !strings.Contains(d.warning, "disk_type: pd-balanced") {
 			t.Errorf("%s: %+v", name, d)

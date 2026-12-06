@@ -20,6 +20,30 @@ coder:
     # "duplicate entries for key [name=CODER_HTTP_ADDRESS]".
     - name: CODER_ACCESS_URL
       value: "https://coder.adhar.localtest.me:8443"
+    # Every port in a workspace on its OWN origin:
+    #   https://<port>--<agent>--<workspace>--<owner>.coder.<host>/
+    # A dev server (`npm run dev`, `ng serve`, `next dev`, Spring Boot) serves
+    # its page, its absolute asset paths (/@vite/client, /_next/…) and its HMR
+    # websocket at the ROOT of an origin. Without this, the only way to reach a
+    # port from a browser was code-server's path proxy
+    # (/@<owner>/<ws>.main/apps/code-server/proxy/5173/), which failed three
+    # ways at once on the react template (2026-12-07): code-server dials
+    # 0.0.0.0:<port> while Vite binds ::1 (ECONNREFUSED), Vite 6 refuses the
+    # coder.<host> Host header (allowedHosts), and the page's /@vite/client is
+    # requested from Coder's root, which answers with its own dashboard HTML.
+    # A subdomain app is none of those: Coder's agent dials 127.0.0.1 AND ::1,
+    # the page is at /, and the websocket goes to the page's own origin.
+    #
+    # Always `*.` + the CODER_ACCESS_URL host (pinned by
+    # TestCoderPortsAreServedOnTheirOwnOrigin), because three other places
+    # derive it from that host: the HTTPRoute (manifests/httproute.yaml.tmpl),
+    # the Gateway listener that puts `*.coder.<host>` on the edge certificate
+    # (resources/gateway/gateway-cloud.yaml, a controller release) and the
+    # workspaces' Vite allowed host (both templates). Setting it also makes
+    # Coder export VSCODE_PROXY_URI into every workspace, so code-server's
+    # Ports view and "Open in Browser" use these URLs instead of its path proxy.
+    - name: CODER_WILDCARD_ACCESS_URL
+      value: "*.coder.adhar.localtest.me"
 
     # --- Keycloak OIDC ------------------------------------------------------
     - name: CODER_OIDC_ISSUER_URL

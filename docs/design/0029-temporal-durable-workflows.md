@@ -1019,7 +1019,13 @@ Only the interpreter can start a workflow in `<ns>.adhar` (INV-T4), so `RunInput
   5. Adding someone to a definition's `approvers` after a run started does not let them approve that run, because the snapshot is frozen (Appendix A #30). The console's pre-check reads `approvers` from the run (the `adhar.state` query, or the snapshot in history), not from the current object.
 - **Signals** declared in `spec.signals[]` arrive as `DurableRunAction` `signal`. The interpreter validates the payload against the declared schema and calls `SignalWorkflowExecution` with `request_id` = the object's uid, so a retry is deduplicated. Signals carry no authority: a signal cannot complete an approval.
 - **Cancel, terminate, reset** arrive as `DurableRunAction`. The interpreter applies them to `<ns>.adhar` (`scope: canvas`) or `<ns>` (`scope: code`) with its own client, using the object's uid as the request id.
-- **Code-first runs.** A `DurableRun` with `spec.workflow` starts the declared type in `<ns>` (id `<type>-<hash8(uid)>`, search attribute `AdharSubmitter`). A `DurableApproval` against a code-first run becomes the Update named in the worker's catalogue `updates[]`, with `{actor, decision, comment}` as its argument.
+- **Code-first runs.** A `DurableRun` with `spec.workflow` starts the declared type in `<ns>` (id `<type>-<hash8(uid)>`, search attribute `AdharSubmitter`); its `input` must fit the schema the `DurableWorker` declares (`$ref: "#/schemas/<name>"` resolved), or it is `Refused`/`InvalidRequest` before anything starts. A `DurableApproval` against a code-first run (`run.scope: code`) becomes the Update named in the worker's catalogue `updates[]`, with `{actor, decision, comment}` as its argument (built in T4, `platform/workflows/durable/codefirst.go`):
+  1. The run's **type and task queue come from the server** (`DescribeWorkflowExecution` with the interpreter's `<ns>` client), never from the request; the run must be `Running` (else `RunNotRunning`, or `NotFound`), and a `DurableWorker` in `<ns>` must declare that type on that queue (else `NotDeclared`).
+  2. `spec.node` names the Update; it must be in that type's `updates[]` (else `NotDeclared`, and nothing is sent). The argument is checked against the update's declared `schema` (else `InvalidRequest`).
+  3. `actor` is the object's `spec.actor` — admitted by P5 as `request.userInfo`, immutable — and nothing else. The Update id is the object's uid and the run id is pinned to the described run, so a redelivery is answered by the server from the first outcome (proven live: two deliveries, one `WorkflowExecutionUpdateAccepted`).
+  4. **Who may decide is the workflow's validator.** A validator refusal leaves no history: status `Refused`/`RejectedByWorkflow` with the validator's message. An Update the workflow accepted and whose handler then failed is `Refused`/`UpdateFailed` (told apart by the `UpdateAccepted` event in history). Success is `Accepted`/`Recorded`, with the Update's answer in `message`. Outages (`Unavailable`, deadlines, a catalogue read failing) leave the object `Pending` for the next resync.
+
+  A `DurableRunAction` `signal` on a code-first run must name a signal the type declares (`NotDeclared`), with a payload fitting its schema (`InvalidRequest`); it is sent as `SignalWorkflowExecution` with `request_id` = the object's uid and `identity` = `adhar-interpreter/<ns>: <action> by <actor> (DurableRunAction <name>)[: reason]`, so the run's history names the person. `cancel` (both scopes) is `RequestCancelWorkflowExecution` with the uid as `request_id` and the same text as its `reason`.
 - **Queries.** `adhar.state` (pending approvals with their frozen approvers, waiting signals, the compensation stack), run as the user through the BFF, on demand only. The live graph does **not** use a polled Query (§8.7).
 
 ### 7.7 Validation
@@ -1770,6 +1776,17 @@ false` (the local bootstrap is CPU-bound and gains nothing from an idle engine);
 it is a reasonable Marketplace opt-in on a 4-vCPU Kind node.
 
 
+#### 13.3.3 T4 evidence: code-first requests (2026-12-07)
+
+Throw-away Kind cluster `durable-t4` (kind v0.32, node v1.37.0; the same approach as T1: the package's real server, TLS, schema Job, CRDs, RBAC and Kyverno 1.20 policies; Keycloak in dev mode with the realm's `temporal-*` clients made by hand; the TemporalNamespace and DurableWorker compositions rendered with `crossplane render` and applied as composed). The worker was the `springboot-temporal-worker` template rendered as `orders` (its own Keycloak client, `dev:write` only), run from its `deploy/envs/dev` overlay with a 20 s cooling-off. Alice (team) started orders; Bob (org admin) approved. The cluster and images were deleted afterwards.
+
+- A `DurableRun` whose input lacked `amount`: `Refused`/`InvalidRequest` against the declared `OrderRequest`. An order of 1500 (threshold 1000) reached `AWAITING_APPROVAL` with `AdharSubmitter = oidc:alice@example.com`.
+- Alice's `DurableApproval` naming Bob: denied by P5 at admission. Alice approving her own order: `RejectedByWorkflow` — "the person who started this order (oidc:alice@example.com) cannot approve it". An undeclared update (`approveRefund`): `NotDeclared`, never sent. Editing a request's spec: "spec is immutable".
+- Bob's approval: `Accepted`/`Recorded`, answer `CHARGING`; the order COMPLETED with `decidedBy: oidc:bob@example.com`. With its status wiped and the object re-delivered, the interpreter delivered it twice (`adhar_durable_requests_total{kind="durableapprovals",outcome="accepted"} 2`) and the history holds ONE `WorkflowExecutionUpdateAccepted`, update id = the object's uid, args `{actor: bob + groups, decision: approve, comment}`. A second approval object: `RejectedByWorkflow` ("not waiting … COOLING_OFF").
+- Signals: undeclared `launchMissiles` → `NotDeclared`; `cancelOrder {reason: 7}` → `InvalidRequest`; `cancelOrder {reason: "changed my mind"}` → delivered, identity naming Alice; the order ended CANCELLED after `ReserveInventory` → `ReleaseInventory` (compensation).
+- `DurableRunAction cancel` while waiting for approval: `RequestCancel` with the request's cause and identity; `ReleaseInventory` ran, the run closed `CANCELED`, the `DurableRun` settled `Done`/`Cancelled`.
+- Canvas → code (the template's `orders-smoke`, now `orderId: "{{workflow.parameters.orderId}}"`), started with `parameters: {orderId: t4-canvas-1}`: the code run's recorded input was `{orderId: "t4-canvas-1", amount: 1, quantity: 1, …}` (numbers kept as numbers) and it COMPLETED.
+
 ---
 
 ## 14. Phased implementation plan
@@ -1897,6 +1914,7 @@ T3-B (builder UX, both engines) ── placed in the queue by the user (Q-8); no
 | T4-1 | adhar | `xrd/durableworker.xrd.yaml`, `compositions/durableworker/{local.yaml, README.md}`, `compositions/apps/*` (the `durable-worker` verification branch), render tests, `observability/kube-prometheus/build-service-dashboards.py` (`temporal-jvm`) | §6.5, §10.4. **A controller release.** **V-21**. After T1-4. |
 | T4-T1 | adhar-templates | `templates/springboot-temporal-worker/**` | §10.3 |
 | T4-T2 | adhar-templates | `templates/springboot-web-service/**` (option `withTemporal`) | §10.3 |
+| T4-2 | adhar | `platform/workflows/durable/{codefirst.go, watcher.go, interpreter.go, expr.go, validate.go, requests.go}` (+ `codefirst_test.go`, `codeinput_test.go`) | §7.6 code-first approvals, signals and cancel; §7.3 a `workflow:` task's `input` resolves `{{…}}` tokens in strings (behind `GetVersion("adhar.code-workflow-input-tokens")`). An interpreter image release (the platform image); no XRD, CRD or policy change. |
 
 **Acceptance:** a service scaffolded from `springboot-temporal-worker` builds in app-ci (tests and replay), deploys to dev, polls, shows in the project dashboard, appears in the catalogue and the canvas palette as "Code workflow", is called from a canvas run, and promotes to test under the worker verification.
 

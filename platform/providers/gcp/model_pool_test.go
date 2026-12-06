@@ -80,11 +80,15 @@ func TestGCPGPUInstancesTerminateOnMaintenance(t *testing.T) {
 }
 
 func TestTheModelsNodeDiskIsPdBalancedAndCountsAgainstSSDQuota(t *testing.T) {
-	gb, dt, ok := gcpModelPoolDisk("adhar-worker-models-0")
+	gb, dt, ok := gcpModelPoolDisk("adhar-worker-models-0", "a2-ultragpu-1g")
 	if !ok || gb != 200 || dt != "pd-balanced" {
-		t.Fatalf("models disk = %d %q %v", gb, dt, ok)
+		t.Fatalf("GPU models disk = %d %q %v", gb, dt, ok)
 	}
-	if _, _, ok := gcpModelPoolDisk("adhar-worker-workers-0"); ok {
+	// A CPU models node holds GGUF weights, not a GPU checkpoint: half the SSD.
+	if gb, dt, ok := gcpModelPoolDisk("adhar-worker-models-0", "n2-highmem-8"); !ok || gb != 100 || dt != "pd-balanced" {
+		t.Fatalf("CPU models disk = %d %q %v", gb, dt, ok)
+	}
+	if _, _, ok := gcpModelPoolDisk("adhar-worker-workers-0", "e2-highmem-8"); ok {
 		t.Error("a general worker got the models disk")
 	}
 	spec := &types.ClusterSpec{ControlPlane: types.ControlPlaneSpec{Replicas: 1}, NodeGroups: []types.NodeGroupSpec{

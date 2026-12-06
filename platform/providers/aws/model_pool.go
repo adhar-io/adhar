@@ -48,10 +48,11 @@ func awsStandardFamily(instanceType string) bool {
 }
 
 // awsModelPoolRoot is the root volume of a node of nodeGroup: a models-pool
-// node gets at least the pool's size, on gp3 when the configured type is a
+// node gets at least the pool's size for its instance type (a GPU node's is
+// larger: provider.ModelPoolDisk), on gp3 when the configured type is a
 // magnetic one (standard, st1, sc1), so its model cache never sits on HDD.
-func awsModelPoolRoot(nodeGroup string, size int32, volType ec2types.VolumeType) (int32, ec2types.VolumeType) {
-	gb, dt, ok := provider.ModelPoolDisk("aws", nodeGroup)
+func awsModelPoolRoot(nodeGroup, instanceType string, size int32, volType ec2types.VolumeType) (int32, ec2types.VolumeType) {
+	gb, dt, ok := provider.ModelPoolDisk("aws", nodeGroup, instanceType)
 	if !ok {
 		return size, volType
 	}

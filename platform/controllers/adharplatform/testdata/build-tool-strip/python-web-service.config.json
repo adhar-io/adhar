@@ -1,0 +1,100 @@
+{
+  "architecture": "amd64",
+  "config": {
+    "Entrypoint": [
+      "/cnb/process/web"
+    ],
+    "Env": [
+      "PATH=/cnb/process:/cnb/lifecycle:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "CNB_LAYERS_DIR=/layers",
+      "CNB_APP_DIR=/workspace/source",
+      "CNB_PLATFORM_API=0.12",
+      "CNB_DEPRECATION_MODE=quiet"
+    ],
+    "Labels": {
+      "io.buildpacks.build.metadata": "{\"buildpacks\":[{\"id\":\"paketo-buildpacks/ca-certificates\",\"version\":\"3.14.8\",\"homepage\":\"https://github.com/paketo-buildpacks/ca-certificates\"},{\"id\":\"paketo-buildpacks/cpython\",\"version\":\"1.19.2\"},{\"id\":\"paketo-buildpacks/pip\",\"version\":\"0.30.4\"},{\"id\":\"paketo-buildpacks/pip-install\",\"version\":\"0.7.55\"},{\"id\":\"paketo-buildpacks/python-start\",\"version\":\"0.18.10\",\"homepage\":\"https://github.com/paketo-buildpacks/python-start\"},{\"id\":\"paketo-buildpacks/procfile\",\"version\":\"5.15.10\",\"homepage\":\"https://github.com/paketo-buildpacks/procfile\"}],\"launcher\":{\"version\":\"0.21.30\",\"source\":{\"git\":{\"repository\":\"github.com/buildpacks/lifecycle\",\"commit\":\"1a64ca17\"}}},\"processes\":[{\"type\":\"web\",\"command\":[\"opentelemetry-instrument gunicorn --bind \\\"0.0.0.0:${PORT}\\\" app:app\"],\"args\":null,\"direct\":false,\"buildpackID\":\"paketo-buildpacks/procfile\"}],\"buildpack-default-process-type\":\"web\"}",
+      "io.buildpacks.lifecycle.metadata": "{\"app\":[{\"sha\":\"sha256:5559f935b41f65752e6125be74a26b6bee2be37b15008444aa30f8208d78eb38\"}],\"sbom\":{\"sha\":\"sha256:9a01393c478fc205e21be55f8d94c3d472442a7eccfdb27fcb86752caf67e610\"},\"buildpacks\":[{\"key\":\"paketo-buildpacks/ca-certificates\",\"version\":\"3.14.8\",\"layers\":{\"helper\":{\"sha\":\"sha256:bd810256fbaef36ef2af7812e62bc1a439fa2a09c4d301694d1f777d4be74845\",\"data\":{\"buildpackInfo\":{\"clear-env\":false,\"description\":\"A Cloud Native Buildpack that adds custom CA certificates to a build and a created image\",\"homepage\":\"https://github.com/paketo-buildpacks/ca-certificates\",\"id\":\"paketo-buildpacks/ca-certificates\",\"keywords\":[\"ca-certificates\",\"trust\",\"certificates\"],\"licenses\":[{\"type\":\"Apache-2.0\",\"uri\":\"https://github.com/paketo-buildpacks/ca-certificates/blob/main/LICENSE\"}],\"name\":\"Paketo Buildpack for CA Certificates\",\"sbom-formats\":[\"application/vnd.cyclonedx+json\",\"application/vnd.syft+json\"],\"version\":\"3.14.8\"},\"helperNames\":[\"ca-certificates-helper\"]},\"build\":false,\"launch\":true,\"cache\":false}}},{\"key\":\"paketo-buildpacks/cpython\",\"version\":\"1.19.2\",\"layers\":{\"cpython\":{\"sha\":\"sha256:59c91f23066c3f5c627d5416b9157cf3bb2c6b3d8b51d28340589eed239b0eb8\",\"data\":{\"dependency-sha\":\"sha256:ba355f69959236be78b3a11a4f13479c01449423645d575a78bb40cad3c04328\"},\"build\":true,\"launch\":true,\"cache\":true}}},{\"key\":\"paketo-buildpacks/pip\",\"version\":\"0.30.4\",\"layers\":{}},{\"key\":\"paketo-buildpacks/pip-install\",\"version\":\"0.7.55\",\"layers\":{\"packages\":{\"sha\":\"sha256:dabdd9879998bac45a37c06367bebd09058b709c4fc095500d140c5e44918071\",\"data\":{},\"build\":false,\"launch\":true,\"cache\":true}}},{\"key\":\"paketo-buildpacks/python-start\",\"version\":\"0.18.10\",\"layers\":{}},{\"key\":\"paketo-buildpacks/procfile\",\"version\":\"5.15.10\",\"layers\":{}}],\"config\":{\"sha\":\"sha256:42a73dd14d664bb3bf53a40fe94a09936ca49d110e0ccd0dcc355873e819311f\"},\"launcher\":{\"sha\":\"sha256:84d9c9fa41d4368ee35d52064a58d189381d5239024a6c239cb43dcf13d88ba7\"},\"process-types\":{\"sha\":\"sha256:83d85471d9f8a3834b4e27cf701e3f0aef220cc816d9c173c7d32cd73909a590\"},\"runImage\":{\"topLayer\":\"sha256:09496ace6ef819daac8cf971458e4cb88f6540cebf25f73df891e3bcadea03ef\",\"reference\":\"index.docker.io/paketobuildpacks/run-jammy-base@sha256:eb886a510ce0a27ffa19182124f8848591c007fe18d58ef315b7f922364db52a\",\"image\":\"index.docker.io/paketobuildpacks/run-jammy-base:latest\"},\"stack\":{\"runImage\":{\"image\":\"index.docker.io/paketobuildpacks/run-jammy-base:latest\"}}}",
+      "io.buildpacks.project.metadata": "{}",
+      "io.buildpacks.stack.description": "ubuntu:jammy with some common dependencies like tzdata and openssl",
+      "io.buildpacks.stack.distro.name": "ubuntu",
+      "io.buildpacks.stack.distro.version": "22.04",
+      "io.buildpacks.stack.homepage": "https://github.com/paketo-buildpacks/jammy-base-stack",
+      "io.buildpacks.stack.id": "io.buildpacks.stacks.jammy",
+      "io.buildpacks.stack.maintainer": "Paketo Buildpacks",
+      "io.buildpacks.stack.metadata": "{}",
+      "io.buildpacks.stack.released": "2026-11-28T03:59:01Z",
+      "org.opencontainers.image.source": "https://github.com/paketo-buildpacks/jammy-base-stack",
+      "org.opencontainers.image.version": "22.04"
+    },
+    "User": "1002:1000",
+    "WorkingDir": "/workspace/source"
+  },
+  "created": "1980-01-01T00:00:01Z",
+  "history": [
+    {
+      "created": "1980-01-01T00:00:01Z",
+      "created_by": "/bin/sh -c #(nop) ADD file:577abcbf057cdd5d520b6dbfa56d772c9fb1fa3dd63cb6db8942d63dfc9d902b in / "
+    },
+    {
+      "comment": "buildkit.dockerfile.v0",
+      "created": "1980-01-01T00:00:01Z",
+      "created_by": "RUN |3 sources=    deb http://archive.ubuntu.com/ubuntu jammy main universe multiverse\n    deb http://archive.ubuntu.com/ubuntu jammy-updates main universe multiverse\n    deb http://archive.ubuntu.com/ubuntu jammy-security main universe multiverse\n     packages=ca-certificates libexpat1 libssl3 libyaml-0-2 netbase openssl tzdata zlib1g fontconfig  package_args=--no-install-recommends /bin/sh -c echo \"$sources\" > /etc/apt/sources.list &&   echo \"Package: $packages\\nPin: release c=multiverse\\nPin-Priority: -1\\n\\nPackage: $packages\\nPin: release c=restricted\\nPin-Priority: -1\\n\" > /etc/apt/preferences &&   echo \"debconf debconf/frontend select noninteractive\" | debconf-set-selections &&   export DEBIAN_FRONTEND=noninteractive &&   apt-get -y $package_args update &&   apt-get -y $package_args upgrade &&   apt-get -y $package_args install locales &&   locale-gen en_US.UTF-8 &&   update-locale LANG=en_US.UTF-8 LANGUAGE=en_US.UTF-8 LC_ALL=en_US.UTF-8 &&   apt-get -y $package_args install $packages &&   find /usr/share/doc/*/* ! -name copyright | xargs rm -rf &&   rm -rf     /usr/share/man/* /usr/share/info/*     /usr/share/groff/* /usr/share/lintian/* /usr/share/linda/*     /var/lib/apt/lists/* /tmp/* /etc/apt/preferences &&   rm /etc/os-release && cat /usr/lib/os-release |     sed -e 's#PRETTY_NAME=.*#PRETTY_NAME=\"Paketo Buildpacks Base Jammy\"#'         -e 's#HOME_URL=.*#HOME_URL=\"https://github.com/paketo-buildpacks/jammy-base-stack\"#'         -e 's#SUPPORT_URL=.*#SUPPORT_URL=\"https://github.com/paketo-buildpacks/jammy-base-stack/blob/main/README.md\"#'         -e 's#BUG_REPORT_URL=.*#BUG_REPORT_URL=\"https://github.com/paketo-buildpacks/jammy-base-stack/issues/new\"#'   > /etc/os-release && rm /usr/lib/os-release # buildkit"
+    },
+    {
+      "created": "1980-01-01T00:00:01Z"
+    },
+    {
+      "created": "1980-01-01T00:00:01Z"
+    },
+    {
+      "created": "1980-01-01T00:00:01Z",
+      "created_by": "Layer: 'helper', Created by buildpack: paketo-buildpacks/ca-certificates@3.14.8"
+    },
+    {
+      "created": "1980-01-01T00:00:01Z",
+      "created_by": "Layer: 'cpython', Created by buildpack: paketo-buildpacks/cpython@1.19.2"
+    },
+    {
+      "created": "1980-01-01T00:00:01Z",
+      "created_by": "Layer: 'packages', Created by buildpack: paketo-buildpacks/pip-install@0.7.55"
+    },
+    {
+      "created": "1980-01-01T00:00:01Z",
+      "created_by": "Software Bill-of-Materials"
+    },
+    {
+      "created": "1980-01-01T00:00:01Z",
+      "created_by": "Application Layer"
+    },
+    {
+      "created": "1980-01-01T00:00:01Z",
+      "created_by": "Buildpacks Application Launcher"
+    },
+    {
+      "created": "1980-01-01T00:00:01Z",
+      "created_by": "Buildpacks Launcher Config"
+    },
+    {
+      "created": "1980-01-01T00:00:01Z",
+      "created_by": "Buildpacks Process Types"
+    }
+  ],
+  "os": "linux",
+  "rootfs": {
+    "diff_ids": [
+      "sha256:af272fa34b9eaf77b9456d49daa4d157829b4e27b91a79d1fe5602a1556635ad",
+      "sha256:08ffb312f8e22f33b9f08baaf26a2e125fbc2a7e207eaf375afc95a3292213ac",
+      "sha256:0bb65f8f7bf73359da4fa9f9393d661ef73a592e68b4025b9cf6a5c01273f592",
+      "sha256:09496ace6ef819daac8cf971458e4cb88f6540cebf25f73df891e3bcadea03ef",
+      "sha256:bd810256fbaef36ef2af7812e62bc1a439fa2a09c4d301694d1f777d4be74845",
+      "sha256:59c91f23066c3f5c627d5416b9157cf3bb2c6b3d8b51d28340589eed239b0eb8",
+      "sha256:dabdd9879998bac45a37c06367bebd09058b709c4fc095500d140c5e44918071",
+      "sha256:9a01393c478fc205e21be55f8d94c3d472442a7eccfdb27fcb86752caf67e610",
+      "sha256:5559f935b41f65752e6125be74a26b6bee2be37b15008444aa30f8208d78eb38",
+      "sha256:84d9c9fa41d4368ee35d52064a58d189381d5239024a6c239cb43dcf13d88ba7",
+      "sha256:42a73dd14d664bb3bf53a40fe94a09936ca49d110e0ccd0dcc355873e819311f",
+      "sha256:83d85471d9f8a3834b4e27cf701e3f0aef220cc816d9c173c7d32cd73909a590"
+    ],
+    "type": "layers"
+  }
+}

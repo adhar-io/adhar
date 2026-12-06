@@ -134,7 +134,10 @@ var knownMissingImages = map[string]string{
 	"quay.io/minio/mc:RELEASE.2024-11-21T17-21-54Z":    "data/minio, as above",
 }
 
-var imageLine = regexp.MustCompile(`(?m)^\s*(?:-\s*)?image:\s*["']?([^"'\s#]+)`)
+// YAML `image:` lines AND the HCL `<x>_image = "…"` / `image = "…"` assignments
+// of the Coder templates carried inside ConfigMaps: the envbuilder pin lived
+// there, was a tag that never existed, and this check could not see it.
+var imageLine = regexp.MustCompile(`(?m)^\s*(?:-\s*)?(?:image:\s*|[a-z_]*image\s*=\s*)["']?([^"'\s#]+)`)
 
 // pinnedImageRefs returns the literal image references in a manifest: those
 // with a tag or digest and no template syntax left in them.

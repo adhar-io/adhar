@@ -48,12 +48,18 @@ spec:
     cacheSize: 120Gi
     resources:
       requests:
-        cpu: "3"
+        cpu: "4"
         memory: 40Gi
       limits:
         memory: 46Gi
     images:
       vllm: vllm/vllm-openai:qwen4@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286
+    engineArgs:
+      llamacpp:
+        - --threads
+        - "4"
+        - --threads-batch
+        - "4"
 ---
 apiVersion: platform.adhar.io/v1alpha1
 kind: Model
@@ -92,7 +98,7 @@ spec:
     cacheSize: 20Gi
     resources:
       requests:
-        cpu: "1"
+        cpu: "2"
         memory: 6Gi
       limits:
         memory: 8Gi
@@ -102,6 +108,10 @@ spec:
         - "off"
         - --cache-ram
         - "1024"
+        - --threads
+        - "2"
+        - --threads-batch
+        - "2"
 ---
 apiVersion: platform.adhar.io/v1alpha1
 kind: Model
@@ -138,7 +148,13 @@ spec:
     cacheSize: 5Gi
     resources:
       requests:
-        cpu: 500m
+        cpu: "1"
         memory: 3Gi
       limits:
         memory: 4Gi
+    engineArgs:
+      llamacpp:
+        - --threads
+        - "1"
+        - --threads-batch
+        - "1"

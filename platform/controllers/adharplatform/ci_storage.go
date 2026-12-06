@@ -30,6 +30,7 @@ import (
 
 	"adhar-io/adhar/api/v1alpha1"
 	"adhar-io/adhar/globals"
+	provider "adhar-io/adhar/platform/providers"
 )
 
 // reconcileCIStorageClass publishes globals.CIStorageClass (see its comment):
@@ -137,24 +138,44 @@ func (r *AdharPlatformReconciler) storageClassInUse(ctx context.Context, name st
 	return false, nil
 }
 
-// reconcileLocalBlockStorageClass publishes globals.BlockStorageClass on a Kind
-// cluster, as a copy of the default class.
+// reconcileBlockStorageClass publishes globals.BlockStorageClass, as a copy of
+// the default class, on every cluster whose cloud integration does not create
+// it (blockClassFromCloudIntegration).
 //
-// The name is a contract: a package that must not live on a node-local volume
-// in the cloud (Nexus, whose published versions cannot be re-published) asks
-// for `adhar-block` by name. Cloud clusters get that class from the
-// cloud-integration steps; a Kind cluster had no such class at all, so the
-// claim stayed Pending with `storageclass "adhar-block" not found`, the Nexus
-// pod never scheduled, `nexus-credentials` was never published, and the
-// adhar-kit / adhar-ui release pipelines waited on it forever (2026-11-18). On
-// one node there is nothing to be durable against, so the default class is the
-// honest answer to the same request.
+// The name is a contract: the stores that must not live on a node-local volume
+// — Nexus (published versions cannot be re-published), RustFS (every backup),
+// the Harbor registry and Loki (they grow until the node is DiskPressure) — ask
+// for `adhar-block` by name. Self-managed AWS, Azure, GCP and DigitalOcean
+// clusters get it from their cloud-integration steps. Everything else had no
+// such class at all, so the claim stayed Pending with `storageclass
+// "adhar-block" not found`: on Kind the Nexus pod never scheduled,
+// `nexus-credentials` was never published, and the adhar-kit / adhar-ui
+// release pipelines waited on it forever (2026-11-18). There the default class
+// is the honest answer to the same request:
 //
-// Kind only: on a cloud the real class arrives from the cloud-integration
-// steps, and an alias created first would hold the name with the wrong
-// provisioner — parameters are immutable, so the real one could not replace it.
-func (r *AdharPlatformReconciler) reconcileLocalBlockStorageClass(ctx context.Context, platform *v1alpha1.AdharPlatform) error {
-	if platform.Spec.Provider != v1alpha1.ProviderKind {
+//   - Kind: one node, nothing to be durable against (local-path);
+//   - Civo compute: no block CSI can run on a kubeadm cluster
+//     (civo/cloud_integration.go), so node-local is all there is;
+//   - Civo managed: node-local is the default because of the account's
+//     40-volume quota (managed_storage.go), which the block stores would spend;
+//   - any other managed cluster: the default IS the cloud's block class (gp2 /
+//     managed-csi / standard-rwo / do-block-storage);
+//   - provided, custom: whatever default the cluster's owner chose.
+//
+// Never on a self-managed AWS, Azure, GCP or DigitalOcean cluster: the real
+// class arrives from the cloud-integration steps, and an alias created first
+// would hold the name with the wrong provisioner — parameters are immutable,
+// so the real one could not replace it.
+func (r *AdharPlatformReconciler) reconcileBlockStorageClass(ctx context.Context, platform *v1alpha1.AdharPlatform) error {
+	providerName, mode := string(platform.Spec.Provider), ""
+	cm := &corev1.ConfigMap{}
+	if err := r.Get(ctx, client.ObjectKey{Name: globals.ClusterSpecConfigMapName, Namespace: globals.AdharSystemNamespace}, cm); err == nil {
+		if p := cm.Data["provider"]; p != "" {
+			providerName = p
+		}
+		mode = cm.Data[globals.ClusterSpecClusterModeKey]
+	}
+	if blockClassFromCloudIntegration(providerName, mode) {
 		return nil
 	}
 	current := &storagev1.StorageClass{}
@@ -173,4 +194,23 @@ func (r *AdharPlatformReconciler) reconcileLocalBlockStorageClass(ctx context.Co
 	alias.Name = globals.BlockStorageClass
 	alias.Parameters = maps.Clone(source.Parameters)
 	return r.Create(ctx, alias)
+}
+
+// blockClassFromCloudIntegration reports whether the cluster's cloud
+// integration creates globals.BlockStorageClass itself: a self-managed
+// (`clusterMode: compute`, the default) cluster on AWS, Azure, GCP or
+// DigitalOcean, whose integration installs the cloud's block CSI driver and
+// publishes adhar-block over it. Every other cluster — Kind, Civo (no block CSI
+// on compute, a 40-volume quota on managed), any managed or provided cluster,
+// custom hosts — gets the controller's alias (reconcileBlockStorageClass).
+func blockClassFromCloudIntegration(providerName, clusterMode string) bool {
+	mode, err := provider.NormalizeClusterMode(clusterMode)
+	if err != nil || mode != provider.ClusterModeCompute {
+		return false
+	}
+	switch provider.CanonicalProviderName(providerName) {
+	case "aws", "azure", "gcp", "gke", "digitalocean":
+		return true
+	}
+	return false
 }

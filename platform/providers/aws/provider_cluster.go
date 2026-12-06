@@ -169,7 +169,11 @@ func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName 
 
 	// Create master nodes
 	log.Printf("⎔ Creating master nodes (%d instances)...\n", spec.ControlPlane.Replicas)
-	masterNodes, err := p.createMasterNodes(ctx, publicSubnetID, sgID, clusterName, spec)
+	// A NEW cluster: CreateCluster runs only when no cluster of this name exists
+	// (provider.ProvisionEnvironment reuses an existing one), so it gets simple
+	// names. A cluster built earlier keeps its own (awsNamingFromMasters).
+	naming := awsSimpleNaming(clusterName)
+	masterNodes, err := p.createMasterNodes(ctx, publicSubnetID, sgID, clusterName, spec, naming)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create master nodes: %w", err)
 	}
@@ -180,7 +184,7 @@ func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName 
 	var workerNodes []NodeInfo
 	if len(spec.NodeGroups) > 0 {
 		log.Printf("▸ Creating worker nodes (%d instances)...\n", spec.NodeGroups[0].Replicas)
-		workerNodes, err = p.createWorkerNodes(ctx, publicSubnetID, sgID, clusterName, spec)
+		workerNodes, err = p.createWorkerNodes(ctx, publicSubnetID, sgID, clusterName, spec, naming)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create worker nodes: %w", err)
 		}
@@ -228,10 +232,20 @@ func (p *Provider) setupKubernetesCluster(ctx context.Context, spec *types.Clust
 	log.Printf("▸ Running kubeadm init on primary master %s...\n", primaryMaster.InstanceId)
 	// External cloud provider: the kubelet defers node initialisation to the
 	// AWS cloud-controller-manager installed right after the joins.
-	if err := provider.EnableExternalCloudProvider(signer, awsSSHUser, primaryMaster.PublicIP, primaryMaster.PrivateIP, true, false, primaryMaster.PrivateDNSName); err != nil {
+	//
+	// The node registers under the name the cluster's scheme gives it — the
+	// Name tag plus a providerID for a cluster built with simple names — and
+	// kubeadm is told the same name, or `kubeadm init` dies at
+	// mark-control-plane looking for a node registered under another one.
+	naming := awsNamingFromMasters(cluster.Name, infrastructure.MasterNodes)
+	masterID, masterNode, err := naming.identity(primaryMaster)
+	if err != nil {
+		return fmt.Errorf("control plane: %w", err)
+	}
+	if err := provider.EnableExternalCloudProvider(signer, awsSSHUser, primaryMaster.PublicIP, primaryMaster.PrivateIP, true, false, masterID); err != nil {
 		return fmt.Errorf("control plane %s: %w", primaryMaster.InstanceId, err)
 	}
-	joinCmd, err := provider.KubeadmInitMaster(signer, awsSSHUser, primaryMaster.PublicIP, primaryMaster.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, primaryMaster.PrivateDNSName)
+	joinCmd, err := provider.KubeadmInitMaster(signer, awsSSHUser, primaryMaster.PublicIP, primaryMaster.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, masterNode)
 	if err != nil {
 		return fmt.Errorf("failed to initialize primary master: %w", err)
 	}
@@ -249,10 +263,14 @@ func (p *Provider) setupKubernetesCluster(ctx context.Context, spec *types.Clust
 		if err := provider.WaitForNodePrep(ctx, signer, awsSSHUser, worker.PublicIP, 15*time.Minute); err != nil {
 			return fmt.Errorf("worker node %s not ready: %w", worker.InstanceId, err)
 		}
-		if err := provider.EnableWorkerKubelet(signer, awsSSHUser, worker.PublicIP, worker.PrivateIP, true, true, provider.WorkerRegistration(worker.Name), worker.PrivateDNSName); err != nil {
+		workerID, workerNode, err := naming.identity(worker)
+		if err != nil {
+			return fmt.Errorf("worker node: %w", err)
+		}
+		if err := provider.EnableWorkerKubelet(signer, awsSSHUser, worker.PublicIP, worker.PrivateIP, true, true, provider.WorkerRegistration(worker.Name), workerID); err != nil {
 			return fmt.Errorf("worker node %s: %w", worker.InstanceId, err)
 		}
-		if err := provider.KubeadmJoinWorker(signer, awsSSHUser, worker.PublicIP, joinCmd, worker.PrivateDNSName); err != nil {
+		if err := provider.KubeadmJoinWorker(signer, awsSSHUser, worker.PublicIP, joinCmd, workerNode); err != nil {
 			return fmt.Errorf("failed to join worker node %s: %w", worker.InstanceId, err)
 		}
 	}

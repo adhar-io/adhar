@@ -20,7 +20,7 @@ func civoWorker(id, host, priv string, created time.Time) civogo.Instance {
 // still joining, or that cannot be dated, must never be discarded.
 func TestCivoWorkerVMsFeedTheJoinedPlanner(t *testing.T) {
 	now := time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
-	prefix := "adhar-dev-worker-"
+	group := computeNaming{cluster: "dev", legacy: true}.group("worker")
 	workers := []civogo.Instance{
 		civoWorker("i1", "adhar-dev-worker-1", "192.168.1.11", now.Add(-48*time.Hour)),
 		civoWorker("i2", "adhar-dev-worker-2", "192.168.1.12", now.Add(-2*time.Hour)),   // never joined
@@ -28,7 +28,7 @@ func TestCivoWorkerVMsFeedTheJoinedPlanner(t *testing.T) {
 		civoWorker("i4", "adhar-dev-worker-4", "192.168.1.14", time.Time{}),             // undatable
 		civoWorker("i9", "adhar-dev-gpu-1", "192.168.1.19", now.Add(-48*time.Hour)),     // another group
 	}
-	vms := civoWorkerVMs(prefix, workers, now)
+	vms := civoWorkerVMs(group, workers, now)
 	want := []provider.WorkerVM{
 		{Name: "adhar-dev-worker-1", Addrs: []string{"192.168.1.11", "74.220.0.11"}},
 		{Name: "adhar-dev-worker-2", Addrs: []string{"192.168.1.12", "74.220.0.12"}},
@@ -42,7 +42,7 @@ func TestCivoWorkerVMsFeedTheJoinedPlanner(t *testing.T) {
 		Names:     map[string]bool{"adhar-dev-master-1": true, "adhar-dev-worker-1": true, "adhar-dev-gpu-1": true},
 		Addresses: map[string]bool{"192.168.1.2": true, "192.168.1.11": true, "192.168.1.19": true},
 	}
-	plan := provider.PlanJoinedWorkers(prefix, vms, joined, 4)
+	plan := provider.PlanJoinedGroup(group, vms, joined, 4)
 	if !reflect.DeepEqual(plan.Discard, []string{"adhar-dev-worker-2"}) || !reflect.DeepEqual(plan.Add, []string{"adhar-dev-worker-5"}) {
 		t.Fatalf("want worker-2 discarded and worker-5 added; got %+v", plan)
 	}
@@ -101,9 +101,9 @@ func TestCivoScalePlansAgainstJoinedNodes(t *testing.T) {
 		t.Error("scaleComputeWorkers still plans from the instance list (WorkerScalePlan); an unjoined instance then counts as a worker forever")
 	}
 	ji := strings.Index(body, "provider.KubeadmJoinedNodes(")
-	pi := strings.Index(body, "provider.PlanJoinedWorkers(prefix, civoWorkerVMs(")
+	pi := strings.Index(body, "provider.PlanJoinedGroup(group, civoWorkerVMs(")
 	if ji < 0 || pi < 0 || ji > pi {
-		t.Fatal("scaleComputeWorkers must ask the control plane for its nodes and then plan with PlanJoinedWorkers over civoWorkerVMs")
+		t.Fatal("scaleComputeWorkers must ask the control plane for its nodes and then plan with PlanJoinedGroup over civoWorkerVMs")
 	}
 	d := strings.Index(body, "range civoInstancesToDiscard(plan.Discard")
 	if d < 0 {

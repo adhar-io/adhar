@@ -92,8 +92,11 @@ providers:
       # 32 GiB (a 2-vCPU one lost leader election, 2026-10-11).
       controlPlaneMachineType: Standard_E4bds_v5  # 4 vCPU / 32 GiB (the default)
       workerMachineType: Standard_E8bds_v5        # default, 8 vCPU / 64 GiB, 16 data-disk slots
-      # Azure reads disk settings ONLY here. Node-local volumes and the ~35 GiB
-      # image cache share the OS disk.
+      # Azure reads disk settings ONLY here. The OS disk holds the ~35 GiB image
+      # cache and the small node-local volumes; RustFS, Harbor's registry and Loki
+      # are data disks of their own (adhar-block). 256 stays: Premium SSD performs
+      # by TIER, and 256 GiB is a P15 (1,100 IOPS / 125 MB/s) where 128 would be a
+      # P10 at less than half the IOPS.
       diskSizeGb: 256
       diskType: Premium_LRS                   # premium SSD (default); Standard_LRS is a spinning disk
       # imagePublisher: Canonical          # default Ubuntu 22.04: imageOffer 0001-com-ubuntu-server-jammy, imageSku 22_04-lts-gen2

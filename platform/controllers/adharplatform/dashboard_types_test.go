@@ -20,7 +20,7 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-var dashboardTypes = []string{"backend-jvm", "backend-generic", "frontend", "fullstack", "batch-jvm"}
+var dashboardTypes = []string{"backend-jvm", "backend-generic", "frontend", "fullstack", "batch-jvm", "temporal-jvm"}
 
 // composedDashboardConfigMap renders the composition for app `cart` and returns
 // the dashboard ConfigMap.
@@ -71,6 +71,13 @@ func TestEachApplicationGetsTheDashboardOfItsKind(t *testing.T) {
 		{name: "auto defers to the label", params: "    dashboard: {type: auto}\n", labels: map[string]any{"adhar.io/dashboard-type": "backend-jvm"}, want: "backend-jvm"},
 		{name: "auto defers to inference", params: "    type: web\n    dashboard: {type: auto}\n", want: "frontend"},
 		{name: "an unknown label value is ignored", labels: map[string]any{"adhar.io/dashboard-type": "cobol", "adhar.io/frontend": "true"}, want: "frontend"},
+		// A durable worker (design 0029 §6.5, §11.2 item 4) serves no traffic: whatever
+		// its template stamped (the first template shipped backend-jvm) or its field
+		// says, it gets the worker's dashboard, as a batch app gets batch-jvm.
+		{name: "the template's temporal-jvm label", labels: map[string]any{"adhar.io/dashboard-type": "temporal-jvm"}, want: "temporal-jvm"},
+		{name: "a durable worker labelled backend-jvm", params: "    type: worker\n", labels: map[string]any{"adhar.io/workload": "durable-worker", "adhar.io/dashboard-type": "backend-jvm"}, want: "temporal-jvm"},
+		{name: "a durable worker beats the field", params: "    dashboard: {type: backend-generic}\n", labels: map[string]any{"adhar.io/workload": "durable-worker"}, want: "temporal-jvm"},
+		{name: "another workload label is not a worker", labels: map[string]any{"adhar.io/workload": "durable-workers"}, want: "backend-generic"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cm := composedDashboardConfigMap(t, tc.params, tc.labels)
@@ -156,6 +163,17 @@ func TestEachDashboardTemplateCarriesOnlyItsKindsSections(t *testing.T) {
 			want: []string{`label_adhar_io_application="cart"`, "kube_job_failed", "kube_job_complete", "kube_job_status_start_time",
 				"kube_pod_container_status_terminated_reason", "spring_batch_item_read", "adhar_batch_items_dead_lettered", "adhar_batch_last_commit", "jvm_memory_used_bytes"},
 			forbidden: []string{scrapedRED, faro, "rollout_info", "nodejs_", "kube_pod_status_ready"},
+		},
+		"temporal-jvm": {
+			rows: []string{"Overview", "Workflows", "Activities", "Worker, Task Queue & Server Calls", "JVM", "Saturation & Resources", "Logs (Loki)", "Traces (Tempo)"},
+			// Design 0029 §11.2 item 2 and §10.4: the non-determinism signal, schedule-to-start,
+			// slots, pollers, sticky cache, the task queue, and the JVM. The Kubernetes
+			// namespace is `namespace` (the PodMonitor renamed the SDK's to temporal_namespace).
+			want: []string{"temporal_workflow_task_execution_failed_total{", "temporal_worker_task_slots_available{",
+				"temporal_num_pollers{", "temporal_sticky_cache_size{", "temporal_workflow_task_schedule_to_start_latency_seconds_bucket{",
+				"temporal_activity_schedule_to_start_latency_seconds_bucket{", "temporal_activity_execution_failed_total{",
+				"max by (task_queue)", `namespace="$env"`, "jvm_memory_used_bytes"},
+			forbidden: []string{scrapedRED, faro, "nodejs_", "hikaricp_", "adhar_business_", "kube_job_", "exported_namespace", "$slo"},
 		},
 	}
 	for _, kind := range dashboardTypes {
@@ -363,7 +381,7 @@ func TestTheApplicationXRDNamesEveryDashboardTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(gen), `TYPES = ("backend-jvm", "backend-generic", "frontend", "fullstack", "batch-jvm")`) {
+	if !strings.Contains(string(gen), `TYPES = ("backend-jvm", "backend-generic", "frontend", "fullstack", "batch-jvm", "temporal-jvm")`) {
 		t.Error("the generator's TYPES no longer match the templates the composition selects between")
 	}
 }

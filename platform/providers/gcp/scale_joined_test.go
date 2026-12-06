@@ -33,7 +33,7 @@ func TestGCPWorkerVMsFeedTheJoinedPlanner(t *testing.T) {
 		{InstanceName: "prod-worker-workers-4", PrivateIP: "10.0.0.14"},                                       // undatable, not a node
 		{InstanceName: "prod-worker-gpu-1", PrivateIP: "10.0.0.21", CreatedAt: now.Add(-48 * time.Hour)},      // another group
 	}
-	vms := gcpWorkerVMs(prefix, nodes, now)
+	vms := gcpWorkerVMs(gcpNaming{cluster: "prod", legacy: true}.group("workers"), nodes, now)
 	want := []provider.WorkerVM{
 		{Name: "prod-worker-workers-1", Addrs: []string{"10.0.0.11", "34.1.1.1"}, Young: false},
 		{Name: "prod-worker-workers-2", Addrs: []string{"10.0.0.12"}, Young: false},
@@ -78,11 +78,11 @@ func TestScaleWorkersPlansAgainstJoinedNodes(t *testing.T) {
 		t.Error("scaleWorkers still plans from the instance list (WorkerScalePlan); an unjoined instance then counts as a worker forever")
 	}
 	ji := strings.Index(body, "provider.KubeadmJoinedNodes(")
-	pi := strings.Index(body, "provider.PlanJoinedWorkers(")
+	pi := strings.Index(body, "provider.PlanJoinedGroup(")
 	if ji < 0 || pi < 0 || ji > pi {
-		t.Fatal("scaleWorkers must ask the control plane for its nodes (KubeadmJoinedNodes) and then plan with PlanJoinedWorkers")
+		t.Fatal("scaleWorkers must ask the control plane for its nodes (KubeadmJoinedNodes) and then plan with PlanJoinedGroup")
 	}
-	if !strings.Contains(body, "gcpWorkerVMs(prefix, infra.WorkerNodes") {
+	if !strings.Contains(body, "gcpWorkerVMs(group, infra.WorkerNodes") {
 		t.Error("scaleWorkers must build the planner's VMs with gcpWorkerVMs")
 	}
 	d := strings.Index(body, "range plan.Discard")
@@ -120,7 +120,7 @@ func TestGCPWorkerDiscoveryRecordsCreationTime(t *testing.T) {
 		t.Error("a created instance records no creation time")
 	}
 	body := gcpFunc(t, "scaleWorkers")
-	if d, p := strings.Index(body, "p.dateWorkers(ctx, prefix, infra.WorkerNodes)"), strings.Index(body, "provider.PlanJoinedWorkers("); d < 0 || d > p {
+	if d, p := strings.Index(body, "p.dateWorkers(ctx, group, infra.WorkerNodes)"), strings.Index(body, "provider.PlanJoinedGroup("); d < 0 || d > p {
 		t.Error("workers recorded without a creation time must be dated before planning")
 	}
 }

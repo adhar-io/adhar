@@ -780,6 +780,28 @@ func (s BuildCustomizationSpec) SkippedRouteEnvironments() []string {
 	return out
 }
 
+// CoderAppsLabel is the label Coder's workspace ports and subdomain apps hang
+// off: `<port>--<agent>--<workspace>--<owner>.coder.<host>`, the
+// CODER_WILDCARD_ACCESS_URL `*.` + the host of CODER_ACCESS_URL
+// (packages/application/coder/values.yaml).
+const CoderAppsLabel = "coder"
+
+// CoderAppsHost is the zone of the Gateway listener that puts
+// `*.coder.<host>` on the edge certificate, so a dev server in a cloud
+// development environment opens on its own origin with a trusted certificate.
+// `*.<host>` cannot cover it: a TLS wildcard matches exactly one label.
+//
+// Empty when the host's first label is already `coder`, for the reason
+// RouteEnvironments skips such an environment: `*.coder.coder.<zone>` is a
+// name Let's Encrypt refuses as recursive, and every listener name goes into
+// ONE certificate, so that single name would fail the whole order.
+func (s BuildCustomizationSpec) CoderAppsHost() string {
+	if s.Host == "" || routeEnvironmentCollidesWithHost(CoderAppsLabel, s.Host) {
+		return ""
+	}
+	return CoderAppsLabel + "." + s.Host
+}
+
 func routeEnvironmentCollidesWithHost(env, host string) bool {
 	first, _, _ := strings.Cut(strings.ToLower(host), ".")
 	return first != "" && first == strings.ToLower(env)

@@ -34,6 +34,22 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
+  # adhar-block, NOT the node-local default. This is the largest volume on the
+  # platform and it never stops growing (every backup lands here), so on the
+  # node's own disk it was the first thing to push a worker into DiskPressure
+  # beside the image cache — and a node-local copy of every backup does not
+  # survive the node it is on. One attach slot buys both back. adhar-block
+  # exists on every cluster (each cloud's integration creates it; the
+  # controller aliases the default class elsewhere: reconcileBlockStorageClass).
+  #
+  # ⚠️ storageClassName is IMMUTABLE. A cluster that created this claim on
+  # another class keeps it: both ApplicationSets ignore the field and sync
+  # with RespectIgnoreDifferences, so Argo CD never tries to change it (the
+  # apply would be refused and wedge every later wave of the app). Moving an
+  # existing store is a migration, not a sync: copy /data out (`rc mirror`),
+  # scale the Deployment to 0, delete the claim, let Argo CD recreate it on
+  # adhar-block, scale up, copy the data back.
+  storageClassName: adhar-block
   resources:
     requests:
       # The primary object store for the whole platform: Loki chunks, Mimir

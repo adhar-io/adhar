@@ -387,3 +387,33 @@ spec:
 		}
 	}
 }
+
+// A Temporal worker template (design 0029 §6.5, §10.3) registers a `worker`
+// labelled adhar.io/workload: durable-worker — the Console's scaffoldWorkload —
+// so the composition gives it the temporal-jvm dashboard and the §10.4 delivery
+// checks rather than a plain service's. `worker` is in every Application XRD's
+// enum, so no older control plane refuses it.
+func TestADurableWorkerTemplateIsRecognisedTheWayTheConsoleRecognisesIt(t *testing.T) {
+	for _, tc := range []struct {
+		s    scaffoldedRepo
+		want string
+	}{
+		{scaffoldedRepo{TemplateName: "springboot-temporal-worker"}, "durable-worker"},
+		{scaffoldedRepo{TemplateName: "orders", TemplateLabels: map[string]string{"adhar.io/workload": "durable-worker"}}, "durable-worker"},
+		{scaffoldedRepo{TemplateName: "temporal-workers-guide"}, ""},
+		{scaffoldedRepo{TemplateName: "springboot-web-service", TemplateTags: []string{"temporal"}}, ""},
+		// Batch and function still outrank it where they apply.
+		{scaffoldedRepo{TemplateName: "springboot-temporal-worker", TemplateLabels: map[string]string{"adhar.io/workload": "batch"}}, "batch"},
+	} {
+		if got := scaffoldWorkload(&tc.s); got != tc.want {
+			t.Errorf("scaffoldWorkload(%+v) = %q, want %q", tc.s, got, tc.want)
+		}
+	}
+	app := pavedRoadApplication("orders-worker", "", &scaffoldedRepo{TemplateName: "springboot-temporal-worker",
+		TemplateLabels: map[string]string{"adhar.io/workload": "durable-worker", "adhar.io/dashboard-type": "temporal-jvm"},
+		CloneURL:       "https://gitea.example.io/adhar/orders-worker.git", ManifestPath: "deploy"}, "")
+	typ, _, _ := unstructured.NestedString(app.Object, "spec", "parameters", "type")
+	if labels := app.GetLabels(); typ != "worker" || labels["adhar.io/workload"] != "durable-worker" || labels["adhar.io/dashboard-type"] != "temporal-jvm" {
+		t.Errorf("a worker template registered type %q, labels %v; want type worker, workload durable-worker, dashboard temporal-jvm", typ, labels)
+	}
+}

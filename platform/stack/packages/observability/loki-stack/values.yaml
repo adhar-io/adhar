@@ -103,6 +103,14 @@ singleBinary:
     # attachment slot, which matters on a cluster near the 7-volumes-per-droplet
     # ceiling.
     size: 50Gi
+    # adhar-block, not the node-local default: 50Gi that fills toward the
+    # retention on a node's own disk is half a 100 GB boot disk, beside the
+    # ~35 GiB image cache — DiskPressure, and then nothing schedules there.
+    # volumeClaimTemplates are immutable: an existing Loki keeps the class it
+    # has (the ApplicationSets ignore the field and RespectIgnoreDifferences).
+    # Its chunks and index live in RustFS, so moving it is cheap: delete the
+    # StatefulSet with --cascade=orphan, delete the claim, sync.
+    storageClass: adhar-block
   # Sized for the ingestion limits set above, not for the chart's defaults.
   # One process runs every Loki target (-target=all) and now buffers chunks in
   # memory until they flush to MinIO, so 32 MB/s of accepted ingest does not fit

@@ -178,7 +178,7 @@ func TestALocalClusterPublishesTheBlockStorageClass(t *testing.T) {
 	r := &AdharPlatformReconciler{Client: fake.NewClientBuilder().WithScheme(s).WithObjects(
 		class("standard", "rancher.io/local-path", true),
 	).Build(), Scheme: s}
-	if err := r.reconcileLocalBlockStorageClass(ctx, kind); err != nil {
+	if err := r.reconcileBlockStorageClass(ctx, kind); err != nil {
 		t.Fatal(err)
 	}
 	got := &storagev1.StorageClass{}
@@ -188,7 +188,7 @@ func TestALocalClusterPublishesTheBlockStorageClass(t *testing.T) {
 	if got.Provisioner != "rancher.io/local-path" {
 		t.Fatalf("the local block class does not copy the default class: %+v", got)
 	}
-	if err := r.reconcileLocalBlockStorageClass(ctx, kind); err != nil {
+	if err := r.reconcileBlockStorageClass(ctx, kind); err != nil {
 		t.Fatalf("a second pass must be a no-op: %v", err)
 	}
 
@@ -196,7 +196,7 @@ func TestALocalClusterPublishesTheBlockStorageClass(t *testing.T) {
 		class(globals.DefaultStorageClass, "rancher.io/local-path", true),
 	).Build(), Scheme: s}
 	aws := &v1alpha1.AdharPlatform{Spec: v1alpha1.AdharPlatformSpec{Provider: v1alpha1.EnvironmentProvider("aws")}}
-	if err := cloud.reconcileLocalBlockStorageClass(ctx, aws); err != nil {
+	if err := cloud.reconcileBlockStorageClass(ctx, aws); err != nil {
 		t.Fatal(err)
 	}
 	if err := cloud.Get(ctx, client.ObjectKey{Name: globals.BlockStorageClass}, got); err == nil {

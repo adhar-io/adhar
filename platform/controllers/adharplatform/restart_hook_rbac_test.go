@@ -328,6 +328,14 @@ func TestRestartHooksSelectOnlyTheirOwnPods(t *testing.T) {
 				if m == nil {
 					continue
 				}
+				// The secret reloader restarts several Deployments and lists each
+				// one's pods by THAT Deployment's own .spec.selector, read live;
+				// TestTheSecretReloaderSelectsOnlyEachDeploymentsOwnPods checks
+				// those selectors against the stack's pod templates instead.
+				if rel == secretReloadManifest && m[2] == "$SELECTOR" {
+					checked[rel] = true
+					continue
+				}
 				sel, ok := equalitySelector(m[2])
 				if !ok {
 					t.Errorf("%s: cannot read the pod selector %q (only literal k=v terms), so the guard cannot check whose pods it lists — spell it out", rel, m[2])

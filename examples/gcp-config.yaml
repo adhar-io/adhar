@@ -16,7 +16,8 @@
 #   2. Service account: roles/compute.admin and roles/dns.admin (plus
 #      roles/iam.serviceAccountUser when nodes run as a service account).
 #   3. Quota: CPUS and CPUS_ALL_REGIONS must hold the cluster at maxWorkers plus the
-#      8-vCPU models node; SSD_TOTAL_GB decides disk_type auto (see below).
+#      8-vCPU models node; SSD_TOTAL_GB decides disk_type auto (see below: 500 GB
+#      puts this cluster's boot disks on SSD).
 #   4. DNS: a Cloud DNS zone for defaultHost, delegated at your registrar.
 
 # ─── 1. Global settings ─────────────────────────────────────────────────────
@@ -86,16 +87,22 @@ providers:
       subnet_name: adhar-subnet
       subnet_cidr: 10.20.0.0/16                # the firewall rules are built from it
       # Machines, once for the whole cluster. Control planes need 4+ vCPU and
-      # 32 GiB. Defaults: e2-highmem-4 / e2-highmem-8.
+      # 32 GiB. Defaults: e2-highmem-4 / e2-highmem-8. Workers are 64 GiB: three
+      # e2-highmem-8 cost what four e2-standard-8 do, and the platform's JVMs run
+      # out of memory long before CPU.
       controlPlaneMachineType: e2-highmem-8
       workerMachineType: e2-highmem-8
-      # auto (default): pd-balanced while SSD_TOTAL_GB holds the boot disks (budgeted
-      # at the starting size; later workers fall back with a warning), else
-      # pd-standard at 300 GB (~36 MB/s; at 100 GB it stalled containerd under CI).
+      # auto (default): pd-balanced (3,000 IOPS / 140 MB/s at ANY size) while
+      # SSD_TOTAL_GB holds the boot disks at the starting size with 50 GB left for
+      # CI workspaces; else pd-standard at 300 GB (~36 MB/s). Small SSD beats big HDD.
       disk_type: auto
-      # Boot disk per node (control plane, workers). 300 GB: pd-standard throughput
-      # scales with size (~12 MB/s per 100 GB), and node-local volumes live here.
-      disk_size_gb: 300
+      # Boot disks. A worker's holds the ~40 GB image cache and the small node-local
+      # volumes; the stores that keep growing (RustFS, Harbor's registry, Loki) are
+      # block volumes (adhar-block) of their own. The control plane's holds etcd and
+      # images only. On SSD: 50 + 3 x 100 + the 100 GB CPU models disk + 50 for CI
+      # = 500 GB of SSD_TOTAL_GB.
+      disk_size_gb: 100
+      control_plane_disk_size_gb: 50
       image_family: ubuntu-2404-lts-amd64
       image_project: ubuntu-os-cloud
       # admin_source_ranges: [203.0.113.4/32]   # who may reach SSH/6443 (default: anyone, with a warning)

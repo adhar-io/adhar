@@ -432,10 +432,17 @@ spec:
             - name: ADHAR_AI_VECTOR_API_KEY
               valueFrom:
                 secretKeyRef:
-                  # Written by the Vector composition; `optional` so the runtime
-                  # starts and degrades to lexical retrieval while Qdrant is
-                  # still being composed rather than crash-looping behind it.
-                  name: adhar-ai-knowledge-credentials
+                  # Written by the Vector composition as `<vector>-api-key`
+                  # (stores.yaml names the Vector adhar-ai-knowledge); `optional`
+                  # so the runtime starts and degrades to lexical retrieval while
+                  # Qdrant is still being composed rather than crash-looping
+                  # behind it. It named `adhar-ai-knowledge-credentials`, which
+                  # nothing creates: the key was always empty and every Qdrant
+                  # call answered 401, so retrieval was lexical-only on every
+                  # cluster (GCP, 2026-12-06). The secret-reload CronJob restarts
+                  # the runtime when this Secret appears after it started.
+                  # Guard: TestTheRuntimeReadsTheVectorKeyTheCompositionWrites.
+                  name: adhar-ai-knowledge-api-key
                   key: api-key
                   optional: true
             # The knowledge GRAPH (Neo4j, the platform's shared instance in

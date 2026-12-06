@@ -104,3 +104,27 @@ spec:
         namespaces:
           from: All
 {{- end }}
+{{- with .CoderAppsHost }}
+    # Cloud development environments: every workspace port and subdomain app
+    # is served by Coder at `<port>--<agent>--<workspace>--<owner>.coder.<host>`
+    # (CODER_WILDCARD_ACCESS_URL, packages/application/coder), so a dev server
+    # gets an origin of its own — its absolute asset paths and its HMR
+    # websocket only work at the root of one. Same one-label rule as the
+    # environments above: this listener is what puts `*.coder.<host>` on
+    # adhar-cert; the HTTPRoute `coder-apps` and its DNS record come with the
+    # coder package. Skipped (CoderAppsHost empty) when the host itself starts
+    # with `coder.`, where the name would be recursive.
+    - name: https-coder
+      protocol: HTTPS
+      port: 443
+      hostname: "*.{{ . }}"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            group: ""
+            name: adhar-cert
+      allowedRoutes:
+        namespaces:
+          from: All
+{{- end }}

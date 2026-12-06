@@ -365,18 +365,23 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		}
 	}
 
-	joinCmd, err := provider.KubeadmInitMaster(signer, p.config.SSHUser, masterIP, masterIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs)
+	// Node names are decided from what the control plane already lists: a fresh
+	// cluster (nothing to list yet) takes simple names, one built before them
+	// keeps its hostnames (hostNodeNames).
+	masterNode, _ := hostNodeNames(spec.Name, masterIP, nil, provider.KubeadmJoinedNodes(signer, p.config.SSHUser, masterIP))
+	joinCmd, err := provider.KubeadmInitMaster(signer, p.config.SSHUser, masterIP, masterIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, masterNode)
 	if err != nil {
 		return nil, err
 	}
 
 	joined := provider.KubeadmJoinedNodes(signer, p.config.SSHUser, masterIP)
+	_, workerNodes := hostNodeNames(spec.Name, masterIP, p.config.WorkerIPs, joined)
 	for _, ip := range p.config.WorkerIPs {
 		if joined.Has("", ip) {
 			log.Printf("Worker %s is already part of the cluster; skipping join", ip)
 			continue
 		}
-		if err := provider.KubeadmJoinWorker(signer, p.config.SSHUser, ip, joinCmd); err != nil {
+		if err := provider.KubeadmJoinWorker(signer, p.config.SSHUser, ip, joinCmd, workerNodes[ip]); err != nil {
 			return nil, fmt.Errorf("worker %s: %w", ip, err)
 		}
 	}
@@ -556,6 +561,7 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 	}
 	masterIP := p.masterIP()
 	joined := provider.KubeadmJoinedNodes(signer, p.config.SSHUser, masterIP)
+	_, workerNodes := hostNodeNames(extractClusterName(clusterID), masterIP, p.config.WorkerIPs[:replicas], joined)
 
 	var joinCmd string
 	for _, ip := range p.config.WorkerIPs[:replicas] {
@@ -578,7 +584,7 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 			return err
 		}
 		log.Printf("Joining host %s to cluster %s", ip, clusterID)
-		if err := provider.KubeadmJoinWorker(signer, p.config.SSHUser, ip, joinCmd); err != nil {
+		if err := provider.KubeadmJoinWorker(signer, p.config.SSHUser, ip, joinCmd, workerNodes[ip]); err != nil {
 			return fmt.Errorf("worker %s: %w", ip, err)
 		}
 	}

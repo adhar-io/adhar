@@ -147,8 +147,12 @@ func TestDevcontainerTemplateInstallsWhatTheRepositoryDeclares(t *testing.T) {
 	if img == nil {
 		t.Fatal("main.tf pins no envbuilder image")
 	}
-	if !regexp.MustCompile(`^ghcr\.io/coder/envbuilder:v\d+\.\d+\.\d+$`).MatchString(img[1]) {
-		t.Errorf("envbuilder image %q is not pinned to a release tag (never latest)", img[1])
+	// envbuilder's release tags have no "v" prefix (ghcr.io/coder/envbuilder:1.3.0).
+	// This check once REQUIRED the "v", which pinned a tag that does not exist,
+	// and every cloud environment sat in ImagePullBackOff (2026-12-06). Whether
+	// the tag exists is TestPinnedStackImagesExist's job (it reads HCL too).
+	if !regexp.MustCompile(`^ghcr\.io/coder/envbuilder:\d+\.\d+\.\d+$`).MatchString(img[1]) {
+		t.Errorf("envbuilder image %q is not pinned to a release tag (never latest, and no \"v\" prefix)", img[1])
 	}
 	if !regexp.MustCompile(`prepare_image\s*=\s*"[^"]+:\d[^"]*"`).MatchString(tf) {
 		t.Error("the init container image must carry a version tag")

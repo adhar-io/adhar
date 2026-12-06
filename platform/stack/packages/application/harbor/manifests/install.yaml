@@ -732,6 +732,7 @@ spec:
   resources:
     requests:
       storage: 100Gi
+  storageClassName: adhar-block
 
 ---
 # Source: harbor/templates/core/core-svc.yaml

@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -720,6 +719,11 @@ func kubeadmInitConfigYAML(publicIP, privateIP, podCIDR, nodeName string) string
 type JoinedNodes struct {
 	Names     map[string]bool
 	Addresses map[string]bool
+	// NodeAt maps each address to the name of the node that reports it, so a
+	// machine found by address can be drained under its REAL node name — which
+	// on a cluster built before simple names is a hostname (GCE's FQDN, EC2's
+	// private DNS name), not the instance name.
+	NodeAt map[string]string
 }
 
 // Has reports whether a worker identified by name and/or addresses is joined.
@@ -735,16 +739,52 @@ func (j JoinedNodes) Has(name string, addrs ...string) bool {
 	return false
 }
 
+// NodeName returns the registered node name of a machine identified by its
+// instance name and/or addresses: the address match first (a node's name may
+// be a hostname, or a duplicate), then the name itself, then the name without a
+// DNS domain matched against nodes registered under one (`<instance>.<zone>.c.
+// <project>.internal`). "" when the machine is not a node.
+func (j JoinedNodes) NodeName(name string, addrs ...string) string {
+	for _, a := range addrs {
+		if a == "" {
+			continue
+		}
+		if n := j.NodeAt[a]; n != "" {
+			return n
+		}
+	}
+	if j.Names[name] {
+		return name
+	}
+	short := ShortNodeName(name)
+	var found []string
+	for n := range j.Names {
+		if ShortNodeName(n) == short {
+			found = append(found, n)
+		}
+	}
+	if len(found) == 1 {
+		return found[0]
+	}
+	return ""
+}
+
 // KubeadmJoinedNodes queries the control plane for the registered nodes. A
 // failure yields an empty set (every worker is then processed as before).
 func KubeadmJoinedNodes(signer ssh.Signer, user, masterIP string) JoinedNodes {
-	j := JoinedNodes{Names: map[string]bool{}, Addresses: map[string]bool{}}
 	out, err := SSHRun(signer, user, masterIP,
 		`kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes -o jsonpath='{range .items[*]}{.metadata.name}{range .status.addresses[*]} {.address}{end}{"\n"}{end}'`,
 		2*time.Minute)
 	if err != nil {
-		return j
+		return JoinedNodes{Names: map[string]bool{}, Addresses: map[string]bool{}, NodeAt: map[string]string{}}
 	}
+	return parseJoinedNodes(out)
+}
+
+// parseJoinedNodes reads `<name> <address>…` lines (KubeadmJoinedNodes's
+// jsonpath) into a JoinedNodes.
+func parseJoinedNodes(out string) JoinedNodes {
+	j := JoinedNodes{Names: map[string]bool{}, Addresses: map[string]bool{}, NodeAt: map[string]string{}}
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
@@ -753,6 +793,7 @@ func KubeadmJoinedNodes(signer ssh.Signer, user, masterIP string) JoinedNodes {
 		j.Names[fields[0]] = true
 		for _, a := range fields[1:] {
 			j.Addresses[a] = true
+			j.NodeAt[a] = fields[0]
 		}
 	}
 	return j
@@ -1012,8 +1053,8 @@ const ExternalCloudProviderFlag = "--cloud-provider=external"
 
 // kubeletExtraArgs builds the KUBELET_EXTRA_ARGS value, separated from the SSH
 // plumbing so the flag set can be asserted without a cluster.
-func kubeletExtraArgs(externalCCM, csiStartupTaint bool, privateIP string, hostnameOverride ...string) string {
-	return kubeletFlags(externalCCM, csiStartupTaint, privateIP, NodeRegistration{}, hostnameOverride...)
+func kubeletExtraArgs(externalCCM, csiStartupTaint bool, privateIP string, node ...NodeIdentity) string {
+	return kubeletFlags(externalCCM, csiStartupTaint, privateIP, NodeRegistration{}, node...)
 }
 
 // kubeletFlags is kubeletExtraArgs plus what the node declares about itself at
@@ -1023,7 +1064,10 @@ func kubeletExtraArgs(externalCCM, csiStartupTaint bool, privateIP string, hostn
 // --node-labels: the kubelet's taint flag replaces its value on each use rather
 // than appending, so a second flag would silently drop the CSI startup taint (or
 // the pool's) and the node would take pods before it should.
-func kubeletFlags(externalCCM, csiStartupTaint bool, privateIP string, reg NodeRegistration, hostnameOverride ...string) string {
+//
+// node, when given, is the name the node registers under (--hostname-override)
+// and, for a CCM that resolves nodes by it, its --provider-id (NodeIdentity).
+func kubeletFlags(externalCCM, csiStartupTaint bool, privateIP string, reg NodeRegistration, node ...NodeIdentity) string {
 	var parts []string
 	if externalCCM {
 		parts = append(parts, ExternalCloudProviderFlag)
@@ -1031,8 +1075,13 @@ func kubeletFlags(externalCCM, csiStartupTaint bool, privateIP string, reg NodeR
 	if privateIP != "" {
 		parts = append(parts, "--node-ip="+privateIP)
 	}
-	if len(hostnameOverride) > 0 && strings.TrimSpace(hostnameOverride[0]) != "" {
-		parts = append(parts, "--hostname-override="+strings.TrimSpace(hostnameOverride[0]))
+	if len(node) > 0 {
+		if name := strings.TrimSpace(node[0].Name); name != "" {
+			parts = append(parts, "--hostname-override="+name)
+		}
+		if id := strings.TrimSpace(node[0].ProviderID); id != "" {
+			parts = append(parts, "--provider-id="+id)
+		}
 	}
 	if len(reg.Labels) > 0 {
 		keys := make([]string, 0, len(reg.Labels))
@@ -1116,7 +1165,7 @@ func IsBatchPoolMachine(machineName string) bool {
 // EnableWorkerKubelet is EnableExternalCloudProvider for a WORKER: the same
 // flags, plus the labels and taints its node group registers with (see
 // WorkerRegistration).
-func EnableWorkerKubelet(signer ssh.Signer, user, ip, privateIP string, externalCCM, csiStartupTaint bool, reg NodeRegistration, hostnameOverride ...string) error {
+func EnableWorkerKubelet(signer ssh.Signer, user, ip, privateIP string, externalCCM, csiStartupTaint bool, reg NodeRegistration, node ...NodeIdentity) error {
 	// Before the kubelet args: the GPU label must be on the Node from its
 	// first registration, and containerd must already run the nvidia runtime
 	// when the device plugin's pod starts.
@@ -1124,7 +1173,7 @@ func EnableWorkerKubelet(signer ssh.Signer, user, ip, privateIP string, external
 	if err != nil {
 		return err
 	}
-	return writeKubeletArgs(signer, user, ip, kubeletFlags(externalCCM, csiStartupTaint, privateIP, reg, hostnameOverride...))
+	return writeKubeletArgs(signer, user, ip, kubeletFlags(externalCCM, csiStartupTaint, privateIP, reg, node...))
 }
 
 // EnableExternalCloudProvider writes the kubelet extra args a raw-compute
@@ -1136,16 +1185,19 @@ func EnableWorkerKubelet(signer ssh.Signer, user, ip, privateIP string, external
 //     until the CCM initialises the node, which deadlocks scheduling (Cilium
 //     cannot start without a node IP, the CCM cannot schedule until Cilium
 //     clears its taint) and breaks kubectl logs/exec through the API server;
-//   - --hostname-override=<name>, when the caller supplies one: the AWS CCM
-//     resolves a Node to an EC2 instance by matching the node's name against the
-//     instance's PRIVATE DNS NAME, which is a FQDN
-//     (ip-10-0-1-80.ap-southeast-1.compute.internal). A node that registers under
-//     the short hostname Ubuntu picks by default (ip-10-0-1-80) is invisible to
-//     it: the CCM logs "failed to get instance metadata for node …: instance not
-//     found", never clears
-//     node.cloudprovider.kubernetes.io/uninitialized:NoSchedule, and NOTHING in
-//     the cluster can schedule. It has to be set before the node joins, because
-//     the name a node registers under is fixed at join time;
+//   - --hostname-override=<name>, when the caller supplies a NodeIdentity: the
+//     node's simple name (`<cluster>-cp-0`, `<cluster>-workers-3`, see
+//     node_names.go) instead of whatever hostname the cloud image set. It has to
+//     be set before the node joins, because the name a node registers under is
+//     fixed at join time. A legacy AWS cluster passes the instance's PRIVATE DNS
+//     NAME here: without a providerID the AWS CCM resolves a node by that FQDN
+//     (ip-10-0-1-80.ap-southeast-1.compute.internal), and a node registered under
+//     the short hostname Ubuntu picks (ip-10-0-1-80) stays
+//     node.cloudprovider.kubernetes.io/uninitialized:NoSchedule forever, so
+//     NOTHING in the cluster can schedule;
+//   - --provider-id=<id>, when the NodeIdentity carries one: the AWS CCM resolves
+//     a node by spec.providerID FIRST and by name only without one, so it is what
+//     lets an EC2 node take a simple name;
 //   - --register-with-taints=<globals.NodeCSIStartupTaint>=:NoSchedule on a
 //     WORKER whose provider installs a CSI driver: the scheduler enforces the
 //     per-node volume attach limit only once the CSI node plugin has published
@@ -1155,10 +1207,13 @@ func EnableWorkerKubelet(signer ssh.Signer, user, ip, privateIP string, external
 //
 // Idempotent: a node whose /etc/default/kubelet already carries the flags is
 // left alone, so a re-run of `adhar up` never restarts a healthy kubelet.
-// hostnameOverride is variadic so the fifteen existing call sites that do not
-// need it stay untouched; only AWS passes one.
-func EnableExternalCloudProvider(signer ssh.Signer, user, ip, privateIP string, externalCCM, csiStartupTaint bool, hostnameOverride ...string) error {
-	return writeKubeletArgs(signer, user, ip, kubeletExtraArgs(externalCCM, csiStartupTaint, privateIP, hostnameOverride...))
+// node is variadic: a node of a cluster built before simple names passes none
+// and keeps registering exactly as it always has.
+//
+// An EXISTING node is never renamed by this: writeKubeletArgs leaves a file that
+// already carries the flags alone, and the name is fixed at join time anyway.
+func EnableExternalCloudProvider(signer ssh.Signer, user, ip, privateIP string, externalCCM, csiStartupTaint bool, node ...NodeIdentity) error {
+	return writeKubeletArgs(signer, user, ip, kubeletExtraArgs(externalCCM, csiStartupTaint, privateIP, node...))
 }
 
 // writeKubeletArgs appends KUBELET_EXTRA_ARGS to /etc/default/kubelet and
@@ -1203,39 +1258,13 @@ func RetireWorker(signer ssh.Signer, user, masterIP, nodeName string) error {
 
 // WorkerScalePlan decides which workers to add or remove to move a node group
 // from its current members to a desired count. Names are `<prefix><index>`;
-// new workers take the lowest free indices, removals take the highest-indexed
-// members first (the youngest, least likely to hold state). Pure, so every
-// provider's scale-up/down is exercised by the same unit tests.
+// new workers take the lowest free indices from 1, removals take the
+// highest-indexed members first (the youngest, least likely to hold state).
+// Pure, so every provider's scale-up/down is exercised by the same unit tests.
+// A group whose machines may carry more than one name form plans through
+// GroupNaming.Plan instead.
 func WorkerScalePlan(prefix string, current []string, desired int) (add, remove []string) {
-	if desired < 0 {
-		desired = 0
-	}
-	used := map[int]string{}
-	for _, name := range current {
-		if idx, ok := strings.CutPrefix(name, prefix); ok {
-			if i, err := strconv.Atoi(idx); err == nil {
-				used[i] = name
-			}
-		}
-	}
-	switch {
-	case desired > len(used):
-		for i := 1; len(add) < desired-len(used); i++ {
-			if _, taken := used[i]; !taken {
-				add = append(add, fmt.Sprintf("%s%d", prefix, i))
-			}
-		}
-	case desired < len(used):
-		idx := make([]int, 0, len(used))
-		for i := range used {
-			idx = append(idx, i)
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(idx)))
-		for _, i := range idx[:len(used)-desired] {
-			remove = append(remove, used[i])
-		}
-	}
-	return add, remove
+	return GroupNaming{Prefix: prefix, First: 1}.Plan(current, desired)
 }
 
 // ControlPlaneVersion reports the Kubernetes version the control plane is
@@ -1320,13 +1349,20 @@ type JoinedScalePlan struct {
 // An empty node list means the control plane could not be asked, never that
 // every VM is an orphan: the plan then falls back to the VM list.
 func PlanJoinedWorkers(prefix string, vms []WorkerVM, joined JoinedNodes, desired int) JoinedScalePlan {
+	return PlanJoinedGroup(GroupNaming{Prefix: prefix, First: 1}, vms, joined, desired)
+}
+
+// PlanJoinedGroup is PlanJoinedWorkers for a group described by a GroupNaming:
+// members are recognised under every prefix the group's machines carry, new
+// machines take g.Prefix.
+func PlanJoinedGroup(g GroupNaming, vms []WorkerVM, joined JoinedNodes, desired int) JoinedScalePlan {
 	var plan JoinedScalePlan
 	all := make([]string, 0, len(vms))
 	for _, vm := range vms {
 		all = append(all, vm.Name)
 	}
 	if len(joined.Names) == 0 {
-		plan.Add, plan.Remove = WorkerScalePlan(prefix, all, desired)
+		plan.Add, plan.Remove = g.Plan(all, desired)
 		return plan
 	}
 	var members []string
@@ -1352,18 +1388,16 @@ func PlanJoinedWorkers(prefix string, vms []WorkerVM, joined JoinedNodes, desire
 		// new VM never reuses the name of one being deleted.
 		// Distinct indices: WorkerScalePlan counts each index once, and two
 		// VMs can carry the same name (an orphan named after a live node).
-		indexed := map[int]bool{}
+		distinct := map[string]bool{}
 		for _, name := range all {
-			if idx, ok := strings.CutPrefix(name, prefix); ok {
-				if i, err := strconv.Atoi(idx); err == nil {
-					indexed[i] = true
-				}
+			if g.IsMember(name) {
+				distinct[name] = true
 			}
 		}
-		add, _ := WorkerScalePlan(prefix, all, len(indexed)+desired-have)
+		add, _ := g.Plan(all, len(distinct)+desired-have)
 		plan.Add = add
 	case desired < have:
-		_, remove := WorkerScalePlan(prefix, members, max(desired-inFlight, 0))
+		_, remove := g.Plan(members, max(desired-inFlight, 0))
 		plan.Remove = remove
 	}
 	return plan

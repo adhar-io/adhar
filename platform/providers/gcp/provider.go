@@ -256,6 +256,13 @@ func parseProviderConfig(config map[string]interface{}) (*Config, error) {
 		// `diskSizeGb` was silently ignored here.
 		gcpConfig.DiskSize = int32(n)
 	}
+	// The control plane's own boot disk (default: the provider's). It holds etcd
+	// and images, never node-local volumes, so it can be much smaller than a
+	// worker's — and on SSD that is what lets the workers fit SSD_TOTAL_GB
+	// (disk_auto.go).
+	if n := provider.ConfigInt(config, "control_plane_disk_size_gb", "controlPlaneDiskSizeGb"); n > 0 {
+		gcpConfig.ControlPlaneDiskSize = int32(n)
+	}
 	if diskType, ok := config["diskType"].(string); ok {
 		gcpConfig.DiskType = diskType
 	} else if diskType, ok := config["disk_type"].(string); ok {
@@ -430,6 +437,8 @@ type Config struct {
 	// (provider.KeyModelMachineType), for a scale path that finds it empty.
 	ModelMachineType string `json:"modelMachineType,omitempty"`
 	DiskSize         int32  `json:"diskSize"`
+	// ControlPlaneDiskSize is the control plane's boot disk (GB); 0 = DiskSize.
+	ControlPlaneDiskSize int32 `json:"controlPlaneDiskSize,omitempty"`
 	// DiskType is the boot disk: pd-standard, pd-balanced, pd-ssd… or `auto`
 	// (the default), resolved at create time against SSD_TOTAL_GB (disk_auto.go).
 	DiskType     string `json:"diskType"`
@@ -865,8 +874,18 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		return nil, err
 	}
 
+	// The naming scheme, from what exists: a cluster whose control plane was
+	// built under the legacy `<cluster>-master-<n>` name keeps that scheme, so a
+	// re-run never creates `<cluster>-cp-0` (a second control plane) or a second
+	// set of workers beside the old ones (node_names.go).
+	legacyNames, err := p.clusterUsesLegacyNames(ctx, spec.Name, p.config.Zone)
+	if err != nil {
+		return nil, err
+	}
+	naming := gcpNaming{cluster: spec.Name, legacy: legacyNames}
+
 	// Create cluster infrastructure
-	infrastructure, err := p.createClusterInfrastructure(ctx, spec.Name, spec)
+	infrastructure, err := p.createClusterInfrastructure(ctx, spec.Name, spec, naming)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create cluster infrastructure: %w", err)
 	}
@@ -919,10 +938,14 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	}
 	// External cloud provider: the kubelet defers node initialisation to
 	// cloud-provider-gcp, installed right after the joins.
-	if err := provider.EnableExternalCloudProvider(signer, gcpSSHUser, master.PublicIP, master.PrivateIP, true, false); err != nil {
+	//
+	// Under the simple scheme the node is named after its instance (identity,
+	// kubeadmName): GCE's hostname is an FQDN, and the GCE CCM's load balancer
+	// maps nodes to instances by name.
+	if err := provider.EnableExternalCloudProvider(signer, gcpSSHUser, master.PublicIP, master.PrivateIP, true, false, naming.identity(master.InstanceName)...); err != nil {
 		return nil, fmt.Errorf("control plane %s: %w", master.InstanceName, err)
 	}
-	joinCmd, err := provider.KubeadmInitMaster(signer, gcpSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs)
+	joinCmd, err := provider.KubeadmInitMaster(signer, gcpSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, naming.kubeadmName(master.InstanceName)...)
 	if err != nil {
 		return nil, err
 	}
@@ -935,10 +958,10 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		if err := provider.WaitForNodePrep(ctx, signer, gcpSSHUser, w.PublicIP, 15*time.Minute); err != nil {
 			return nil, fmt.Errorf("worker %s not ready: %w", w.InstanceName, err)
 		}
-		if err := provider.EnableWorkerKubelet(signer, gcpSSHUser, w.PublicIP, w.PrivateIP, true, true, provider.WorkerRegistration(w.InstanceName)); err != nil {
+		if err := provider.EnableWorkerKubelet(signer, gcpSSHUser, w.PublicIP, w.PrivateIP, true, true, provider.WorkerRegistration(w.InstanceName), naming.identity(w.InstanceName)...); err != nil {
 			return nil, fmt.Errorf("worker %s: %w", w.InstanceName, err)
 		}
-		if err := provider.KubeadmJoinWorker(signer, gcpSSHUser, w.PublicIP, joinCmd); err != nil {
+		if err := provider.KubeadmJoinWorker(signer, gcpSSHUser, w.PublicIP, joinCmd, naming.kubeadmName(w.InstanceName)...); err != nil {
 			return nil, fmt.Errorf("worker %s: %w", w.InstanceName, err)
 		}
 	}
@@ -1071,7 +1094,7 @@ func (c *Config) plannedCPUs(spec *types.ClusterSpec) (total int64, detail strin
 }
 
 // createClusterInfrastructure creates the GCP infrastructure for a manual Kubernetes cluster
-func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName string, spec *types.ClusterSpec) (*ClusterInfrastructure, error) {
+func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName string, spec *types.ClusterSpec, naming gcpNaming) (*ClusterInfrastructure, error) {
 	log.Printf("Creating infrastructure for cluster: %s", clusterName)
 
 	infrastructure := &ClusterInfrastructure{}
@@ -1113,7 +1136,7 @@ func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName 
 	startupScript := provider.KubeadmNodePrepScript(provider.K8sMinorFromVersion(spec.Version))
 
 	// Create master nodes
-	masterNodeInfos, err := p.createMasterNodes(ctx, clusterName, subnetName, spec, sshPubKey, startupScript)
+	masterNodeInfos, err := p.createMasterNodes(ctx, clusterName, subnetName, spec, sshPubKey, startupScript, naming)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create master nodes: %w", err)
 	}
@@ -1121,7 +1144,7 @@ func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName 
 
 	// Create worker nodes if specified
 	if len(spec.NodeGroups) > 0 {
-		workerNodeInfos, err := p.createWorkerNodes(ctx, clusterName, subnetName, spec, sshPubKey, startupScript)
+		workerNodeInfos, err := p.createWorkerNodes(ctx, clusterName, subnetName, spec, sshPubKey, startupScript, naming)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create worker nodes: %w", err)
 		}
@@ -1425,9 +1448,13 @@ func (p *Provider) discoverClusterResources(ctx context.Context, clusterID strin
 // instanceBelongsToCluster reports whether an instance is one of this
 // cluster's nodes: it carries the cluster's network tag, or — for a node made
 // before tags were reliable — its name is one of the names this provider gives
-// nodes (<cluster>-master-N, <cluster>-worker-<group>-N). An instance tagged
-// for a DIFFERENT cluster is never claimed by name: teardown deletes what this
-// returns, and "adhar-" alone would also match a cluster named "adhar-dev".
+// nodes (<cluster>-master-N, <cluster>-worker-<group>-N, and the simple
+// <cluster>-cp-N). An instance tagged for a DIFFERENT cluster is never claimed
+// by name: teardown deletes what this returns, and "adhar-" alone would also
+// match a cluster named "adhar-dev". A simple-scheme WORKER
+// (<cluster>-<group>-N) is claimed by its tag only — every instance is created
+// with it — because that name alone cannot tell cluster `adhar`'s group
+// `dev-x` from cluster `adhar-dev`'s group `x`.
 func instanceBelongsToCluster(cluster, instance string, tags []string) bool {
 	own := instanceTag(cluster)
 	for _, t := range tags {
@@ -1440,7 +1467,8 @@ func instanceBelongsToCluster(cluster, instance string, tags []string) bool {
 			return false
 		}
 	}
-	return strings.HasPrefix(instance, cluster+"-master-") || strings.HasPrefix(instance, cluster+"-worker-")
+	return strings.HasPrefix(instance, cluster+"-master-") || strings.HasPrefix(instance, cluster+"-worker-") ||
+		provider.IsControlPlaneMachine(cluster, instance)
 }
 
 // mergeTracker adds to dst whatever src found that dst does not list. The
@@ -1641,7 +1669,7 @@ func (c *Config) quotaProblems(spec *types.ClusterSpec, limits, usage map[string
 	// pd-standard counts against DISKS_TOTAL_GB. Everything else is SSD — and
 	// a node group may carry its own disk (the models pool's pd-balanced), so
 	// the need is summed per metric, group by group (gcpDiskNeeds).
-	cpGB, workerGB := c.bootDiskGB(c.controlPlaneDiskType(), diskPerNode), c.bootDiskGB(c.workerDiskType(), diskPerNode)
+	cpGB, workerGB := c.bootDiskGB(c.controlPlaneDiskType(), c.controlPlaneDiskGB(diskPerNode)), c.bootDiskGB(c.workerDiskType(), diskPerNode)
 	diskNeeds := gcpDiskNeeds(spec, cpGB, workerGB, c.controlPlaneDiskType(), c.workerDiskType())
 
 	var problems []string
@@ -1740,7 +1768,7 @@ func workerNodesFromInstances(clusterName, zone string, insts []*computepb.Insta
 	var out []NodeInfo
 	for _, inst := range insts {
 		name := inst.GetName()
-		if !strings.HasPrefix(name, clusterName+"-worker-") || !instanceBelongsToCluster(clusterName, name, inst.GetTags().GetItems()) {
+		if !isGCPWorkerName(clusterName, name) || !instanceBelongsToCluster(clusterName, name, inst.GetTags().GetItems()) {
 			continue
 		}
 		n := NodeInfo{InstanceName: name, Zone: zone, Role: "worker", CreatedAt: gcpCreationTime(inst.GetCreationTimestamp())}
@@ -2363,14 +2391,14 @@ func isAlreadyExists(err error) bool {
 }
 
 // createMasterNodes creates master nodes for the Kubernetes cluster using Google Cloud SDK
-func (p *Provider) createMasterNodes(ctx context.Context, clusterName, subnetName string, spec *types.ClusterSpec, sshPubKey, startupScript string) ([]NodeInfo, error) {
+func (p *Provider) createMasterNodes(ctx context.Context, clusterName, subnetName string, spec *types.ClusterSpec, sshPubKey, startupScript string, naming gcpNaming) ([]NodeInfo, error) {
 	log.Printf("Creating master nodes for cluster: %s", clusterName)
 
 	var masterNodes []NodeInfo
 	subnetURL := fmt.Sprintf("projects/%s/regions/%s/subnetworks/%s", p.config.ProjectID, p.config.Region, subnetName)
 
 	for i := 0; i < spec.ControlPlane.Replicas; i++ {
-		nodeName := fmt.Sprintf("%s-master-%d", clusterName, i)
+		nodeName := naming.controlPlane(i)
 
 		nodeInfo, err := p.createComputeInstance(ctx, clusterName, nodeName, subnetURL, spec.ControlPlane.InstanceType, true, sshPubKey, startupScript)
 		if err != nil {
@@ -2385,7 +2413,7 @@ func (p *Provider) createMasterNodes(ctx context.Context, clusterName, subnetNam
 }
 
 // createWorkerNodes creates worker nodes for the Kubernetes cluster using Google Cloud SDK
-func (p *Provider) createWorkerNodes(ctx context.Context, clusterName, subnetName string, spec *types.ClusterSpec, sshPubKey, startupScript string) ([]NodeInfo, error) {
+func (p *Provider) createWorkerNodes(ctx context.Context, clusterName, subnetName string, spec *types.ClusterSpec, sshPubKey, startupScript string, naming gcpNaming) ([]NodeInfo, error) {
 	log.Printf("Creating worker nodes for cluster: %s", clusterName)
 
 	var workerNodes []NodeInfo
@@ -2394,7 +2422,7 @@ func (p *Provider) createWorkerNodes(ctx context.Context, clusterName, subnetNam
 	for _, nodeGroup := range spec.NodeGroups {
 		machineType := p.config.workerSize(nodeGroup.InstanceType, "", false)
 		for i := 0; i < nodeGroup.Replicas; i++ {
-			nodeName := fmt.Sprintf("%s-worker-%s-%d", clusterName, nodeGroup.Name, i)
+			nodeName := naming.worker(nodeGroup.Name, i)
 
 			nodeInfo, err := p.createComputeInstance(ctx, clusterName, nodeName, subnetURL, machineType, false, sshPubKey, startupScript)
 			if err != nil {
@@ -2432,13 +2460,16 @@ func (p *Provider) createComputeInstance(ctx context.Context, clusterName, insta
 	if diskSizeGb <= 0 {
 		diskSizeGb = int64(provider.MachineDefaultsFor("gcp").DiskSizeGB)
 	}
+	if isMaster {
+		diskSizeGb = p.config.controlPlaneDiskGB(diskSizeGb)
+	}
 	diskTypeName := p.config.bootDiskType(isMaster)
 	// A pd-standard disk `auto` chose is sized for throughput (disk_auto.go).
 	diskSizeGb = p.config.bootDiskGB(diskTypeName, diskSizeGb)
 	// A models-pool node gets the pool's SSD-class disk whatever the general
 	// workers use: on pd-standard (the default) a model's weights load at
 	// ~14 MB/s (provider.ModelPoolDisk).
-	if size, dt, ok := gcpModelPoolDisk(instanceName); ok {
+	if size, dt, ok := gcpModelPoolDisk(instanceName, machineType); ok {
 		diskSizeGb, diskTypeName = int64(size), dt
 	}
 	diskType := fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", p.config.ProjectID, p.config.Zone, diskTypeName)
@@ -3062,8 +3093,14 @@ func (p *Provider) UpdateCluster(ctx context.Context, clusterID string, spec *ty
 
 			subnetURL := fmt.Sprintf("projects/%s/regions/%s/subnetworks/%s",
 				p.config.ProjectID, p.config.Region, fmt.Sprintf("%s-subnet", clusterName))
+			// The cluster's own scheme: a legacy cluster keeps naming these
+			// `<cluster>-worker-<n>` and joining them under their hostname.
+			naming := gcpNamingFor(clusterName, cluster.MasterNodes)
 			for i := currentWorkers; i < desiredWorkers; i++ {
 				nodeName := fmt.Sprintf("%s-worker-%d", clusterName, i)
+				if !naming.legacy {
+					nodeName = naming.worker(gcpPrimaryNodeGroup, i)
+				}
 				nodeInfo, err := p.createComputeInstance(ctx, clusterName, nodeName, subnetURL, machineType, false, sshPubKey, startupScript)
 				if err != nil {
 					return fmt.Errorf("failed to scale up cluster %s: %w", clusterID, err)
@@ -3071,7 +3108,7 @@ func (p *Provider) UpdateCluster(ctx context.Context, clusterID string, spec *ty
 				if err := provider.WaitForNodePrep(ctx, signer, gcpSSHUser, nodeInfo.PublicIP, 15*time.Minute); err != nil {
 					return fmt.Errorf("new worker %s not ready: %w", nodeName, err)
 				}
-				if err := provider.KubeadmJoinWorker(signer, gcpSSHUser, nodeInfo.PublicIP, joinCmd); err != nil {
+				if err := provider.KubeadmJoinWorker(signer, gcpSSHUser, nodeInfo.PublicIP, joinCmd, naming.kubeadmName(nodeName)...); err != nil {
 					return fmt.Errorf("new worker %s: %w", nodeName, err)
 				}
 				cluster.WorkerNodes = append(cluster.WorkerNodes, *nodeInfo)
@@ -3260,6 +3297,31 @@ func (p *Provider) ListClusters(ctx context.Context) ([]*types.Cluster, error) {
 	return clusters, nil
 }
 
+// discoveredClusterName names the cluster an instance belongs to: its cluster
+// network tag first (every instance is created with it, and it is the only
+// unambiguous record under the simple scheme, where `adhar-dev-cp-0` could be
+// read as cluster `adhar`'s or `adhar-dev`'s), then the legacy `-master-` /
+// `-worker-` and simple `-cp-<n>` name markers for an untagged instance.
+func discoveredClusterName(instance string, tags []string) string {
+	for _, t := range tags {
+		if name, ok := clusterNameFromTag(t); ok {
+			return name
+		}
+	}
+	if idx := strings.Index(instance, "-master-"); idx > 0 {
+		return instance[:idx]
+	}
+	if idx := strings.Index(instance, "-worker-"); idx > 0 {
+		return instance[:idx]
+	}
+	if idx := strings.LastIndex(instance, "-"+provider.ControlPlaneRole+"-"); idx > 0 {
+		if provider.IsControlPlaneMachine(instance[:idx], instance) {
+			return instance[:idx]
+		}
+	}
+	return ""
+}
+
 // discoverExistingClusters scans GCP instances to find clusters that aren't in our state
 func (p *Provider) discoverExistingClusters(ctx context.Context) ([]*types.Cluster, error) {
 	if p.instanceClient == nil {
@@ -3302,16 +3364,7 @@ func (p *Provider) discoverExistingClusters(ctx context.Context) ([]*types.Clust
 		// Pattern: {cluster-name}-{node-type}-{index} or {cluster-name}-{node-type}-{group}-{index}
 		parts := strings.Split(instanceName, "-")
 		if len(parts) >= 3 {
-			// Try to extract cluster name
-			var clusterName string
-			if strings.Contains(instanceName, "-master-") || strings.Contains(instanceName, "-worker-") {
-				// Find the cluster name part (everything before -master- or -worker-)
-				if idx := strings.Index(instanceName, "-master-"); idx > 0 {
-					clusterName = instanceName[:idx]
-				} else if idx := strings.Index(instanceName, "-worker-"); idx > 0 {
-					clusterName = instanceName[:idx]
-				}
-			}
+			clusterName := discoveredClusterName(instanceName, instance.GetTags().GetItems())
 
 			if clusterName != "" && !trackedClusterNames[clusterName] {
 				clusterInstances[clusterName] = append(clusterInstances[clusterName], instance)
@@ -3331,12 +3384,12 @@ func (p *Provider) discoverExistingClusters(ctx context.Context) ([]*types.Clust
 		var masterInstance *computepb.Instance
 
 		for _, instance := range instances {
-			if strings.Contains(instance.GetName(), "-master-") {
+			if isGCPControlPlane(clusterName, instance.GetName()) {
 				masterCount++
 				if masterInstance == nil {
 					masterInstance = instance
 				}
-			} else if strings.Contains(instance.GetName(), "-worker-") {
+			} else if isGCPWorkerName(clusterName, instance.GetName()) {
 				workerCount++
 			}
 		}
@@ -3417,12 +3470,11 @@ func (p *Provider) listGKEClusters(ctx context.Context) ([]*types.Cluster, error
 // Self-managed (kubeadm on Compute Engine VMs) node groups share DigitalOcean's
 // lifecycle through the platform/providers helpers: a fresh join token per
 // scale-up, prepared-then-joined instances, drain-then-delete on scale-down,
-// and the member list is whatever instances carry the `<cluster>-worker-<group>-`
-// prefix in the persisted infrastructure — not a hard-coded 3. (AddNodeGroup,
+// and the member list is whatever instances carry the group's name — the
+// simple `<cluster>-<group>-<n>` or the legacy `<cluster>-worker-<group>-<n>` —
+// in the cluster's infrastructure, not a hard-coded 3. (AddNodeGroup,
 // RemoveNodeGroup and ScaleNodeGroup were stubs returning fake node groups.)
-func (p *Provider) workerPrefix(clusterName, nodeGroupName string) string {
-	return fmt.Sprintf("%s-worker-%s-", clusterName, nodeGroupName)
-}
+// New members take the cluster's own scheme (gcpNamingFor).
 
 func (p *Provider) scaleWorkers(ctx context.Context, clusterID, nodeGroupName, machineType string, replicas int) error {
 	// Resolved from the CLOUD when local state has no record. p.clusters comes
@@ -3446,7 +3498,12 @@ func (p *Provider) scaleWorkers(ctx context.Context, clusterID, nodeGroupName, m
 	// the worker prefix matched none of the real workers, so a scale DOWN was
 	// computed as a scale UP.
 	clusterName := extractClusterName(clusterID)
-	prefix := p.workerPrefix(clusterName, nodeGroupName)
+	// The scheme the cluster was BUILT with, read from its control-plane
+	// instance: a legacy cluster's new workers keep the legacy name and
+	// register under their hostname, exactly as its other nodes did.
+	naming := gcpNamingFor(clusterName, infra.MasterNodes)
+	group := naming.group(nodeGroupName)
+	prefix := group.Prefix
 	signer, sshPubKey, err := provider.EnsureClusterSSHKey(clusterName)
 	if err != nil {
 		return fmt.Errorf("failed to load cluster SSH key: %w", err)
@@ -3457,9 +3514,9 @@ func (p *Provider) scaleWorkers(ctx context.Context, clusterID, nodeGroupName, m
 	// capacity, and counted as one it makes every later "scale to N" a silent
 	// no-op (provider.PlanJoinedWorkers). Workers recorded before creation
 	// times were are dated from GCP first, so an old orphan can be judged.
-	p.dateWorkers(ctx, prefix, infra.WorkerNodes)
+	p.dateWorkers(ctx, group, infra.WorkerNodes)
 	joined := provider.KubeadmJoinedNodes(signer, gcpSSHUser, masterIP)
-	plan := provider.PlanJoinedWorkers(prefix, gcpWorkerVMs(prefix, infra.WorkerNodes, time.Now()), joined, replicas)
+	plan := provider.PlanJoinedGroup(group, gcpWorkerVMs(group, infra.WorkerNodes, time.Now()), joined, replicas)
 	if len(plan.Add) == 0 && len(plan.Remove) == 0 && len(plan.Discard) == 0 {
 		log.Printf("Node group %s already at %d workers", nodeGroupName, replicas)
 		return nil
@@ -3512,7 +3569,7 @@ func (p *Provider) scaleWorkers(ctx context.Context, clusterID, nodeGroupName, m
 			if err != nil {
 				return fmt.Errorf("failed to create worker node %s: %w", name, err)
 			}
-			if err := prepareAndJoinGCPWorker(ctx, signer, nodeInfo, joinCmd); err != nil {
+			if err := prepareAndJoinGCPWorker(ctx, signer, nodeInfo, joinCmd, naming); err != nil {
 				// An instance that did not join is not capacity, only cost —
 				// and left behind, the next decision would count it.
 				if derr := p.deleteInstance(ctx, name, nodeInfo.Zone); derr != nil {
@@ -3525,8 +3582,15 @@ func (p *Provider) scaleWorkers(ctx context.Context, clusterID, nodeGroupName, m
 		}
 	}
 	for _, name := range plan.Remove {
-		if err := provider.RetireWorker(signer, gcpSSHUser, masterIP, name); err != nil {
-			log.Printf("Warning: %v", err)
+		// Drained under the name its NODE has, which on a legacy cluster is
+		// GCE's FQDN (<instance>.<zone>.c.<project>.internal), not the
+		// instance name: draining the instance name drained nothing.
+		if node := retireNodeName(joined, name, infra.WorkerNodes); node != "" {
+			if err := provider.RetireWorker(signer, gcpSSHUser, masterIP, node); err != nil {
+				log.Printf("Warning: %v", err)
+			}
+		} else {
+			log.Printf("Warning: worker instance %s has no node in cluster %s; deleting the instance without a drain", name, clusterName)
 		}
 		kept, zone := withoutWorker(infra.WorkerNodes, name, p.config.Zone)
 		if err := p.deleteInstance(ctx, name, zone); err != nil {
@@ -3587,10 +3651,11 @@ func (p *Provider) GetNodeGroup(ctx context.Context, clusterID string, nodeGroup
 	if err != nil {
 		return nil, fmt.Errorf("cluster %s: %w", clusterID, err)
 	}
-	prefix := p.workerPrefix(clusterName, nodeGroupName)
+	group := gcpNamingFor(clusterName, infra.MasterNodes).group(nodeGroupName)
+	prefix := group.Prefix
 	replicas := 0
 	for _, w := range infra.WorkerNodes {
-		if strings.HasPrefix(w.InstanceName, prefix) {
+		if group.IsMember(w.InstanceName) {
 			replicas++
 		}
 	}
@@ -4460,8 +4525,8 @@ func (p *Provider) GetKubeconfig(ctx context.Context, clusterID string) (string,
 
 // getClusterInfrastructure returns the cluster's infrastructure: the tracked
 // record when the cluster was created on this machine, otherwise a discovery
-// of the instances named by the provider's conventions (<name>-master-N,
-// <name>-worker-N) with their current addresses.
+// of the cluster's instances under either naming scheme (<name>-cp-N or the
+// legacy <name>-master-N; workers by listing) with their current addresses.
 func (p *Provider) getClusterInfrastructure(ctx context.Context, clusterName string) (*ClusterInfrastructure, error) {
 	clusterID := fmt.Sprintf("gcp/%s/%s", p.config.ProjectID, clusterName)
 	if infra, ok := p.clusters[clusterID]; ok && infra != nil && len(infra.MasterNodes) > 0 {
@@ -4482,13 +4547,19 @@ func (p *Provider) getClusterInfrastructure(ctx context.Context, clusterName str
 		SubnetName:    fmt.Sprintf("%s-subnet", clusterName),
 		FirewallRules: []string{fmt.Sprintf("%s-firewall", clusterName)},
 	}
-	for i := 1; i <= 3; i++ {
-		name := fmt.Sprintf("%s-master-%d", clusterName, i)
-		priv, pub, created, err := p.instanceDetails(ctx, name, zone)
-		if err != nil {
-			break
+	// Every name a control plane may carry, under both schemes. This probed
+	// <cluster>-master-1..3 and stopped at the first miss, while the provider
+	// names the control plane from 0: a cluster rediscovered from the cloud —
+	// the in-cluster autoscaler's only way to see one — had no control plane
+	// at all, and every scale failed on it.
+	if p.instanceClient != nil {
+		for _, name := range controlPlaneCandidates(clusterName) {
+			priv, pub, created, err := p.instanceDetails(ctx, name, zone)
+			if err != nil {
+				continue
+			}
+			infra.MasterNodes = append(infra.MasterNodes, NodeInfo{InstanceName: name, Zone: zone, PrivateIP: priv, PublicIP: pub, MachineType: p.config.MachineType, Role: "master", CreatedAt: created})
 		}
-		infra.MasterNodes = append(infra.MasterNodes, NodeInfo{InstanceName: name, Zone: zone, PrivateIP: priv, PublicIP: pub, MachineType: p.config.MachineType, Role: "master", CreatedAt: created})
 	}
 	// Workers by LISTING the zone, not by probing names. The probe asked for
 	// <cluster>-worker-1, -2, … while every worker this provider creates is
@@ -4497,10 +4568,11 @@ func (p *Provider) getClusterInfrastructure(ctx context.Context, clusterName str
 	// than the type it runs, so a scale-up copied the wrong size.
 	for _, w := range p.listClusterWorkers(ctx, clusterName, zone) {
 		name, priv, pub, created := w.InstanceName, w.PrivateIP, w.PublicIP, w.CreatedAt
-		infra.WorkerNodes = append(infra.WorkerNodes, NodeInfo{InstanceName: name, Zone: zone, PrivateIP: priv, PublicIP: pub, MachineType: w.MachineType, Role: "worker", CreatedAt: created})
+		infra.WorkerNodes = append(infra.WorkerNodes, NodeInfo{InstanceName: name, Zone: zone, PrivateIP: priv, PublicIP: pub, MachineType: w.MachineType, DiskType: w.DiskType, Role: "worker", CreatedAt: created})
 	}
 	if len(infra.MasterNodes) == 0 {
-		return nil, fmt.Errorf("no control-plane instance %s-master-1 found in zone %s", clusterName, zone)
+		return nil, fmt.Errorf("no control-plane instance %s or %s found in zone %s",
+			provider.ControlPlaneNodeName(clusterName, 0), gcpLegacyControlPlanePrefix(clusterName)+"0", zone)
 	}
 	return infra, nil
 }

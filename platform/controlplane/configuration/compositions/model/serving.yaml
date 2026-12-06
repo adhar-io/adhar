@@ -109,6 +109,16 @@ spec:
             {{- $vllm := eq $engine "vllm" -}}
             {{- $gpus := int (dig "gpus" (ternary 1 0 $vllm) $p) -}}
             {{- if and $vllm (lt $gpus 1) }}{{ $gpus = 1 }}{{ end -}}
+            {{- /* ── CPU ──────────────────────────────────────────────────────
+                   The request, and — for llama.cpp on CPU — the threads it may
+                   run: ceil(request), at least 1. */ -}}
+            {{- $cpuReq := toString (dig "resources" "requests" "cpu" (ternary "4" "2" $vllm) $p) -}}
+            {{- $threads := 1 -}}
+            {{- if hasSuffix "m" $cpuReq }}{{ $threads = div (add (atoi (trimSuffix "m" $cpuReq)) 999) 1000 }}
+            {{- else if contains "." $cpuReq }}{{ $parts := splitList "." $cpuReq }}{{ $threads = atoi (first $parts) }}
+            {{-   if gt (atoi (default "0" (trimAll "0" (last $parts)))) 0 }}{{ $threads = add1 $threads }}{{ end }}
+            {{- else }}{{ $threads = atoi $cpuReq }}{{ end -}}
+            {{- if lt $threads 1 }}{{ $threads = 1 }}{{ end -}}
             {{- $image := "" -}}
             {{- if $vllm -}}
             {{-   $image = dig "images" "vllm" "vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1" $p -}}
@@ -474,6 +484,19 @@ spec:
                         {{- if gt $gpus 0 }}
                         - --n-gpu-layers
                         - "999"
+                        {{- else }}
+                        # Threads = the CPU request. llama.cpp otherwise takes
+                        # every physical core, and the models of a catalog share
+                        # one node: three servers × 4 threads on a 4-core / 8-vCPU
+                        # n2-highmem-8 spun against each other the moment they
+                        # were busy together (node 106% CPU) and a k8sgpt
+                        # explanation went from 13 s to 345 s (GCP, 2026-12-06).
+                        # With threads = request, the catalog's threads add up
+                        # to what the planner packed onto the node.
+                        - --threads
+                        - "{{ $threads }}"
+                        - --threads-batch
+                        - "{{ $threads }}"
                         {{- end }}
                         {{- if dig "reasoningParser" "" $p }}
                         - --reasoning-format
@@ -542,7 +565,7 @@ spec:
                           drop: [ALL]
                       resources:
                         requests:
-                          cpu: {{ dig "resources" "requests" "cpu" (ternary "4" "2" $vllm) $p | quote }}
+                          cpu: {{ $cpuReq | quote }}
                           # llama.cpp holds the whole model in host memory, so
                           # minMemory is its floor; vLLM holds it on the GPUs and
                           # needs host memory only to stage it.

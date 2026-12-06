@@ -59,17 +59,27 @@ func Builtin() []Spec {
 			MinGPUMemory: "80Gi",
 			CacheSize:    "120Gi",
 			Images:       &Images{VLLM: VLLMQwen4Image},
-			// CPU requests are a FLOOR, not the threads llama.cpp runs (it
-			// takes the node's physical cores and bursts above its request;
-			// there is no CPU limit). The whole default catalog requests
-			// 3 + 1 + 0.5 CPU so it schedules on ONE 8-vCPU models node with
-			// room for the DaemonSets: at 6 + 2 + 1 it asked for 9 of the
-			// node's 7.5 allocatable and qwen4 sat Pending (GCP n2-highmem-8,
-			// 2026-12-05). TestTheDefaultCatalogFitsEveryCloudsCPUModelsNode.
+			// The CPU request is also the number of threads llama.cpp runs
+			// (the composition passes --threads = ceil(request)), so the
+			// catalog's threads never exceed the node: 4 + 2 + 1 = 7 of an
+			// 8-vCPU models node, the DaemonSets in the rest.
+			//   * At 6 + 2 + 1 the catalog asked for 9 of the node's 7.5
+			//     allocatable and qwen4 sat Pending (GCP n2-highmem-8,
+			//     2026-12-05).
+			//   * At 3 + 1 + 0.5 with llama.cpp's default threads (every
+			//     physical core, 4 each) three busy servers ran 12 spinning
+			//     threads on 4 cores: node 106% CPU, a k8sgpt explanation
+			//     13 s → 345 s (2026-12-06).
+			// TestTheDefaultCatalogFitsEveryCloudsCPUModelsNode,
+			// TestLlamaCppThreadsFollowTheCPURequest.
 			Resources: &Resources{
-				Requests: &ResourceList{CPU: "3", Memory: "40Gi"},
+				Requests: &ResourceList{CPU: "4", Memory: "40Gi"},
 				Limits:   &ResourceList{Memory: "46Gi"},
 			},
+			// --threads: what the composition renders from the request since
+			// 2026-12-06, carried by the XR until that controller release (same
+			// value, so it stays correct after it).
+			EngineArgs: &EngineArgs{LlamaCpp: []string{"--threads", "4", "--threads-batch", "4"}},
 		},
 		{
 			Name:        "fast",
@@ -94,7 +104,7 @@ func Builtin() []Spec {
 			MinGPUMemory: "13Gi",
 			CacheSize:    "20Gi",
 			Resources: &Resources{
-				Requests: &ResourceList{CPU: "1", Memory: "6Gi"},
+				Requests: &ResourceList{CPU: "2", Memory: "6Gi"},
 				Limits:   &ResourceList{Memory: "8Gi"},
 			},
 			// No thinking: fast is what answers k8sgpt, query rewrite and
@@ -112,7 +122,9 @@ func Builtin() []Spec {
 			// 8 GiB default this model's 8Gi limit filled, its mmapped weights
 			// were evicted and it answered at 0.24 tokens/s. Same value as the
 			// composition's, so it stays correct after the release.
-			EngineArgs: &EngineArgs{LlamaCpp: []string{"--reasoning", "off", "--cache-ram", "1024"}},
+			//
+			// --threads 2: see qwen4.
+			EngineArgs: &EngineArgs{LlamaCpp: []string{"--reasoning", "off", "--cache-ram", "1024", "--threads", "2", "--threads-batch", "2"}},
 		},
 		{
 			Name:        "embedding",
@@ -134,9 +146,11 @@ func Builtin() []Spec {
 			MinGPUMemory: "4Gi",
 			CacheSize:    "5Gi",
 			Resources: &Resources{
-				Requests: &ResourceList{CPU: "500m", Memory: "3Gi"},
+				Requests: &ResourceList{CPU: "1", Memory: "3Gi"},
 				Limits:   &ResourceList{Memory: "4Gi"},
 			},
+			// --threads 1: see qwen4.
+			EngineArgs: &EngineArgs{LlamaCpp: []string{"--threads", "1", "--threads-batch", "1"}},
 		},
 	}
 }

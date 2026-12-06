@@ -102,28 +102,36 @@ func dropletAge(d godo.Droplet, now time.Time) time.Duration {
 
 var workerIndex = regexp.MustCompile(`-(\d+)$`)
 
-// nextWorkerNames returns n names for new workers that no droplet and no node
-// uses: indices continue after the highest one in use. Numbering from the
-// droplet COUNT reused workers-4 when workers-3 was gone, which is how the
-// orphan above was made.
-func nextWorkerNames(prefix string, inUse []string, n int) []string {
+// nextWorkerNames returns n names for new workers of group g that no droplet
+// and no node uses: indices continue after the highest one ANY of the group's
+// name forms holds (from g.First when it has none). Numbering from the droplet
+// COUNT reused workers-4 when workers-3 was gone, which is how the orphan above
+// was made; numbering one form while ignoring the other would hand a simple-named
+// droplet the index a legacy-named one still has.
+func nextWorkerNames(g provider.GroupNaming, inUse []string, n int) []string {
 	taken := map[string]bool{}
-	highest := 0
+	highest := g.First - 1
 	for _, name := range inUse {
 		taken[name] = true
-		if m := workerIndex.FindStringSubmatch(name); m != nil && len(name) > len(m[0]) && name[:len(name)-len(m[0])] == prefix {
-			if i, err := strconv.Atoi(m[1]); err == nil && i > highest {
-				highest = i
-			}
+		if i, ok := groupIndex(g, name); ok && i > highest {
+			highest = i
 		}
 	}
 	var out []string
 	for i := highest + 1; len(out) < n; i++ {
-		if name := fmt.Sprintf("%s-%d", prefix, i); !taken[name] {
+		if name := fmt.Sprintf("%s%d", g.Prefix, i); !taken[name] {
 			out = append(out, name)
 		}
 	}
 	return out
+}
+
+// removalTarget reports whether d is the droplet behind the node the
+// autoscaler named. A compute node carries its droplet's name under both naming
+// schemes; one registered under a hostname with a DNS domain is matched without
+// it.
+func removalTarget(d godo.Droplet, nodeName string) bool {
+	return d.Name == nodeName || d.Name == provider.ShortNodeName(nodeName)
 }
 
 // sortedByIndex orders workers by their numeric suffix, so scale-down retires

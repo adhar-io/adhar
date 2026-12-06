@@ -444,7 +444,7 @@ packages:
   # temporal: the durable workflow engine (docs/design/0029). Disabled until T1
   # acceptance (D-30); mirrors adhar-appset-production.yaml.
   - name: "temporal"
-    enabled: "false"
+    enabled: "true"
     namespace: "adhar-system"
     category: "application"
     manifestPath: "application/temporal/manifests/platform"

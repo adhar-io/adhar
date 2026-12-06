@@ -313,6 +313,9 @@ func TestShippedConfigsBuildTheSameMachinesAsBefore(t *testing.T) {
 		workers map[string]int
 		sizes   want
 	}{
+		// The GCP workers moved from four e2-standard-8 to three e2-highmem-8
+		// on 2026-12-06, deliberately: the same hourly cost, twice the memory
+		// per node, and one boot disk fewer against SSD_TOTAL_GB.
 		// The AWS control plane moved from r6i.large (2 vCPU) to m6i.xlarge on
 		// 2026-10-30, deliberately: it was the one shipped config below
 		// MinControlPlaneVCPU.
@@ -320,7 +323,7 @@ func TestShippedConfigsBuildTheSameMachinesAsBefore(t *testing.T) {
 		"examples/aws-config.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"r6i.xlarge", "r6i.2xlarge"}},
 		"config.azure.yaml":                 {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"Standard_E4bds_v5", "Standard_E8bds_v5"}},
 		"examples/azure-config.yaml":        {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"Standard_E4bds_v5", "Standard_E8bds_v5"}},
-		"config.gcp.yaml":                   {map[string]int{"dev": 2, "test": 2, "prod": 4}, want{"e2-standard-8", "e2-standard-8"}},
+		"config.gcp.yaml":                   {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"e2-standard-8", "e2-highmem-8"}},
 		"examples/gcp-config.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"e2-highmem-8", "e2-highmem-8"}},
 		"config.digitalocean.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"m-4vcpu-32gb", "g-8vcpu-32gb"}},
 		"examples/digitalocean-config.yaml": {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"m-4vcpu-32gb", "g-8vcpu-32gb"}},

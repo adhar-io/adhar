@@ -9,18 +9,24 @@
 # Harbor is adhar-controlplane HTTP, so trivy/cosign are told the registry is non-TLS and
 # given the same admin credential the build SA uses.
 ---
-# The THREE excused finding classes, all in buildpack-provided layers the
-# application did not write: (1) Go stdlib CVEs in buildpack binaries, (2) the
-# npm CLI that node-engine bundles in the Node.js launch layer, (3) the pip that
-# ships inside the CPython launch layer.
+# The excused finding classes, all in buildpack-provided layers the application
+# did not write: (1) Go stdlib CVEs in buildpack binaries, (2) a CVE with no
+# fix in a buildpack's LAUNCH-layer exec.d binary, which runs at container
+# start and so cannot be stripped, (3) a build tool's packages reported from an
+# SBOM inside a runtime's launch layer (no entries today; the mechanism stays).
 #
-# (2) and (3) are the RUNTIME-LAYER exceptions: build tools that arrive with a
-# runtime the image has to launch. They are re-measured together, the date of
-# that review is the adhar.io/runtime-layer-exceptions-reviewed annotation on
-# the ConfigMap below, and every one of them expires no more than 30 days after
-# it — their upstream fixes are already merged, so a short box forces the next
-# look instead of letting the exception outlive its reason
-# (scan_runtime_layer_exceptions_test.go).
+# Build TOOLS in a runtime's launch layer — the npm and corepack that
+# node-engine installs next to node, the pip inside the prebuilt CPython — are
+# no longer excused here: buildpacks-build whites them out of the image before
+# anything scans it (60-build-pipelines.yaml, step `strip`; rules in ConfigMap
+# adhar-build-tool-strip). The 26 npm findings that refused node-func and the
+# five pip findings of every Python image are GONE from the image, not waived.
+#
+# (2) and (3) are the RUNTIME-LAYER exceptions. They are re-measured together,
+# the date of that review is the adhar.io/runtime-layer-exceptions-reviewed
+# annotation on the ConfigMap below, and every one of them expires no more than
+# 30 days after it, so a short box forces the next look instead of letting the
+# exception outlive its reason (scan_runtime_layer_exceptions_test.go).
 #
 # (1) Every buildpack-built image carries several Go binaries the platform did not
 # write — the CNB lifecycle launcher and one exec.d helper per buildpack
@@ -55,95 +61,49 @@
 # CRITICAL dependency vulnerabilities, which are the platform's to fix and are
 # untouched by this.
 #
-# (2) The npm CLI inside the Node.js launch layer. paketo's node-engine installs
-# node AND the npm release that ships with it into ONE layer
-# (layers/paketo-buildpacks_node-engine/node), marked launch so the image can run
-# node — and npm comes along, because node-engine has no option to leave it out.
-# The image never executes it: npm-start's process is `sh start.sh`, which runs
-# the start script's command (`node index.js`) directly. npm's own dependencies
-# then carry five HIGH findings no Node release fixes. Measured with Trivy 0.58.1
-# on the npm each Node line bundles (2026-10-28): 24.22.1 (npm 11.19.1) and
-# 26.12.1 (npm 11.20.0) carry exactly these five and nothing else, while 22.23.4
-# (npm 10.9.9) and 20.20.2 (npm 10.8.2) carry these plus 8 and 17 more — so
-# "pick another Node" is not a fix, and a function on Node 24 (test-func,
-# harbor …/library/test-func@sha256:68b5adbc…) was refused for build tooling it
-# never runs. The real fix is keeping npm out of the runtime image, which needs
-# a build path that is not node-engine.
+# (2) A finding with no fixed release in a Go binary that a buildpack puts in
+# its LAUNCH layer's exec.d — which the CNB launcher RUNS at every container
+# start, so the strip cannot remove it. Scoped by exact PATH to that binary.
 #
-# Scoped by exact PATH (no PURL, no glob): Trivy matches `paths` against each
-# finding's target and PkgPath, so ONLY the copy under node-engine's npm is
-# excused. Verified on that image (5 HIGH → 0) and on a synthetic tree where
-# the same three packages at the same versions sit in the application's
-# node_modules (npm-install's launch-modules, /workspace/node_modules) and in
-# corepack: all fifteen of those findings still fail the gate.
+# GHSA-8r27-mm5g-38ww (github.com/blakesmith/ar, published 2026-12-01): a
+# negative member size in an `ar` archive header makes Reader.Read panic. It is
+# in npm-install's layers/paketo-buildpacks_npm-install/launch-modules/exec.d/
+# 0-setup-symlinks (npm-install 2.3.39, go1.27.4), the helper that, at start,
+# links /tmp/<hash> to the launch-modules node_modules the application's
+# node_modules symlink points at (/workspace/source/node_modules ->
+# /tmp/<hash>); in the running stripped node-func image the link
+# /tmp/<hash> -> …/launch-modules/node_modules was there, created at start, so
+# an application with runtime dependencies cannot resolve them without it.
+# Its whole program
+# (cmd/setup-symlinks/main.go + internal/run.go at v2.3.39) reads NODE_PROJECT_PATH,
+# readlinks node_modules, parses package-lock.json and creates symlinks; it
+# never opens an archive. ar is linked only because the npminstall package it
+# imports also carries the BUILD-time SBOM code (packit/v2 → syft →
+# stereoscope's .deb cataloguer). The advisory's last affected version is the
+# newest commit of blakesmith/ar, so no npm-install release can carry a fix.
 #
-# Re-measured 2026-11-03 (Trivy 0.58.1, DB of 2026-11-02, builder-jammy-base
-# with node-engine 8.11.1, every Node template built the way app-ci builds it):
-# two more undici advisories, CVE-2026-109383 and CVE-2026-87018, refused every
-# Node image whose launch layer holds node — node-svc (26.12.1), deno-func,
-# function-nodejs and TanStack Start (24.22.1). Nothing removes them yet. They
-# are fixed in undici 6.29.1, which npm/cli merged on 2026-10-27 and has not
-# released: the newest npm releases, 11.21.1 and 12.2.1, bundle 6.29.0, and the
-# newest Node of each line ships an older npm still — 24.22.2 (11.19.1), 26.13.0
-# (11.20.0), 22.23.4 (10.9.9: ten HIGH) and 20.20.2 (10.8.2: twenty-two).
-# node-engine reads no setting that leaves npm out of the layer (it reads
-# BP_NODE_VERSION, BP_NODE_OPTIMIZE_MEMORY, BP_NODE_PROJECT_PATH,
-# BP_DISABLE_SBOM and the dependency mirror, nothing else). The nginx-served
-# SPAs (React, Angular) need nothing: their node layer is build-only and never
-# reaches the image. In each Node template the running process was traced:
-# start.sh or the Procfile runs node on the application's entry point
-# (node server.js, node index.js, node --import … src/main.ts, node server.mjs),
-# NODE_PATH is unset, and not one module under npm's tree is ever resolved.
-# CVE-2026-93748 (http-cache-semantics) no longer matches any advisory record,
-# so its entry was dropped rather than left excusing nothing.
-#
-# (3) pip inside the CPython launch layer. paketo's cpython buildpack unpacks a
-# prebuilt CPython (python_<version>_linux_amd64_jammy_*.tgz) into ONE launch
-# layer (layers/paketo-buildpacks_cpython/cpython), and that build already has
-# pip in its site-packages. Every version the builder offers carries one —
-# 3.10 to 3.14, pip 26.2.1 or 26.2.2, the newest pip released — and pip vendors
-# urllib3 2.7.0, msgpack 1.1.2 and the pkg_resources module of setuptools
-# 70.3.0: five HIGH findings on every Python image (py-service, function-python,
-# agent-service; 2026-11-03). BP_CPYTHON_RM_SETUPTOOLS removes the site-packages
-# setuptools, not pip, and BP_CPYTHON_CONFIGURE_FLAGS only applies when CPython
-# is compiled on a custom stack, so no setting keeps pip out. The image never
-# runs it: the pip buildpack installs its OWN pip, in a build-only layer, for
-# pip-install, and the launch process is the server from the Procfile (gunicorn,
-# uvicorn). Traced in the running py-service with its Rollout's environment:
-# urllib3 and requests load from the application's pip-install layer (urllib3
-# 2.8.0), while pip, msgpack, pkg_resources and setuptools are never imported.
-# CVE-2025-47273 is not even present: it is in setuptools' PackageIndex, and pip
-# vendors pkg_resources alone. pip 26.3 (2026-11-02 20:34 UTC) re-vendors
-# urllib3 2.8.0 and msgpack 1.2.4 (pkg_resources is still setuptools 70.3.0),
-# but no CPython the builder offers carries it yet: a CPython gets its pip when
-# Paketo COMPILES it (`pip3 install -U setuptools pip` in the cpython
-# buildpack's dependency/actions/compile), not when an application is built
-# (the buildpack only unpacks it), so pip 26.3 arrives only with CPythons
-# compiled after its release — the next patch release of each CPython line —
-# in a cpython release after 1.18.50. Re-checked 2026-11-03 01:00 UTC:
-# builder-jammy-base 0.4.676 (cpython 1.18.50, node-engine 8.11.1) is still the
-# newest builder, and no npm or Node release has followed the ones named in (2).
-#
-# Class (3) cannot live in ignore.yaml. pip ships its own SBOM
-# (pip/_vendor/bom.cdx.json) and Trivy reports the vendored packages FROM it,
-# with no file path, so `paths` cannot select them, and a `purls` scope would
-# also excuse an application's own urllib3==2.7.0. They are in
-# runtime-layers.yaml instead, applied by trivy-scan's evaluate step
-# (adhar-scan-lib runtime-layer-exceptions.jq), which excuses a finding only
-# when its id, its purl (name AND version), the CNB layer that holds it — read
-# from the image's own io.buildpacks.lifecycle.metadata label, DiffID →
-# buildpack/layer — and its (empty) path all match. The same package installed
-# by pip-install or shipped in the application layer is still gated, and so is
-# one listed by any other SBOM, with one caveat: Trivy reports identical SBOM
-# entries (same name and version, no path) once, under either layer — two scans
-# of one scratch image pinning urllib3 2.7.0, msgpack 1.1.2 and setuptools
-# 70.3.0 picked differently on 2026-11-03 — so an application pinning the exact
-# version pip vendors can see its pip-install SBOM line folded into pip's
-# waived finding. It still fails the gate on its installed copy, whose
-# dist-info has a path. Excused findings stay in the report under
+# (3) Build-tool packages that Trivy reports from an SBOM inside a launch layer
+# have no file path, so ignore.yaml could only excuse them by package — the
+# application's own copy included. runtime-layers.yaml (applied by
+# trivy-scan's evaluate step, adhar-scan-lib runtime-layer-exceptions.jq)
+# excuses a finding only when its id, its purl (name AND version), the CNB
+# layer that holds it — read from the image's own
+# io.buildpacks.lifecycle.metadata label, DiffID → buildpack/layer — and its
+# (empty) path all match. It held pip's vendored urllib3/msgpack/setuptools
+# until the strip removed pip (pip ships its SBOM at pip/_vendor/bom.cdx.json,
+# which goes with it); it is empty now, and an entry belongs here only when
+# nothing can remove the tool. Excused findings stay in the report under
 # ExperimentalModifiedFindings (status not_affected, with the statement), are
-# counted as waived in the summary, listed in the step log and attested —
-# exactly as classes (1) and (2) are.
+# counted as waived in the summary, listed in the step log and attested.
+#
+# Measured 2026-12-06 with Trivy 0.58.1 (DB of that day) on node-func
+# (harbor …/library/node-func:e86e63fd…, builder-jammy-base, node-engine
+# 8.12.4) and on the python-web-service template built the same way
+# (cpython 1.19.2, CPython 3.11.18, pip 26.2.2): node-func 27 HIGH → 1 (this
+# entry) after the strip; the Python image 5 HIGH → 0. The application's own
+# packages are still judged: the same tar 7.5.22 and undici 6.28.0 placed in
+# npm-install's launch-modules, and urllib3 2.7.0 in pip-install's packages,
+# still failed after the strip (positive controls).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -155,7 +115,7 @@ metadata:
     # re-measured against the builder and the scanner. Each expires no more
     # than 30 days after this date; renewing one means re-measuring all of
     # them and moving this date.
-    adhar.io/runtime-layer-exceptions-reviewed: "2026-11-03"
+    adhar.io/runtime-layer-exceptions-reviewed: "2026-12-06"
 data:
   ignore.yaml: |
     vulnerabilities:
@@ -196,76 +156,23 @@ data:
           TLS chain; the buildpack exec.d helpers make no network connections.
           Fixed in Go 1.27.3, which no published Paketo buildpack is built with.
         expired_at: 2026-11-30
-      # Class (2): the npm CLI node-engine bundles next to node. Exact paths,
-      # so the same packages in the application's own node_modules — or
-      # anywhere else in the image — are still gated. Runtime-layer
-      # exceptions: each expires within 30 days of the review annotated above.
-      - id: CVE-2026-102276
-        paths: ["layers/paketo-buildpacks_node-engine/node/lib/node_modules/npm/node_modules/brace-expansion/package.json"]
+      # Class (2): a launch-layer exec.d binary that runs at container start,
+      # so the strip cannot remove it. Exact path, so the same module in the
+      # application's own binary — or anywhere else in the image — is still
+      # gated. Runtime-layer exception: expires within 30 days of the review
+      # annotated above.
+      - id: GHSA-8r27-mm5g-38ww
+        paths: ["layers/paketo-buildpacks_npm-install/launch-modules/exec.d/0-setup-symlinks"]
         statement: >-
-          brace-expansion bundled in the npm CLI that node-engine installs next
-          to node. The image runs node directly (npm-start's start.sh); npm is
-          build tooling the running application never executes, and every Node
-          release the builder offers bundles an affected copy. Fixed in
-          brace-expansion 5.0.10; npm 11.21.1 carries 5.0.12, no Node release
-          bundles that npm yet.
-        expired_at: 2026-12-03
-      - id: CVE-2026-102278
-        paths: ["layers/paketo-buildpacks_node-engine/node/lib/node_modules/npm/node_modules/brace-expansion/package.json"]
-        statement: >-
-          brace-expansion bundled in the npm CLI that node-engine installs next
-          to node; the running application never executes npm, the same build
-          tooling as CVE-2026-102276. Fixed in brace-expansion 5.0.11; npm
-          11.21.1 carries 5.0.12, no Node release bundles that npm yet.
-        expired_at: 2026-12-03
-      - id: CVE-2026-109869
-        paths: ["layers/paketo-buildpacks_node-engine/node/lib/node_modules/npm/node_modules/undici/package.json"]
-        statement: >-
-          undici bundled in the npm CLI (npm's own registry client), not an
-          undici the application imports; the running process is node, never
-          npm. Fixed in undici 6.29.1, merged into npm/cli on 2026-10-27 and in
-          no npm release yet (11.21.1 and 12.2.1 bundle 6.29.0).
-        expired_at: 2026-12-03
-      - id: CVE-2026-19534
-        paths: ["layers/paketo-buildpacks_node-engine/node/lib/node_modules/npm/node_modules/undici/package.json"]
-        statement: >-
-          undici bundled in the npm CLI (npm's own registry client); the
-          running application never executes npm, the same build tooling as
-          CVE-2026-109869. Fixed in undici 6.28.1; npm 11.21.1 carries 6.29.0,
-          no Node release bundles that npm yet.
-        expired_at: 2026-12-03
-      - id: CVE-2026-109383
-        paths: ["layers/paketo-buildpacks_node-engine/node/lib/node_modules/npm/node_modules/undici/package.json"]
-        statement: >-
-          undici bundled in the npm CLI: its Agent drops a caller's
-          checkServerIdentity callback. Only npm makes requests through this
-          copy, and the running process is node on the application's entry
-          point, never npm (traced 2026-11-03: nothing under npm's tree is
-          resolved). Fixed in undici 6.29.1, merged into npm/cli on 2026-10-27
-          and in no npm release yet (11.21.1 and 12.2.1 bundle 6.29.0).
-        expired_at: 2026-12-03
-      - id: CVE-2026-87018
-        paths: ["layers/paketo-buildpacks_node-engine/node/lib/node_modules/npm/node_modules/undici/package.json"]
-        statement: >-
-          undici bundled in the npm CLI: a client crashes when a TLS 1.2 server
-          renegotiates with a mismatched certificate. Only npm connects through
-          this copy, and the running application never executes npm. Fixed in
-          undici 6.29.1, merged into npm/cli on 2026-10-27 and in no npm release
-          yet (11.21.1 and 12.2.1 bundle 6.29.0).
-        expired_at: 2026-12-03
-      - id: CVE-2026-112366
-        # Refused deno-func on 2026-11-18: Node 24.22.2 ships npm 11.19.1, whose
-        # tinyglobby carries picomatch 4.0.4 (read from the official
-        # node-v24.22.2-linux-x64 tarball, the one node-engine installs).
-        paths: ["layers/paketo-buildpacks_node-engine/node/lib/node_modules/npm/node_modules/tinyglobby/node_modules/picomatch/package.json"]
-        statement: >-
-          picomatch bundled in the npm CLI (through tinyglobby, npm's file
-          globbing), not a picomatch the application imports: a ReDoS on a
-          crafted glob pattern, and only npm hands this copy a pattern; the
-          running process is node, never npm. No fixed release: the advisory
-          (GHSA-fc5q-39xc-vjpf) covers picomatch through 4.0.7, the newest
-          release, so no npm or Node release can carry a fix yet.
-        expired_at: 2026-12-03
+          blakesmith/ar linked into npm-install's exec.d helper 0-setup-symlinks,
+          which runs at every container start to link the application's
+          node_modules into the launch-modules layer. The helper only reads
+          NODE_PROJECT_PATH and package-lock.json and creates symlinks; it never
+          opens an ar archive (ar comes in through packit's build-time SBOM
+          code), so the panic on a negative member size is not reachable. No
+          fixed release: GHSA-8r27-mm5g-38ww names the newest blakesmith/ar
+          commit as last affected.
+        expired_at: 2027-01-05
   # Class (3), see the header. Applied by trivy-scan's evaluate step
   # (adhar-scan-lib runtime-layer-exceptions.jq), not by Trivy, and only to a
   # finding whose id, purl (name AND version), CNB layer (from the image's
@@ -274,78 +181,10 @@ data:
   # expired_at. Runtime-layer exceptions: each expires within 30 days of the
   # review annotated above.
   runtime-layers.yaml: |
-    exceptions:
-      - id: CVE-2026-97687
-        purl: pkg:pypi/urllib3@2.7.0
-        layer: paketo-buildpacks/cpython/cpython
-        pkgPath: ""
-        statement: >-
-          urllib3 vendored inside the pip that ships with CPython
-          (pip/_vendor/urllib3): proxy TLS settings leak into the target
-          connection. Only pip makes requests through this copy, and the image
-          runs the application server, never pip; the application's own urllib3
-          comes from its pip-install layer (traced 2026-11-03).
-        upstream: >-
-          pip 26.3 (2026-11-02; vendors urllib3 2.8.0) inside a CPython that
-          Paketo compiles after that date: the next patch release of each
-          CPython line, in a paketo-buildpacks/cpython release after 1.18.50.
-        expired_at: 2026-12-03
-      - id: CVE-2026-97689
-        purl: pkg:pypi/urllib3@2.7.0
-        layer: paketo-buildpacks/cpython/cpython
-        pkgPath: ""
-        statement: >-
-          urllib3 vendored inside the pip that ships with CPython: unbounded
-          memory in the chunked-response parser when a malicious server
-          answers. Only pip reads responses through this copy, and the image
-          never runs pip; the application's own urllib3 is a separate package
-          in its pip-install layer.
-        upstream: >-
-          pip 26.3 (2026-11-02; vendors urllib3 2.8.0) inside a CPython that
-          Paketo compiles after that date: the next patch release of each
-          CPython line, in a paketo-buildpacks/cpython release after 1.18.50.
-        expired_at: 2026-12-03
-      - id: CVE-2026-114613
-        purl: pkg:pypi/msgpack@1.1.2
-        layer: paketo-buildpacks/cpython/cpython
-        pkgPath: ""
-        statement: >-
-          msgpack vendored inside the pip that ships with CPython, used only
-          to serialise pip's own HTTP cache: a memory leak on malformed maps.
-          The image never runs pip, and no template application depends on
-          msgpack.
-        upstream: >-
-          pip 26.3 (2026-11-02; vendors msgpack 1.2.4) inside a CPython that
-          Paketo compiles after that date: the next patch release of each
-          CPython line, in a paketo-buildpacks/cpython release after 1.18.50.
-        expired_at: 2026-12-03
-      - id: GHSA-6v7p-g79w-8964
-        purl: pkg:pypi/msgpack@1.1.2
-        layer: paketo-buildpacks/cpython/cpython
-        pkgPath: ""
-        statement: >-
-          msgpack vendored inside the pip that ships with CPython, used only
-          for pip's own HTTP cache: a crash when an Unpacker is reused after an
-          error. The image never runs pip.
-        upstream: >-
-          pip 26.3 (2026-11-02; vendors msgpack 1.2.4) inside a CPython that
-          Paketo compiles after that date: the next patch release of each
-          CPython line, in a paketo-buildpacks/cpython release after 1.18.50.
-        expired_at: 2026-12-03
-      - id: CVE-2025-47273
-        purl: pkg:pypi/setuptools@70.3.0
-        layer: paketo-buildpacks/cpython/cpython
-        pkgPath: ""
-        statement: >-
-          setuptools 70.3.0 is how pip's SBOM names the pkg_resources module it
-          vendors. The advisory is a path traversal in setuptools'
-          PackageIndex, which pip does not vendor: the vulnerable code is not
-          in the image at all, and the image never runs pip.
-        upstream: >-
-          a pip release that re-vendors pkg_resources from setuptools 78.1.1 or
-          later (pip 26.3 of 2026-11-02 still vendors 70.3.0), then a
-          paketo-buildpacks/cpython release whose CPython builds carry it.
-        expired_at: 2026-12-03
+    # Empty since 2026-12-06: pip's vendored urllib3, msgpack and setuptools
+    # left with pip, which buildpacks-build now whites out of the CPython
+    # launch layer (step `strip`).
+    exceptions: []
 ---
 # Image vulnerability scan.
 #
