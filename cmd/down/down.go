@@ -131,6 +131,12 @@ Examples:
 			// confirm.go.
 			plan := buildTeardownPlan(downConfigFile, downEnv, downClusterName)
 			plan.KeepVolumes = keepVolumes
+			// Refuse an unloadable config BEFORE asking: the teardown would fail
+			// on the same error the moment the operator typed "yes".
+			if plan.LoadErr != nil {
+				fmt.Fprintln(os.Stderr, helpers.ErrorStyle.Render("✖ Nothing was deleted: "+plan.LoadErr.Error()))
+				os.Exit(1)
+			}
 			fmt.Println(RenderTeardownConfirmation(plan))
 			fmt.Printf("\n  Type %s to proceed, anything else cancels: ",
 				helpers.HighlightStyle.Render("yes"))

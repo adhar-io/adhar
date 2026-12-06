@@ -41,6 +41,10 @@ type teardownPlan struct {
 	// deletes the cluster — and test and prod with it. Empty when nothing else
 	// shares the cluster, or when the whole file is being torn down anyway.
 	SharedWith []string
+	// LoadErr is why the config could not be loaded, resolved or validated. The
+	// caller refuses to ask for confirmation when it is set: the teardown would
+	// fail on the same error right after the operator typed "yes".
+	LoadErr error
 	// CloudResources is false for a purely local (Kind) teardown, which destroys
 	// containers rather than volumes anybody paid for. The data-loss warning is
 	// suppressed there: shouting about unrecoverable volumes over a Kind cluster
@@ -66,9 +70,16 @@ func buildTeardownPlan(configFile, envName, clusterOverride string) teardownPlan
 		Deletes:         teardownResourceSummary(configFile, envName),
 	}
 
+	// Cloud until every environment in scope is PROVEN local. A config that
+	// does not load proves nothing, and the panel announced a GCP teardown as
+	// "your local cluster" (2026-12-06) because the flag defaulted to false.
+	plan.CloudResources = true
 	cfg, err := config.LoadConfig(configFile)
 	if err != nil || cfg == nil {
-		// No environment list and no cluster names; the caller renders what it has.
+		if err == nil {
+			err = fmt.Errorf("loading %s: no configuration", configFile)
+		}
+		plan.LoadErr = err
 		return plan
 	}
 	// LoadConfig PARSES the file; it does not expand templates into
@@ -76,6 +87,7 @@ func buildTeardownPlan(configFile, envName, clusterOverride string) teardownPlan
 	// to "every environment in the file" and showed no cluster names at all — the
 	// two things it exists to tell you.
 	if err := cfg.ResolveEnvironments(); err != nil {
+		plan.LoadErr = err
 		return plan
 	}
 	if envName != "" {
@@ -101,13 +113,15 @@ func buildTeardownPlan(configFile, envName, clusterOverride string) teardownPlan
 		}
 	}
 
-	// Cloud unless every environment in scope is local.
+	// Local only when every environment in scope resolves, and to Kind.
+	allLocal := len(plan.Environments) > 0
 	for _, name := range plan.Environments {
-		if env, ok := cfg.ResolvedEnvironments[name]; ok && env.ResolvedProvider != globals.CloudProviderKind {
-			plan.CloudResources = true
+		if env, ok := cfg.ResolvedEnvironments[name]; !ok || env.ResolvedProvider != globals.CloudProviderKind {
+			allLocal = false
 			break
 		}
 	}
+	plan.CloudResources = !allLocal
 	for _, name := range plan.Environments {
 		if env, ok := cfg.ResolvedEnvironments[name]; ok && volumesGoWithTheCluster(env, clusterModeOf(env)) {
 			plan.VolumesGoWithCluster = append(plan.VolumesGoWithCluster, name)
