@@ -682,7 +682,7 @@ spec:
           readOnly: true
       containers:
       - name: adhar-console
-        image: ghcr.io/adhar-io/adhar-console:0.1.199
+        image: ghcr.io/adhar-io/adhar-console:0.1.200
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 3000
