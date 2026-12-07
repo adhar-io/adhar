@@ -98,6 +98,13 @@ type llmConfig struct {
 	ExternalEnabled bool
 	// Posture says whether the four fields above were published at all.
 	Posture bool
+	// Placement is where the platform's models run ("gpu" | "cpu"; empty with
+	// models off or on a platform rendered before placement-aware routing),
+	// and Serve is globalSettings.ai.models.serve (auto | interactive |
+	// background): together they say why an interactive request goes to the
+	// external model or stays local.
+	Placement string
+	Serve     string
 }
 
 // defaultModel is the model a CLI call names when --model is not given: the
@@ -169,6 +176,8 @@ func (p *platform) readLLMConfig(ctx context.Context) (*llmConfig, error) {
 		cfg.Posture = true
 		cfg.ModelsEnabled = strings.TrimSpace(string(m)) == "true"
 		cfg.ExternalEnabled = strings.TrimSpace(string(s.Data["EXTERNAL_ENABLED"])) != "false"
+		cfg.Placement = strings.TrimSpace(string(s.Data["MODELS_PLACEMENT"]))
+		cfg.Serve = strings.TrimSpace(string(s.Data["MODELS_SERVE"]))
 	}
 	return cfg, nil
 }

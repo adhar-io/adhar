@@ -60,6 +60,13 @@ type AIModelsConfig struct {
 	Placement      string `mapstructure:"placement" json:"placement,omitempty" yaml:"placement,omitempty"`       // auto (default) | gpu | cpu
 	MachineType    string `mapstructure:"machineType" json:"machineType,omitempty" yaml:"machineType,omitempty"` // CPU pool override
 	GPUMachineType string `mapstructure:"gpuMachineType" json:"gpuMachineType,omitempty" yaml:"gpuMachineType,omitempty"`
+	// Serve is which requests the platform's own models answer when an
+	// external model is keyed (ai.go, AIServe*): auto (default) — every
+	// request on a GPU pool, only the background ones (k8sgpt, embeddings,
+	// the knowledge reindex) on a CPU pool, where the console and the agents
+	// go to the external model; interactive — every request, even on CPU;
+	// background — only the background ones, even on GPU.
+	Serve string `mapstructure:"serve" json:"serve,omitempty" yaml:"serve,omitempty"`
 	// Nodes is the models pool size (0 = the default, 1).
 	Nodes int `mapstructure:"nodes" json:"nodes,omitempty" yaml:"nodes,omitempty"`
 	// Default is the catalog entry that ALSO answers local/default

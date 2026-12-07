@@ -22,6 +22,7 @@ import (
 
 var (
 	aiModelsOn         = v1alpha1.BuildCustomizationSpec{AIConfigured: true, AIModelsEnabled: true}
+	aiModelsOnGPU      = v1alpha1.BuildCustomizationSpec{AIConfigured: true, AIModelsEnabled: true, AIModelsOnGPU: true}
 	aiModelsOnExtOff   = v1alpha1.BuildCustomizationSpec{AIConfigured: true, AIModelsEnabled: true, AIExternalDisabled: true}
 	aiModelsOffExtOn   = v1alpha1.BuildCustomizationSpec{AIConfigured: true}
 	aiModelsOffExtOff  = v1alpha1.BuildCustomizationSpec{AIConfigured: true, AIExternalDisabled: true}
@@ -72,7 +73,9 @@ func backendEntry(provider, model, anthropicKey, openaiKey string) map[string]st
 }
 
 // The contract's primary/secondary table, evaluated end to end: seed-time
-// render, then ESO's own template against what the backend holds.
+// render, then ESO's own template against what the backend holds. The
+// "models on" rows are a GPU pool; a CPU pool's routing is held by
+// ai_routing_test.go.
 func TestPrimaryAndSecondaryModelFollowTheContract(t *testing.T) {
 	keyed := backendEntry("claude", "claude-opus-4-5-20251101", "k", "")
 	localSeed := backendEntry("local", "local/default", "", "")
@@ -84,8 +87,8 @@ func TestPrimaryAndSecondaryModelFollowTheContract(t *testing.T) {
 		fast, embedding      string
 		modelsOn, externalOn string
 	}{
-		{"models on, external keyed", aiModelsOn, keyed, "local/default", "claude-opus-4-5-20251101", "local/fast", "local/embedding", "true", "true"},
-		{"models on, external on but unkeyed", aiModelsOn, localSeed, "local/default", "local/fast", "local/fast", "local/embedding", "true", "true"},
+		{"models on, external keyed", aiModelsOnGPU, keyed, "local/default", "claude-opus-4-5-20251101", "local/fast", "local/embedding", "true", "true"},
+		{"models on, external on but unkeyed", aiModelsOnGPU, localSeed, "local/default", "local/fast", "local/fast", "local/embedding", "true", "true"},
 		{"models on, external off", aiModelsOnExtOff, keyed, "local/default", "local/fast", "local/fast", "local/embedding", "true", "false"},
 		{"models on, no fast model served", v1alpha1.BuildCustomizationSpec{AIConfigured: true, AIModelsEnabled: true, AIExternalDisabled: true, AIServedModels: []string{"local/default", "local/qwen4"}}, localSeed, "local/default", "", "", "", "true", "false"},
 		{"models off, external keyed (today)", aiModelsOffExtOn, keyed, "claude-opus-4-5-20251101", "", "", "", "false", "true"},

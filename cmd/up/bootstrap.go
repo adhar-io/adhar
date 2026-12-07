@@ -347,7 +347,7 @@ func bootstrapPlatformOnCluster(ctx context.Context, result *pfactory.ProvisionR
 	// AI-enabled rather than installed-but-unkeyed. Keys are read from the
 	// environment only, and never written to Git — see ensureAILLMSeedSecret.
 	// A malformed external provider is not fatal; a refused catalog is.
-	if err := stageAI(ctx, kubeClient, cfg, envConfig, providerName, &templateData); err != nil {
+	if err := stageAI(ctx, kubeClient, cfg, envConfig, providerName, modelPlan, &templateData); err != nil {
 		return err
 	}
 

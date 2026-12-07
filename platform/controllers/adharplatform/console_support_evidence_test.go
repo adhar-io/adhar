@@ -178,3 +178,29 @@ func TestConsoleCanCollectSupportTicketEvidence(t *testing.T) {
 		}
 	}
 }
+
+// Evidence is attached to the ticket through a presigned POST that Plane signs
+// for the host its CALLER used (USE_MINIO). The console calls plane-api on its
+// Service, so the target came back as https://plane-api…:8000/plane — TLS on a
+// plain-HTTP port, and every upload failed with "received corrupt message".
+// The console posts to Plane's object store instead, which the plane package
+// publishes as PLANE_STORAGE_URL in the same Secret.
+func TestConsoleKnowsWherePlaneStoresAttachments(t *testing.T) {
+	setup := readStackFile(t, "application/plane/manifests/instance-setup.yaml")
+	if !strings.Contains(setup, `body["data"]["PLANE_STORAGE_URL"] = b64(os.environ["AWS_S3_ENDPOINT_URL"])`) {
+		t.Error("plane-instance-setup no longer publishes PLANE_STORAGE_URL from AWS_S3_ENDPOINT_URL — console evidence uploads go to plane-api over https and fail")
+	}
+	if !strings.Contains(setup, "secretRef: {name: plane-doc-store-secrets}") {
+		t.Error("plane-instance-setup no longer reads plane-doc-store-secrets, the Secret carrying AWS_S3_ENDPOINT_URL")
+	}
+	_, container := consoleSARules(t)
+	for _, raw := range toSlice(container["env"]) {
+		e, _ := raw.(map[string]any)
+		vf, _ := e["valueFrom"].(map[string]any)
+		ref, _ := vf["secretKeyRef"].(map[string]any)
+		if toString(e["name"]) == "PLANE_STORAGE_URL" && toString(ref["name"]) == consolePlaneSecret && toString(ref["key"]) == "PLANE_STORAGE_URL" {
+			return
+		}
+	}
+	t.Errorf("the console container does not read PLANE_STORAGE_URL from Secret %s — support evidence cannot be uploaded", consolePlaneSecret)
+}

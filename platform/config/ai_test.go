@@ -136,7 +136,7 @@ func TestEveryExampleConfigCarriesAResolvableAIBlock(t *testing.T) {
 			// nodes the platform does not own) and the external provider ON, so
 			// it still has an AI; every other example is the reverse.
 			provided := f == "provided-config.yaml"
-			for _, want := range []string{"\n  ai:\n", "\n    models:\n", "      catalog:\n", "        - qwen4", "        - fast", "        - embedding", "\n    external:\n", "# - llama", "# - deepseek", "# - kimi", "ADHAR_HF_TOKEN"} {
+			for _, want := range []string{"\n  ai:\n", "\n    models:\n", "      catalog:\n", "        - qwen4", "        - fast", "        - embedding", "\n    external:\n", "      serve: auto\n", "# - llama", "# - deepseek", "# - kimi", "ADHAR_HF_TOKEN"} {
 				if !strings.Contains(string(raw), want) {
 					t.Errorf("%s does not carry %q", f, want)
 				}
@@ -144,6 +144,9 @@ func TestEveryExampleConfigCarriesAResolvableAIBlock(t *testing.T) {
 			ai := loadAI(t, path)
 			if ai == nil || ai.Models == nil || ai.Models.Enabled == nil || *ai.Models.Enabled == provided || ai.External == nil || ai.External.Enabled != provided {
 				t.Fatalf("%s: ai block not loaded as written: %+v", f, ai)
+			}
+			if ai.Models.Serve != AIServeAuto {
+				t.Errorf("%s: serve loaded as %q, want auto (written out, so the routing is self-documenting)", f, ai.Models.Serve)
 			}
 			specs, err := ai.ResolvedCatalog()
 			if err != nil {

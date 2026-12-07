@@ -77,6 +77,12 @@
                   "default": "auto",
                   "description": "auto: a GPU node when GPU quota allows (vLLM, FP8), else a high-memory CPU node (llama.cpp, GGUF ~4-bit). gpu / cpu force one."
                 },
+                "serve": {
+                  "type": "string",
+                  "enum": ["auto", "interactive", "background"],
+                  "default": "auto",
+                  "description": "Which requests the platform's own models answer when an external model is keyed. auto: all of them on a GPU pool; on a CPU pool only the background ones (k8sgpt, embeddings, knowledge reindex) while the console and agents use the external model, with local/default as their fallback. interactive: all of them, even on CPU. background: only the background ones, even on GPU. With no external key everything is local."
+                },
                 "nodes": {
                   "type": "integer",
                   "minimum": 0,

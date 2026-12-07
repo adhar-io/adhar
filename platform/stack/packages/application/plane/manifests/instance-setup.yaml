@@ -643,6 +643,13 @@ spec:
                                    "labels": {"app.kubernetes.io/part-of": "plane", "adhar.io/package-name": "plane"},
                                    "annotations": {"adhar.io/token-created-at": minted, "adhar.io/token-owner": key_user.email}},
                       "data": {"PLANE_URL": b64(os.environ["PLANE_API_URL"]), "PLANE_TOKEN": b64(token.token), "PLANE_WORKSPACE": b64(slug)}}
+              # PLANE_STORAGE_URL: Plane's object store as a pod reaches it. With
+              # USE_MINIO Plane signs uploads for the host the CALLER used, so the
+              # console (which calls plane-api directly) is handed
+              # https://plane-api…:8000/plane — and posts its support evidence there.
+              # The presigned form is host-independent; the console sends it here.
+              if os.environ.get("AWS_S3_ENDPOINT_URL"):
+                  body["data"]["PLANE_STORAGE_URL"] = b64(os.environ["AWS_S3_ENDPOINT_URL"])
               def kube(method, url, payload, ctype="application/json"):
                   req = urllib.request.Request(url, method=method, data=json.dumps(payload).encode(),
                       headers={"Authorization": f"Bearer {bearer}", "Content-Type": ctype, "Accept": "application/json"})

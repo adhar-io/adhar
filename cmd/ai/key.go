@@ -464,7 +464,13 @@ func runKeyStatus(cmd *cobra.Command, _ []string) error {
 	pt := helpers.NewTable("ROLE", "MODEL", "WHY")
 	pt.Row("Primary", orDash(pos.Primary), pos.PrimaryWhy)
 	pt.Row("Secondary", orDash(pos.Secondary), pos.SecondaryWhy)
+	pt.Row("Rewrite / rerank", orDash(pos.Fast), pos.FastWhy)
+	pt.Row("Background", orDash(pos.Background), pos.BackgroundWhy)
 	fmt.Println(pt.Render())
+	if pos.Routing != "" {
+		fmt.Println()
+		fmt.Println("  " + pos.Routing)
+	}
 	fmt.Println()
 	if !cfg.Keyed && cfg.Provider != "local" && !cfg.ModelsEnabled {
 		hint("Set one:  adhar ai key set --provider anthropic")
@@ -476,14 +482,31 @@ func runKeyStatus(cmd *cobra.Command, _ []string) error {
 }
 
 // posture is which model a platform names first and which it falls back to,
-// with the reason for each, for `adhar ai key status`.
+// with the reason for each, for `adhar ai key status`, `adhar ai status` and
+// `adhar ai models list`.
 type posture struct {
 	Primary, PrimaryWhy     string
 	Secondary, SecondaryWhy string
+	// Fast is the runtime's query-rewrite and rerank model; Background the
+	// work that stays on the platform's own models wherever they run
+	// (embeddings, the knowledge reindex, k8sgpt).
+	Fast, FastWhy             string
+	Background, BackgroundWhy string
+	// Routing is the one-line summary: where the models run, where an
+	// interactive request goes and where background work goes. Empty when the
+	// platform published no placement (models off, or rendered before
+	// placement-aware routing).
+	Routing string
+}
+
+func isLocalModel(m string) bool {
+	return strings.HasPrefix(m, "local/") || strings.HasPrefix(m, "vllm/")
 }
 
 // explainPosture reads the contract's table (globalSettings.ai) back out of
-// what the adhar-ai-llm Secret published.
+// what the adhar-ai-llm Secret published, including placement-aware routing:
+// on a CPU models pool the interactive requests (console, agents, rewrite and
+// rerank) take the keyed external model and local/default is their fallback.
 func explainPosture(cfg *llmConfig) posture {
 	external := cfg.Model
 	if !cfg.Keyed && cfg.Provider != "local" {
@@ -492,15 +515,33 @@ func explainPosture(cfg *llmConfig) posture {
 	if !cfg.Posture {
 		// A platform from before globalSettings.ai: the keyed model, no fallback.
 		if cfg.Model == "" {
-			return posture{"", "no model configured — run `adhar ai key set`", "", "none"}
+			return posture{Primary: "", PrimaryWhy: "no model configured — run `adhar ai key set`", SecondaryWhy: "none"}
 		}
-		return posture{cfg.Model, "the keyed provider's model (this platform predates globalSettings.ai)", "", "none"}
+		return posture{Primary: cfg.Model, PrimaryWhy: "the keyed provider's model (this platform predates globalSettings.ai)", SecondaryWhy: "none"}
 	}
 	var p posture
+	interactiveExternal := cfg.ModelsEnabled && cfg.PrimaryModel != "" && !isLocalModel(cfg.PrimaryModel)
 	switch {
+	case interactiveExternal && cfg.Serve == "background":
+		p.Primary = cfg.PrimaryModel
+		p.PrimaryWhy = "globalSettings.ai.models.serve: background — interactive requests (console, agents) go to the keyed external model; the platform's models keep the background work"
+	case interactiveExternal:
+		p.Primary = cfg.PrimaryModel
+		p.PrimaryWhy = "the models run on a CPU node, where a long prompt takes minutes, so interactive requests (console, agents) go to the keyed external model (globalSettings.ai.models.serve: auto; `interactive` keeps them local)"
 	case cfg.ModelsEnabled:
 		p.Primary = orDefault(cfg.PrimaryModel, "local/default")
-		p.PrimaryWhy = "the platform serves its own models (globalSettings.ai.models.enabled); local/default is the configured default model"
+		switch {
+		case cfg.Placement == "":
+			p.PrimaryWhy = "the platform serves its own models (globalSettings.ai.models.enabled); local/default is the configured default model"
+		case cfg.Serve == "interactive":
+			p.PrimaryWhy = "globalSettings.ai.models.serve: interactive keeps every request on the platform's models, even on " + strings.ToUpper(cfg.Placement)
+		case cfg.Placement == "gpu":
+			p.PrimaryWhy = "the models run on GPU nodes, so local/default answers every request"
+		case cfg.ExternalEnabled:
+			p.PrimaryWhy = "the models run on a CPU node and no external model is keyed, so local/default answers — slowly for a long prompt; `adhar ai key set` moves interactive requests to the external model"
+		default:
+			p.PrimaryWhy = "the models run on a CPU node and the external provider is disabled (globalSettings.ai.external), so local/default answers — slowly for a long prompt"
+		}
 	case cfg.ExternalEnabled && cfg.Keyed:
 		p.Primary = orDefault(cfg.PrimaryModel, cfg.Model)
 		p.PrimaryWhy = "the platform serves no models, so the external provider (" + orDash(cfg.Provider) + ") answers"
@@ -511,6 +552,9 @@ func explainPosture(cfg *llmConfig) posture {
 		p.PrimaryWhy = "models are off and the external provider is disabled (globalSettings.ai) — nothing answers"
 	}
 	switch {
+	case interactiveExternal && cfg.SecondaryModel != "":
+		p.Secondary = cfg.SecondaryModel
+		p.SecondaryWhy = "the platform's own default model, used when the external model fails"
 	case cfg.SecondaryModel != "" && cfg.SecondaryModel == external:
 		p.Secondary = cfg.SecondaryModel
 		p.SecondaryWhy = "the external provider (globalSettings.ai.external), used when the primary fails"
@@ -527,6 +571,30 @@ func explainPosture(cfg *llmConfig) posture {
 		p.SecondaryWhy = "none: no fast model is served and no external provider is keyed"
 	default:
 		p.SecondaryWhy = "none: with models off there is nothing to fall back to"
+	}
+	switch {
+	case cfg.FastModel == "":
+		p.Fast = p.Primary
+		p.FastWhy = "no fast model: query rewrite and rerank use the primary"
+	case !isLocalModel(cfg.FastModel):
+		p.Fast = cfg.FastModel
+		p.FastWhy = "query rewrite and rerank are interactive too, so they follow the console to the external model"
+	default:
+		p.Fast = cfg.FastModel
+		p.FastWhy = "query rewrite and rerank on the platform's fast model"
+	}
+	if cfg.ModelsEnabled {
+		p.Background = orDefault(cfg.EmbeddingModel, "local/*")
+		p.BackgroundWhy = "embeddings, the knowledge reindex and k8sgpt stay on the platform's own models wherever they run"
+	} else {
+		p.BackgroundWhy = "none: the platform serves no models (embeddings use the gateway's default)"
+	}
+	if cfg.ModelsEnabled && cfg.Placement != "" {
+		interactive := p.Primary
+		if p.Secondary != "" {
+			interactive += " (fallback " + p.Secondary + ")"
+		}
+		p.Routing = fmt.Sprintf("%s models pool · interactive → %s · background → local", strings.ToUpper(cfg.Placement), interactive)
 	}
 	return p
 }

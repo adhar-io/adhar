@@ -37,6 +37,12 @@ globalSettings:
     models:
       enabled: true
       placement: auto      # auto: a GPU node when the account has GPU quota, else a CPU node; gpu | cpu force one
+      # serve: which requests the models answer once an external key is set.
+      # auto: all of them on a GPU node; on a CPU node (a long prompt takes
+      # minutes) only background work (k8sgpt, embeddings) — the console and
+      # the agents use the external model, local/default their fallback.
+      # interactive: all of them, even on CPU. background: only that, even on GPU.
+      serve: auto
       machineType: ""      # models node size; empty = the provider's default (8 vCPU / 64 GiB CPU)
       gpuMachineType: ""
       nodes: 1
@@ -57,7 +63,8 @@ globalSettings:
         #   source:
         #     huggingface: { repo: <owner>/<repo>, revision: <40-char sha> }       # GPU (vLLM)
         #     gguf: { repo: <owner>/<repo>-GGUF, file: <file>.gguf, revision: <sha> }  # CPU (llama.cpp)
-    # External provider: the SECONDARY model, behind the platform's own.
+    # External provider: the SECONDARY model behind GPU-served models; on a CPU
+    # models node, once keyed, the console's and the agents' model (models.serve).
     external:
       enabled: false
       # provider: openrouter     # anthropic | openai | openrouter | openai-compatible; default: from the key's prefix

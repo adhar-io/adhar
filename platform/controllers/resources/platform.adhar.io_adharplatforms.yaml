@@ -190,6 +190,20 @@ spec:
                     type: string
                   aiModelsEnabled:
                     type: boolean
+                  aiModelsOnGPU:
+                    description: |-
+                      AIModelsOnGPU records that the models pool is GPU nodes: `placement:
+                      gpu`, or `placement: auto` when `adhar up` found GPU quota and built a
+                      GPU pool (providers.PlanModelPool). False is a CPU pool — and is what a
+                      platform recorded before this field reads as, because GPU pools are the
+                      rarer case and treating a CPU pool as a GPU one sends the console to a
+                      model that takes minutes per prompt.
+                    type: boolean
+                  aiModelsServe:
+                    description: |-
+                      AIModelsServe is globalSettings.ai.models.serve: "" or auto,
+                      interactive, background (see AIServe*).
+                    type: string
                   aiServedModels:
                     description: |-
                       AIServedModels are the served names the resolved catalog answers

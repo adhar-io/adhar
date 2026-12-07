@@ -272,7 +272,7 @@ func runModelsList(cmd *cobra.Command, _ []string) error {
 	if flagJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]interface{}{"models": rows, "primary": pos.Primary, "secondary": pos.Secondary})
+		return enc.Encode(map[string]interface{}{"models": rows, "primary": pos.Primary, "secondary": pos.Secondary, "fast": pos.Fast, "routing": pos.Routing})
 	}
 	fmt.Println()
 	fmt.Println(helpers.SectionHeading("⎔", "Models"))
@@ -288,6 +288,9 @@ func runModelsList(cmd *cobra.Command, _ []string) error {
 	}
 	fmt.Println()
 	fmt.Printf("  Primary: %s · Secondary: %s\n", orDash(pos.Primary), orDash(pos.Secondary))
+	if pos.Routing != "" {
+		fmt.Printf("  %s\n", pos.Routing)
+	}
 	hint("Why:  adhar ai key status   ·   every built-in and preset:  adhar ai models list --available")
 	fmt.Println()
 	return nil

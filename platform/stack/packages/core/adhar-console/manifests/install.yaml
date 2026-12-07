@@ -682,7 +682,7 @@ spec:
           readOnly: true
       containers:
       - name: adhar-console
-        image: ghcr.io/adhar-io/adhar-console:0.1.200
+        image: ghcr.io/adhar-io/adhar-console:0.1.201
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 3000
@@ -949,6 +949,14 @@ spec:
             secretKeyRef:
               name: plane-api-token
               key: PLANE_WORKSPACE
+              optional: true
+        # Plane's object store, where support-ticket evidence is uploaded with
+        # the form Plane signs (see the plane package's instance-setup.yaml).
+        - name: PLANE_STORAGE_URL
+          valueFrom:
+            secretKeyRef:
+              name: plane-api-token
+              key: PLANE_STORAGE_URL
               optional: true
         # Strapi's Content API: STRAPI_URL (adhar-controlplane) + STRAPI_TOKEN, generated
         # and registered by the strapi package (application/strapi

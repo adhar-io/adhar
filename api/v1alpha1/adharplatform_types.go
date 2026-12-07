@@ -592,6 +592,70 @@ type BuildCustomizationSpec struct {
 	// AIServedModels are the served names the resolved catalog answers
 	// (local/qwen4, local/default, …); empty = the built-in catalog's.
 	AIServedModels []string `json:"aiServedModels,omitempty"`
+	// AIModelsOnGPU records that the models pool is GPU nodes: `placement:
+	// gpu`, or `placement: auto` when `adhar up` found GPU quota and built a
+	// GPU pool (providers.PlanModelPool). False is a CPU pool — and is what a
+	// platform recorded before this field reads as, because GPU pools are the
+	// rarer case and treating a CPU pool as a GPU one sends the console to a
+	// model that takes minutes per prompt.
+	AIModelsOnGPU bool `json:"aiModelsOnGPU,omitempty"`
+	// AIModelsServe is globalSettings.ai.models.serve: "" or auto,
+	// interactive, background (see AIServe*).
+	AIModelsServe string `json:"aiModelsServe,omitempty"`
+}
+
+// What the platform's own models serve when an external model is keyed
+// (globalSettings.ai.models.serve; the same values as platform/config's
+// AIServe*, pinned by TestServeValuesMatchTheConfig).
+const (
+	AIServeAuto        = "auto"
+	AIServeInteractive = "interactive"
+	AIServeBackground  = "background"
+)
+
+// AIModelsServeMode is the recorded serve setting, resolved: auto unless
+// interactive or background was recorded.
+func (s BuildCustomizationSpec) AIModelsServeMode() string {
+	switch s.AIModelsServe {
+	case AIServeInteractive, AIServeBackground:
+		return s.AIModelsServe
+	}
+	return AIServeAuto
+}
+
+// AIModelsPlacement is where the platform's models run: "gpu", "cpu", or ""
+// when it serves none.
+func (s BuildCustomizationSpec) AIModelsPlacement() string {
+	switch {
+	case !s.AIModelsEnabled:
+		return ""
+	case s.AIModelsOnGPU:
+		return "gpu"
+	}
+	return "cpu"
+}
+
+// AIInteractiveExternalWhenKeyed reports whether the INTERACTIVE requests —
+// the console, the agent runtime's primary and its fast model (query rewrite,
+// rerank) — go to the external model whenever one is keyed, with the
+// platform's local/default as their fallback. True when the platform serves
+// models, the external provider is on, and either the pool is CPU (serve:
+// auto) or serve: background asks for it; never with serve: interactive.
+// Background requests (k8sgpt, embeddings, the knowledge reindex) stay local
+// regardless. Whether a key EXISTS is decided by the adhar-ai-llm
+// ExternalSecret at projection time, so a key set later with `adhar ai key
+// set` moves the interactive requests without a re-render.
+func (s BuildCustomizationSpec) AIInteractiveExternalWhenKeyed() bool {
+	if !s.AIModelsEnabled || !s.AIExternalEnabled() {
+		return false
+	}
+	switch s.AIModelsServeMode() {
+	case AIServeInteractive:
+		return false
+	case AIServeBackground:
+		return true
+	}
+	return !s.AIModelsOnGPU
 }
 
 // Self-hosted model names every AI consumer may be pinned to (served-name

@@ -49,7 +49,7 @@ images; this package is the standard manifest set that installs it via the Appli
 | File | What |
 |---|---|
 | `manifests/namespace-and-rbac.yaml` | `adhar-ai` SA, **read-only** ClusterRole (get/list/watch), namespaced self Role (no cluster-mutating verbs) |
-| `manifests/llm-secret-external.yaml.tmpl` | ExternalSecrets `adhar-ai-llm` (`API_KEY`/`ANTHROPIC_API_KEY` + `OPENAI_API_KEY`; `PRIMARY_MODEL`/`SECONDARY_MODEL`/`FAST_MODEL`/`EMBEDDING_MODEL`/`MODELS_ENABLED` from globalSettings.ai — `local/default` primary when the platform serves models, else provider=claude default) + `adhar-ai-bot` (Gitea PR identity) |
+| `manifests/llm-secret-external.yaml.tmpl` | ExternalSecrets `adhar-ai-llm` (`API_KEY`/`ANTHROPIC_API_KEY` + `OPENAI_API_KEY`; `PRIMARY_MODEL`/`SECONDARY_MODEL`/`FAST_MODEL`/`EMBEDDING_MODEL`/`MODELS_ENABLED`/`MODELS_PLACEMENT`/`MODELS_SERVE` from globalSettings.ai — `local/default` primary when the platform serves models on GPU; on a CPU models pool the keyed external model takes the interactive keys (`PRIMARY_MODEL`, `FAST_MODEL`) with `local/default` as `SECONDARY_MODEL`, embeddings and k8sgpt stay local (`globalSettings.ai.models.serve` overrides); provider=claude default with models off) + `adhar-ai-bot` (Gitea PR identity) |
 | `manifests/mcp-servers.yaml` | Seven per-domain MCP Deployments+Services (StreamableHTTP `/mcp`:8080); read RBAC-scoped, write = PR-only; no per-server OIDC — the gateway validates |
 | `manifests/mcp-networkpolicy.yaml` | Ingress to the MCP servers only from the agentgateway proxy, the agent runtime and Prometheus — what makes "the gateway validates" true |
 | `manifests/agent-runtime.yaml` | `adhar-ai-runtime` Deployment + `adhar-ai-config` ConfigMap (staged autonomy, default `suggest`) |

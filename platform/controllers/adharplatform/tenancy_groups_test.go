@@ -486,6 +486,32 @@ func TestConsoleServiceAccountNeverHoldsManageRealm(t *testing.T) {
 	}
 }
 
+// Keycloak 26.8 admits a token to the Admin REST API only when its scope
+// carries kc-admin-api. The roles above were all present and every console
+// admin call was still a 401 ("Keycloak refused GET /groups"), so membership,
+// onboarding and the email-verify action all failed. The scope is OPTIONAL on
+// the client — the console asks for it on its client_credentials token only —
+// so the users' login tokens, which the console forwards to the kube-apiserver,
+// never carry admin-API capability.
+func TestConsoleClientIsOfferedTheAdminAPIScope(t *testing.T) {
+	src := readStackFile(t, "security/keycloak/manifests/keycloak-config.yaml")
+	start := strings.Index(src, "Grant the adhar-console client's SERVICE ACCOUNT")
+	end := strings.Index(src[start:], "publish_directory")
+	if start < 0 || end < 0 {
+		t.Fatal("cannot find the console service-account block in keycloak-config.yaml")
+	}
+	block := blankComments(src[start : start+end])
+	if !regexp.MustCompile(`select\(\.name=="kc-admin-api"\)`).MatchString(block) {
+		t.Error("the realm job no longer looks up the kc-admin-api client scope for the console")
+	}
+	if !strings.Contains(block, `kc -X PUT "${REALM_URL}/clients/${ac_id}/optional-client-scopes/${adm_scope}"`) {
+		t.Error("the realm job no longer offers kc-admin-api to adhar-console as an OPTIONAL scope — every console admin call is a 401 on Keycloak 26.8")
+	}
+	if strings.Contains(block, "/default-client-scopes/${adm_scope}") {
+		t.Error("kc-admin-api is a DEFAULT scope of adhar-console: every user's login token would carry admin-API capability")
+	}
+}
+
 // walkConfiguration calls fn with every YAML file under the control-plane
 // configuration (or one subdirectory of it), comments blanked.
 func walkConfiguration(t *testing.T, sub string, fn func(rel, text string)) {

@@ -65,6 +65,9 @@ func planAI(ctx context.Context, aiCfg *config.AIConfig, providerType, clusterMo
 		AIModelsEnabled:    plan.ModelsEnabled,
 		AIExternalDisabled: !plan.ExternalEnabled,
 	}
+	if plan.ModelsEnabled {
+		spec.AIModelsServe = aiCfg.ResolvedServe()
+	}
 	warnings = append(warnings, plan.Notes...)
 	if !plan.ModelsEnabled {
 		return plan, spec, warnings, nil
@@ -157,6 +160,45 @@ func withAISettings(templateData *v1alpha1.BuildCustomizationSpec, s *v1alpha1.B
 	templateData.AIModelCatalog = s.AIModelCatalog
 	templateData.AIModelDefault = s.AIModelDefault
 	templateData.AIServedModels = s.AIServedModels
+	templateData.AIModelsOnGPU = s.AIModelsOnGPU
+	templateData.AIModelsServe = s.AIModelsServe
+}
+
+// modelsOnGPU is whether the platform's models run on GPU nodes, as the spec
+// records it (AIModelsOnGPU): an explicit `placement: gpu` or `cpu` says so;
+// `auto` is whatever the pool planner BUILT (pfactory.PlanModelPool) — a GPU
+// pool only when it found GPU quota. With no pool built (Kind, `clusterMode:
+// provided`, a skipped pool) auto is CPU: the platform cannot tell, and
+// guessing GPU would send the console to a model that takes minutes a prompt.
+func modelsOnGPU(aiCfg *config.AIConfig, pool pfactory.ModelPoolPlan) bool {
+	switch aiCfg.ResolvedPlacement() {
+	case config.AIPlacementGPU:
+		return true
+	case config.AIPlacementCPU:
+		return false
+	}
+	return pool.Build && pool.GPU
+}
+
+// aiRoutingNote is what an operator is told about where interactive requests
+// go when the platform's models run on CPU: nothing when they are on GPU (or
+// serve: interactive was chosen, which says the operator knows), a line naming
+// the external model otherwise, and a warning when there is no key to send
+// them to — the console will then wait minutes for every answer.
+func aiRoutingNote(spec *v1alpha1.BuildCustomizationSpec, plan ai.SeedPlan) string {
+	if spec == nil || !spec.AIModelsEnabled || spec.AIModelsOnGPU || spec.AIModelsServeMode() == v1alpha1.AIServeInteractive {
+		return ""
+	}
+	keyed := plan.Seed != nil && plan.Seed.APIKey != "" && plan.Seed.Provider != "local"
+	switch {
+	case spec.AIInteractiveExternalWhenKeyed() && keyed:
+		return ""
+	case spec.AIInteractiveExternalWhenKeyed():
+		return "the models run on a CPU node and this `adhar up` was given no external key (ADHAR_AI_LLM_API_KEY): until one is set the console and the agents answer from local/default, " +
+			"which takes minutes to read a long prompt on CPU — `adhar ai key set` moves them to the external model, with local/default as the fallback"
+	}
+	return "the models run on a CPU node and the external provider is disabled (globalSettings.ai.external.enabled: false): " +
+		"the console and the agents answer from local/default, which takes minutes to read a long prompt on CPU"
 }
 
 // modelNodeCapacities are the models-pool node shapes the capacity check
@@ -342,7 +384,7 @@ func upsertSeedSecret(ctx context.Context, kubeClient client.Client, name string
 // the credentials. A malformed external provider is not fatal (the AI stack
 // installs unkeyed); a refused model catalog IS, because it is a statement
 // about what this platform will run and it would not run.
-func stageAI(ctx context.Context, kubeClient client.Client, cfg *config.Config, envConfig *config.ResolvedEnvironmentConfig, providerType string, templateData *v1alpha1.BuildCustomizationSpec) error {
+func stageAI(ctx context.Context, kubeClient client.Client, cfg *config.Config, envConfig *config.ResolvedEnvironmentConfig, providerType string, pool pfactory.ModelPoolPlan, templateData *v1alpha1.BuildCustomizationSpec) error {
 	aiCfg := aiSettings(cfg, envConfig)
 	getenv := os.Getenv
 	capacity := func() (*modelcheck.NodeCapacity, *modelcheck.NodeCapacity) {
@@ -366,6 +408,12 @@ func stageAI(ctx context.Context, kubeClient client.Client, cfg *config.Config, 
 		}
 		logger.Warnf("Adhar AI credential not staged: %v (the AI stack installs unkeyed; run `adhar ai key set` later)", err)
 		return nil
+	}
+	if spec != nil && spec.AIModelsEnabled {
+		spec.AIModelsOnGPU = modelsOnGPU(aiCfg, pool)
+	}
+	if note := aiRoutingNote(spec, plan); note != "" {
+		logger.Warnf("Adhar AI: %s", note)
 	}
 	withAISettings(templateData, spec)
 	if err := ensureAILLMSeedSecret(ctx, kubeClient, plan); err != nil {

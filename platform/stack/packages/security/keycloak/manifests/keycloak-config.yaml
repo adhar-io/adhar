@@ -1710,6 +1710,18 @@ data:
         if [ -n "${excess}" ] && [ "${excess}" != "[]" ]; then
           kc -X DELETE --data "${excess}" "${REALM_URL}/users/${sa_uid}/role-mappings/clients/${rm_id}" >/dev/null 2>&1 || true
         fi
+        # Keycloak 26.8 admits a token to the Admin REST API only when its scope
+        # carries kc-admin-api (AdminRoot: audience check, on by default). The
+        # roles above are NOT enough: without it every console admin call is a
+        # 401 — "Keycloak refused GET /groups" — while the token holds all five
+        # roles. OPTIONAL, not default: the console asks for it on its
+        # client_credentials token only (keycloak-admin.ts), so the users'
+        # login tokens (forwarded to the kube-apiserver) never carry it.
+        adm_scope=$(kc "${REALM_URL}/client-scopes" | jq -r '[.[] | select(.name=="kc-admin-api")][0].id // empty')
+        if [ -n "${adm_scope}" ]; then
+          kc -X PUT "${REALM_URL}/clients/${ac_id}/optional-client-scopes/${adm_scope}" >/dev/null 2>&1 || true
+          echo "adhar-console: kc-admin-api client scope offered (optional)"
+        fi
         have=$(kc "${REALM_URL}/users/${sa_uid}/role-mappings/clients/${rm_id}" | jq -r '[.[].name] | join(",")')
         echo "adhar-console SA realm-management roles (attempt ${attempt}): ${have}"
         case ",${have}," in *,manage-users,*) echo "granted realm-management roles to adhar-console service account"; break;; esac

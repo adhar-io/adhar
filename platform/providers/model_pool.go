@@ -1007,7 +1007,11 @@ func ModelPoolConfiguredType(envConfig *config.ResolvedEnvironmentConfig) string
 		if !ok {
 			return ""
 		}
-		if mode, _ := EnvironmentClusterMode(envConfig); ClusterModeIsManaged(mode) && c.ManagedCPU.Type != "" {
+		// clusterModeOfEnvironment, NOT EnvironmentClusterMode: the latter builds
+		// the provider config, whose overrides call this function — `placement:
+		// cpu` with no machineType recursed until the stack overflowed
+		// (TestPlacementCPUDoesNotRecurse).
+		if ClusterModeIsManaged(clusterModeOfEnvironment(envConfig)) && c.ManagedCPU.Type != "" {
 			return c.ManagedCPU.Type
 		}
 		return c.CPU.Type

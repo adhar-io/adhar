@@ -216,7 +216,7 @@ func PlanLLMSeed(aiCfg *config.AIConfig, providerType, clusterMode string, geten
 	case envSupplied:
 		plan.ExternalEnabled = true
 		if plan.ModelsEnabled {
-			plan.Notes = append(plan.Notes, "ADHAR_AI_LLM_API_KEY keys the external provider as the SECONDARY model; the platform's own local/default is primary (declare globalSettings.ai.external to state this in configuration)")
+			plan.Notes = append(plan.Notes, "ADHAR_AI_LLM_API_KEY keys the external provider: the SECONDARY model when the models run on GPU, the console's and the agents' model (with local/default as the fallback) when they run on CPU — see globalSettings.ai.models.serve (declare globalSettings.ai.external to state this in configuration)")
 		}
 	default:
 		plan.ExternalEnabled = !plan.ModelsEnabled

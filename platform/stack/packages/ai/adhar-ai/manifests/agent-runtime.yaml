@@ -307,9 +307,12 @@ spec:
             # unkeyed — so every agentic feature (chat, tasks, chores,
             # journeys, rerank, rewrite) keeps answering. From the SAME Secret
             # (key SECONDARY_MODEL), computed by the ExternalSecret from
-            # globalSettings.ai: with models on, the keyed external model, else
-            # `local/fast`; with models off, EMPTY — the runtime's own default,
-            # which means no fallback (a fallback that always fails is noise).
+            # globalSettings.ai: with models on GPU, the keyed external model,
+            # else `local/fast`; with models on a CPU pool and a key, PRIMARY
+            # (and FAST) are the external model and this is `local/default`
+            # (placement-aware routing, llm-secret-external.yaml.tmpl); with
+            # models off, EMPTY — the runtime's own default, which means no
+            # fallback (a fallback that always fails is noise).
             # A budget (429) or policy refusal is never retried here.
             - name: ADHAR_AI_LLM_SECONDARY_MODEL
               valueFrom:

@@ -74,6 +74,10 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 		cfg = &llmConfig{}
 	} else {
 		switch {
+		case cfg.ModelsEnabled && !cfg.Keyed && cfg.Placement == "cpu" && cfg.ExternalEnabled && cfg.Serve != "interactive":
+			// Works, slowly: on CPU a key is what makes interactive requests
+			// fast (placement-aware routing).
+			add("Provider key", "ready", "none set: the models run on CPU, so the console and agents answer slowly from local/default — `adhar ai key set` moves them to the external model")
 		case cfg.ModelsEnabled && !cfg.Keyed:
 			// The platform's own models are primary; a key is optional (the
 			// external provider is only the secondary).
@@ -149,7 +153,11 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	}
 	add("Platform models", state, detail)
 	pos := explainPosture(cfg)
-	add("Primary / secondary", stateFor(pos.Primary != ""), fmt.Sprintf("%s / %s", orDash(pos.Primary), orDash(pos.Secondary)))
+	routing := fmt.Sprintf("%s / %s", orDash(pos.Primary), orDash(pos.Secondary))
+	if pos.Routing != "" {
+		routing = pos.Routing
+	}
+	add("Primary / secondary", stateFor(pos.Primary != ""), routing)
 
 	// 6. Autonomy ceiling, read from the cluster's own config so the CLI reports
 	// the authority it will actually run with rather than its own default.
