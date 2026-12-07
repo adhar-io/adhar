@@ -113,8 +113,7 @@ func (t *StageTracker) Start() {
 	}
 	t.stopCh = make(chan struct{})
 	t.doneCh = make(chan struct{})
-	fmt.Fprintln(t.w) // blank line before the block
-	t.render(true)
+	t.render(true) // the block opens with its own blank line (renderLocked)
 	go t.loop()
 }
 
@@ -315,7 +314,11 @@ func (t *StageTracker) renderLocked(first bool) {
 	}
 
 	var b strings.Builder
-	// Title with overall elapsed.
+	// A blank line, then the title with overall elapsed. The blank line is PART
+	// of the block — drawn and counted on every redraw — so a log line printed
+	// above the block (Log) is always separated from the title, not only at
+	// Start (2026-12-07: a WARN sat flush against "Provisioning Adhar Platform").
+	b.WriteString("\n")
 	b.WriteString(fmt.Sprintf("  %s  %s\n", stTitleStyle.Render(t.title),
 		stDetailStyle.Render(fmtElapsed(time.Since(t.overall)))))
 	for _, s := range t.stages {
