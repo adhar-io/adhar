@@ -930,12 +930,30 @@ spec:
       # LIVE value of these fields to an object that exists and Git's to a new
       # one. Moving an existing store is a migration; each claim's comment says
       # how. Guard: TestAStorageClassMoveCannotWedgeAnExistingCluster.
+      # SCOPED BY NAME to the claims that moved. An unscoped rule broke every
+      # PVC whose manifest names no class (it takes the cluster default): Argo
+      # CD's server-side diff then sends storageClassName: null, the API server
+      # refuses the immutable change, and the app reads ComparisonError /
+      # sync Unknown (harbor-jobservice, oncall, prefect, strapi on Azure,
+      # 2026-12-07). A claim that moves class later gets its own entry here.
       - group: ""
         kind: PersistentVolumeClaim
+        name: rustfs-data
+        jsonPointers:
+        - /spec/storageClassName
+      - group: ""
+        kind: PersistentVolumeClaim
+        name: harbor-registry
+        jsonPointers:
+        - /spec/storageClassName
+      - group: ""
+        kind: PersistentVolumeClaim
+        name: nexus-data
         jsonPointers:
         - /spec/storageClassName
       - group: apps
         kind: StatefulSet
+        name: loki
         jqPathExpressions:
         - '.spec.volumeClaimTemplates[]?.spec.storageClassName'
       project: default

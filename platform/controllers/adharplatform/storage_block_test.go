@@ -1,8 +1,10 @@
 package adharplatform
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -148,23 +150,32 @@ func TestAStorageClassMoveCannotWedgeAnExistingCluster(t *testing.T) {
 			t.Fatal(err)
 		}
 		spec := doc.Spec.Template.Spec
-		var pvc, sts bool
+		// A rule SCOPED BY NAME to every claim that names adhar-block, and no
+		// unscoped rule: an unscoped one makes Argo CD's server-side diff send
+		// storageClassName: null for every PVC whose manifest names no class,
+		// and those apps read ComparisonError / sync Unknown (Azure, 2026-12-07).
+		pvcRules, stsRules := map[string]bool{}, map[string]bool{}
 		for _, r := range spec.IgnoreDifferences {
-			if r.Name != "" {
-				continue // a rule for one object does not protect the others
+			isPVC := r.Group == "" && r.Kind == "PersistentVolumeClaim" && hasString(r.JSONPointers, "/spec/storageClassName")
+			isSTS := r.Group == "apps" && r.Kind == "StatefulSet" && hasString(r.JQPathExpressions, ".spec.volumeClaimTemplates[]?.spec.storageClassName")
+			if (isPVC || isSTS) && r.Name == "" {
+				t.Errorf("%s ignores the storage class of EVERY %s: unscoped, it breaks the diff of each claim that takes the default class — scope it with name:", f, r.Kind)
 			}
-			if r.Group == "" && r.Kind == "PersistentVolumeClaim" && hasString(r.JSONPointers, "/spec/storageClassName") {
-				pvc = true
+			if isPVC {
+				pvcRules[r.Name] = true
 			}
-			if r.Group == "apps" && r.Kind == "StatefulSet" && hasString(r.JQPathExpressions, ".spec.volumeClaimTemplates[]?.spec.storageClassName") {
-				sts = true
+			if isSTS {
+				stsRules[r.Name] = true
 			}
 		}
-		if !pvc {
-			t.Errorf("%s does not ignore a PVC's spec.storageClassName: an existing RustFS or Harbor claim wedges its app's sync", f)
-		}
-		if !sts {
-			t.Errorf("%s does not ignore a StatefulSet's volumeClaimTemplates storageClassName: an existing Loki wedges its app's sync", f)
+		for _, c := range blockClaims(t) {
+			rules := pvcRules
+			if c.kind == "StatefulSet" {
+				rules = stsRules
+			}
+			if !rules[c.name] {
+				t.Errorf("%s has no storage-class ignore rule for %s %s (it names adhar-block): an existing cluster whose claim predates the move wedges its app's sync", f, c.kind, c.name)
+			}
 		}
 		if !hasString(spec.SyncPolicy.SyncOptions, "RespectIgnoreDifferences=true") {
 			t.Errorf("%s syncs without RespectIgnoreDifferences=true: the ignore rules only hide the diff, and the sync still applies the new class", f)
@@ -303,4 +314,62 @@ func TestTheBlockClassAliasFollowsTheClusterSpec(t *testing.T) {
 			t.Errorf("%s/%s/%s: an alias holds the name the cloud integration's real block class needs", tc.platformProvider, tc.cmProvider, tc.mode)
 		}
 	}
+}
+
+type blockClaim struct{ kind, name string }
+
+// blockClaims is every PVC and StatefulSet (by its volumeClaimTemplates) in an
+// enabled package whose claim names adhar-block explicitly.
+func blockClaims(t *testing.T) []blockClaim {
+	t.Helper()
+	seen := map[blockClaim]bool{}
+	var out []blockClaim
+	for _, mp := range enabledManifestPaths(t) {
+		_ = filepath.WalkDir(filepath.Join(stackPackagesDir(t), mp), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !(strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")) {
+				return nil
+			}
+			raw, _ := os.ReadFile(path)
+			dec := yaml.NewDecoder(bytes.NewReader(raw))
+			for {
+				var o struct {
+					Kind     string `yaml:"kind"`
+					Metadata struct {
+						Name string `yaml:"name"`
+					} `yaml:"metadata"`
+					Spec struct {
+						StorageClassName     string `yaml:"storageClassName"`
+						VolumeClaimTemplates []struct {
+							Spec struct {
+								StorageClassName string `yaml:"storageClassName"`
+							} `yaml:"spec"`
+						} `yaml:"volumeClaimTemplates"`
+					} `yaml:"spec"`
+				}
+				if dec.Decode(&o) != nil {
+					break
+				}
+				var c blockClaim
+				switch {
+				case o.Kind == "PersistentVolumeClaim" && o.Spec.StorageClassName == "adhar-block":
+					c = blockClaim{"PersistentVolumeClaim", o.Metadata.Name}
+				case o.Kind == "StatefulSet":
+					for _, v := range o.Spec.VolumeClaimTemplates {
+						if v.Spec.StorageClassName == "adhar-block" {
+							c = blockClaim{"StatefulSet", o.Metadata.Name}
+						}
+					}
+				}
+				if c.name != "" && !seen[c] {
+					seen[c] = true
+					out = append(out, c)
+				}
+			}
+			return nil
+		})
+	}
+	if len(out) == 0 {
+		t.Fatal("no claim names adhar-block; the scan is not reading the stack")
+	}
+	return out
 }
