@@ -300,13 +300,40 @@ spec:
         # args and goals are split into words on purpose, and never globbed:
         # `-Dtest=!**/*TestContainerTest` must reach Maven as written.
         set -f
+        # Test parallelism sized to THIS container, not to a laptop. A repository
+        # may build modules in parallel (.mvn/maven.config `-T 2C`) and fork
+        # several test JVMs per module (surefire.forkCount, each -Xmx1024m); in a
+        # 4 GiB step that summed past the limit and the kit release died with
+        # StepOOM (exit 137) after adhar-kit 72d0079 raised forkCount (2026-12-07).
+        # For goals that run tests: one module at a time, and as many test JVMs
+        # as fit beside Maven (~1 GiB) at ~1.5 GiB each. Command-line -T and
+        # -Dsurefire.forkCount win over .mvn/maven.config and POM properties
+        # (verified on Maven 3.9). An explicit -T or forkCount in args wins.
+        PARALLEL=""
+        case " ${PARAM_GOALS} " in
+          *" test "*|*" verify "*|*" integration-test "*)
+            case " ${PARAM_ARGS} " in
+              *" -T "*|*"surefire.forkCount"*) ;;
+              *)
+                MEM=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+                if [ "$MEM" != "max" ]; then
+                  GIB=$(( MEM / 1073741824 ))
+                  FORKS=$(( (GIB - 1) * 2 / 3 ))
+                  [ "$FORKS" -lt 1 ] && FORKS=1
+                  PARALLEL="-T 1 -Dsurefire.forkCount=${FORKS}"
+                  echo "memory limit ${GIB} GiB: one module at a time, ${FORKS} test JVM(s)"
+                fi
+                ;;
+            esac
+            ;;
+        esac
         mvn -B -s /tmp/settings.xml \
           -Daether.connector.http.retryHandler.count=5 \
           -Daether.connector.connectTimeout=60000 \
           -Daether.connector.requestTimeout=600000 \
           -Dmaven.artifact.threads=2 \
           -DaltDeploymentRepository="nexus::default::$MAVEN_URL" \
-          ${PARAM_ARGS} ${PARAM_GOALS}
+          ${PARALLEL} ${PARAM_ARGS} ${PARAM_GOALS}
 ---
 apiVersion: tekton.dev/v1
 kind: Pipeline
