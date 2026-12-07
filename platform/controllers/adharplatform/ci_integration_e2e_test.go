@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -137,6 +138,27 @@ func TestCIRunsE2EAndIntegrationSuitesBeforeSigning(t *testing.T) {
 		if !args[want] {
 			t.Errorf("kubedock lacks %s", want)
 		}
+	}
+	// A file copied into a container before it starts must be there AT start,
+	// as with Docker. Without --pre-archive kubedock starts the container to
+	// exec the copy in, and an entrypoint that reads the copied configuration
+	// exits first: the Temporal worker template's PlatformAuthIT failed every
+	// run that way (2026-12-07). kubedock turns those copies into ConfigMaps,
+	// which its sandbox Role must therefore let it create.
+	if !args["--pre-archive"] {
+		t.Error("kubedock lacks --pre-archive: files copied before start (withCopyToContainer) arrive after the entrypoint ran")
+	}
+	cmCreate := false
+	for _, r := range dig(docs["Role/kubedock"], "rules").([]any) {
+		rule := r.(map[string]any)
+		res, _ := rule["resources"].([]any)
+		verbs, _ := rule["verbs"].([]any)
+		if slices.Contains(res, any("configmaps")) && slices.Contains(verbs, any("create")) {
+			cmCreate = true
+		}
+	}
+	if !cmCreate {
+		t.Error("kubedock's sandbox Role cannot create ConfigMaps, which --pre-archive copies become")
 	}
 	if args["--prune-start"] {
 		t.Error("kubedock --prune-start deletes OTHER runs' containers in the shared sandbox")

@@ -25,6 +25,13 @@ import (
 //go:embed resources/argocd
 var argoCDFS embed.FS
 
+// argoCDCompanionManifests ship with Argo CD on every cluster, after its
+// post-install manifest. storage-class-pin.yaml co-owns the storage class of
+// every claim Argo CD applied, so a manifest that names no class can never ask
+// the API server to clear an immutable field (see the file's header).
+// Guard: TestArgoCDShipsTheStorageClassPin.
+var argoCDCompanionManifests = []string{"storage-class-pin.yaml"}
+
 func RawArgocdInstallResources(templateData any, config v1alpha1.PackageCustomization, scheme *runtime.Scheme) ([][]byte, error) {
 	// config.FilePath, when set, points at a user-provided override file on
 	// local disk; empty means "no overrides".
@@ -78,6 +85,21 @@ func (r *AdharPlatformReconciler) ReconcileArgo(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, err
 	}
 	logger.Info("Successfully applied ArgoCD post-install manifest")
+
+	for _, name := range argoCDCompanionManifests {
+		path := "resources/argocd/" + name
+		raw, err := argoCDFS.ReadFile(path)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("reading argocd manifest %s: %w", path, err)
+		}
+		if raw, err = r.renderEmbedded(raw); err != nil {
+			return ctrl.Result{}, fmt.Errorf("rendering argocd manifest %s: %w", path, err)
+		}
+		if err := r.applyManifest(ctx, raw, resource, "ArgoCD "+name); err != nil {
+			logger.Error(err, "Failed to apply ArgoCD companion manifest", "path", path)
+			return ctrl.Result{}, err
+		}
+	}
 
 	resource.Status.ArgoCD.Available = true
 	logger.Info("ArgoCD reconciliation completed successfully")

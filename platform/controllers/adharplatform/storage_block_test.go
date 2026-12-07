@@ -151,15 +151,18 @@ func TestAStorageClassMoveCannotWedgeAnExistingCluster(t *testing.T) {
 		}
 		spec := doc.Spec.Template.Spec
 		// A rule SCOPED BY NAME to every claim that names adhar-block, and no
-		// unscoped rule: an unscoped one makes Argo CD's server-side diff send
-		// storageClassName: null for every PVC whose manifest names no class,
-		// and those apps read ComparisonError / sync Unknown (Azure, 2026-12-07).
+		// unscoped rule. With RespectIgnoreDifferences an ignored field's LIVE
+		// value is applied, so an unscoped rule made argocd-controller the owner
+		// of every claim's default class; narrowing it then stranded those claims
+		// (ComparisonError `spec is immutable`, Azure 2026-12-07). The
+		// storage-class pin (resources/argocd/storage-class-pin.yaml) now co-owns
+		// those classes; scoping keeps Argo CD from owning what Git never names.
 		pvcRules, stsRules := map[string]bool{}, map[string]bool{}
 		for _, r := range spec.IgnoreDifferences {
 			isPVC := r.Group == "" && r.Kind == "PersistentVolumeClaim" && hasString(r.JSONPointers, "/spec/storageClassName")
 			isSTS := r.Group == "apps" && r.Kind == "StatefulSet" && hasString(r.JQPathExpressions, ".spec.volumeClaimTemplates[]?.spec.storageClassName")
 			if (isPVC || isSTS) && r.Name == "" {
-				t.Errorf("%s ignores the storage class of EVERY %s: unscoped, it breaks the diff of each claim that takes the default class — scope it with name:", f, r.Kind)
+				t.Errorf("%s ignores the storage class of EVERY %s: unscoped, RespectIgnoreDifferences makes Argo CD own every claim's default class — scope it with name:", f, r.Kind)
 			}
 			if isPVC {
 				pvcRules[r.Name] = true

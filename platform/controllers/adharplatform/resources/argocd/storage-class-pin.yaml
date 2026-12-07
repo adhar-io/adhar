@@ -1,0 +1,237 @@
+# Storage-class pin: a second field manager for every claim Argo CD applied.
+#
+# A PersistentVolumeClaim's spec is immutable, and under server-side apply a
+# field that ONE manager owns is REMOVED when that manager applies a manifest
+# without it. So once `argocd-controller` alone owns a claim's
+# spec.storageClassName, every later sync and every server-side diff (a dry-run
+# apply, Argo CD 3.6 diffs every ServerSideApply=true app that way) of a
+# manifest that names no class asks the API server to set it to null, which it
+# refuses: `PersistentVolumeClaim "…" is invalid: spec: Forbidden: spec is
+# immutable`, ComparisonError, sync Unknown, nothing later in the app applies.
+#
+# argocd-controller comes to own the class whenever it once APPLIED a value:
+# RespectIgnoreDifferences=true copies the live value of an ignored field into
+# what it applies, so a storageClassName ignore rule that is later narrowed or
+# removed strands every claim it covered (Azure, 2026-12-07: harbor-jobservice,
+# oncall-grafana, prefect-data, strapi-app), and so does a chart that stops
+# naming a class. The class the DefaultStorageClass admission fills in at
+# creation is NOT the trigger: that value has no owner (verified on 1.35 and
+# live on 1.37.3), and an ownerless field survives any apply.
+#
+# The fix is ownership, not configuration: this CronJob server-side applies
+# {spec.storageClassName: <the value it already has>} under its own manager on
+# every claim Argo CD applied whose class no manager other than argocd-controller
+# owns (none, or argocd-controller alone). The value never changes; the field is
+# then co-owned, an apply without it only releases argocd-controller's share,
+# and the claim stays exactly as it is. Every provider, every default class name,
+# and claims created at any time: it reads what is live, it configures nothing.
+# No Argo CD setting does this — managedFieldsManagers only acts on a field the
+# manifest CHANGES, not one it omits, and ServerSideDiff=false still leaves the
+# sync's own apply refused.
+#
+# The moved stores' ignore rules (adhar-appset-*.yaml) name this manager in
+# managedFieldsManagers, so a claim still on its old class compares too.
+#
+# Shipped with Argo CD (applied by ReconcileArgo), not as a stack package: it
+# exists before the first Application and cannot be switched off in a profile.
+# Guard: TestStorageClassPinCoOwnsEveryClaimArgoCDApplied.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adhar-storage-class-pin
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: adhar-storage-class-pin
+    app.kubernetes.io/part-of: argocd
+---
+# Read claims, and PATCH them — server-side apply is a PATCH. No create, update
+# or delete; the admission policy below refuses any patch that changes anything.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-storage-class-pin
+  labels:
+    app.kubernetes.io/name: adhar-storage-class-pin
+    app.kubernetes.io/part-of: argocd
+rules:
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: adhar-storage-class-pin
+  labels:
+    app.kubernetes.io/name: adhar-storage-class-pin
+    app.kubernetes.io/part-of: argocd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: adhar-storage-class-pin
+subjects:
+  - kind: ServiceAccount
+    name: adhar-storage-class-pin
+    namespace: adhar-system
+---
+# RBAC cannot say "patch, but only to take co-ownership". This can: a request
+# from the pin's identity may change a claim's managedFields and nothing else.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: adhar-storage-class-pin
+  labels:
+    app.kubernetes.io/name: adhar-storage-class-pin
+    app.kubernetes.io/part-of: argocd
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["persistentvolumeclaims"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: only-the-pin
+      expression: request.userInfo.username == "system:serviceaccount:adhar-system:adhar-storage-class-pin"
+  validations:
+    - expression: request.operation == "UPDATE"
+      message: the storage-class pin may only patch an existing claim
+    - expression: >-
+        request.operation != "UPDATE" || (
+        object.spec == oldObject.spec &&
+        object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+        object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]))
+      message: the storage-class pin may take co-ownership of a claim's storage class, never change the claim
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: adhar-storage-class-pin
+  labels:
+    app.kubernetes.io/name: adhar-storage-class-pin
+    app.kubernetes.io/part-of: argocd
+spec:
+  policyName: adhar-storage-class-pin
+  validationActions: [Deny]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adhar-storage-class-pin
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: adhar-storage-class-pin
+    app.kubernetes.io/part-of: argocd
+data:
+  pin.sh: |
+    #!/bin/bash
+    # Co-own spec.storageClassName (same value) on every claim Argo CD applied
+    # whose class no other manager owns. See storage-class-pin.yaml.
+    set -uo pipefail
+    PIN_MANAGER="${PIN_MANAGER:-adhar-storage-class-pin}"
+    # Comma-separated field managers whose sole ownership strands a class.
+    APPLIERS="${APPLIERS:-argocd-controller}"
+
+    claims=$(kubectl get persistentvolumeclaims --all-namespaces --show-managed-fields -o json) || {
+      echo "listing claims failed" >&2
+      exit 1
+    }
+
+    # One compact apply configuration per claim to pin. metadata.uid makes the
+    # apply a precondition on THIS claim: a claim deleted and re-created since
+    # the list is refused, never re-created.
+    pins=$(jq -c --arg appliers "$APPLIERS" '
+      ($appliers | split(",")) as $a
+      | def applier: .operation == "Apply" and (.manager as $m | any($a[]; . == $m));
+      .items[]
+      | select(.metadata.deletionTimestamp == null)
+      | select((.spec.storageClassName // "") != "")
+      | (.metadata.managedFields // []) as $mf
+      | select(any($mf[]; applier))
+      | select(all($mf[] | select(.fieldsV1["f:spec"]["f:storageClassName"]? != null); applier))
+      | {apiVersion: "v1", kind: "PersistentVolumeClaim",
+         metadata: {name: .metadata.name, namespace: .metadata.namespace, uid: .metadata.uid},
+         spec: {storageClassName: .spec.storageClassName}}' <<<"$claims") || {
+      echo "selecting claims failed" >&2
+      exit 1
+    }
+
+    pinned=0
+    failed=0
+    while IFS= read -r cfg; do
+      [ -n "$cfg" ] || continue
+      ref=$(jq -r '"\(.metadata.namespace)/\(.metadata.name) (\(.spec.storageClassName))"' <<<"$cfg")
+      # No --force-conflicts: the value is the live one, so there is nothing to
+      # conflict over; if it moved under us the apply is refused, not forced.
+      if kubectl apply --server-side --field-manager="$PIN_MANAGER" -f - <<<"$cfg" >/dev/null; then
+        echo "pinned $ref"
+        pinned=$((pinned + 1))
+      else
+        echo "could not pin $ref" >&2
+        failed=$((failed + 1))
+      fi
+    done <<<"$pins"
+
+    echo "storage-class pin: ${pinned} pinned, ${failed} failed"
+    [ "$failed" -eq 0 ]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: adhar-storage-class-pin
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: adhar-storage-class-pin
+    app.kubernetes.io/part-of: argocd
+spec:
+  # Every minute: a claim Argo CD has just come to own cannot compare until it
+  # is pinned. A run that finds nothing to pin is one list call.
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  startingDeadlineSeconds: 60
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: adhar-storage-class-pin
+            app.kubernetes.io/part-of: argocd
+        spec:
+          serviceAccountName: adhar-storage-class-pin
+          restartPolicy: Never
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: { type: RuntimeDefault }
+          volumes:
+            - name: script
+              configMap:
+                name: adhar-storage-class-pin
+            - name: tmp
+              emptyDir: {}
+          containers:
+            - name: pin
+              image: docker.io/alpine/k8s:1.37.1
+              command: ["/bin/bash", "/var/script/pin.sh"]
+              env:
+                - { name: HOME, value: /tmp }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              volumeMounts:
+                - { name: script, mountPath: /var/script, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }

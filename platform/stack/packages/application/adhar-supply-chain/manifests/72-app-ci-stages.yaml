@@ -49,6 +49,16 @@ spec:
   # at 5m while postgres:16-alpine was still being pulled (2026-10-22). No --prune-start: concurrent runs
   # share the namespace and must not delete each other's containers; leftovers
   # are reaped after --reapmax.
+  #
+  # --pre-archive: a single file copied into a container BEFORE it starts
+  # (Testcontainers' withCopyToContainer) becomes a ConfigMap mounted at its
+  # path, as Docker would have it in place at start. Without it kubedock STARTS
+  # the container to exec the copy in, so the entrypoint runs before its
+  # configuration exists: the Temporal worker template's platform server
+  # (config, CA, certificate, key, JWKS — all copied before start) exited at
+  # once and every PlatformAuthIT test failed with "could not start the
+  # platform's Temporal" (kubedock: `container not found ("main")`, 2026-12-07).
+  # The copied files are read-only; copies into a RUNNING container still exec.
   sidecars:
     - name: kubedock
       image: docker.io/joyrex2001/kubedock:0.23.0
@@ -58,6 +68,7 @@ spec:
         - --namespace=adhar-ci-sandbox
         - --reverse-proxy
         - --disable-dind
+        - --pre-archive
         - --timeout=10m
         - --reapmax=45m
       computeResources:

@@ -951,27 +951,44 @@ spec:
         # RespectIgnoreDifferences=true (below) Argo CD applies the LIVE value
         # of these fields to an object that exists and Git's to a new one.
         # Guard: TestAStorageClassMoveCannotWedgeAnExistingCluster.
-        # SCOPED BY NAME to the claims that moved. An unscoped rule broke every
-        # PVC whose manifest names no class (it takes the cluster default): Argo
-        # CD's server-side diff then sends storageClassName: null, the API server
-        # refuses the immutable change, and the app reads ComparisonError /
-        # sync Unknown (harbor-jobservice, oncall, prefect, strapi on Azure,
-        # 2026-12-07). A claim that moves class later gets its own entry here.
+        # SCOPED BY NAME to the claims that moved; a claim that moves class later
+        # gets its own entry here. What stranded harbor-jobservice, oncall-grafana,
+        # prefect-data and strapi-app on Azure (2026-12-07, ComparisonError `spec is
+        # immutable`, StorageClassName adhar-local -> null) was not a rule's SCOPE but
+        # its effect on ownership: with RespectIgnoreDifferences an ignored field's
+        # LIVE value is applied, so argocd-controller came to own a class its
+        # manifests never name, and once the rule stopped covering those claims every
+        # dry-run asked to clear it. The storage-class pin (shipped with Argo CD,
+        # resources/argocd/storage-class-pin.yaml) co-owns the class of every claim
+        # Argo CD applied, so that can no longer happen whatever these rules say.
+        # managedFieldsManagers names the pin: Argo CD 3.6 diffs with a server-side
+        # dry-run of the UNNORMALIZED manifest (jsonPointers do not reach it), so a
+        # claim still on its old class would read ComparisonError; for a field the
+        # manifest changes and a listed manager owns, Argo CD drops it from the
+        # manifest it dry-runs (util/argo/diff preDiffNormalize). A StatefulSet's
+        # templates have no live owner to name, so the loki rule cannot do the same.
+        # Guard: TestTheMovedStoresCompareOnTheirOldClass.
         - group: ""
           kind: PersistentVolumeClaim
           name: rustfs-data
           jsonPointers:
             - /spec/storageClassName
+          managedFieldsManagers:
+            - adhar-storage-class-pin
         - group: ""
           kind: PersistentVolumeClaim
           name: harbor-registry
           jsonPointers:
             - /spec/storageClassName
+          managedFieldsManagers:
+            - adhar-storage-class-pin
         - group: ""
           kind: PersistentVolumeClaim
           name: nexus-data
           jsonPointers:
             - /spec/storageClassName
+          managedFieldsManagers:
+            - adhar-storage-class-pin
         - group: apps
           kind: StatefulSet
           name: loki
