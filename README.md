@@ -7,7 +7,7 @@
 </picture>
 
 
-<h1>Open Foundation for Cloud-Native Platform Engineering</h1>
+<h1>Open Cloud-Native Foundation</h1>
 
 [![Adhar Version](https://img.shields.io/badge/version-0.1.82-blue?logo=data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNMTIgMkw0IDhWMTVDNCAxOC4zMSA2LjY5IDIxIDEwIDIxQzEzLjMxIDIxIDE2IDE4LjMxIDE2IDE1VjhMMTIgMloiIGZpbGw9IndoaXRlIi8+PC9zdmc+)](https://github.com/adhar-io/adhar/releases)
 [![Kubernetes](https://img.shields.io/badge/kubernetes-1.37-blue?logo=kubernetes)](https://kubernetes.io)
@@ -34,17 +34,7 @@ Adhar delivers battle-tested architectural patterns with 100+ production-grade p
 
 **The result:** Teams spend 100% of their time on business value, zero time on undifferentiated infrastructure work. 100% open source (Apache 2.0) with no vendor lock-in. This is the foundation modern engineering teams deserve.
 
-> **Status (v0.1.82, December 2026):** pre-1.0 and in active development. APIs and configuration may still change between releases.
->
-> | Provider | Status |
-> | --- | --- |
-> | Local Kind | ✅ live: the local profile (20 packages, delivery chain included) comes up in about 13 minutes on a 10-CPU / 20 GB VM |
-> | DigitalOcean | ✅ live: full production profile, HA, autoscaling, upgrade, backup and restore |
-> | GCP, Azure, AWS (compute mode) | ✅ live |
-> | Civo | 🟡 partial |
-> | Your own hosts, existing cluster (`provided`), managed Kubernetes | ⚙️ built and unit-tested; no recorded live run |
->
-> Details: [Provider Guide §2](docs/PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where) and the [Roadmap](docs/ROADMAP.md).
+>⚠️ **Active Development:** This project is in active development stage. APIs and configurations may change. Recommended for development and evaluation purposes only.
 
 ---
 
@@ -80,16 +70,16 @@ for everything: creating the cluster, running the local image cache and tearing 
 |-------------|---------|---------|
 | **A container engine** — one of:<br>[Docker](https://docs.docker.com/get-docker/) · [Podman](https://podman.io/docs/installation) · [nerdctl](https://github.com/containerd/nerdctl) · [Finch](https://runfinch.com/) | Docker v20.10+<br>Podman v4+ | Hosts the local Kubernetes nodes |
 | **kubectl** | v1.24+ | Kubernetes CLI |
-| **RAM** | 8GB min, 16GB+ recommended | Platform resources |
-| **Storage** | 20GB+ free | Images and data |
-| **CPU** | 4+ cores | Processing power |
+| **CPU** | 12 cores min | Allocated to the container engine (Docker Desktop / Podman machine) |
+| **RAM** | 24 GB min | Allocated to the container engine; the local profile runs ~20 packages |
+| **Storage** | 200 GB free | Images, the local registry cache and platform volumes |
 
 Adhar follows Kind's own rule for picking an engine: `KIND_EXPERIMENTAL_PROVIDER`
 if set, otherwise the first one installed and responding, in the order above.
 
 ```bash
-adhar version                                  # shows the engine actually in use
-export KIND_EXPERIMENTAL_PROVIDER=podman       # force a specific engine
+adhar version                               # shows the engine actually used
+export KIND_EXPERIMENTAL_PROVIDER=podman    # force a specific engine
 ```
 
 > Cloud targets need no container engine at all — they provision real machines. See the [provider pages](docs/README.md#providers).

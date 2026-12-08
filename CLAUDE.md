@@ -36,7 +36,7 @@ Adhar uses a two-phase deployment model:
 2. Install CRDs (AdharPlatform, GitRepository, CustomPackage)
 3. Start controller-runtime manager with 5 controllers
 4. Setup CoreDNS (custom rewrite rules for `*.adhar.localtest.me`)
-5. Generate self-signed TLS certificate
+5. Generate the platform TLS certificate, signed by a local CA (`platform/providers/kind/localca.go`): mkcert's if present, else adhar's own in `~/.adhar/ca`, name-constrained to localtest.me/localhost/the host; trusted once per machine for the user only (macOS login keychain with the OS's own confirmation, Linux NSS DBs, Windows CurrentUser Root), before the checklist, interactive runs only, only when the cluster is being created; tls.crt = leaf + root; `ADHAR_LOCAL_TLS=self-signed` opts out
 6. Create `AdharPlatform` CR in `adhar-system` namespace
 7. Controller reconciles:
    - Install Cilium (CNI + Hubble)

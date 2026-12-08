@@ -90,19 +90,3 @@ Decisions with lasting consequences are [ADRs](adr/README.md); each has a matchi
 | [0030](adr/0030-argo-workflows-orchestration-engine.md) | Argo Workflows is the orchestration engine; game days are plans compiled to WorkflowTemplates | [design 0026](design/0026-workflows-and-gamedays.md) |
 
 Two design documents have no ADR: [CLI command landscape](design/cli-command-landscape.md) — the developer- and operator-facing command surface, modelled on CloudFoundry — and [Observability tenancy](design/0030-observability-tenancy.md) — per-organisation telemetry isolation, whose decision is still to be recorded. Design numbers 0025–0030 do not match their ADR numbers; the table above pairs them.
-
-## Project
-
-| Document | Read it when |
-|---|---|
-| [Contributing](../CONTRIBUTING.md) | You want to open a PR (DCO required) |
-| [Security Policy](../SECURITY.md) | You have a vulnerability to report, or need supported versions |
-| [Changelog](../CHANGELOG.md) | You want the version history |
-
-## Getting help
-
-| Channel | Use for |
-|---------|---------|
-| [Slack](https://join.slack.com/t/adhar-io/shared_invite/zt-4e93jrspf-HpEo6FRHwi1LA05TEJUCVg) | Questions, real-time help |
-| [GitHub Issues](https://github.com/adhar-io/adhar/issues) | Bugs, feature requests |
-| [GitHub Discussions](https://github.com/adhar-io/adhar/discussions) | Ideas, design conversations |

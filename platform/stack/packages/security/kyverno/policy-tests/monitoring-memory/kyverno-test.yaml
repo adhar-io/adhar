@@ -1,0 +1,26 @@
+# adhar-local-monitoring-memory: the platform Prometheus and Grafana come out at
+# the local size and stamped for the re-admit hook; nothing is raised; a team's
+# Grafana, Alertmanager and other pods are a skip, and so is an UPDATE.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: monitoring-memory
+policies:
+  - ../../local-budget/monitoring-memory.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: adhar-local-monitoring-memory
+    kind: Pod
+    resources: [prometheus-0, grafana, grafana-small]
+    patchedResources: patched.yaml
+    result: pass
+  - policy: adhar-local-monitoring-memory
+    kind: Pod
+    resources: [team-grafana, alertmanager-0, other-prometheus]
+    result: skip
+  - policy: adhar-local-monitoring-memory
+    kind: Pod
+    resources: [prometheus-0]
+    operation: UPDATE
+    result: skip

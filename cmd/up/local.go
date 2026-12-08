@@ -41,6 +41,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/go-logr/stdr"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -130,7 +131,7 @@ func (lp *LocalProvisioner) Provision(ctx context.Context, args []string) (err e
 	stages := []helpers.StageDef{
 		{Label: "Kind cluster", Detail: "local node · Cilium CNI · ports 8443/8080"},
 		{Label: "Platform CRDs", Detail: "AdharPlatform · GitRepository · CustomPackage"},
-		{Label: "Networking", Detail: "CoreDNS rewrite · self-signed TLS"},
+		{Label: "Networking", Detail: "CoreDNS rewrite · platform TLS"},
 		{Label: "Cilium & Gateway", Detail: "eBPF CNI + Cilium Gateway API"},
 		{Label: "ArgoCD", Detail: "GitOps engine"},
 		{Label: "Gitea", Detail: "adhar-controlplane Git server"},
@@ -138,6 +139,13 @@ func (lp *LocalProvisioner) Provision(ctx context.Context, args []string) (err e
 		{Label: "Crossplane", Detail: "control plane + providers"},
 		{Label: "GitOps sync - platform stack", Detail: "curated platform apps via ArgoCD"},
 	}
+	// A cluster about to be created gets a certificate signed by the local CA,
+	// and this machine is made to trust that CA (once; macOS and Windows show
+	// their own confirmation). Done here, before the checklist owns the terminal.
+	if lp.willCreateKindCluster() {
+		kind.PrepareLocalTrust(os.Stderr, term.IsTerminal(int(os.Stdin.Fd())), kind.PlatformCertificateSANs(lp.options.TemplateData))
+	}
+
 	tracker := helpers.NewStageTracker(os.Stderr, "Provisioning Adhar platform", stages, !lp.options.Verbose)
 	// Guard the hand-counted base against someone inserting a stage above it.
 	if got := stages[localControllerStageBase].Label; got != "Cilium & Gateway" {
@@ -1010,6 +1018,21 @@ func getPackageCustomFile(input string) (v1alpha1.PackageCustomization, error) {
 		Name:     name,
 		FilePath: paths[0],
 	}, nil
+}
+
+// willCreateKindCluster reports whether ReconcileKindCluster is about to create
+// the Kind cluster (recreate, or none exists). An error answers false: the
+// question only decides whether to set up local certificate trust.
+func (lp *LocalProvisioner) willCreateKindCluster() bool {
+	if recreateCluster {
+		return true
+	}
+	c, err := kind.NewCluster(lp.options.Name, lp.options.KubeVersion, lp.options.KubeConfigPath, lp.options.KindConfigPath, lp.options.ExtraPortsMapping, lp.options.RegistryConfig, lp.options.TemplateData)
+	if err != nil {
+		return false
+	}
+	exists, err := c.Exists()
+	return err == nil && !exists
 }
 
 // ReconcileKindCluster creates (or recreates) the Kind cluster for local

@@ -137,15 +137,29 @@ protection, will fail to resolve it.
 **No DNS setup is required for a local run, and none is possible.** Every cloud
 provider needs a delegated zone configured by hand before `adhar up`
 ([Provider guide §7](PROVIDER_GUIDE.md#7-dns-delegate-the-platform-host-before-adhar-up));
-Kind needs nothing, because `localtest.me` is not yours to delegate and the
-certificate is the platform's own self-signed one by design. The browser warning on
-first visit is expected here — trust the platform CA if you want it gone:
+Kind needs nothing, because `localtest.me` is not yours to delegate.
 
-```bash
-kubectl -n default get secret adhar-cert -o jsonpath='{.data.ca\.crt}' | base64 -d > adhar-ca.crt
-# macOS: add it to the login keychain as trusted
-sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain adhar-ca.crt
-```
+**Browser-trusted TLS, nothing to install.** `adhar up` signs the platform
+certificate with a local root CA and trusts that CA for your user, so every
+platform URL opens without a warning:
+
+- The CA is created automatically in `~/.adhar/ca` the first time (or mkcert's CA
+  is reused if you already have one). adhar's CA is name-constrained to
+  `localtest.me`, `localhost` and your configured host, so it cannot sign for any
+  other site even if its key leaked.
+- Trust is added once per machine, for your user only, with no `sudo` and no
+  terminal prompt: the login keychain on macOS (macOS shows one confirmation
+  dialog; no program can change trust without it), Chrome's and Firefox's NSS
+  databases on Linux (needs `certutil` from libnss3-tools / nss-tools), the
+  CurrentUser Root store on Windows. Non-interactive runs (CI) skip this step.
+- The certificate is chosen when the cluster is created; a cluster made before
+  this keeps its self-signed certificate until `adhar up --recreate`.
+- The leaf is cached in `.adhar/pki/` and reused by every later cluster, and
+  re-issued 30 days before it expires (820 days, under Apple's 825-day cap).
+- `tls.crt` holds the leaf followed by the root, so the API server's OIDC CA file,
+  containerd and every package that trusts `adhar-cert` keep verifying. The CA
+  private key never leaves your machine.
+- `ADHAR_LOCAL_TLS=self-signed adhar up` keeps the old self-signed certificate.
 
 Teardown:
 
@@ -162,7 +176,7 @@ passed explicitly.
 | | Kind | Cloud |
 |---|---|---|
 | Packages enabled | ~20 (curated local core) | ~80 (production set) |
-| TLS | Self-signed platform certificate | Let's Encrypt wildcard via DNS-01 |
+| TLS | Signed by a local CA your machine trusts | Let's Encrypt wildcard via DNS-01 |
 | Ingress | Host port mapping to node ports 30080/30443 | Cloud load balancer (host-network Gateway on Civo compute and custom hosts) |
 | Storage | Kind's local-path provisioner (`adhar-block` is an alias of it) | Node-local `adhar-local` by default; `adhar-block` on the cloud's block CSI for the stores that must outlive a node |
 | Autoscaling | Not applicable | Adds and removes real machines |

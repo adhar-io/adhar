@@ -1,0 +1,118 @@
+# One pod per behaviour of adhar-local-monitoring-memory (kyverno-test.yaml
+# asserts the result, patched.yaml the outcome).
+---
+# The platform Prometheus as the operator creates it: request, limit and
+# retention come down, every other flag keeps its place.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: prometheus-0
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: prometheus
+    operator.prometheus.io/name: prometheus-kube-prometheus-prometheus
+  annotations:
+    kubectl.kubernetes.io/default-container: prometheus
+spec:
+  containers:
+    - name: config-reloader
+      image: quay.io/prometheus-operator/prometheus-config-reloader:v0.93.1
+    - name: prometheus
+      image: quay.io/prometheus/prometheus:v3.4.0
+      args:
+        - --config.file=/etc/prometheus/config_out/prometheus.env.yaml
+        - --storage.tsdb.retention.time=10d
+        - --storage.tsdb.path=/prometheus
+      resources:
+        requests:
+          cpu: 500m
+          memory: 3Gi
+        limits:
+          memory: 8Gi
+---
+# Grafana as the chart ships it, with no annotations at all: the request comes
+# down and the stamp creates the annotations map.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: grafana
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: prometheus
+spec:
+  containers:
+    - name: grafana-sc-dashboard
+      image: quay.io/kiwigrid/k8s-sidecar:1.30.3
+    - name: grafana
+      image: docker.io/grafana/grafana:13.2.1-distroless
+      resources:
+        requests:
+          cpu: 200m
+          memory: 512Mi
+---
+# Already below the local size: nothing is raised, only the stamp is added.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: grafana-small
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: prometheus
+  annotations:
+    team: platform
+spec:
+  containers:
+    - name: grafana
+      image: docker.io/grafana/grafana:13.2.1-distroless
+      resources:
+        requests:
+          memory: 128Mi
+---
+# A team's own Grafana: not ours to resize.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: team-grafana
+  namespace: shop-dev
+  labels:
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: prometheus
+spec:
+  containers:
+    - name: grafana
+      image: docker.io/grafana/grafana:13.2.1-distroless
+      resources:
+        requests:
+          memory: 1Gi
+---
+# The Alertmanager sits in the same stack but is not matched.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: alertmanager-0
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: alertmanager
+spec:
+  containers:
+    - name: alertmanager
+      image: quay.io/prometheus/alertmanager:v0.28.1
+---
+# Another Prometheus in adhar-system (e.g. an opt-in package's): skip.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: other-prometheus
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: prometheus
+    operator.prometheus.io/name: team-prometheus
+spec:
+  containers:
+    - name: prometheus
+      image: quay.io/prometheus/prometheus:v3.4.0
+      resources:
+        requests:
+          memory: 4Gi

@@ -1,0 +1,92 @@
+# LOCAL PROFILE ONLY. Restarts, once, a Prometheus or Grafana pod that was
+# admitted before adhar-local-monitoring-memory existed.
+#
+# WHY: that policy resizes pods at admission, and the kube-prometheus package is
+# a separate Argo CD Application syncing at the same time. On a fresh
+# `adhar up` its pods can start first and keep their full reservation (3Gi for
+# Prometheus) until they next restart. Nexus solves the same race with a gate
+# (application/nexus/manifests/local-budget-gate.yaml) because it takes minutes
+# to boot; a gate here would also hold back the monitoring CRDs every other
+# package waits for, and Prometheus and Grafana restart in seconds, so they are
+# restarted instead.
+#
+# A PostSync hook of THIS application, so it runs once the policies are
+# Healthy (ready). It deletes only pods WITHOUT the `adhar.io/local-budget`
+# stamp the policy puts on every pod it admits; their controllers recreate them
+# through the policy. It never fails the sync. Guard:
+# TestTheLocalBudgetRightSizesMonitoring.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adhar-local-monitoring-readmit
+  namespace: adhar-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: adhar-local-monitoring-readmit
+  namespace: adhar-system
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adhar-local-monitoring-readmit
+  namespace: adhar-system
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-local-monitoring-readmit}
+subjects: [{kind: ServiceAccount, name: adhar-local-monitoring-readmit, namespace: adhar-system}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: adhar-local-monitoring-readmit
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 180
+  template:
+    spec:
+      serviceAccountName: adhar-local-monitoring-readmit
+      restartPolicy: Never
+      enableServiceLinks: false
+      containers:
+        - name: readmit
+          image: alpine/k8s:1.31.1
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: NS, value: adhar-system}
+            - {name: MARKER, value: adhar-local-monitoring-memory}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          command: [bash, -c]
+          args:
+            - |
+              set -uo pipefail
+              for sel in \
+                "app.kubernetes.io/name=prometheus,operator.prometheus.io/name=prometheus-kube-prometheus-prometheus" \
+                "app.kubernetes.io/name=grafana,app.kubernetes.io/instance=prometheus"; do
+                kubectl -n "${NS}" get pods -l "${sel}" \
+                  -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.adhar\.io/local-budget}{"\n"}{end}' 2>/dev/null |
+                while IFS=$'\t' read -r pod marker; do
+                  [ -n "${pod}" ] || continue
+                  if [ "${marker}" != "${MARKER}" ]; then
+                    echo "restarting ${pod}: admitted before ${MARKER} existed"
+                    kubectl -n "${NS}" delete pod "${pod}" --wait=false || true
+                  fi
+                done
+              done
+              exit 0

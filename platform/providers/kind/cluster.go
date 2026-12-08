@@ -396,9 +396,10 @@ func (c *Cluster) oidcIssuerURL() string {
 // ensurePlatformPKI generates the platform certificate on the host before the
 // cluster is created. kube-apiserver refuses to start when --oidc-ca-file is
 // missing, so the certificate has to exist before the node does; the same
-// material is later adopted as the adhar-controlplane TLS Secret.
+// material is later adopted as the adhar-controlplane TLS Secret. Signed by
+// the local CA so browsers trust it (localca.go).
 func (c *Cluster) ensurePlatformPKI() error {
-	_, _, err := EnsurePlatformCertificateOnDisk(PlatformPKIDirName, PlatformCertificateSANs(c.cfg))
+	_, _, err := EnsureLocalPlatformCertificateOnDisk(PlatformPKIDirName, PlatformCertificateSANs(c.cfg))
 	if err != nil {
 		return fmt.Errorf("pre-generating platform certificate: %w", err)
 	}

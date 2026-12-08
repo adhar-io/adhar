@@ -1,0 +1,67 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: prometheus-0
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: prometheus
+    operator.prometheus.io/name: prometheus-kube-prometheus-prometheus
+  annotations:
+    kubectl.kubernetes.io/default-container: prometheus
+    adhar.io/local-budget: adhar-local-monitoring-memory
+spec:
+  containers:
+    - name: config-reloader
+      image: quay.io/prometheus-operator/prometheus-config-reloader:v0.93.1
+    - name: prometheus
+      image: quay.io/prometheus/prometheus:v3.4.0
+      args:
+        - --config.file=/etc/prometheus/config_out/prometheus.env.yaml
+        - --storage.tsdb.retention.time=2d
+        - --storage.tsdb.path=/prometheus
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          memory: 3Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: grafana
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: prometheus
+  annotations:
+    adhar.io/local-budget: adhar-local-monitoring-memory
+spec:
+  containers:
+    - name: grafana-sc-dashboard
+      image: quay.io/kiwigrid/k8s-sidecar:1.30.3
+    - name: grafana
+      image: docker.io/grafana/grafana:13.2.1-distroless
+      resources:
+        requests:
+          cpu: 200m
+          memory: 256Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: grafana-small
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: prometheus
+  annotations:
+    team: platform
+    adhar.io/local-budget: adhar-local-monitoring-memory
+spec:
+  containers:
+    - name: grafana
+      image: docker.io/grafana/grafana:13.2.1-distroless
+      resources:
+        requests:
+          memory: 128Mi

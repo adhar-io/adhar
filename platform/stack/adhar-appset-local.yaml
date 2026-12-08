@@ -461,7 +461,7 @@ spec:
           # Kyverno policies that bound operating a job to its deployed template. Runs no
           # workloads. Every BatchJob needs its PriorityClass, so it is on everywhere.
           - name: "adhar-batch"
-            enabled: "false"
+            enabled: "true"
             namespace: "adhar-system"
             category: "core"
             manifestPath: "core/adhar-batch/manifests"

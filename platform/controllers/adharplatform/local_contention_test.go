@@ -381,3 +381,81 @@ func TestNexusWaitsForItsLocalBudget(t *testing.T) {
 		t.Error("the gate can fail the sync; a Kyverno that never readies must start Nexus at full size, not hold it")
 	}
 }
+
+// The local profile resizes the platform Prometheus and Grafana at admission
+// (monitoring-memory.yaml) and restarts, once, any of them admitted before the
+// policy existed (monitoring-readmit.yaml). The two files and kube-prometheus's
+// install.yaml must keep agreeing on names, or the resize silently stops: a
+// policy matching nothing, or a hook that restarts pods forever or never.
+func TestTheLocalBudgetRightSizesMonitoring(t *testing.T) {
+	policy := localBudgetMutatingPolicy(t, "security/kyverno/local-budget/monitoring-memory.yaml")
+	name := toString(dig(policy, "metadata", "name"))
+	if c, ok := dig(policy, "spec", "autogen", "podControllers", "controllers").([]any); !ok || len(c) != 0 {
+		t.Error("monitoring-memory.yaml must turn the Pod-controller variant off: a mutated Deployment is drift Argo CD reverts")
+	}
+	mutation := compactCEL(toString(dig(anySlice(dig(policy, "spec", "mutations"))[0].(map[string]any), "jsonPatch", "expression")))
+	if !strings.Contains(mutation, `value: "`+name+`"`) || !strings.Contains(mutation, `"adhar.io/local-budget": "`+name+`"`) {
+		t.Errorf("the policy must stamp adhar.io/local-budget=%s on every pod it admits (with and without an annotations map); the re-admit hook keys on it", name)
+	}
+	if !strings.Contains(mutation, "isGreaterThan") {
+		t.Error("the policy must only LOWER requests and limits")
+	}
+
+	var job map[string]any
+	for _, d := range yamlDocs(t, filepath.Join(stackPackagesDir(t), "security", "kyverno", "local-budget", "monitoring-readmit.yaml")) {
+		if d["kind"] == "Job" {
+			job = d
+		}
+	}
+	if job == nil {
+		t.Fatal("local-budget must ship the monitoring re-admit Job")
+	}
+	if h := toString(dig(job, "metadata", "annotations", "argocd.argoproj.io/hook")); h != "PostSync" {
+		t.Errorf("the re-admit Job is a %q hook; it must be PostSync so it runs after the policy is ready", h)
+	}
+	var script string
+	if c := anySlice(dig(job, "spec", "template", "spec", "containers")); len(c) == 1 {
+		cm, _ := c[0].(map[string]any)
+		for _, e := range anySlice(cm["env"]) {
+			em, _ := e.(map[string]any)
+			script += " " + toString(em["name"]) + "=" + toString(em["value"])
+		}
+		for _, a := range anySlice(cm["args"]) {
+			script += "\n" + toString(a)
+		}
+	}
+	for _, want := range []string{
+		"MARKER=" + name,
+		`"${marker}" != "${MARKER}"`,
+		"app.kubernetes.io/name=prometheus,operator.prometheus.io/name=prometheus-kube-prometheus-prometheus",
+		"app.kubernetes.io/name=grafana,app.kubernetes.io/instance=prometheus",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the re-admit script lacks %q; it must restart exactly the pods the policy resizes, and only unstamped ones", want)
+		}
+	}
+	var cond string
+	for _, c := range anySlice(dig(policy, "spec", "matchConditions")) {
+		cm, _ := c.(map[string]any)
+		cond += compactCEL(toString(cm["expression"]))
+	}
+	for _, want := range []string{`request.namespace == "adhar-system"`, `"prometheus-kube-prometheus-prometheus"`, `== "grafana"`, `== "prometheus"`} {
+		if !strings.Contains(cond, want) {
+			t.Errorf("matchConditions lack %q; they must pin the platform Prometheus and Grafana", want)
+		}
+	}
+	if regexp.MustCompile(`(?m)^\s*exit [1-9]`).MatchString(script) || strings.Contains(script, "set -e") {
+		t.Error("the re-admit hook can fail the sync; a pod it cannot restart only keeps its full size")
+	}
+
+	install := readStackFile(t, "observability/kube-prometheus/manifests/install.yaml")
+	for _, want := range []string{
+		"operator.prometheus.io/name: prometheus-kube-prometheus-prometheus",
+		"app.kubernetes.io/name: grafana\n        app.kubernetes.io/instance: prometheus",
+		"\n  retention: 10d\n",
+	} {
+		if !strings.Contains(install, want) {
+			t.Errorf("kube-prometheus install.yaml no longer contains %q; monitoring-memory.yaml would match nothing", want)
+		}
+	}
+}

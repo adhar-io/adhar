@@ -1,0 +1,126 @@
+# LOCAL PROFILE ONLY (adhar-local-budget is enabled in adhar-appset-local.yaml;
+# production does not run it). Nothing here reaches a cloud cluster.
+#
+# The monitoring stack reserves far more memory than a laptop cluster uses
+# (2026-12-08, local profile): Prometheus requests 3Gi (limit 8Gi) and used
+# ~1.1Gi; Grafana requests 512Mi. Reservations, not use, decide whether the rest
+# of the profile schedules on a 20 GB node, so this lowers them at admission:
+#   * Prometheus: memory request -> 1Gi, limit -> 3Gi (each only if higher),
+#     retention -> 2d (`--storage.tsdb.retention.time`; the data sits on the
+#     node's disk, and a laptop has no use for ten days of it);
+#   * Grafana: memory request -> 256Mi if higher (no limit is set).
+# Not lower on purpose: the 3Gi limit is ~3x what Prometheus used during a full
+# bring-up, which is when dashboards and the scrape load peak.
+#
+# Every pod this matches is stamped `adhar.io/local-budget` so the re-admit hook
+# (monitoring-readmit.yaml) can tell a pod admitted BEFORE this policy existed —
+# the two Argo CD Applications sync at the same time — and restart it once.
+# Guard: TestTheLocalBudgetRightSizesMonitoring; fixtures in
+# policy-tests/monitoring-memory.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: adhar-local-monitoring-memory
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Size Prometheus and Grafana for a single-node local cluster
+    policies.kyverno.io/category: Adhar Local
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Lowers the platform Prometheus's memory request, limit and retention and
+      Grafana's memory request at admission on the local (Kind) profile. Other
+      pods are untouched.
+  labels:
+    app.kubernetes.io/part-of: adhar-platform
+    app.kubernetes.io/name: adhar-local-budget
+spec:
+  # A missed mutation is a pod at its full size — never one that cannot be
+  # created.
+  failurePolicy: Ignore
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+    # Lets the API server skip the webhook for every other pod; the
+    # matchCondition below decides.
+    objectSelector:
+      matchExpressions:
+        - {key: app.kubernetes.io/name, operator: In, values: [prometheus, grafana]}
+  matchConditions:
+    - name: the-platform-monitoring
+      expression: >-
+        request.namespace == "adhar-system" &&
+        ((object.metadata.?labels[?"app.kubernetes.io/name"].orValue("") == "prometheus" &&
+          object.metadata.?labels[?"operator.prometheus.io/name"].orValue("") == "prometheus-kube-prometheus-prometheus") ||
+         (object.metadata.?labels[?"app.kubernetes.io/name"].orValue("") == "grafana" &&
+          object.metadata.?labels[?"app.kubernetes.io/instance"].orValue("") == "prometheus"))
+  variables:
+    - name: isProm
+      expression: >-
+        object.metadata.?labels[?"app.kubernetes.io/name"].orValue("") == "prometheus"
+    - name: ci
+      expression: >-
+        lists.range(size(object.spec.containers)).filter(i,
+          object.spec.containers[i].name == (variables.isProm ? "prometheus" : "grafana"))
+    - name: path
+      expression: >-
+        variables.ci.size() == 0 ? "" : "/spec/containers/" + string(variables.ci[0])
+    - name: res
+      expression: >-
+        variables.ci.size() == 0 ? {} :
+          object.spec.containers[variables.ci[0]].?resources.orValue({})
+    - name: args
+      expression: >-
+        variables.ci.size() == 0 ? [] :
+          object.spec.containers[variables.ci[0]].?args.orValue([])
+    # Index of the retention flag (Prometheus only).
+    - name: ri
+      expression: >-
+        variables.isProm ?
+          lists.range(size(variables.args)).filter(j,
+            variables.args[j].startsWith("--storage.tsdb.retention.time=")) : []
+    - name: request
+      expression: 'variables.isProm ? "1Gi" : "256Mi"'
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          (has(object.metadata.annotations) ? [JSONPatch{
+            op: "add",
+            path: "/metadata/annotations/adhar.io~1local-budget",
+            value: "adhar-local-monitoring-memory"
+          }] : [JSONPatch{
+            op: "add",
+            path: "/metadata/annotations",
+            value: {"adhar.io/local-budget": "adhar-local-monitoring-memory"}
+          }]) +
+          (variables.ri.size() == 0 ? [] : [JSONPatch{
+            op: "replace",
+            path: variables.path + "/args/" + string(variables.ri[0]),
+            value: "--storage.tsdb.retention.time=2d"
+          }]) +
+          (variables.res.?requests[?"memory"].hasValue() &&
+            quantity(string(variables.res.requests["memory"])).isGreaterThan(quantity(variables.request)) ? [JSONPatch{
+            op: "replace",
+            path: variables.path + "/resources/requests/memory",
+            value: variables.request
+          }] : []) +
+          (variables.isProm && variables.res.?limits[?"memory"].hasValue() &&
+            quantity(string(variables.res.limits["memory"])).isGreaterThan(quantity("3Gi")) ? [JSONPatch{
+            op: "replace",
+            path: variables.path + "/resources/limits/memory",
+            value: "3Gi"
+          }] : [])

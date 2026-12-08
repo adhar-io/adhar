@@ -21,11 +21,11 @@ This is the fast path. [User Guide](USER_GUIDE.md) is the task reference for eve
 
 | Requirement | Version | Why |
 | --- | --- | --- |
-| **Docker** | v20.10+ | Runs the Kind node. Give it at least 8 GB of RAM |
+| **Docker** | v20.10+ | Runs the Kind node. Give it at least 12 CPUs and 24 GB of RAM |
 | **kubectl** | v1.24+ | Not required to bootstrap — Adhar drives the cluster — but you will want it |
-| **RAM** | 8 GB minimum, 16 GB comfortable | The curated local profile runs 20 of the catalogue's 115 entries (`adhar stack list` shows which) |
-| **Disk** | 20 GB+ free | Container images and volumes |
-| **CPU** | 4+ cores | |
+| **RAM** | 24 GB minimum, allocated to the container engine | The curated local profile runs 20 of the catalogue's 115 entries (`adhar stack list` shows which) |
+| **Disk** | 200 GB free | Container images, the local registry cache and volumes |
+| **CPU** | 12 cores minimum, allocated to the container engine | |
 
 Adhar provisions Kubernetes **v1.37.0** by default. Override it with `adhar up --kube-version v1.36.0` — the flag applies to every provider, not just Kind.
 
@@ -74,7 +74,7 @@ Variants worth knowing:
 
 ## 4. Open the consoles
 
-Every service is a subdomain of `adhar.localtest.me`, which resolves to `127.0.0.1` — no `/etc/hosts` editing. The TLS certificate is self-signed locally, so accept the browser warning.
+Every service is a subdomain of `adhar.localtest.me`, which resolves to `127.0.0.1` — no `/etc/hosts` editing. `adhar up` signs the platform certificate with a local CA and trusts it for your user the first time (macOS asks you to confirm once), so browsers open every URL without a warning. See [Kind provider](KIND_PROVIDER.md).
 
 | Service | URL | What it is |
 | --- | --- | --- |
@@ -199,7 +199,7 @@ The platform is fully reconstructable from the binary plus your config, so rebui
 | `adhar up` fails immediately | `docker ps` — is Docker running? Port taken? `adhar up --port 9443` |
 | Bootstrap stopped part-way (Ctrl-C, sleep, timeout) | Just run `adhar up` again — it resumes from the pending gate |
 | A URL does not load | `adhar get apps` — the app must be `Healthy` and ship an HTTPRoute |
-| Browser TLS warning | Expected locally (self-signed). Production uses cert-manager |
+| Browser TLS warning | The cluster predates local CA signing, or the trust confirmation was declined: `adhar up --recreate`. Production uses cert-manager |
 | Pods `Pending`, node under pressure | Disable packages you enabled, or give Docker more RAM |
 | Everything wedged | `adhar up --recreate` |
 
