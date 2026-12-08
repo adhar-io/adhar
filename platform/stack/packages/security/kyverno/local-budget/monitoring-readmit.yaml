@@ -76,17 +76,23 @@ spec:
           args:
             - |
               set -uo pipefail
-              for sel in \
-                "app.kubernetes.io/name=prometheus,operator.prometheus.io/name=prometheus-kube-prometheus-prometheus" \
-                "app.kubernetes.io/name=grafana,app.kubernetes.io/instance=prometheus"; do
-                kubectl -n "${NS}" get pods -l "${sel}" \
-                  -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.adhar\.io/local-budget}{"\n"}{end}' 2>/dev/null |
-                while IFS=$'\t' read -r pod marker; do
-                  [ -n "${pod}" ] || continue
-                  if [ "${marker}" != "${MARKER}" ]; then
-                    echo "restarting ${pod}: admitted before ${MARKER} existed"
-                    kubectl -n "${NS}" delete pod "${pod}" --wait=false || true
-                  fi
-                done
-              done
+              # Each list is read on its own: a failed list ends the hook, it
+              # never reads as "no pod". Names and stamps, one pod per line.
+              FMT='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.adhar\.io/local-budget}{"\n"}{end}'
+              if ! PROM=$(kubectl -n "${NS}" get pods -l app.kubernetes.io/name=prometheus,operator.prometheus.io/name=prometheus-kube-prometheus-prometheus -o jsonpath="${FMT}"); then
+                echo "cannot list the Prometheus pods; leaving them as they are"
+                exit 0
+              fi
+              if ! GRAF=$(kubectl -n "${NS}" get pods -l app.kubernetes.io/instance=prometheus,app.kubernetes.io/name=grafana -o jsonpath="${FMT}"); then
+                echo "cannot list the Grafana pods; leaving them as they are"
+                exit 0
+              fi
+              printf '%s\n%s\n' "${PROM}" "${GRAF}" > /tmp/pods
+              while IFS=$'\t' read -r pod marker; do
+                [ -n "${pod}" ] || continue
+                if [ "${marker}" != "${MARKER}" ]; then
+                  echo "restarting ${pod}: admitted before ${MARKER} existed"
+                  kubectl -n "${NS}" delete pod "${pod}" --wait=false || true
+                fi
+              done < /tmp/pods
               exit 0

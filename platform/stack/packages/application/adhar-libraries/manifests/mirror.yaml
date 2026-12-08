@@ -43,8 +43,15 @@ rules:
     resources: [secrets]
     resourceNames: [nexus-credentials]
     verbs: [get]
-  # Service/nexus tells the gate whether Nexus is in this profile at all, so it
-  # can skip the wait instead of timing out and failing the mirror.
+  # Whether Nexus is in this profile at all, so the gate can skip the wait
+  # instead of timing out: the `nexus` Argo CD Application, which the
+  # ApplicationSet creates in the same instant as this one. Service/nexus is
+  # kept as a second signal, but it is NOT enough alone — it is applied at the
+  # nexus app's wave 1, behind the local-budget gate, minutes after this Job runs.
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [nexus]
+    verbs: [get]
   - apiGroups: [""]
     resources: [services]
     resourceNames: [nexus]
@@ -86,12 +93,18 @@ spec:
               # is never coming can only end in failure — which is what happened on
               # every local cluster: 20 minutes of nothing, exit 1, the Job retried to
               # its backoffLimit and the whole app sat Degraded well past `adhar up`'s
-              # apps-timeout. So establish FIRST whether Nexus exists at all. Its
-              # Service appears as soon as the package syncs; the credential takes far
-              # longer (a config Job that runs once Nexus has booted), so a short look
-              # for the Service distinguishes "not in this profile" from "not ready
-              # yet" without reintroducing the race this gate exists to prevent.
+              # apps-timeout. So establish FIRST whether Nexus exists at all — from
+              # its Argo CD APPLICATION, which the ApplicationSet creates together
+              # with this one. Looking for Service/nexus alone was a race: the
+              # Service is applied at the nexus app's wave 1, behind its local-budget
+              # gate, and on the 2026-12-08 local bring-up it was not there within
+              # this Job's minute, so the mirror decided "not in this profile",
+              # pushed at once, and the adhar-kit release that push fired died with
+              # `secret "nexus-credentials" not found`.
+              # Guard: TestLibraryMirrorsAskArgoCDWhetherNexusIsDeployed.
+              found=
               for i in $(seq 1 12); do
+                kubectl get applications.argoproj.io nexus -n adhar-system >/dev/null 2>&1 && { found=1; break; }
                 kubectl get service nexus -n adhar-system >/dev/null 2>&1 && { found=1; break; }
                 sleep 5
               done
@@ -188,12 +201,18 @@ spec:
               # is never coming can only end in failure — which is what happened on
               # every local cluster: 20 minutes of nothing, exit 1, the Job retried to
               # its backoffLimit and the whole app sat Degraded well past `adhar up`'s
-              # apps-timeout. So establish FIRST whether Nexus exists at all. Its
-              # Service appears as soon as the package syncs; the credential takes far
-              # longer (a config Job that runs once Nexus has booted), so a short look
-              # for the Service distinguishes "not in this profile" from "not ready
-              # yet" without reintroducing the race this gate exists to prevent.
+              # apps-timeout. So establish FIRST whether Nexus exists at all — from
+              # its Argo CD APPLICATION, which the ApplicationSet creates together
+              # with this one. Looking for Service/nexus alone was a race: the
+              # Service is applied at the nexus app's wave 1, behind its local-budget
+              # gate, and on the 2026-12-08 local bring-up it was not there within
+              # this Job's minute, so the mirror decided "not in this profile",
+              # pushed at once, and the adhar-kit release that push fired died with
+              # `secret "nexus-credentials" not found`.
+              # Guard: TestLibraryMirrorsAskArgoCDWhetherNexusIsDeployed.
+              found=
               for i in $(seq 1 12); do
+                kubectl get applications.argoproj.io nexus -n adhar-system >/dev/null 2>&1 && { found=1; break; }
                 kubectl get service nexus -n adhar-system >/dev/null 2>&1 && { found=1; break; }
                 sleep 5
               done

@@ -133,6 +133,7 @@ func TestRestartHooksNeverRestartOnAFailedPodList(t *testing.T) {
 		"observability/kube-prometheus/manifests/grafana-oidc-reload.yaml",
 		"application/coder/manifests/oidc-reload.yaml",
 		"ai/adhar-ai/manifests/oidc-reload.yaml",
+		"security/kyverno/local-budget/monitoring-readmit.yaml",
 	} {
 		if !checked[want] {
 			t.Errorf("%s no longer lists pods in a restart hook, so this guard stopped covering it — find where that logic went and point the guard there", want)

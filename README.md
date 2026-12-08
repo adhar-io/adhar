@@ -73,18 +73,9 @@ for everything: creating the cluster, running the local image cache and tearing 
 | **RAM** | 24 GB min | Allocated to the container engine; the local profile runs ~20 packages |
 | **Storage** | 200 GB free | Images, the local registry cache and platform volumes |
 
-Adhar follows Kind's own rule for picking an engine: `KIND_EXPERIMENTAL_PROVIDER`
-if set, otherwise the first one installed and responding, in the order above.
-
-```bash
-adhar version                               # shows the engine actually used
-export KIND_EXPERIMENTAL_PROVIDER=podman    # force a specific engine
-```
-
-> Cloud targets need no container engine at all — they provision real machines. See the [provider pages](docs/README.md#providers).
-
-
 ### Install the CLI
+
+You can install `adhar` CLI using any of the 3 following approach:
 
 **1. Homebrew (macOS and Linux)** — from the `adhar-io/homebrew-tap` tap:
 
@@ -140,63 +131,74 @@ adhar down
 
 ### Cloud Environment
 
-The example below uses DigitalOcean, the provider with the most live runs. The steps
-are identical for the others — only the credentials and the `providers:` block
-change. Pick your target from the [provider pages](docs/README.md#providers).
+This example is showing DigitalOcean; for another cloud, download its config file from the table below and follow its provider page.
 
-**1. Delegate a DNS zone to your cloud's DNS.** Every platform URL is
-`<app>.<your-domain>`, and ACME solves DNS-01 challenges there.
-
-**2. Export a token** with read/write on compute, networking, load balancers,
-block storage, SSH keys and DNS.
+**1. Before you start:** a DNS zone delegated to your cloud's DNS (every URL is
+`<app>.<your-domain>`, and ACME validates certificates there), and an API token with
+read/write on compute, networking, load balancers, block storage, SSH keys and DNS.
 
 ```bash
 export DIGITALOCEAN_ACCESS_TOKEN="dop_v1_…"
 ```
 
-**3. Build the CLI and copy the example configuration.**
+**2. Download the example configuration** for the version of your CLI:
 
 ```bash
-git clone https://github.com/adhar-io/adhar.git && cd adhar
-make build
-cp examples/digitalocean-config.yaml config.yaml
+curl -fsSLo config.yaml \
+  "https://raw.githubusercontent.com/adhar-io/adhar/$(adhar version -s)/examples/digitalocean-config.yaml"
 ```
 
-Edit three fields: `globalSettings.defaultHost` (your zone),
-`globalSettings.email` (ACME address) and `providers.digitalocean.region`.
+**3. Change these fields** — everything else has working defaults:
 
-**4. Check the plan, then provision.**
-
-```bash
-./adhar up -f config.yaml --env dev --dry-run   # resolves config, creates nothing
-./adhar up -f config.yaml --env dev             # ~13 min to a usable platform
+```yaml
+globalSettings:
+  defaultHost: platform.example.com     # ← CHANGE: your delegated DNS zone
+  email: "admin@example.com"            # ← CHANGE: Let's Encrypt (ACME) account
+providers:
+  digitalocean:
+    region: blr1                        # ← CHANGE: your region
+environments:
+  dev:
+    autoscaling:
+      enabled: true
+      minWorkers: 2                     # optional: worker node budget
+      maxWorkers: 4
 ```
 
-`--env` matters: without it, **every** environment in the file is provisioned.
-
-**5. Verify and get in.**
+**4. Preview, then provision** one environment (without `--env`, **every**
+environment in the file is provisioned):
 
 ```bash
-export KUBECONFIG=~/.adhar/clusters/adhar/kubeconfig   # cluster is `adhar` unless --name is passed
+adhar up -f config.yaml --env dev --dry-run   # resolves the config, creates nothing
+adhar up -f config.yaml --env dev             # ~13 min to a usable platform
+```
+
+**5. Verify.** `adhar up` adds the cluster to `~/.kube/config` and switches to it.
+
+```bash
 kubectl get nodes
-./adhar get status
-./adhar get secrets -p argocd
+adhar get status
+adhar get secrets -p argocd
 ```
 
-The catalogue keeps converging for another 30–45 minutes after the CLI returns,
-and the autoscaler adds workers while it does.
+The catalogue keeps converging for another 30–45 minutes after the CLI returns, and
+the autoscaler adds workers while it does.
 
-**6. Remove everything.**
+**6. Remove everything** (the configuration file is required — without it,
+`adhar down` only tears down a local Kind cluster):
 
 ```bash
-./adhar down -f config.yaml --env dev --purge-orphaned-volumes
+adhar down -f config.yaml --env dev --purge-orphaned-volumes
 ```
 
-> `adhar down` without `--file` only tears down a local Kind cluster. A cloud
-> environment needs its configuration file, or nothing is deleted.
-
-Full reference, including day-2 operations and the limits that actually bite:
-[DigitalOcean provider](docs/DIGITALOCEAN_PROVIDER.md).
+| Cloud | Example file | Credentials and limits |
+|---|---|---|
+| DigitalOcean | `examples/digitalocean-config.yaml` | [DIGITALOCEAN_PROVIDER.md](docs/DIGITALOCEAN_PROVIDER.md) |
+| GCP | `examples/gcp-config.yaml` (also set `projectId`) | [GCP_PROVIDER.md](docs/GCP_PROVIDER.md) |
+| AWS | `examples/aws-config.yaml` | [AWS_PROVIDER.md](docs/AWS_PROVIDER.md) |
+| Azure | `examples/azure-config.yaml` | [AZURE_PROVIDER.md](docs/AZURE_PROVIDER.md) |
+| Civo | `examples/civo-config.yaml` | [CIVO_PROVIDER.md](docs/CIVO_PROVIDER.md) |
+| An existing cluster | `examples/provided-config.yaml` | [PROVIDER_GUIDE.md](docs/PROVIDER_GUIDE.md) |
 
 ---
 

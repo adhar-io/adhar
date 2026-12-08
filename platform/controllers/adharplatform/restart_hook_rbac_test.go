@@ -258,6 +258,11 @@ func stackPodTemplates(t *testing.T) []podTemplate {
 	root := filepath.Join(stackRoot(t), "packages")
 	var out []podTemplate
 	walkStackFiles(t, root, func(path, body string) {
+		// Kyverno policy-test fixtures are inputs to `kyverno test`, never
+		// deployed: a fixture Pod is not a workload whose pods a hook can hit.
+		if strings.Contains(filepath.ToSlash(path), "/policy-tests/") {
+			return
+		}
 		for _, d := range manifestDocs(body) {
 			if ns := toString(nestedMap(d, "metadata")["namespace"]); ns != "" && ns != "adhar-system" {
 				continue
@@ -270,6 +275,13 @@ func stackPodTemplates(t *testing.T) []podTemplate {
 				meta = nestedMap(d, "spec", "jobTemplate", "spec", "template", "metadata")
 			case "Pod":
 				meta = nestedMap(d, "metadata")
+			case "Prometheus":
+				// The prometheus-operator creates these pods from the CR, with
+				// the labels its own Service selects on.
+				meta = map[string]any{"labels": map[string]any{
+					"app.kubernetes.io/name":      "prometheus",
+					"operator.prometheus.io/name": metaName(d),
+				}}
 			default:
 				continue
 			}
@@ -372,6 +384,7 @@ func TestRestartHooksSelectOnlyTheirOwnPods(t *testing.T) {
 		"application/coder/manifests/oidc-reload.yaml",
 		"ai/adhar-ai/manifests/oidc-reload.yaml",
 		"application/posthog/manifests/clickhouse-unstick.yaml",
+		"security/kyverno/local-budget/monitoring-readmit.yaml",
 	} {
 		if !checked[want] {
 			t.Errorf("%s no longer selects pods in a restart hook, so this guard stopped covering it — find where that logic went and point the guard there", want)

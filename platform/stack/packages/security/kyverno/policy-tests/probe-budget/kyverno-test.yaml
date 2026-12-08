@@ -1,9 +1,13 @@
 # adhar-local-probe-budget (a CEL MutatingPolicy since the Kyverno 1.20
 # migration): every resource comes out with the content the legacy ClusterPolicy
 # gave it (checked against the 1.19 CLI's output); resources.yaml says what each
-# one exercises. The Deployment, StatefulSet and CronJob are reached through
-# the Pod-controller variant Kyverno generates from the policy; a controller
-# or pod in kube-system / local-path-storage is a skip.
+# one exercises. Pods only: the Pod-controller variant is off (autogen
+# controllers: []), so a Deployment, StatefulSet, CronJob or DaemonSet template
+# is never touched — Argo CD would read the raised template as drift and roll
+# the workload (see probe-budget.yaml). A pod in kube-system /
+# local-path-storage is a skip. CREATE only (a running pod's probes are
+# immutable) is pinned by TestTheLocalBudgetRelaxesProbesOnlyUpward: with no
+# Pod-controller variant the 1.20 CLI reports nothing for an UPDATE row.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
@@ -19,38 +23,6 @@ results:
     patchedResources: patched.yaml
     result: pass
   - policy: adhar-local-probe-budget
-    kind: Deployment
-    resources: [web]
-    patchedResources: patched.yaml
-    result: pass
-  - policy: adhar-local-probe-budget
-    kind: StatefulSet
-    resources: [db]
-    patchedResources: patched.yaml
-    result: pass
-  - policy: adhar-local-probe-budget
-    kind: CronJob
-    resources: [nightly]
-    patchedResources: patched.yaml
-    result: pass
-  - policy: adhar-local-probe-budget
     kind: Pod
     resources: [coredns, provisioner]
-    result: skip
-  - policy: adhar-local-probe-budget
-    kind: DaemonSet
-    resources: [node-agent]
-    result: skip
-  # CREATE only, like the legacy rule and its Pod-controller variant: a running
-  # pod's probes are immutable (an UPDATE patch would be refused), and a
-  # controller's template is raised when the controller is created.
-  - policy: adhar-local-probe-budget
-    kind: Pod
-    resources: [slow]
-    operation: UPDATE
-    result: skip
-  - policy: adhar-local-probe-budget
-    kind: Deployment
-    resources: [web]
-    operation: UPDATE
     result: skip

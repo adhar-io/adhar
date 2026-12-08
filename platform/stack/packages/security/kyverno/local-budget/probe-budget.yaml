@@ -34,14 +34,18 @@
 # of the list. When no container needs a field the mutation applies nothing
 # (`?containers: optional.none()`), never an empty list.
 #
-# ApplyConfiguration, not JSONPatch, for the Pod CONTROLLERS: Kyverno
-# auto-generates this policy for Deployments, StatefulSets, DaemonSets,
-# ReplicaSets, Jobs and CronJobs (as the legacy autogen did — it also covered
-# ReplicationControllers, which the CEL autogen does not; the platform ships
-# none) and rewrites `object.spec`/`Object.spec` to the pod template in
-# matchConditions and ApplyConfiguration expressions ONLY — a JSONPatch
-# expression or a variable would still read the Deployment as if it were a Pod.
-# Hence no `variables:` here. Proven by policy-tests/probe-budget.
+# PODS ONLY (2026-12-08): `autogen.podControllers.controllers: []`. The
+# Pod-controller variant Kyverno used to generate raised the probes in every
+# Deployment/StatefulSet TEMPLATE at CREATE, and Argo CD's server-side diff then
+# dry-runs an UPDATE, which that variant does not mutate — so each such
+# workload read OutOfSync, self-heal re-applied Git's probes, and the workload
+# ROLLED. On a fresh local `adhar up` that restarted Nexus (and the console,
+# RustFS and Grafana) seven minutes into the bring-up, after the library
+# release hook had seen Nexus serve and queued the adhar-kit release, which
+# then failed resolving its Maven extensions from a Nexus that was booting
+# again. The pod rule alone gives every pod the same probes, because every pod
+# is created through admission; the template stays as Git says and nothing
+# drifts. Proven by policy-tests/probe-budget.
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
 metadata:
@@ -70,6 +74,10 @@ spec:
       enabled: false
     mutateExisting:
       enabled: false
+  # Pods only; see the header. A template mutation is drift to Argo CD.
+  autogen:
+    podControllers:
+      controllers: []
   matchConstraints:
     resourceRules:
       - apiGroups: [""]

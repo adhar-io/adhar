@@ -10,6 +10,7 @@ package adharplatform
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -308,6 +309,48 @@ func TestLibraryMirrorsWaitForNexusCredentialsBeforePushing(t *testing.T) {
 		if !strings.Contains(m[2], "/repository/maven-public/") || !strings.Contains(m[2], `= "200"`) {
 			t.Error("a mirror Job's wait ends on the nexus-credentials Secret alone; it must also see Nexus serve maven-public (HTTP 200) before pushing")
 		}
+	}
+}
+
+// The mirror Jobs skip the Nexus wait when Nexus is not in the profile, and they
+// must decide that from the `nexus` Argo CD Application, which the
+// ApplicationSet creates together with adhar-libraries. Service/nexus alone was
+// a race: it is applied at the nexus app's wave 1, behind its local-budget gate,
+// and on the 2026-12-08 local bring-up it did not exist within the Jobs' minute
+// of looking — the mirror concluded "not in this profile", pushed at once, and
+// the adhar-kit release that push fired died on the missing nexus-credentials.
+func TestLibraryMirrorsAskArgoCDWhetherNexusIsDeployed(t *testing.T) {
+	raw := readStackFile(t, "application/adhar-libraries/manifests/mirror.yaml")
+	mirror := withoutComments(raw)
+	probes := regexp.MustCompile(`(?s)for i in \$\(seq 1 \d+\); do\n(.*?)\n\s*done\n\s*if \[ -z "\$found" \]`).FindAllStringSubmatch(mirror, -1)
+	if len(probes) != 2 {
+		t.Fatalf("expected both mirror Jobs to look for Nexus before deciding to skip the wait, found %d", len(probes))
+	}
+	for _, m := range probes {
+		if !strings.Contains(m[1], "kubectl get applications.argoproj.io nexus -n adhar-system") {
+			t.Error(`a mirror Job decides whether Nexus is deployed without asking for its Argo CD Application; Service/nexus appears minutes later and the Job then pushes before the credential exists`)
+		}
+	}
+	dec := yaml.NewDecoder(strings.NewReader(raw))
+	granted := false
+	for {
+		var doc map[string]any
+		if err := dec.Decode(&doc); err != nil {
+			break
+		}
+		if doc["kind"] != "Role" {
+			continue
+		}
+		for _, r := range anySlice(doc["rules"]) {
+			rm, _ := r.(map[string]any)
+			if fmt.Sprint(rm["apiGroups"]) == "[argoproj.io]" && fmt.Sprint(rm["resources"]) == "[applications]" &&
+				fmt.Sprint(rm["resourceNames"]) == "[nexus]" && strings.Contains(fmt.Sprint(rm["verbs"]), "get") {
+				granted = true
+			}
+		}
+	}
+	if !granted {
+		t.Error("the mirror Jobs' Role does not grant get on Application nexus; the lookup would fail and read as \"not deployed\"")
 	}
 }
 

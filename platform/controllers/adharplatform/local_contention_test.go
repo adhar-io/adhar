@@ -172,10 +172,22 @@ func TestTheKpackNudgeLetsAReconcileFinish(t *testing.T) {
 func TestTheLocalBudgetRelaxesProbesOnlyUpward(t *testing.T) {
 	policy := localBudgetMutatingPolicy(t, "security/kyverno/local-budget/probe-budget.yaml")
 	if dig(policy, "spec", "variables") != nil {
-		t.Error("probe-budget.yaml declares variables; Kyverno does not rewrite them for the Pod-controller variant, which would then read a Deployment as if it were a Pod")
+		t.Error("probe-budget.yaml declares variables; keep the mutations self-contained, as the fixtures prove them")
 	}
-	if c, ok := dig(policy, "spec", "autogen", "podControllers", "controllers").([]any); ok && len(c) == 0 {
-		t.Error("probe-budget.yaml turns the Pod-controller variant off; the legacy policy raised the probes of Deployment, StatefulSet, DaemonSet, Job and CronJob templates too")
+	// Pods only (2026-12-08). A raised Deployment template is drift to Argo CD's
+	// server-side diff (an UPDATE the CREATE-only variant does not mutate), so
+	// self-heal re-applied Git's probes and ROLLED the workload — Nexus mid
+	// bring-up, which failed the adhar-kit release it had just admitted.
+	if c, ok := dig(policy, "spec", "autogen", "podControllers", "controllers").([]any); !ok || len(c) != 0 {
+		t.Error("probe-budget.yaml must set autogen.podControllers.controllers: []; a mutated controller template reads as drift and Argo CD rolls the workload to revert it")
+	}
+	for _, r := range anySlice(dig(policy, "spec", "matchConstraints", "resourceRules")) {
+		rm, _ := r.(map[string]any)
+		ops := anySlice(dig(rm, "operations"))
+		res := anySlice(dig(rm, "resources"))
+		if len(ops) != 1 || ops[0] != "CREATE" || len(res) != 1 || res[0] != "pods" {
+			t.Errorf("probe-budget.yaml matches %v on %v; only CREATE of pods (a running pod's probes are immutable)", ops, res)
+		}
 	}
 	guard := regexp.MustCompile(`c\.\?(\w+Probe)\.\?periodSeconds\.orValue\(0\) > 0 &&`)
 	compare := regexp.MustCompile(`c\.\?(\w+Probe)\.\?(\w+)\.orValue\((\d+)\) (<=|>=|<|>|==|!=) (\d+)`)
@@ -428,7 +440,7 @@ func TestTheLocalBudgetRightSizesMonitoring(t *testing.T) {
 		"MARKER=" + name,
 		`"${marker}" != "${MARKER}"`,
 		"app.kubernetes.io/name=prometheus,operator.prometheus.io/name=prometheus-kube-prometheus-prometheus",
-		"app.kubernetes.io/name=grafana,app.kubernetes.io/instance=prometheus",
+		"app.kubernetes.io/instance=prometheus,app.kubernetes.io/name=grafana",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the re-admit script lacks %q; it must restart exactly the pods the policy resizes, and only unstamped ones", want)
