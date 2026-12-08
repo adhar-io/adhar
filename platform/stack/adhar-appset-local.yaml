@@ -500,7 +500,7 @@ spec:
             enabled: "true"
             namespace: "adhar-system"
             category: "security"
-            manifestPath: "security/kyverno/manifests"
+            manifestPath: "security/kyverno/local"
           # Pod Security Standards baseline (12 ValidatingPolicies, all Audit mode)
           # + disallow-:latest / restrict-registries, with exceptions for the
           # platform's own namespaces. Cheap: policies are just CRs, no new pods
@@ -589,7 +589,7 @@ spec:
             enabled: "true"
             namespace: "adhar-system"
             category: "application"
-            manifestPath: "application/harbor/manifests"
+            manifestPath: "application/harbor/local"
           # Nexus Repository OSS — artefact repository for language packages
           # (Maven/npm/PyPI). Harbor stays OCI-images-only; Nexus owns the rest.
           #
@@ -677,7 +677,7 @@ spec:
             enabled: "true"
             namespace: "adhar-system"
             category: "data"
-            manifestPath: "data/rustfs/manifests"
+            manifestPath: "data/rustfs/local"
           - name: "velero"
             enabled: "false"
             namespace: "adhar-system"
@@ -953,6 +953,17 @@ spec:
         # RespectIgnoreDifferences=true (below) Argo CD applies the LIVE value
         # of these fields to an object that exists and Git's to a new one.
         # Guard: TestAStorageClassMoveCannotWedgeAnExistingCluster.
+        # The SIZE of rustfs-data and harbor-registry is ignored too, in this
+        # profile only: the local overlays (data/rustfs/local,
+        # application/harbor/local) request 20Gi where production requests
+        # 150Gi/100Gi, and a claim cannot shrink ("field can not be less than
+        # status.capacity", refused even in the dry-run Argo CD diffs with). An
+        # existing cluster keeps its size; a new one is created at 20Gi. The
+        # storage pin co-owns the size as well as the class, which is what lets
+        # Argo CD leave it out of that dry-run. Never remove these two pointers:
+        # with RespectIgnoreDifferences argocd-controller has applied the live
+        # size, and without them it would ask to shrink it.
+        # Guard: TestAShrunkLocalClaimCannotWedgeAnExistingCluster.
         # SCOPED BY NAME to the claims that moved; a claim that moves class later
         # gets its own entry here. What stranded harbor-jobservice, oncall-grafana,
         # prefect-data and strapi-app on Azure (2026-12-07, ComparisonError `spec is
@@ -975,6 +986,7 @@ spec:
           name: rustfs-data
           jsonPointers:
             - /spec/storageClassName
+            - /spec/resources/requests/storage
           managedFieldsManagers:
             - adhar-storage-class-pin
         - group: ""
@@ -982,6 +994,7 @@ spec:
           name: harbor-registry
           jsonPointers:
             - /spec/storageClassName
+            - /spec/resources/requests/storage
           managedFieldsManagers:
             - adhar-storage-class-pin
         - group: ""

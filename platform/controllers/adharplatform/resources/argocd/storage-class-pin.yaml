@@ -128,8 +128,9 @@ metadata:
 data:
   pin.sh: |
     #!/bin/bash
-    # Co-own spec.storageClassName (same value) on every claim Argo CD applied
-    # whose class no other manager owns. See storage-class-pin.yaml.
+    # Co-own spec.storageClassName and spec.resources.requests.storage (same
+    # values) on every claim Argo CD applied whose class or size no other
+    # manager owns. See storage-class-pin.yaml.
     set -uo pipefail
     PIN_MANAGER="${PIN_MANAGER:-adhar-storage-class-pin}"
     # Comma-separated field managers whose sole ownership strands a class.
@@ -146,15 +147,22 @@ data:
     pins=$(jq -c --arg appliers "$APPLIERS" '
       ($appliers | split(",")) as $a
       | def applier: .operation == "Apply" and (.manager as $m | any($a[]; . == $m));
+      def owners(f): [(.metadata.managedFields // [])[] | select(f != null)];
+      def stranded(f): owners(f) as $o | ($o | length) > 0 and all($o[]; applier);
       .items[]
       | select(.metadata.deletionTimestamp == null)
-      | select((.spec.storageClassName // "") != "")
       | (.metadata.managedFields // []) as $mf
       | select(any($mf[]; applier))
-      | select(all($mf[] | select(.fieldsV1["f:spec"]["f:storageClassName"]? != null); applier))
+      | ((.spec.storageClassName // "") != ""
+          and ((owners(.fieldsV1["f:spec"]["f:storageClassName"]?) | length) == 0
+               or stranded(.fieldsV1["f:spec"]["f:storageClassName"]?))) as $class
+      | ((.spec.resources.requests.storage // "") != ""
+          and stranded(.fieldsV1["f:spec"]["f:resources"]["f:requests"]["f:storage"]?)) as $size
+      | select($class or $size)
       | {apiVersion: "v1", kind: "PersistentVolumeClaim",
          metadata: {name: .metadata.name, namespace: .metadata.namespace, uid: .metadata.uid},
-         spec: {storageClassName: .spec.storageClassName}}' <<<"$claims") || {
+         spec: ((if $class then {storageClassName: .spec.storageClassName} else {} end)
+               + (if $size then {resources: {requests: {storage: .spec.resources.requests.storage}}} else {} end))}' <<<"$claims") || {
       echo "selecting claims failed" >&2
       exit 1
     }
@@ -163,7 +171,7 @@ data:
     failed=0
     while IFS= read -r cfg; do
       [ -n "$cfg" ] || continue
-      ref=$(jq -r '"\(.metadata.namespace)/\(.metadata.name) (\(.spec.storageClassName))"' <<<"$cfg")
+      ref=$(jq -r '"\(.metadata.namespace)/\(.metadata.name) (\(.spec | [.storageClassName // empty, .resources.requests.storage // empty] | join(", ")))"' <<<"$cfg")
       # No --force-conflicts: the value is the live one, so there is nothing to
       # conflict over; if it moved under us the apply is refused, not forced.
       if kubectl apply --server-side --field-manager="$PIN_MANAGER" -f - <<<"$cfg" >/dev/null; then

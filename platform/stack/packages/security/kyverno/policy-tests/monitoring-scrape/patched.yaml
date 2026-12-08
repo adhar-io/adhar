@@ -1,0 +1,10 @@
+apiVersion: monitoring.coreos.com/v1
+kind: Prometheus
+metadata:
+  name: prometheus-kube-prometheus-prometheus
+  namespace: adhar-system
+spec:
+  evaluationInterval: 60s
+  retention: 10d
+  scrapeInterval: 60s
+  serviceMonitorSelector: {}

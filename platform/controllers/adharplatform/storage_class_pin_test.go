@@ -201,10 +201,17 @@ func pinClaim(ns, name, class string, deleting bool, owners ...[3]string) map[st
 		meta["deletionTimestamp"] = "2026-12-07T00:00:00Z"
 	}
 	var mf []any
-	for _, o := range owners { // manager, operation, "class" when it owns spec.storageClassName
+	sized := false
+	// manager, operation, and what it owns: "class" (spec.storageClassName),
+	// "size" (spec.resources.requests.storage) or "class+size".
+	for _, o := range owners {
 		spec := map[string]any{"f:accessModes": map[string]any{}}
-		if o[2] == "class" {
+		if strings.Contains(o[2], "class") {
 			spec["f:storageClassName"] = map[string]any{}
+		}
+		if strings.Contains(o[2], "size") {
+			spec["f:resources"] = map[string]any{"f:requests": map[string]any{"f:storage": map[string]any{}}}
+			sized = true
 		}
 		mf = append(mf, map[string]any{"manager": o[0], "operation": o[1], "fieldsType": "FieldsV1", "fieldsV1": map[string]any{"f:spec": spec}})
 	}
@@ -212,6 +219,9 @@ func pinClaim(ns, name, class string, deleting bool, owners ...[3]string) map[st
 	spec := map[string]any{"accessModes": []any{"ReadWriteOnce"}}
 	if class != "" {
 		spec["storageClassName"] = class
+	}
+	if sized {
+		spec["resources"] = map[string]any{"requests": map[string]any{"storage": "150Gi"}}
 	}
 	return map[string]any{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": meta, "spec": spec}
 }
@@ -364,6 +374,45 @@ func TestStorageClassPinCoOwnsEveryClaimArgoCDApplied(t *testing.T) {
 	}
 	if len(run.pinned) != len(want) {
 		t.Errorf("after one refusal the pin attempted %d claims, want all %d", len(run.pinned), len(want))
+	}
+}
+
+// The local profile requests smaller claims than production (rustfs-data,
+// harbor-registry), and a claim cannot shrink: the API server refuses a smaller
+// size even in the dry-run Argo CD diffs with. The local ApplicationSet ignores
+// the size of those claims with managedFieldsManagers [pin], which only keeps
+// the field out of that dry-run if the pin OWNS it — so the pin co-owns a size
+// Argo CD alone owns, at its live value, exactly as it does a class.
+func TestTheStoragePinCoOwnsAStrandedSize(t *testing.T) {
+	argo := func(owns string) [3]string { return [3]string{"argocd-controller", "Apply", owns} }
+	pin := func(owns string) [3]string { return [3]string{storageClassPinManager, "Apply", owns} }
+	claims := []any{
+		// Argo CD alone owns both: co-own both.
+		pinClaim("adhar-system", "rustfs-data", "adhar-block", false, argo("class+size")),
+		// Class already co-owned, size Argo CD's alone: co-own the size only.
+		pinClaim("adhar-system", "harbor-registry", "adhar-block", false, pin("class"), argo("class+size")),
+		// Both already co-owned: nothing to do.
+		pinClaim("adhar-system", "nexus-data", "adhar-block", false, pin("class+size"), argo("class+size")),
+		// Another manager shares the size (an expansion by hand): nothing to do.
+		pinClaim("adhar-system", "expanded", "adhar-block", false, pin("class"), argo("class+size"), [3]string{"kubectl-patch", "Update", "size"}),
+		// Not applied by Argo CD.
+		pinClaim("adhar-system", "composed", "adhar-local", false, [3]string{"crossplane-composed", "Apply", "class+size"}),
+	}
+	run := runStorageClassPin(t, claims, "")
+	if run.exit != 0 {
+		t.Fatalf("the pin exited %d:\n%s", run.exit, run.stdout)
+	}
+	size := map[string]any{"resources": map[string]any{"requests": map[string]any{"storage": "150Gi"}}}
+	want := map[string]map[string]any{
+		"rustfs-data":     {"storageClassName": "adhar-block", "resources": size["resources"]},
+		"harbor-registry": {"resources": size["resources"]},
+	}
+	got := map[string]map[string]any{}
+	for _, cfg := range run.pinned {
+		got[cfg["metadata"].(map[string]any)["name"].(string)] = cfg["spec"].(map[string]any)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the pin applied %v, want exactly %v (live values, only what Argo CD alone owns)", got, want)
 	}
 }
 

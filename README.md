@@ -71,7 +71,7 @@ for everything: creating the cluster, running the local image cache and tearing 
 | **kubectl** | v1.24+ | Kubernetes CLI |
 | **CPU** | 12 cores min | Allocated to the container engine (Docker Desktop / Podman machine) |
 | **RAM** | 24 GB min | Allocated to the container engine; the local profile runs ~20 packages |
-| **Storage** | 200 GB free | Images, the local registry cache and platform volumes |
+| **Storage** | 100 GB free | Images, the local registry cache and platform volumes |
 
 ### Install the CLI
 

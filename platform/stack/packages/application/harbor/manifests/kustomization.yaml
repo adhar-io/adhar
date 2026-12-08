@@ -1,0 +1,16 @@
+# The package as both profiles deploy it: every manifest in this directory,
+# unchanged. It exists so the local profile can layer local/ on top (a
+# kustomize overlay may only reach outside its own directory through another
+# kustomization). Production points at this directory and gets these files as
+# they are. EVERY manifest here must be listed, or both profiles silently lose
+# it — TestPackageBasesListEveryManifest.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 10-internal-tls-certs.yaml
+  - 20-scanner-config.yaml
+  - 30-node-registry-trust.yaml
+  - httproute.yaml
+  - install.yaml
+  - oidc.yaml
+  - servicemonitor.yaml

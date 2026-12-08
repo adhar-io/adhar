@@ -1,0 +1,29 @@
+# adhar-local-monitoring-scrape: the platform Prometheus comes out scraping and
+# evaluating every 60 s on CREATE and on UPDATE (Argo CD's server-side diff is
+# an UPDATE, and must see the same object); one that already set an interval is
+# overwritten; another Prometheus, or the same name in another namespace, is a
+# skip.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: monitoring-scrape
+policies:
+  - ../../local-budget/monitoring-scrape.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: adhar-local-monitoring-scrape
+    kind: Prometheus
+    resources: [prometheus-kube-prometheus-prometheus]
+    patchedResources: patched.yaml
+    result: pass
+  - policy: adhar-local-monitoring-scrape
+    kind: Prometheus
+    resources: [prometheus-kube-prometheus-prometheus]
+    operation: UPDATE
+    patchedResources: patched.yaml
+    result: pass
+  - policy: adhar-local-monitoring-scrape
+    kind: Prometheus
+    resources: [team-prometheus, elsewhere]
+    result: skip

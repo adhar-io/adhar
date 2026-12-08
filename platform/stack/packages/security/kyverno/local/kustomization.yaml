@@ -1,0 +1,31 @@
+# LOCAL PROFILE ONLY (adhar-appset-local.yaml points the kyverno element here;
+# production deploys ../manifests as it is).
+#
+# On a single Kind node, admission reports are the Kyverno work that costs the
+# most and serves the least: every admitted request writes an EphemeralReport
+# that the reports controller reads back and aggregates (~1,700 GETs in the
+# first 2.5 h of a fresh local cluster, 2026-12-08), and the reports controller
+# peaked at 0.7 CPU and lost its leader lease four times while the node was
+# saturated. Locally the policy reports come from the background scan alone
+# (hourly, one worker instead of two); enforcement is untouched, because
+# admission reports only RECORD what admission decided.
+#
+# Each patch first TESTS the argument it replaces, so a chart regeneration that
+# moves a flag fails the kustomize build (a ComparisonError in Argo CD) instead
+# of silently rewriting a different argument. Guard:
+# TestTheLocalKyvernoSkipsAdmissionReports.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../manifests
+patches:
+  - target: {group: apps, version: v1, kind: Deployment, name: kyverno-admission-controller}
+    patch: |-
+      - {op: test, path: /spec/template/spec/containers/0/args/12, value: "--admissionReports=true"}
+      - {op: replace, path: /spec/template/spec/containers/0/args/12, value: "--admissionReports=false"}
+  - target: {group: apps, version: v1, kind: Deployment, name: kyverno-reports-controller}
+    patch: |-
+      - {op: test, path: /spec/template/spec/containers/0/args/5, value: "--admissionReports=true"}
+      - {op: replace, path: /spec/template/spec/containers/0/args/5, value: "--admissionReports=false"}
+      - {op: test, path: /spec/template/spec/containers/0/args/11, value: "--backgroundScanWorkers=2"}
+      - {op: replace, path: /spec/template/spec/containers/0/args/11, value: "--backgroundScanWorkers=1"}

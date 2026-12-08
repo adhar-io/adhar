@@ -1,0 +1,27 @@
+# The platform Prometheus as the kube-prometheus package ships it (no interval:
+# the operator's 30 s default), a team's Prometheus beside it, and one with the
+# platform's name in a team namespace.
+apiVersion: monitoring.coreos.com/v1
+kind: Prometheus
+metadata:
+  name: prometheus-kube-prometheus-prometheus
+  namespace: adhar-system
+spec:
+  retention: 10d
+  serviceMonitorSelector: {}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Prometheus
+metadata:
+  name: team-prometheus
+  namespace: adhar-system
+spec:
+  scrapeInterval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Prometheus
+metadata:
+  name: elsewhere
+  namespace: shop-dev
+spec:
+  scrapeInterval: 15s

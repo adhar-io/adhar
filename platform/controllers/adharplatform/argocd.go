@@ -61,6 +61,13 @@ func (r *AdharPlatformReconciler) ReconcileArgo(ctx context.Context, req ctrl.Re
 	if manifestBytes, err = r.renderEmbedded(manifestBytes); err != nil {
 		return ctrl.Result{}, fmt.Errorf("rendering argocd manifest %s: %w", argocdManifestPath, err)
 	}
+	// A local (Kind) platform runs Argo CD with less concurrency than the
+	// generated, cloud-sized values (argocd_local.go).
+	if isLocalPlatform(resource) {
+		if manifestBytes, err = withLocalArgoCDParams(manifestBytes); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 
 	if err := r.applyManifest(ctx, manifestBytes, resource, "ArgoCD install"); err != nil {
 		logger.Error(err, "Failed to apply ArgoCD install manifest")

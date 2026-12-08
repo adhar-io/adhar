@@ -1,0 +1,53 @@
+# LOCAL PROFILE ONLY (adhar-appset-local.yaml points the harbor element here;
+# production deploys ../manifests as it is).
+#
+# 1. No registry-side vulnerability scanner. Harbor's Trivy adapter re-scans
+#    what the registry already holds; whether an image may SHIP is decided by
+#    the build pipelines' own Trivy gate (app-ci), which this leaves untouched.
+#    On a laptop the adapter is a StatefulSet, a 20 GiB claim and a CVE
+#    database download for a second opinion nobody reads. With WITH_TRIVY
+#    "false" Harbor core registers no scanner (and removes the one an earlier
+#    install registered when it next starts), so harbor-scanner-config, whose
+#    job is to make that scanner the project default, has nothing to configure
+#    and would fail waiting for it: it goes too. The Harbor UI shows images as
+#    "not scanned" locally.
+# 2. A realistic registry claim: 20 GiB, not 100. A local platform's registry
+#    held 1.5 GB after its first builds (2026-12-08). A claim cannot shrink, so
+#    an EXISTING cluster keeps its 100 GiB: the local ApplicationSet ignores
+#    this field on harbor-registry and the storage pin co-owns it (see
+#    TestAShrunkLocalClaimCannotWedgeAnExistingCluster).
+#
+# Guard: TestTheLocalHarborRunsNoRegistryScanner.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../manifests
+patches:
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: harbor-trivy, namespace: adhar-system}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata: {name: harbor-trivy, namespace: adhar-system}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: harbor-trivy, namespace: adhar-system}
+  - patch: |-
+      $patch: delete
+      apiVersion: batch/v1
+      kind: Job
+      metadata: {name: harbor-scanner-config, namespace: adhar-system}
+  - target: {version: v1, kind: ConfigMap, name: harbor-core}
+    patch: |-
+      - {op: test, path: /data/WITH_TRIVY, value: "true"}
+      - {op: replace, path: /data/WITH_TRIVY, value: "false"}
+      - {op: remove, path: /data/TRIVY_ADAPTER_URL}
+  - target: {version: v1, kind: PersistentVolumeClaim, name: harbor-registry}
+    patch: |-
+      - {op: replace, path: /spec/resources/requests/storage, value: 20Gi}

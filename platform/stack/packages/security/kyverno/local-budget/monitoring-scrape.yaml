@@ -1,0 +1,74 @@
+# LOCAL PROFILE ONLY (adhar-local-budget is enabled in adhar-appset-local.yaml;
+# production does not run it). Nothing here reaches a cloud cluster.
+#
+# The platform Prometheus scrapes every target that does not name its own
+# interval at the operator's default of 30 s, and evaluates its rules as often.
+# On a single Kind node that is ~44,000 samples per round (kube-state-metrics,
+# Grafana and node-exporter carry half of it; 2026-12-08), for dashboards a
+# laptop user looks at a few times a day. Locally both run every 60 s, which
+# halves that ingestion and rule work; a ServiceMonitor or PodMonitor that sets
+# its own `interval` keeps it.
+#
+# CREATE AND UPDATE, deliberately. Argo CD diffs this Prometheus with a
+# server-side dry-run, which is an UPDATE through admission: a policy that
+# mutated only at CREATE would leave Git's object looking different from the
+# live one, and self-heal would re-apply Git's value (how adhar-local-probe-budget
+# restarted Nexus mid bring-up, 2026-12-08). Mutating both makes the dry-run
+# predict exactly what is live, so nothing drifts. If the Prometheus is created
+# before this policy is ready, the next comparison applies it once.
+# Guard: TestTheLocalBudgetSlowsTheMonitoringScrape; fixtures in
+# policy-tests/monitoring-scrape.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: adhar-local-monitoring-scrape
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Scrape the platform Prometheus every minute on a local cluster
+    policies.kyverno.io/category: Adhar Local
+    policies.kyverno.io/subject: Prometheus
+    policies.kyverno.io/description: >-
+      Sets the platform Prometheus's default scrape and rule-evaluation
+      intervals to 60s on the local (Kind) profile. Monitors that set their
+      own interval are unaffected; other Prometheus objects are untouched.
+  labels:
+    app.kubernetes.io/part-of: adhar-platform
+    app.kubernetes.io/name: adhar-local-budget
+spec:
+  # A missed mutation is a Prometheus scraping at the default — never one that
+  # cannot be applied.
+  failurePolicy: Ignore
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [monitoring.coreos.com]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [prometheuses]
+  matchConditions:
+    - name: the-platform-prometheus
+      expression: >-
+        request.namespace == "adhar-system" &&
+        object.metadata.name == "prometheus-kube-prometheus-prometheus"
+  # JSONPatch, not ApplyConfiguration: an apply configuration needs the kind's
+  # schema, which Kyverno does not hold for a CRD ("no schema for
+  # monitoring.coreos.com/v1, Kind=Prometheus"). `add` on a key that exists
+  # replaces it, so this is correct whether or not Git names an interval.
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [
+            JSONPatch{op: "add", path: "/spec/scrapeInterval", value: "60s"},
+            JSONPatch{op: "add", path: "/spec/evaluationInterval", value: "60s"}
+          ]

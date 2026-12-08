@@ -3,6 +3,7 @@ package adharplatform
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -67,13 +68,31 @@ func wiring(e appSetElement) [4]string {
 	return [4]string{e.Name, e.Namespace, e.Category, e.ManifestPath}
 }
 
+// overlayBase maps a local overlay (<pkg>/local, a kustomization over
+// ../manifests) to the base it patches, which is what production deploys: the
+// same package, wired the same way, sized for one node
+// (local_profile_overlays_test.go pins what each overlay may change).
+func overlayBase(t *testing.T, e appSetElement) appSetElement {
+	t.Helper()
+	if !strings.HasSuffix(e.ManifestPath, "/local") {
+		return e
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "stack", "packages", e.ManifestPath, "kustomization.yaml"))
+	if err != nil || !strings.Contains(string(raw), "\n  - ../manifests\n") {
+		t.Errorf("%s points at %s, which is not a kustomize overlay over ../manifests", e.Name, e.ManifestPath)
+		return e
+	}
+	e.ManifestPath = strings.TrimSuffix(e.ManifestPath, "/local") + "/manifests"
+	return e
+}
+
 func TestLocalProductionAppSetParity(t *testing.T) {
 	local := loadAppSetElements(t, "adhar-appset-local.yaml")
 	prod := loadAppSetElements(t, "adhar-appset-production.yaml")
 
 	lset := map[[4]string]bool{}
 	for _, e := range local {
-		lset[wiring(e)] = true
+		lset[wiring(overlayBase(t, e))] = true
 	}
 	pset := map[[4]string]bool{}
 	for _, e := range prod {

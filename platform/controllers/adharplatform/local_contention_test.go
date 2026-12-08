@@ -1,6 +1,7 @@
 package adharplatform
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -470,4 +471,50 @@ func TestTheLocalBudgetRightSizesMonitoring(t *testing.T) {
 			t.Errorf("kube-prometheus install.yaml no longer contains %q; monitoring-memory.yaml would match nothing", want)
 		}
 	}
+}
+
+// Locally the platform Prometheus scrapes and evaluates every 60 s. The policy
+// must mutate on UPDATE as well as CREATE: Argo CD compares this Prometheus with
+// a server-side dry-run, which is an UPDATE through admission, and a CREATE-only
+// mutation reads as drift that self-heal reverts (the probe-budget restart of
+// Nexus, 2026-12-08). It must touch only the platform Prometheus.
+func TestTheLocalBudgetSlowsTheMonitoringScrape(t *testing.T) {
+	policy := localBudgetMutatingPolicy(t, "security/kyverno/local-budget/monitoring-scrape.yaml")
+	rules := anySlice(dig(policy, "spec", "matchConstraints", "resourceRules"))
+	if len(rules) != 1 {
+		t.Fatalf("want one resource rule, got %d", len(rules))
+	}
+	r, _ := rules[0].(map[string]any)
+	if fmt.Sprint(r["apiGroups"]) != "[monitoring.coreos.com]" || fmt.Sprint(r["resources"]) != "[prometheuses]" {
+		t.Errorf("the policy matches %v %v; want monitoring.coreos.com prometheuses", r["apiGroups"], r["resources"])
+	}
+	ops := fmt.Sprint(r["operations"])
+	if !strings.Contains(ops, "CREATE") || !strings.Contains(ops, "UPDATE") {
+		t.Errorf("the policy mutates on %s; it needs CREATE and UPDATE, or Argo CD's dry-run reads the mutation as drift", ops)
+	}
+	if fmt.Sprint(dig(policy, "spec", "failurePolicy")) != "Ignore" {
+		t.Error("the scrape policy must fail open: a missed mutation is a default interval, never a refused apply")
+	}
+	cond := compactCEL(toString(dig(anySlice(dig(policy, "spec", "matchConditions"))[0].(map[string]any), "expression")))
+	for _, want := range []string{`request.namespace == "adhar-system"`, `object.metadata.name == "prometheus-kube-prometheus-prometheus"`} {
+		if !strings.Contains(cond, want) {
+			t.Errorf("the policy's matchCondition lacks %s: %s", want, cond)
+		}
+	}
+	muts := anySlice(dig(policy, "spec", "mutations"))
+	if len(muts) != 1 {
+		t.Fatalf("want one mutation, got %d", len(muts))
+	}
+	m, _ := muts[0].(map[string]any)
+	if m["patchType"] != "JSONPatch" {
+		t.Errorf("patchType %v: an ApplyConfiguration needs a schema Kyverno does not hold for this CRD", m["patchType"])
+	}
+	expr := compactCEL(toString(dig(m, "jsonPatch", "expression")))
+	for _, field := range []string{"scrapeInterval", "evaluationInterval"} {
+		if !strings.Contains(expr, `path: "/spec/`+field+`", value: "60s"`) {
+			t.Errorf("the policy does not set %s to 60s: %s", field, expr)
+		}
+	}
+	// That only the local profile runs it is TestTheLocalBudgetRelaxesProbesOnlyUpward's
+	// check that adhar-local-budget stays disabled in production.
 }
