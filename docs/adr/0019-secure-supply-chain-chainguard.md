@@ -1,6 +1,6 @@
 # ADR-0019: Secure software supply chain — Chainguard base images, Sigstore signing, policy-enforced admission
 
-**Status**: Accepted · **Date**: 2026-07 · **Rollout**: stage 1 (Audit) shipped and enabled everywhere; stage 2 (Enforce) shipped as an opt-in package (`security/supply-chain-policies/manifests/enforce`, wired `enabled: "false"`) — see [design/0019](../design/0019-secure-supply-chain-chainguard.md) §7 for the switch and `hack/verify-supply-chain.sh` for the drill that must pass before flipping it
+**Status**: Accepted · **Date**: 2026-07 · **Rollout** (as written 2026-07; see the 2026-12-08 amendment): stage 1 (Audit) shipped and enabled everywhere; stage 2 (Enforce) shipped as an opt-in package (`security/adhar-supply-chain-policies/manifests/enforce`, wired `enabled: "false"`) — see [design/0019](../design/0019-secure-supply-chain-chainguard.md) §7 for the switch and `hack/verify-supply-chain.sh` for the drill that must pass before flipping it
 
 ## Context
 
@@ -12,7 +12,7 @@ An IDP is a supply-chain amplifier: whatever base images, build process, and adm
 
 ## Decision
 
-The platform defines a **supply-chain contract** enforced at build time (ADR-0018's pipeline catalog) and at admission time (Kyverno), with Chainguard as the base-image standard:
+The platform defines a **supply-chain contract** enforced at build time (the Tekton `app-ci` pipeline) and at admission time (Kyverno), with Chainguard as the base-image standard:
 
 1. **Base images: Chainguard/Wolfi by default.** Golden-path templates and Buildpacks run images use `cgr.dev` Chainguard Images (static, glibc-dynamic, language runtimes). The platform's own binary stays on distroless-static; both satisfy the same rule: *no shells, no package managers, no unused packages in production images*. Teams needing custom bases build them from Wolfi with apko/melange rather than reaching for `ubuntu:latest`.
 2. **Every artifact is signed and attested.** Signing is **keyless where an OIDC identity exists, key-based where one does not** — the distinction matters and the admission policy must encode both. The project's own releases are signed with **Cosign keyless** from GitHub Actions (`.goreleaser.yaml` `docker_signs`; Fulcio certificate bound to the `release` workflow's OIDC identity, Rekor transparency log) — no long-lived key to leak. In-cluster builds have no ambient OIDC identity Fulcio would accept (a Kind/kubeadm cluster is nobody's trusted issuer), so the Tekton `cosign-sign` Task signs **with the platform's own durable keypair** (`cosign sign --key=k8s://adhar-system/cosign-key --tlog-upload=false`), generated once at install by the `cosign-keygen` hook Job and held in the `cosign-key` Secret. A private Sigstore (Fulcio+Rekor, or the policy-controller `TrustRoot`) is the path to keyless adhar-controlplane; until then, key-based adhar-controlplane signing is the honest posture and the verification policy carries both attestors as alternatives. Builds attach an **SBOM (SPDX) attestation** (Buildpacks emit these natively; syft covers Dockerfile builds) and provenance attestation targeting SLSA level 2+ (hosted build, signed provenance).
@@ -30,3 +30,12 @@ The platform defines a **supply-chain contract** enforced at build time (ADR-001
 - ⚠️ Minimal images have a learning curve — no shell to `kubectl exec` into (debugging uses ephemeral debug containers), no `apt` for quick hacks; this is a feature but requires documentation and habit change
 - ⚠️ Chainguard's free tier tracks `latest` only; organizations needing pinned versions choose between paying, mirroring, or building from Wolfi — the platform documents all three rather than pretending the trade-off away
 - ⚠️ Keyless verification depends on Sigstore infrastructure (Fulcio/Rekor) — air-gapped deployments must run a private Sigstore stack or fall back to key-based signing; enforcement in `Enforce` mode adds an admission-path dependency that must obey the webhook hygiene rules of ADR-0012/0014
+
+## Amendment (2026-12-08)
+
+Four facts have moved since the decision was written:
+
+- **Enforce is on in production.** `adhar-supply-chain-policies-enforce` is `enabled: "true"` in `adhar-appset-production.yaml`, beside the Audit pack. Both are off in the local profile, which runs `adhar-supply-chain-kyverno` instead. The package directory is `security/adhar-supply-chain-policies` (`manifests/audit`, `manifests/enforce`). `hack/verify-supply-chain.sh` is still the drill.
+- **Admission is CEL, not `verifyImages`.** Kyverno 1.20 removed the legacy `kyverno.io` engine, so every policy in the pack is a `policies.kyverno.io` `ImageValidatingPolicy`. A legacy `ClusterPolicy` would be stored and enforce nothing, and `TestNoLegacyKyvernoPolicyShips` refuses one. The two attestors (the platform key read from `Secret/cosign-key`, and the keyless release identity) are unchanged.
+- **The sigstore policy-controller (`security/cosign`) is not used.** It cannot share `adhar-system` with kpack (ADR-0011 amendment), so it is `stability: beta` and disabled. The keypair is generated by the `cosign-keygen` hook Job in `application/adhar-supply-chain/manifests/00-foundation.yaml`.
+- **Build time.** The build-time half of the contract is the Tekton `app-ci` pipeline of `application/adhar-supply-chain`. It is a gated graph: build, then tests, gitleaks, trivy source and image scans and a syft SBOM in parallel, then cosign sign, SBOM attestation, verify and GitOps writeback.

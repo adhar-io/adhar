@@ -61,3 +61,12 @@ Every mutation is a Git change against Gitea, which then flows through normal re
 - ⚠️ **Trust calibration** — teams must learn what to let the agent do autonomously vs. propose; the staged rollout (read-only → suggest → approve-to-apply → scoped autonomy) is deliberate.
 
 See the full detailed design (Python MCP servers, tool schemas, the PR write path, LLM gateway, agent loop, RBAC/RAG, package manifests, CLI contract, threat model, milestones, tests) in [docs/design/0024-agentic-ai-platform.md](../design/0024-agentic-ai-platform.md).
+
+## Status note (2026-12-08)
+
+The safety model (reads under the requester's RBAC, writes only as Git PRs) is unchanged. The Status line is out of date in four places:
+
+- **Live in production.** `adhar-ai` is enabled in `adhar-appset-production.yaml` with `agentgateway` and `k8sgpt`, and is off in the local profile.
+- **The LLM gateway is agentgateway.** The bespoke `adhar-ai-llm-gateway` was retired by ADR-0025. The runtime's own identity is granted on that gateway (`manifests/gateway-grant.yaml`).
+- **pgvector is gone.** Since 2026-10-11 embeddings live in Qdrant (a `Vector` XR, collection `adhar_knowledge`) and the knowledge graph in the shared Neo4j (`data/neo4j`). CNPG keeps only the runtime's own threads, runs and task queue (`manifests/runtime-database.yaml`).
+- **Images.** They come from the separate `adhar-io/adhar-ai` repository as this ADR intended. The package still references `:latest` tags.

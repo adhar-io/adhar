@@ -10,8 +10,8 @@
 <h1>Open Foundation for Cloud-Native Platform Engineering</h1>
 
 [![Adhar Version](https://img.shields.io/badge/version-0.1.82-blue?logo=data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNMTIgMkw0IDhWMTVDNCAxOC4zMSA2LjY5IDIxIDEwIDIxQzEzLjMxIDIxIDE2IDE4LjMxIDE2IDE1VjhMMTIgMloiIGZpbGw9IndoaXRlIi8+PC9zdmc+)](https://github.com/adhar-io/adhar/releases)
-[![Kubernetes](https://img.shields.io/badge/kubernetes-1.28%2B-blue?logo=kubernetes)](https://kubernetes.io)
-[![Crossplane](https://img.shields.io/badge/crossplane-2.3%2B-blue?logo=data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNMTIgMkwzIDdWMTdMMTIgMjJMMjEgMTdWN0wxMiAyWiIgZmlsbD0id2hpdGUiLz48L3N2Zz4=)](https://www.crossplane.io)
+[![Kubernetes](https://img.shields.io/badge/kubernetes-1.37-blue?logo=kubernetes)](https://kubernetes.io)
+[![Crossplane](https://img.shields.io/badge/crossplane-2.5-blue?logo=data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNMTIgMkwzIDdWMTdMMTIgMjJMMjEgMTdWN0wxMiAyWiIgZmlsbD0id2hpdGUiLz48L3N2Zz4=)](https://www.crossplane.io)
 [![Go Version](https://img.shields.io/badge/go-1.26%2B-blue?logo=go)](https://golang.org)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green?logo=apache)](LICENSE)
 [![Slack](https://img.shields.io/badge/slack-join_community-4A154B?logo=slack)](https://join.slack.com/t/adhar-io/shared_invite/zt-4e93jrspf-HpEo6FRHwi1LA05TEJUCVg)
@@ -30,11 +30,21 @@
 
 Traditional platforms force organizations to choose: either give developers freedom (leading to inconsistent architectures and security gaps) or enforce governance (creating bottlenecks and slowing teams down). Adhar takes a fundamentally different approach—**standardization as enablement, not constraint.**
 
-Adhar delivers battle-tested architectural patterns with 100+ production-grade packages—from Kubernetes and Cilium to ArgoCD, Vault, Prometheus, and beyond—all pre-configured, security-hardened, and ready to use. A single `adhar up` command provisions complete platforms across **AWS, Azure, GCP, DigitalOcean, Civo, or local Kind clusters in under 10 minutes**. No infrastructure tickets, no security reviews, no integration projects. Developers get instant self-service access to everything they need, while organizations get consistent, secure, compliant infrastructure enforced automatically through code.
+Adhar delivers battle-tested architectural patterns with 100+ production-grade packages—from Cilium and ArgoCD to Keycloak, OpenBao, Crossplane, Prometheus and beyond—all pre-configured, security-hardened, and ready to use. A single `adhar up` command provisions complete platforms across **AWS, Azure, GCP, DigitalOcean, Civo, or local Kind clusters in minutes**. No infrastructure tickets, no security reviews, no integration projects. Developers get instant self-service access to everything they need, while organizations get consistent, secure, compliant infrastructure enforced automatically through code.
 
 **The result:** Teams spend 100% of their time on business value, zero time on undifferentiated infrastructure work. 100% open source (Apache 2.0) with no vendor lock-in. This is the foundation modern engineering teams deserve.
 
->⚠️ **Active Development:** This project is in active development stage. APIs and configurations may change. Recommended for development and evaluation purposes only.
+> **Status (v0.1.82, December 2026):** pre-1.0 and in active development. APIs and configuration may still change between releases.
+>
+> | Provider | Status |
+> | --- | --- |
+> | Local Kind | ✅ live: the local profile (20 packages, delivery chain included) comes up in about 13 minutes on a 10-CPU / 20 GB VM |
+> | DigitalOcean | ✅ live: full production profile, HA, autoscaling, upgrade, backup and restore |
+> | GCP, Azure, AWS (compute mode) | ✅ live |
+> | Civo | 🟡 partial |
+> | Your own hosts, existing cluster (`provided`), managed Kubernetes | ⚙️ built and unit-tested; no recorded live run |
+>
+> Details: [Provider Guide §2](docs/PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where) and the [Roadmap](docs/ROADMAP.md).
 
 ---
 
@@ -44,13 +54,17 @@ Adhar delivers battle-tested architectural patterns with 100+ production-grade p
 |------------|-------------|
 | **📐 Standardized Architecture** | Organizational and application patterns that enforce best practices automatically |
 | **🚀 Self-Service with Guardrails** | Instant provisioning within security/compliance boundaries - no approval workflows |
-| **🎯 Golden Paths** | Pre-built patterns for microservices, microfrontends, data pipelines, and ML workflows |
-| **🏗️ True Multi-Cloud** | Consistent experience across AWS, Azure, GCP, DigitalOcean, Civo, and Onprem |
+| **🎯 Golden Paths** | Templates for services, frontends, data pipelines and ML, built by a signed CI path (Tekton + Buildpacks + Cosign) and promoted with Kargo |
+| **🏗️ True Multi-Cloud** | Consistent experience across AWS, Azure, GCP, DigitalOcean, Civo, your own hosts, or an existing cluster (`clusterMode: provided`) |
 | **🔄 GitOps Native** | Declarative infrastructure and application management via Git and ArgoCD |
-| **🛡️ Security Built-In** | Zero-trust networking, secrets vault, vulnerability scanning, policy enforcement |
-| **📊 Complete Observability** | Prometheus, Grafana, Loki, Tempo and Hubble configured with auto instrument |
-| **🤖 AI/ML Platform** | Jupyter, analytics, ETL and pipeline orchestration ready for data teams |
-| **📦 100+ Packages Integrated** | From Kafka to databases - production-ready out-of-the-box services |
+| **🛡️ Security Built-In** | Keycloak SSO everywhere, OpenBao + External Secrets, Kyverno (CEL) policies, signed images, runtime detection |
+| **📊 Complete Observability** | Prometheus, Grafana, Loki, Tempo, Mimir and Hubble, with every composed resource wired into dashboards |
+| **🔁 Workflows & Automation** | Argo Workflows for DAGs, schedules and approvals (`adhar workflow`); durable workflows on Temporal with human tasks, signals and compensation (`DurableWorkflow`); Argo Events triggers; chaos and load tests with Litmus and k6 |
+| **🧠 AI Model Hosting** | The platform serves its own models — a default chat model, a fast model and an embedding model — with llama.cpp on CPU or vLLM on GPU, declared as `Model` resources; `adhar ai models add` serves any open Hugging Face model; llm-d for distributed inference |
+| **🤖 AI Agents & Gateway** | agentgateway routes every model call by name (self-hosted or Anthropic/OpenAI), federates MCP tools and enforces SSO, guardrails and budgets; the Adhar AI runtime, K8sGPT and PR-Agent build on it (`adhar ai ask / agent / diagnose`) |
+| **🗄️ Data Platform** | An Iceberg lakehouse on RustFS with Trino, plus Airbyte, Dagster, Prefect, Metabase, Kafka, OpenSearch, MongoDB and Neo4j |
+| **🧩 Self-Service APIs** | 44 Crossplane APIs: `Organisation`, `Team`, `Project`, `Application`, `Database`, `Cache`, `Bucket`, `Topic`, `BatchJob`, `Model`, `DurableWorker`, `AgentWorkload` and more |
+| **📦 105 Packages Integrated** | Each with a marketplace contract; switch one on from the Console's Marketplace, or with `adhar stack enable` + `adhar upgrade` |
 
 ---
 
@@ -137,7 +151,7 @@ adhar down
 
 ### Cloud Environment
 
-The example below uses DigitalOcean, the provider verified end to end. The steps
+The example below uses DigitalOcean, the provider with the most live runs. The steps
 are identical for the others — only the credentials and the `providers:` block
 change. Pick your target from the [provider pages](docs/README.md#providers).
 
@@ -197,112 +211,140 @@ Full reference, including day-2 operations and the limits that actually bite:
 
 ---
 
-## 📦 Integrated Tools (100+ Packages)
+## 📦 Integrated Packages (105)
+
+Every package lives in [`platform/stack/packages/`](platform/stack/packages/) with an
+`adhar-package.yaml` contract. A profile decides which ones run: **●** = on in the
+local (Kind) development profile, **◆** = on in the production profile, no mark =
+available but opt-in. Run `adhar stack list` for the live state of your platform and
+the Console's Marketplace (or `adhar stack enable <package>` on an exported stack, then
+`adhar upgrade`) to switch one on.
 
 <details>
-<summary><b>Core Platform & Infrastructure (15)</b></summary>
+<summary><b>Foundation (installed by <code>adhar up</code> before GitOps takes over)</b></summary>
 
-- **Backstage** - Unified developer portal
-- **Kubernetes** - Container orchestration platform
-- **Kamaji** - Multi-tenant Kubernetes control plane
-- **vCluster** - Virtual Kubernetes clusters
-- **Karmada** - Multi-cluster orchestration and fleet placement
-- **Crossplane** - Cloud-native Infrastructure as Code
-- **ArgoCD** - GitOps continuous delivery
-- **Gitea** - Self-hosted Git service
-- **Cilium** - eBPF-based networking & security
-- **Cilium Gateway API** - HTTP/HTTPS traffic routing (Gateway `adhar-gateway`)
-- **External DNS** - Automated DNS management
-- **Velero** - Backup & disaster recovery
-- **Harbor** - Container registry & artifact repository
-- **Adhar Batch** - Spring Batch jobs as `BatchJob`s: scheduled, restartable, operated from the Console and `adhar batch` ([guide](docs/BATCH.md))
+- **Cilium** — eBPF CNI, kube-proxy replacement and Hubble
+- **Cilium Gateway API** — the platform edge (Gateway `adhar-gateway`)
+- **Argo CD** — GitOps engine; one ApplicationSet deploys every enabled package
+- **Gitea** — self-hosted Git holding the platform's `packages` and `environments` repos
+- **Crossplane v2** — the control plane behind the 44 self-service APIs
 
 </details>
 
 <details>
-<summary><b>Security & Compliance (11)</b></summary>
+<summary><b>Core (7)</b></summary>
 
-- **Vault** - Secrets management & encryption
-- **Keycloak** - Identity & access management
-- **Kyverno** - Kubernetes policy engine
-- **Falco** - Runtime threat detection
-- **Trivy** - Vulnerability & security scanning
-- **cert-manager** - Certificate lifecycle automation
-- **Tetragon** - eBPF-based security observability
-- **Cosign** - Container image signing & verification
-- **External Secrets Operator** - External secrets synchronization
-- **SPIFFE/SPIRE** - Workload identity & authentication
-- **SealedSecrets** - Encrypted secrets for GitOps
+- **Adhar Console** ●◆ — the platform's web console: catalog, scaffolding, delivery, policy and cloud shell
+- **Adhar Batch** ●◆ — `BatchJob`s for Spring Batch: priority classes, policies, alerts ([guide](docs/BATCH.md))
+- **Karmada** ◆ — multi-cluster control plane for the fleet
+- **vCluster** ◆ — virtual clusters as lightweight data planes
+- **Velero** ◆ — backup and restore of platform state
+- **Volcano** ◆ — batch scheduler: queues, fair share, gang scheduling
+- **Kamaji** — hosted tenant control planes
 
 </details>
 
 <details>
-<summary><b>Observability (16)</b></summary>
+<summary><b>Security (16)</b></summary>
 
-- **Prometheus** - Metrics collection & monitoring
-- **Grafana** - Visualization & dashboards
-- **Loki** - Log aggregation & querying
-- **Tempo** - Distributed tracing backend
-- **Jaeger** - Distributed tracing & analysis
-- **Hubble** - Cilium network observability
-- **AlertManager** - Alert routing & management
-- **Grafana Mimir** - Scalable long-term metrics storage
-- **OpenTelemetry** - Unified observability framework
-- **Grafana Alloy** - OpenTelemetry collector distribution
-- **FluentBit** - Lightweight log processor & forwarder
-- **Pixie** - eBPF-based Kubernetes observability
-- **Pyroscope** - Continuous profiling platform
-- **Grafana Beyla** - eBPF application auto-instrumentation
-- **Grafana Faro** - Real user monitoring for web apps
-- **Grafana OnCall** - On-call management & incident response
+- **Keycloak** ●◆ — identity provider; OIDC single sign-on for every app
+- **External Secrets** ●◆ — syncs secrets from OpenBao and cloud secret managers
+- **Kyverno** ●◆ — policy engine (CEL policy types)
+- **cert-manager** ●◆ — certificate lifecycle, ACME DNS-01
+- **OpenBao** ◆ — the production secrets backend (Vault-compatible)
+- **Adhar Kyverno Policies** ◆ — always-on pod-security and tenancy baseline
+- **Adhar Supply-Chain Policies** ◆ — signature verification, no `:latest`, registry allow-list
+- **Adhar Policy Reporter** ◆ — policy and vulnerability reports in one UI
+- **Adhar Tenant Quotas** ◆ — per-team ceilings above namespace quotas
+- **Adhar Credential Rotation** ◆ — rotates the day-0 bootstrap credentials
+- **Falco** ◆ — runtime threat detection
+- **Tetragon** ◆ — eBPF process audit and enforcement
+- **Trivy** ◆ — continuous vulnerability and misconfiguration scanning
+- **Adhar Policy Packs** — opt-in CIS and SOC 2 profiles
+- **Cosign** (policy-controller) · **Vault** — alternatives, off by default
 
 </details>
 
 <details>
-<summary><b>Application Development & Delivery (22)</b></summary>
+<summary><b>Application delivery</b></summary>
 
-- **ArgoCD** - GitOps continuous delivery
-- **Argo Workflows** - Container-native workflow engine
-- **Argo Rollouts** - Progressive delivery with canary/blue-green
-- **Argo Events** - Event-driven workflow automation
-- **Gitea** - Self-hosted Git service
-- **Harbor** - Container registry & artifact repository
-- **Tekton** - Cloud-native CI/CD pipelines
-- **FluxCD** - GitOps toolkit for Kubernetes
-- **Knative** - Kubernetes-based serverless platform
-- **OpenFaaS** - Functions as a Service framework
-- **DAPR** - Distributed application runtime
-- **Cilium Service Mesh** - eBPF-based service mesh
-- **Cilium Gateway API** - Kubernetes Gateway API implementation
-- **Coder** - Cloud development environments (CDE)
-- **DevSpace** - Developer workflow automation
-- **Kargo** - Freight promotion for GitOps
-- **K6** - Modern load testing tool
-- **ChaosMesh** - Chaos engineering platform
-- **Penpot** - Open-source design & prototyping
-- **Webstudio** - Visual web development platform
-- **Plane** - Project management & issue tracking
-- **Buildpacks** - Cloud-native buildpack support
+- **Tekton** ●◆ — CI pipelines, triggers and dashboard
+- **Buildpack** (kpack) ●◆ — source to OCI image without Dockerfiles
+- **Adhar Supply Chain** ●◆ — the signed build path: build, scan, SBOM, sign, write back
+- **Harbor** ●◆ — OCI registry with scanning
+- **Nexus** ●◆ — Maven, npm and PyPI repository
+- **Adhar Libraries** ●◆ — release pipelines for the shared libraries
+- **Kargo** ●◆ — promotion across dev, test and prod
+- **Argo Rollouts** ●◆ — canary and blue-green delivery
+- **Knative** ◆ — serverless functions (Serving + Eventing)
+- **Dapr** ◆ · **KEDA** ◆ — application runtime and event-driven autoscaling
+- **External DNS** ◆ — publishes Gateway hostnames to your DNS
+- **Preview Environments** ◆ — ephemeral environments per pull request
+- **Scorecards** ◆ — production-readiness grades per service
+- **Coder** ◆ — cloud development environments
+- **Plane** ◆ · **Penpot** ◆ · **PostHog** ◆ · **Strapi** ◆ · **Tolgee** ◆ — project tracking, design, product analytics, CMS, localisation
+- **Baserow** · **ToolJet** — opt-in
+
 </details>
 
 <details>
-<summary><b>Data & Analytics (15)</b></summary>
+<summary><b>Workflows & automation</b></summary>
 
-- **PostHog** - Product analytics & feature flags
-- **Metabase** - Business intelligence dashboard
-- **PostgreSQL** - Relational database
-- **Valkey** - In-memory data store (Redis fork)
-- **RustFS** - S3-compatible object storage (the platform store; MinIO remains an optional package)
-- **Kafka** - Distributed event streaming platform
-- **Airbyte** - Data integration & ELT platform
-- **Iceberg** - Open table format for data lakes
-- **Kubeflow** - Machine learning workflows on Kubernetes
-- **Dagster** - Data orchestration platform
-- **MLflow** - ML lifecycle management platform
-- **Flink** - Stream processing engine
-- **OpenSearch** - Search & analytics engine
-- **LibreDB Studio** - Browser SQL IDE over every platform database
-- **Milvus** - Vector database for AI applications
+- **Argo Workflows** ◆ — the orchestration engine: DAGs of containers, Kubernetes resources, HTTP calls and approvals; runs, schedules and archive through `adhar workflow`
+- **Temporal** ◆ — durable workflows: human tasks, signals, timers and sagas, driven by `DurableWorkflow` / `DurableRun` objects
+- **Argo Events** ◆ — event sources and sensors that start workflows
+- **Litmus** ◆ · **k6** ◆ — chaos experiments and load tests
+- **n8n** — integration automation, opt-in
+
+</details>
+
+<details>
+<summary><b>Data (25)</b></summary>
+
+- **CloudNativePG** ●◆ — PostgreSQL clusters with scheduled backups
+- **RustFS** ●◆ — the platform S3 store and Iceberg REST catalog
+- **Valkey** ◆ — Redis-compatible caches; **Valkey Admin** ◆ — its UI
+- **Kafka** (Strimzi) ◆ · **Kafka UI** ◆ · **RabbitMQ** ◆ — messaging
+- **OpenSearch** ◆ · **MongoDB** ◆ · **Neo4j** ◆ — search, documents, graph
+- **LibreDB Studio** ◆ — browser SQL IDE over every platform database
+- **Airbyte** ◆ · **Dagster** ◆ · **Prefect** ◆ · **Metabase** ◆ — ELT, orchestration, BI
+- **Trino** ◆ — SQL over the Iceberg lakehouse
+- **MLflow** · **Kubeflow** · **JupyterHub** · **OpenMetadata** · **Spark Operator** — ML and data catalogue, opt-in
+- **MariaDB Operator** · **MySQL Operator** · **Redis** · **MinIO** — alternatives, opt-in
+
+</details>
+
+<details>
+<summary><b>Observability (18)</b></summary>
+
+- **kube-prometheus** ●◆ — Prometheus, Alertmanager, Grafana
+- **metrics-server** ●◆ — `kubectl top` and autoscaling metrics
+- **Loki** ◆ · **Tempo** ◆ · **Mimir** ◆ · **Alloy** ◆ — logs, traces, long-term metrics, collection
+- **Hubble** ◆ · **Headlamp** ◆ — network flows and a Kubernetes UI
+- **OpenCost** ◆ · **Adhar Cost Governance** ◆ — cost attribution and budgets
+- **OnCall** ◆ · **Faro** ◆ · **Langfuse** ◆ — on-call, browser RUM, LLM tracing
+- **Beyla** · **Pyroscope** · **Pixie** · **Fluent Bit** · **VictoriaMetrics** — opt-in
+
+</details>
+
+<details>
+<summary><b>AI & model hosting (7)</b></summary>
+
+- **Adhar Models** ◆ — the platform's own models (default chat, fast, embedding) on a dedicated models node pool, served by llama.cpp (CPU) or vLLM (GPU) as `Model` resources
+- **agentgateway** ◆ — the AI data plane: routes by model name to self-hosted or external models, federated MCP, guardrails, budgets
+- **Adhar AI** ◆ — the agent runtime behind the Console's assistant and `adhar ai`
+- **K8sGPT** ◆ — explains unhealthy cluster objects
+- **PR-Agent** ◆ — automated review on every Gitea pull request
+- **vLLM** · **llm-d** — dedicated and distributed GPU inference, opt-in
+- **GPU Operator** · **Kata Containers** (Infrastructure) — GPU nodes and sandboxed model runtimes, opt-in
+
+</details>
+
+<details>
+<summary><b>Infrastructure (4)</b></summary>
+
+- **Crossplane** ◆ — GitOps copy of the bootstrap install
+- **GPU Operator** · **Kata Containers** · **Terraform** (tf-controller) — opt-in
 
 </details>
 
@@ -321,6 +363,9 @@ Full reference, including day-2 operations and the limits that actually bite:
 | [Production Guide](docs/PRODUCTION.md) | HA, hardening, backup/DR, upgrades, and day-2 operations |
 | [Customization Guide](docs/CUSTOMIZATION.md) | Every supported extension point, from package toggles to new providers |
 | [Roadmap](docs/ROADMAP.md) | Phased path to the full multi-cluster platform vision |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Failure signatures, confirmation commands and fixes, phase by phase |
+| [Batch](docs/BATCH.md) · [Onboarding](docs/ONBOARDING.md) | `BatchJob`s end to end · open sign-up, invitations and organisations |
+| [ADRs](docs/adr/README.md) · [Design docs](docs/design/README.md) | Why each architectural decision was made, and how it is built |
 | [Release Guide](docs/RELEASE_GUIDE.md) | Release process, versioning, and GoReleaser automation |
 | [Contributing Guide](CONTRIBUTING.md) | How to contribute to the Adhar project |
 
@@ -427,9 +472,9 @@ Adhar is built on the shoulders of giants. We're grateful to the open-source com
 </a>
 </td>
 <td align="center" width="20%">
-<a href="https://www.vaultproject.io">
-<img src="https://www.vectorlogo.zone/logos/vaultproject/vaultproject-icon.svg" width="80px" alt="Vault"/>
-<br/><b>Vault</b>
+<a href="https://strimzi.io">
+<img src="https://raw.githubusercontent.com/cncf/artwork/master/projects/strimzi/icon/color/strimzi-icon-color.svg" width="80px" alt="Strimzi"/>
+<br/><b>Strimzi</b>
 </a>
 </td>
 <td align="center" width="20%">
@@ -447,9 +492,9 @@ Adhar is built on the shoulders of giants. We're grateful to the open-source com
 </tr>
 <tr>
 <td align="center" width="20%">
-<a href="https://backstage.io">
-<img src="https://raw.githubusercontent.com/cncf/artwork/master/projects/backstage/icon/color/backstage-icon-color.svg" width="80px" alt="Backstage"/>
-<br/><b>Backstage</b>
+<a href="https://cert-manager.io">
+<img src="https://raw.githubusercontent.com/cncf/artwork/master/projects/cert-manager/icon/color/cert-manager-icon-color.svg" width="80px" alt="cert-manager"/>
+<br/><b>cert-manager</b>
 </a>
 </td>
 <td align="center" width="20%">

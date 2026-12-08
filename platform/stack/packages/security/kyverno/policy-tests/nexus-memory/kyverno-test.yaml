@@ -1,0 +1,27 @@
+# adhar-local-nexus-memory: the platform Nexus comes out at the local size with
+# every non-sizing JVM flag intact; nothing is raised; a team's Nexus and every
+# other pod are a skip, and so is an UPDATE (a running pod's resources are
+# immutable).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: nexus-memory
+policies:
+  - ../../local-budget/nexus-memory.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: adhar-local-nexus-memory
+    kind: Pod
+    resources: [nexus, nexus-small]
+    patchedResources: patched.yaml
+    result: pass
+  - policy: adhar-local-nexus-memory
+    kind: Pod
+    resources: [team-nexus, keycloak]
+    result: skip
+  - policy: adhar-local-nexus-memory
+    kind: Pod
+    resources: [nexus]
+    operation: UPDATE
+    result: skip

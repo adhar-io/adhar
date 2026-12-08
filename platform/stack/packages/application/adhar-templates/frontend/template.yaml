@@ -4,7 +4,7 @@ metadata:
   description: >-
     Golden path: a static frontend served by nginx-unprivileged with hardened
     Kubernetes manifests (probes, resources, securityContext), Gateway API
-    routing, and the paved-road CI stub (ADR-0018).
+    routing, and the paved-road CI stub.
   name: frontend
   title: Golden Path - Static Frontend
 spec:

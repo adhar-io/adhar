@@ -250,9 +250,8 @@ func Test_FullBootstrapSequence(t *testing.T) {
 			assert.True(t, found[want], "expected gitea repo %q, have %v", want, names)
 		}
 
-		// gitea-credential must carry an admin API token: Lighthouse's oauth
-		// secret and the preview-environment PR generator both read the
-		// `token` key, which the chart secret does not ship on its own.
+		// gitea-credential must carry an admin API token: the preview-environment
+		// PR generator reads the `token` key, which the chart secret does not ship on its own.
 		creds := corev1.Secret{}
 		require.NoError(t, kubeClient.Get(ctx,
 			client.ObjectKey{Namespace: e2e.PlatformNamespace, Name: e2e.GiteaCredentialSecret}, &creds))

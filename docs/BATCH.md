@@ -6,9 +6,9 @@ from the Console and `adhar batch`. This page is the user guide; the design, wit
 every decision and its reasoning, is [design 0025](design/0025-batch-platform.md),
 and the scheduler decision is [ADR-0028](adr/0028-batch-scheduler.md).
 
-**What ships today is Phase 1: batch on plain Kubernetes.** Volcano queues, gang
-scheduling and partitioned jobs are Phase 2: built, shipped disabled in every profile,
-and switched on by the platform team when the production gate passes (see
+**Phase 1 is batch on plain Kubernetes, and it is what runs locally.** Volcano queues,
+gang scheduling and partitioned jobs are Phase 2: built, **enabled in the production
+profile** (packages `volcano` and `adhar-batch-volcano`) and off in the local one (see
 [Volcano](#volcano-queues-and-gangs-phase-2)). Jobs that run inside a long-running
 service on Quartz are built in the kit (see
 [In-service jobs on Quartz](#in-service-jobs-on-quartz)). Calendars,
@@ -106,12 +106,13 @@ env.
 **While Kyverno is down, manual runs are refused; scheduled runs are not.**
 `adhar-batch-run-integrity` is `failurePolicy: Fail`, and its webhook skips the CronJob
 and Volcano controllers by username, so scheduled runs never wait on Kyverno (Kyverno
-v1.19 propagates that condition, verified live on 2026-11-14). Retry a manual run once
-Kyverno is back. The platform's Kyverno no longer forces every policy to fail open
+v1.19 propagates that condition, verified live on 2026-11-14; the platform now runs
+Kyverno 1.20, whose CEL policy types are the only ones it enforces). Retry a manual run
+once Kyverno is back. The platform's Kyverno no longer forces every policy to fail open
 (design D18): the batch policies that guard run integrity (its native and Volcano
 halves, `adhar-batch-run-integrity` and `adhar-batch-run-integrity-volcano`) and queue
-binding fail closed, and every other policy in the stack, including the `ClusterPolicy`s
-a `Policy` or `CompliancePolicy` composes, says `Ignore` itself, so nothing else
+binding fail closed, and every other policy in the stack, including the
+`ValidatingPolicy`s a `CompliancePolicy` composes, says `Ignore` itself, so nothing else
 changed. A scheduled single run on Volcano does not wait either: the queue binding skips
 the Job and CronJob controllers for the objects a Job or CronJob owns.
 `BatchRunAdmittedUnchecked` still alerts on the API server's fail-open counter
@@ -257,9 +258,9 @@ points a variable at another Secret is refused by `adhar-batch-run-integrity`
 
 ## Locally
 
-Everything above works on `adhar up` (Kind) with Kafka, Kargo, Alloy and Volcano all
-off: `core/adhar-batch` is enabled in the local profile, and the composition runs the
-native path.
+Everything above works on `adhar up` (Kind) with Kafka, Alloy and Volcano all off:
+`core/adhar-batch` (and Kargo, for the delivery overlays) is enabled in the local
+profile, and the composition runs the native path.
 
 ## Scheduler
 
@@ -268,18 +269,18 @@ Kubernetes otherwise; `kubernetes` always runs on plain Kubernetes; `volcano` re
 Volcano and reports `PrerequisitesReady=False` (keeping the schedule suspended) where it
 is missing, rather than running somewhere it was not asked to. "The cluster has it"
 means the scheduler descriptor `ConfigMap adhar-system/adhar-batch-scheduler` exists
-(design D7). Volcano is disabled in every profile today, so `auto` resolves to
-`kubernetes` everywhere. Where Volcano runs, `auto` also needs your team's leaf queue for
+(design D7). Volcano is enabled in the production profile and off locally, so `auto`
+resolves to `volcano` on a production-profile cluster and to `kubernetes` on Kind. Where
+Volcano runs, `auto` also needs your team's leaf queue for
 the namespace's tier to exist and be open; without it the job stays on plain Kubernetes
 and says why (`QueueFits=False`).
 
 ## Volcano: queues and gangs (Phase 2)
 
-Volcano is the batch scheduler of [ADR-0028](adr/0028-batch-scheduler.md). Once the
-platform team enables it (packages `volcano` and `adhar-batch-volcano`; the production
-gate is Volcano v1.17 or a maintainer's sign-off on v1.16, with the Kubernetes 1.37
-canary green), every `BatchJob` on `scheduler: auto` moves onto it at its next
-reconcile, with no edit to the job.
+Volcano is the batch scheduler of [ADR-0028](adr/0028-batch-scheduler.md). It ships as
+packages `volcano` (v1.16.0) and `adhar-batch-volcano`, both enabled in the production
+profile and off locally; on a cluster where it is installed, every `BatchJob` on
+`scheduler: auto` moves onto it at its next reconcile, with no edit to the job.
 
 **Your queues.** Each team gets three leaf queues under the root `adhar-batch`, one per
 tier: `<organisation>-<team>-dev`, `-test` and `-prod`. A namespace runs on the leaf of
@@ -383,14 +384,14 @@ spec:
   `ADHAR_BATCH_CHUNKING_REQUESTS_` and `ADHAR_BATCH_CHUNKING_REPLIES_`, and the broker
   password arrives as `ADHAR_BATCH_CHUNKING_PASSWORD`. A chunked run never gets
   `ADHAR_BATCH_PARTITION_*`.
-- **The broker credential is projected beside the job.** The broker's password lives
-  in adhar-system (Secret `rabbitmq`), and a pod reads Secrets of its own namespace
-  only. So the `BatchJob` composes an ExternalSecret `<job>-batch-broker` and every
-  `Queue` composes `<queue>-broker`. Each one copies that single key through the
-  `platform-messaging` ClusterSecretStore, which serves environment and preview
-  namespaces and can read no other Secret. The run's `ADHAR_BATCH_CHUNKING_PASSWORD`
-  and the Queue's own declare Job read those copies (design 0025 §18 R15, fixed
-  2026-11-21).
+- **The broker credential is projected beside the job.** A pod reads Secrets of its
+  own namespace only, so the `BatchJob` composes an ExternalSecret `<job>-batch-broker`
+  carrying the **organisation's** RabbitMQ user `org-<org>` (which reaches only the
+  organisation's vhost `<org>`), projected through the organisation's own store
+  `tenant-<org>`; the organisation comes from the namespace's labels, which a team
+  cannot set. The run's `ADHAR_BATCH_CHUNKING_PASSWORD` reads that copy (design 0025
+  §18 R15; R16 resolved 2026-11-29 — the broker's admin credential no longer leaves
+  adhar-system).
 - **The queues must exist.** A `Queue` that is missing makes the `BatchJob`
   `PrerequisitesReady=False` (reason `ChunkQueueUnavailable`, naming it) and keeps its
   schedule suspended. The two queues must be different: a worker would otherwise read
@@ -406,9 +407,10 @@ spec:
   deferred. A run of a chunked job therefore ends at once: every pod exits 2
   (`invalid`, reason `unsupported-distribution`) before a step runs, and none does
   the work as a single run. Keep jobs on `single` or `partitioned`.
-- **One team per broker credential.** A `Queue` hands its consumers the broker's
-  `admin` credential, as a `Bucket` hands out RustFS's root (R5, design §18 R16), so
-  treat remote chunking as single-team until per-queue users exist.
+- **One organisation per broker credential.** A tenant `Queue` lives in its
+  organisation's vhost and hands out the organisation's user, not the broker's `admin`
+  (design §18 R16, resolved 2026-11-29); a platform Queue in `adhar-system` keeps the
+  shared `/` vhost and the admin.
 - **`envFrom` cannot reach the runner's variables.** A `prefix` that could produce an
   `ADHAR_BATCH_*` name (`ADHAR_BATCH_…`, or a shorter one such as `ADHAR_`), or
   `OPENLINEAGE_*` while lineage is on, is refused like the same name in `env`.

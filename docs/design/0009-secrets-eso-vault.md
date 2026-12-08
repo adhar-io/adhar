@@ -42,10 +42,12 @@ GitOps makes Git the only write path ([ADR-0001](../adr/0001-management-cluster-
 secrets must never be committed. ADR-0009 puts secret *material* outside Git in a dedicated store and
 uses **ESO to sync it into Kubernetes `Secret`s**; Git carries only `ExternalSecret` *pointers*.
 **Vault is the default source of truth** (shipped as a curated-core package); a cloud secret manager
-plugs in as a different `SecretStore` without touching any application manifest. Both ESO and Vault
-are `enabled: "true"` in the local curated core
-([`platform/stack/adhar-appset-local.yaml`](../../platform/stack/adhar-appset-local.yaml) — the
-`external-secrets` and `vault` list elements, `category: security`).
+plugs in as a different `SecretStore` without touching any application manifest. As built
+(2026-12): ESO is `enabled: "true"` in both profiles; **OpenBao** is the production backend and
+neither OpenBao nor Vault is enabled locally
+([`platform/stack/adhar-appset-local.yaml`](../../platform/stack/adhar-appset-local.yaml),
+[`adhar-appset-production.yaml`](../../platform/stack/adhar-appset-production.yaml)). §3 still
+describes the `vault` package, whose manifests the `openbao` package mirrors.
 
 ## 1. The two-layer secret fabric
 
@@ -66,7 +68,7 @@ so any namespace can reference them:
 
 - **`provider: vault`** — the ADR's source-of-truth path. One store, `vault`, backed by the adhar-controlplane
   Vault KV v2 engine. Anything an operator writes with `vault kv put secret/…` is reachable.
-- **`provider: kubernetes`** — adhar-controlplane *reflection*. Three stores (`keycloak`, `gitea`, `argocd`)
+- **`provider: kubernetes`** — adhar-controlplane *reflection*. Four stores (`keycloak`, `gitea`, `argocd`, `platform`)
   that read `Secret`s already living in `adhar-system` (Keycloak-issued OIDC client secrets, the
   self-signed platform CA, ESO-`Password`-generated credentials) and re-project them into the exact
   `Secret` name/shape each consumer chart expects. This is how SSO wiring
@@ -75,11 +77,18 @@ so any namespace can reference them:
 The manifests are identical in either case — only the store's `provider` block differs, which is
 exactly the store-agnostic swap ADR-0009 promises.
 
+**Tenant stores (2026-11-29).** The `kubernetes`-provider stores serve only platform namespaces
+(`conditions.namespaces`, by name, which a tenant cannot create). Each `Organisation` XR composes its
+own `ClusterSecretStore tenant-<org>` that reads exactly one Secret, `tenant-<org>-delivery`, and serves
+only namespaces labelled for that organisation and plane `workload`. The former shared stores
+`platform-delivery`, `platform-object-storage` and `platform-messaging` were deleted because they
+served platform admin credentials into tenant namespaces.
+
 ## 2. External Secrets Operator — the sync plane
 
 Installed from the upstream Helm chart, rendered to a single embedded manifest
 ([`security/external-secrets/generate-manifests.sh`](../../platform/stack/packages/security/external-secrets/generate-manifests.sh),
-`CHART_VERSION="2.5.0"`, app `v2.5.0`) into
+`CHART_VERSION="2.15.0"`) into
 [`manifests/install.yaml`](../../platform/stack/packages/security/external-secrets/manifests/install.yaml).
 Everything lands in `adhar-system` ([ADR-0011 shared namespace](../adr/0011-shared-platform-namespace.md)):
 three Deployments — `external-secrets` (controller), `external-secrets-webhook`,
@@ -101,7 +110,8 @@ secrets that have no external source — the Keycloak admin/DB passwords are gen
 
 ## 3. Vault — the source of truth
 
-Chart `hashicorp/vault` `0.32.0`, image `hashicorp/vault:1.21.2`, rendered to
+Chart `hashicorp/vault` `0.34.1`, image `hashicorp/vault:2.0.4` (the production `openbao` package:
+chart `openbao/openbao` 0.29.4, image `quay.io/openbao/openbao:2.6.2`, same shape), rendered to
 [`vault/manifests/install.yaml`](../../platform/stack/packages/security/vault/manifests/install.yaml)
 by [`generate-manifests.sh`](../../platform/stack/packages/security/vault/generate-manifests.sh). It
 runs as a **single-node standalone** server (`StatefulSet/vault`, file storage `/vault/data`, 1Gi)
@@ -144,13 +154,14 @@ its own `ServiceAccount`/`Role`/`RoleBinding` (get/create/patch `secrets` in `ad
    skips and configures on a later sync. Enables the "Sign in with OIDC" flow against
    `realms/adhar`.
 
-## 4. The store plane — four `ClusterSecretStore`s
+## 4. The store plane — five `ClusterSecretStore`s (plus one per organisation)
 
 | Store | Provider | Backend / read scope | Auth | Defined in |
 |---|---|---|---|---|
-| `vault` | `vault` | `http://vault.adhar-system.svc.cluster.local:8200`, `path: secret`, `version: v2` | k8s auth, mount `kubernetes`, role `external-secrets`, SA `external-secrets`/`adhar-system` | [`vault/manifests/vault-clustersecretstore.yaml`](../../platform/stack/packages/security/vault/manifests/vault-clustersecretstore.yaml) |
-| `keycloak` | `kubernetes` | `remoteNamespace: adhar-system` | SA `eso-store` | [`keycloak/secret-gen.yaml`](../../platform/stack/packages/security/keycloak/manifests/secret-gen.yaml) |
-| `gitea` | `kubernetes` | `remoteNamespace: adhar-system` | SA `eso-store` | [`keycloak/secret-gen.yaml`](../../platform/stack/packages/security/keycloak/manifests/secret-gen.yaml) |
+| `vault` | `vault` | `http://vault.adhar-system.svc.cluster.local:8200`, `path: secret`, `version: v2` | k8s auth, mount `kubernetes`, role `external-secrets`, SA `external-secrets`/`adhar-system` | [`openbao/manifests/openbao-clustersecretstore.yaml`](../../platform/stack/packages/security/openbao/manifests/openbao-clustersecretstore.yaml) (production) or [`vault/manifests/vault-clustersecretstore.yaml`](../../platform/stack/packages/security/vault/manifests/vault-clustersecretstore.yaml) |
+| `keycloak` | `kubernetes` | `remoteNamespace: adhar-system`; served to `adhar-system` only | SA `eso-store` | [`keycloak/secret-gen.yaml`](../../platform/stack/packages/security/keycloak/manifests/secret-gen.yaml) |
+| `gitea` | `kubernetes` | `remoteNamespace: adhar-system`; served to `adhar-system`, `adhar-environments` | SA `eso-store` | [`keycloak/secret-gen.yaml`](../../platform/stack/packages/security/keycloak/manifests/secret-gen.yaml) |
+| `platform` | `kubernetes` | `remoteNamespace: adhar-system`; served to `adhar-system` only | SA `eso-store-platform` | [`external-secrets/manifests/platform-store.yaml`](../../platform/stack/packages/security/external-secrets/manifests/platform-store.yaml) |
 | `argocd` | `kubernetes` | `remoteNamespace: adhar-system` | SA `eso-store-argocd` | [`core/adhar-console/manifests/argocd-secrets.yaml`](../../platform/stack/packages/core/adhar-console/manifests/argocd-secrets.yaml) |
 
 The `vault` store lives in the **vault** package, not external-secrets, on purpose: its readiness
@@ -164,8 +175,8 @@ the cluster CA from the `kube-root-ca.crt` ConfigMap.
 
 ## 5. The pointer contract — `ExternalSecret`
 
-Every `ExternalSecret` in Git carries pointers only. Three idioms appear across the 22 objects in the
-repo:
+Every `ExternalSecret` in Git carries pointers only. Three idioms appear across the ~130 objects in
+`platform/stack/packages` (most read `keycloak`, then `gitea`):
 
 **(a) Vault-backed (the ADR default path).** Reference the `vault` store by KV path + property, e.g.
 the documented pattern `vault kv put secret/myapp/config …` then:
@@ -253,20 +264,21 @@ Two mechanisms, matching ADR-0009's "rotation happens in the store, ESO propagat
    — an idempotent Job (marker `Secret bootstrap-credentials-rotated` short-circuits re-runs) that
    rotates the day-0 `gitea_admin` and ArgoCD `admin` credentials to random values, updates
    `gitea-credential`/`argocd-secret`/`argocd-initial-admin-secret` in place, and **writes the new
-   values into Vault** (`secret/adhar/bootstrap-credentials`) when the vault package is present. It is
-   `enabled: "false"` locally (documented dev credentials keep working) and on in the production
-   environment set, gated on SSO login being verified — see
-   [Production Guide §3](../PRODUCTION.md#3-security-hardening-checklist).
+   values into the backend** (`secret/adhar/bootstrap-credentials`) when OpenBao or Vault is present. It is
+   `enabled: "false"` locally (documented dev credentials keep working) and `enabled: "true"` in
+   `adhar-appset-production.yaml` — see
+   [Production Guide §5](../PRODUCTION.md#5-security-hardening).
 
-The `adhar secrets` CLI group (`cmd/secrets/{rotate,create,list,audit,encrypt}.go`) is currently
-**scaffolding** — `runRotate` validates `--name` and logs `TODO`; the live rotation path is the two
-mechanisms above. `adhar get secrets` ([`cmd/get/secrets.go`](../../cmd/get/secrets.go)) reads
+The `adhar secrets` CLI group (`cmd/secrets/{rotate,create,get,list,audit,encrypt}.go`) is no longer
+scaffolding: `adhar secrets rotate` creates a `SecretRotation` XR (compositions
+`secretrotation/{local,aws-secrets-manager}.yaml`) through the control plane, and `create` writes a
+Kubernetes Secret directly. `adhar get secrets` ([`cmd/get/secrets.go`](../../cmd/get/secrets.go)) reads
 credentials for known services (e.g. by `app=gitea` label), not by the `cli-secret` label.
 
 ## 8. Enforcement & production hardening
 
 ADR-0009's downstream-hardening requirements are tracked as a checklist in
-[`docs/PRODUCTION.md` §3](../PRODUCTION.md#3-security-hardening-checklist): **etcd encryption at rest**
+[`docs/PRODUCTION.md` §5](../PRODUCTION.md#5-security-hardening): **etcd encryption at rest**
 (so synced `Secret`s are protected — the last-hop RBAC caveat), **Vault HA + auto-unseal via cloud
 KMS** (or a cloud secret manager as the single source), and enabling `credential-rotation`. On cloud
 platforms the bootstrap Job's stored-keys mode must be dropped in favour of a `seal "awskms"` /
@@ -291,9 +303,11 @@ platforms the bootstrap Job's stored-keys mode must be dropped in favour of a `s
 
 | Path | Responsibility |
 |---|---|
-| `platform/stack/packages/security/external-secrets/manifests/install.yaml` | ESO controllers + CRDs (chart 2.5.0), ns `adhar-system` |
+| `platform/stack/packages/security/external-secrets/manifests/install.yaml` | ESO controllers + CRDs (chart 2.15.0), ns `adhar-system` |
+| `platform/stack/packages/security/external-secrets/manifests/platform-store.yaml` | `platform` store (SA `eso-store-platform`); records why the shared tenant-facing stores were deleted |
+| `platform/stack/packages/security/openbao/manifests/{install,bootstrap,openbao-clustersecretstore,oidc,vault-compat}.yaml` | production backend: OpenBao server, init/unseal/configure Job, `vault` store, OIDC, the `vault` Service alias |
 | `platform/stack/packages/security/external-secrets/values.yaml` | `webhook.failurePolicy: Ignore` (fail-open) |
-| `platform/stack/packages/security/vault/manifests/install.yaml` | Vault standalone server (chart 0.32.0, image 1.21.2) |
+| `platform/stack/packages/security/vault/manifests/install.yaml` | Vault standalone server (chart 0.34.1, image 2.0.4) — disabled in every profile |
 | `platform/stack/packages/security/vault/values.yaml` | standalone + file storage + readiness `sealedcode=204` |
 | `platform/stack/packages/security/vault/manifests/bootstrap.yaml` | idempotent init/unseal/configure Job (KV v2, k8s auth, `external-secrets` role, OIDC) |
 | `platform/stack/packages/security/vault/manifests/vault-clustersecretstore.yaml` | `vault` `ClusterSecretStore` (wave 3) |
@@ -303,29 +317,35 @@ platforms the bootstrap Job's stored-keys mode must be dropped in favour of a `s
 | `platform/stack/packages/core/adhar-console/manifests/argocd-secrets.yaml` | `argocd` `ClusterSecretStore` (SA `eso-store-argocd`) + ESes |
 | `platform/stack/packages/security/adhar-credential-rotation/manifests/rotate-job.yaml` | rotate bootstrap creds → Vault `secret/adhar/bootstrap-credentials` |
 | `platform/controlplane/configuration/operations/secret-rotation-cronoperation.yaml` | weekly `force-sync` refresh CronOperation |
-| `platform/stack/adhar-appset-local.yaml` | `external-secrets`/`vault` enabled in curated core; `credential-rotation` disabled |
-| `cmd/secrets/`, `cmd/get/secrets.go` | secrets CLI (rotate/create/… are stubs); `get secrets` reads by service |
+| `platform/stack/adhar-appset-{local,production}.yaml` | `external-secrets` on in both; `openbao` and `adhar-credential-rotation` on in production only; `vault` off everywhere |
+| `platform/controlplane/configuration/compositions/organisation/local.yaml` | composes the per-organisation `tenant-<org>` store |
+| `cmd/secrets/`, `cmd/get/secrets.go` | secrets CLI (`rotate` creates a `SecretRotation` XR); `get secrets` reads by service |
 | `docs/PRODUCTION.md` §3 | etcd-encryption / Vault-HA / rotation hardening checklist |
 
 ## Drift & notes (as-built vs. ADR)
 
-- **Most curated-core secrets flow through the `kubernetes` provider, not Vault.** Vault is the
-  *shipped, enabled* source of truth and the documented target for app secrets, but the SSO plumbing
+- **Most curated-core secrets flow through the `kubernetes` provider, not Vault/OpenBao.** The backend is the
+  *shipped* source of truth (enabled in production only) and the documented target for app secrets, but the SSO plumbing
   that dominates the current package set reflects Keycloak-issued client secrets and the self-signed
   CA via the `keycloak`/`gitea`/`argocd` `kubernetes`-provider stores. ADR-0009 frames Vault as *the*
   default source; in practice it is one of two provider families, and the majority of live
-  `ExternalSecret`s today do not read from Vault. The manifests would move to the `vault` store with
+  `ExternalSecret`s today do not read from it (about 5 of ~130 reference the `vault` store). The manifests would move to the `vault` store with
   only a `secretStoreRef` change — the ADR's store-agnostic claim holds — but "Vault is the source of
   truth" is aspirational for the SSO secrets as built.
 - **`no-secrets-in-Git` is not machine-enforced.** ADR-0009 lists Gitea push-scanning / CI secret
-  scanning as enforcement; no such gate is wired. The `trivy` package can scan for secrets but is
-  `enabled: "false"` locally, and there is no gitleaks/trufflehog CI job. The invariant is upheld by
-  convention (pointers-only manifests), not policy.
-- **Namespace naming in docs is stale.** `vault/README.md` cites the Vault address as
+  scanning as enforcement; no such gate is wired for this repository or the platform's own Gitea
+  repos. Application repos are scanned: the paved-road `app-ci` pipeline runs gitleaks on every push.
+  The `trivy` package is on in production only, and this repo's CI (`.github/workflows/`) has no
+  gitleaks/trufflehog job. For platform manifests the invariant is upheld by convention
+  (pointers-only manifests), not policy.
+- **Namespace naming in docs is stale** (still true 2026-12-08). `vault/README.md` cites the Vault address as
   `http://vault.vault.svc.cluster.local:8200` and the init-keys `Secret` / ES controller SA as living
   in a `vault` namespace; the as-built manifests use `adhar-system` throughout (store server
   `vault.adhar-system.svc`, role bound to `bound_service_account_namespaces=adhar-system`). Same
   single-namespace consolidation noted for Crossplane in [ADR-0011].
 - **Weekly rotation targets a placeholder.** `secret-rotation-cronoperation.yaml` refreshes
   `adhar-platform-secrets`, which is a documented example name, not an `ExternalSecret` that ships in
-  the tree — it demonstrates the cadence and must be pointed at a real platform ES to be useful.
+  the tree — it demonstrates the cadence and must be pointed at a real platform ES to be useful (still
+  true 2026-12-08).
+- **The top amendment's "§0 says vault is enabled locally" caveat is folded into §0** as of the
+  2026-12-08 review.

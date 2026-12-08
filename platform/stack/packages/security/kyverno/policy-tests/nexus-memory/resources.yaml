@@ -1,0 +1,81 @@
+# One pod per behaviour of adhar-local-nexus-memory (kyverno-test.yaml asserts
+# the result, patched.yaml the outcome).
+---
+# The platform Nexus as install.yaml ships it: the three sizing flags are
+# replaced, the other flags keep their order, the request and limit come down.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nexus
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: nexus
+spec:
+  containers:
+    - name: nexus
+      image: sonatype/nexus3:3.79.1
+      env:
+        - name: NEXUS_SECURITY_RANDOMPASSWORD
+          value: "false"
+        - name: INSTALL4J_ADD_VM_PARAMS
+          value: "-Xms1200m -Xmx2048m -XX:MaxDirectMemorySize=2g -Djava.util.prefs.userRoot=/nexus-data/javaprefs -Dnexus.secrets.file=/etc/nexus-secrets/nexus.secrets.json"
+      resources:
+        requests:
+          cpu: 50m
+          memory: 2Gi
+        limits:
+          memory: 3Gi
+---
+# Already smaller than the local size: nothing is raised, only the JVM flags
+# are normalised.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nexus-small
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: nexus
+spec:
+  containers:
+    - name: nexus
+      image: sonatype/nexus3:3.79.1
+      env:
+        - name: INSTALL4J_ADD_VM_PARAMS
+          value: "-Xmx1g -Dnexus.secrets.file=/etc/nexus-secrets/nexus.secrets.json"
+      resources:
+        requests:
+          memory: 512Mi
+        limits:
+          memory: 2Gi
+---
+# A team's own Nexus in its namespace is not the platform's: skipped.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: team-nexus
+  namespace: shop-dev
+  labels:
+    app.kubernetes.io/name: nexus
+spec:
+  containers:
+    - name: nexus
+      image: sonatype/nexus3:3.79.1
+      resources:
+        requests:
+          memory: 2Gi
+---
+# Any other platform pod: skipped.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: keycloak
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  containers:
+    - name: keycloak
+      image: quay.io/keycloak/keycloak:26.4
+      resources:
+        requests:
+          memory: 2Gi

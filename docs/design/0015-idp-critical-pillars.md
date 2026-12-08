@@ -8,7 +8,7 @@ ADR-0015 states that every feature/package/change is tested against eight ordere
 
 - **Parity + manifest-invariant unit tests** — `platform/controllers/adharplatform/{parity_test.go,ha_test.go,argocd_test.go}` (fast, no cluster; run under `make test`).
 - **Reconcile envtest** — the same package's `*_test.go` drive the installers against a real API server (CRD path `resources/argocd/install.yaml`, metrics off).
-- **End-to-end** — `tests/e2e/bootstrap/bootstrap_test.go` (`make e2e`): a full `adhar up --recreate` → verify → `adhar down` on Kind, phased to mirror the bootstrap sequence.
+- **End-to-end** — `tests/e2e/bootstrap/bootstrap_test.go` (`make e2e`): a full `adhar up --recreate --apps-timeout …` → verify → `adhar down` on Kind, phased to mirror the bootstrap sequence. (`tests/e2e/batch/` is a second, batch-specific suite, design 0025.)
 
 ## 1. Pillar → enforcing test map
 
@@ -16,14 +16,14 @@ ADR-0015 states that every feature/package/change is tested against eight ordere
 |---|---|---|---|
 | 1 | One command, whole platform | e2e `Test_FullBootstrapSequence` (Phase 1) | `adhar up --recreate` with zero manual steps drives the CR to aggregate `Ready=True` |
 | 2 | Git is the only write path | e2e Phase 3 + `TestEnvironmentConfigsMatchAppSets` | Gitea serves the seeded `packages`/`environments` repos; every appset entry is mirrored 1:1 in the env config in Git |
-| 3 | Self-service with guardrails | Crossplane XRD corpus (ADR-0005) + `TestGetK8sInstallResources` | namespaced XR APIs (23 XRDs) are the provisioning path; bootstrap installers decode both scheme and unstructured (Gateway API) kinds |
+| 3 | Self-service with guardrails | Crossplane XRD corpus (ADR-0005; `xrd_naming_test.go`, `examples_test.go`) + `TestGetK8sInstallResources` | namespaced XR APIs (44 XRDs, 66 Compositions) are the provisioning path, each with an example that matches its schema; bootstrap installers decode both scheme and unstructured (Gateway API) kinds |
 | 4 | Local–production parity is sacred | `TestLocalProductionAppSetParity`, `TestEnvironmentConfigsMatchAppSets`, `TestAppSetFileForProvider`, `Test{ArgoCD,Gitea}HAManifestInvariants` | local and production appsets wire the identical package set, differing only in `enabled`; HA is same-chart scale-up |
-| 5 | Secure by default, not by add-on | `TestArgoCDHAManifestInvariants` (oidc parity) + e2e Phase 2/3 (SPIRE, gitea token) | both ArgoCD variants keep the Keycloak `oidc.config`; SPIRE server ships in the foundation; no secrets in Git |
-| 6 | Observable by construction | e2e Phase 5 (`alloy` health probe) + Phase 2 (argocd-cm CNPG health) | enabling a package makes it converge in the standard pipeline; ArgoCD carries the fast CNPG health check |
+| 5 | Secure by default, not by add-on | `TestArgoCDHAManifestInvariants` (oidc parity) + `TestNoLegacyKyvernoPolicyShips` + `make policy-test` + e2e Phase 3 (gitea token) | both ArgoCD variants keep the Keycloak `oidc.config`; every shipped Kyverno policy is a CEL type the 1.20 engine enforces, with fixtures; no secrets in Git |
+| 6 | Observable by construction | e2e Phase 5 (package health probes) + Phase 2 (argocd-cm CNPG health) | enabling a package makes it converge in the standard pipeline; ArgoCD carries the fast CNPG health check |
 | 7 | Day-2 is designed, not discovered | `TestGiteaHAManifestInvariants`, `TestCNPGBootstrapManifests`, e2e Phase 6 (`adhar get status`) | HA/backup DB path is pre-rendered and CNPG-backed; the CLI surfaces package + condition dashboards |
 | 8 | 100% open source, no lock-in | `TestGatewayCloudManifest` (portable Gateway API seam) | the edge is Gateway API + cert-manager, provider-swappable; no proprietary listener |
 
-Pillars 1/2/4/5/7 have direct, dedicated tests in the studied files; 3/6/8 are covered obliquely here and directly by their own ADRs' tests (0005, 0010, 0002). The sections below give the exact code path per pillar.
+Pillars 1/2/4/5/7 have direct, dedicated tests in the studied files; 3/6/8 are covered obliquely here and directly by their own ADRs' tests (0005, 0010, 0002). Beyond these, the controller package carries hundreds of narrow manifest-invariant guards (one per incident, e.g. `TestNoProbeShipsAOneSecondTimeout` in `stack_invariants_test.go`) that each defend one pillar at one seam; they are not enumerated here. The sections below give the exact code path per pillar.
 
 ## 2. Pillar 4 — parity is a structural invariant (`parity_test.go`)
 
@@ -53,9 +53,9 @@ This is exactly the "can this be exercised in T1?" test from the ADR, made mecha
 
 Guards pillar 2 as much as pillar 4: the ApplicationSet is what the controller applies, but the environment `config.yaml` in Git is the human-editable source of truth — they must not diverge. For `{local→appset-local, production→appset-production}` it builds `map[wiring]enabled` from both the appset and the env config and asserts they are element-for-element equal, including cardinality (`len(got) != len(want)` fails). If Git and the applied appset disagree, the "rebuild from Git alone" promise (pillar 2's test) is already broken.
 
-### 2.3 `TestAppSetFileForProvider` (`argocd_test.go`)
+### 2.3 `TestAppSetFileForProvider` (`ha_test.go`)
 
-Locks the provider→appset selection function `appSetFileForProvider` ([controller.go:378](../../platform/controllers/adharplatform/controller.go)):
+Locks the provider→appset selection function `appSetFileForProvider` ([controller.go](../../platform/controllers/adharplatform/controller.go)):
 
 ```go
 func appSetFileForProvider(provider v1alpha1.EnvironmentProvider) string {
@@ -68,7 +68,7 @@ The test table asserts Kind/empty → `adhar-appset-local.yaml` and every cloud 
 
 ## 3. Pillar 4 + 7 — HA is same-chart scale-up, not a fork (`ha_test.go`)
 
-The `EnableHAMode` gate ([gitea.go:33](../../platform/controllers/adharplatform/gitea.go), [argocd.go:39](../../platform/controllers/adharplatform/argocd.go)) swaps `resources/<c>/install.yaml` for `install-ha.yaml`. If HA were a hand-maintained fork it would drift from the base (different chart version, dropped SSO) — violating parity. Four tests guard it:
+The `EnableHAMode` gate ([gitea.go](../../platform/controllers/adharplatform/gitea.go), [argocd.go](../../platform/controllers/adharplatform/argocd.go)) swaps `resources/<c>/install.yaml` for `install-ha.yaml`. If HA were a hand-maintained fork it would drift from the base (different chart version, dropped SSO) — violating parity. Four tests guard it:
 
 ### 3.1 `TestArgoCDHAManifestInvariants`
 
@@ -97,16 +97,16 @@ The gateway is `gateway.networking.k8s.io` + cert-manager throughout — any con
 
 ## 5. Pillar 3 — self-service surface decodes cleanly (`argocd_test.go` envtest)
 
-`TestGetRawInstallResources` and `TestGetK8sInstallResources` drive `EmbeddedInstallation` over `resources/argocd`. The second asserts the decoded object set contains **both** a scheme-registered kind (`Deployment`) *and* an unstructured-fallback kind (`HTTPRoute`, a Gateway API CRD not in client-go's scheme). This matters for pillar 3/1: the bootstrap installer (`installResources` → `applyManifest`, SSA `FieldManager=v1alpha1.FieldManager`, `ForceOwnership`) must handle arbitrary CRD-backed APIs, which is exactly what the self-service Crossplane XR layer (ADR-0005, 23 namespaced XRDs) and the Gateway API layer rely on. `TestArgoCDAppAnnotation` covers `requestArgoCDAppRefresh` — the refresh nudge issued at handoff — proving appset-owned Applications are left alone (owner-ref `Kind: ApplicationSet` ⇒ no patch) while standalone apps are refreshed. The reconcile-level `TestAdharPlatformReconciler_ReconcileArgo` asserts `ReconcileArgo` drives `Status.ArgoCD.Available=true` under a fake client.
+`TestGetRawInstallResources` and `TestGetK8sInstallResources` drive `EmbeddedInstallation` over `resources/argocd`. The second asserts the decoded object set contains **both** a scheme-registered kind (`Deployment`) *and* an unstructured-fallback kind (`HTTPRoute`, a Gateway API CRD not in client-go's scheme). This matters for pillar 3/1: the bootstrap installer (`installResources` → `applyManifest`, SSA `FieldManager=v1alpha1.FieldManager`, `ForceOwnership`) must handle arbitrary CRD-backed APIs, which is exactly what the self-service Crossplane XR layer (ADR-0005, 44 namespaced XRDs) and the Gateway API layer rely on. `TestArgoCDAppAnnotation` covers `requestArgoCDAppRefresh` — the refresh nudge issued at handoff — proving appset-owned Applications are left alone (owner-ref `Kind: ApplicationSet` ⇒ no patch) while standalone apps are refreshed. The reconcile-level `TestAdharPlatformReconciler_ReconcileArgo` asserts `ReconcileArgo` drives `Status.ArgoCD.Available=true` under a fake client.
 
 ## 6. Pillars 1/2/5/6/7 — the e2e phases (`bootstrap_test.go`)
 
-`Test_FullBootstrapSequence` (`//go:build e2e`) is the whole-platform proof. Knobs: `ADHAR_E2E_SKIP_UP=1` (verify a running platform), `ADHAR_E2E_KEEP=1` (leave it up); budgets `ADHAR_E2E_{TIMEOUT,UP_TIMEOUT,HEALTH_TIMEOUT}`. It runs `e2e.RunAdhar(ctx, upTimeout, "up", "--recreate")` then six phased subtests, each mapping to a pillar:
+`Test_FullBootstrapSequence` (`//go:build e2e`) is the whole-platform proof. Knobs: `ADHAR_E2E_SKIP_UP=1` (verify a running platform), `ADHAR_E2E_KEEP=1` (leave it up); budgets `ADHAR_E2E_{TIMEOUT,UP_TIMEOUT,APPS_TIMEOUT,HEALTH_TIMEOUT}` (90m / 60m / up−20m (≥15m) / 25m). It runs `e2e.RunAdhar(ctx, upTimeout, "up", "--recreate", "--apps-timeout", appsTimeout)` then six phased subtests, each mapping to a pillar:
 
 | Phase | Subtest | Pillar | Key assertion |
 |---|---|---|---|
 | 1 | platform reaches Ready condition | **1** | `e2e.WaitForPlatformReady` — the CR's aggregate `Ready` condition goes True with zero manual steps |
-| 2 | foundation components are up | 1/5/6 | `argo-cd-argocd-server` + `gitea` Deployments Available; `cilium-gateway-adhar-gateway` Service has pinned node ports (`80→30080`, `443→30443`); `GitRepository`/`CustomPackage` CRDs serve; **`spire-server` StatefulSet present** (SPIFFE identity in the foundation, pillar 5); **`argocd-cm` carries `resource.customizations.health.postgresql.cnpg.io_Cluster`** (fast CNPG health, pillar 6) |
+| 2 | foundation components are up | 1/5/6 | `argo-cd-argocd-server` + `gitea` Deployments Available; `cilium-gateway-adhar-gateway` Service has pinned node ports (`80→30080`, `443→30443`); `GitRepository`/`CustomPackage` CRDs serve; **`spire-server` StatefulSet absent** — Cilium mutual auth is disabled on purpose (a half-registered SPIRE starves the operator's Gateway API controller), and the earlier "present" assertion could never pass; **`argocd-cm` carries `resource.customizations.health.postgresql.cnpg.io_Cluster`** (fast CNPG health, pillar 6) |
 | 3 | gitea serves the seeded platform repos | **2** | `environments` and `packages` repos exist via the Gateway-routed URL; `gitea-credential` secret carries an API `token` (no secret in Git, pillar 5) |
 | 4 | argocd api authenticates | 1/5 | `e2e.ArgoCDSessionToken` succeeds through the Gateway with bootstrap creds |
 | 5 | applicationset deploys enabled packages | **2/6** | `ApplicationSet` `helm-charts-local` exists, generated Applications are non-empty, and the health probes converge (`WaitForAppsHealthy`) |
@@ -114,7 +114,7 @@ The gateway is `gateway.networking.k8s.io` + cert-manager throughout — any con
 
 ### 6.1 Probe set follows the curated core (pillar 6, drift-proof)
 
-Phase 5's probes are not hardcoded. `resolveHealthProbes` intersects `healthProbeCandidates` (`external-secrets`, `cert-manager`, `metrics-server`, `hubble`, `kyverno`, `valkey`, `alloy`) with what `adhar-appset-local.yaml` actually enables (`enabled=="true"`), and `require.NotEmpty` fails loudly if the intersection is empty. So the "does Grafana already see it?" pillar-6 test rides the same single source of truth (`platform/stack/adhar-appset-local.yaml`) that pillar 4's parity tests assert against — enabling `alloy` in the appset is what makes the observability probe meaningful, and disabling every observability package would break the test rather than silently pass.
+Phase 5's probes are not hardcoded. `resolveHealthProbes` intersects `healthProbeCandidates` (`external-secrets`, `cert-manager`, `metrics-server`, `hubble`, `kyverno`, `valkey`, `alloy`) with what `adhar-appset-local.yaml` actually enables (`enabled=="true"`), and `require.NotEmpty` fails loudly if the intersection is empty. So the probe set rides the same single source of truth (`platform/stack/adhar-appset-local.yaml`) that pillar 4's parity tests assert against. Today the intersection is `external-secrets`, `cert-manager`, `metrics-server`, `kyverno`, `valkey` — `alloy` and `hubble` are not in the 20-package local core — so the e2e no longer probes an observability package directly, and pillar 6 is carried by `metrics-server` plus the CNPG health check (see Drift).
 
 ### 6.2 Pillar 2's rebuild test, mechanized
 
@@ -151,7 +151,8 @@ A package that can't satisfy these needs an ADR arguing the exception — which 
 
 ## 9. Drift & notes (as-built vs. ADR)
 
-- **Not every pillar has a first-class test.** Pillars 1/2/4/5/7 are directly and repeatedly guarded here. Pillar 3 (self-service) is enforced by the Crossplane XRD corpus (ADR-0005 tests) and only obliquely here via the unstructured-decode test; pillar 6 (observable) rides the `alloy` health probe rather than asserting Grafana wiring; pillar 8 (open source) is spot-checked at the Gateway seam only. There is no single "pillar test" file — enforcement is distributed across parity/HA/argocd unit tests and the e2e phases, which is why this doc's §1 table is the map the ADR asks reviewers to use.
+- **Not every pillar has a first-class test.** Pillars 1/2/4/5/7 are directly and repeatedly guarded here. Pillar 3 (self-service) is enforced by the Crossplane XRD corpus (ADR-0005 tests, `xrd_naming_test.go`, `examples_test.go`) and only obliquely here via the unstructured-decode test; pillar 6 (observable) lost its `alloy` probe when alloy left the local core, so the e2e no longer asserts any telemetry wiring; pillar 8 (open source) is spot-checked at the Gateway seam only. There is no single "pillar test" file — enforcement is distributed across parity/HA/argocd unit tests and the e2e phases, which is why this doc's §1 table is the map the ADR asks reviewers to use.
 - **Parity is stricter than the ADR text.** ADR-0015 pillar 4 says "same manifests … different values"; the tests go further and forbid *any* wiring divergence and require local enablement to be a strict subset of production — a stronger, mechanically-checked form of the pillar.
-- **The e2e budget reflects reality, not the ADR's "under 10 minutes."** A cold `adhar up` pulls the whole curated core (Keycloak, Harbor, kube-prometheus, Vault, SPIRE); the e2e up budget defaults to 60m. Pillar 1's "one command, no manual steps" holds; the vision's 10-minute figure assumes a warm image cache.
+- **SPIRE is not in the foundation.** An earlier revision of this doc (and of the e2e) claimed a `spire-server` StatefulSet as pillar-5 evidence; Cilium mutual auth is disabled, the e2e now asserts SPIRE is *absent*, and pillar 5's mechanical evidence is the Kyverno CEL policy corpus and its fixtures instead.
+- **The e2e budget reflects reality, not the ADR's "under 10 minutes."** A cold `adhar up` pulls the whole curated core (Keycloak, Harbor, Nexus, Kargo, kube-prometheus, Temporal); the e2e up budget defaults to 60m. The Kind pull-through registry cache makes every later `adhar up` pull from local disk. Pillar 1's "one command, no manual steps" holds; the vision's 10-minute figure assumes a warm image cache.
 - **`PlatformAppSet` is `helm-charts-local`**, not a name derived from the file `adhar-appset-local.yaml` — the e2e Phase 5 lookup keys on the ApplicationSet's `metadata.name`, worth knowing when renaming appsets.

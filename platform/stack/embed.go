@@ -35,29 +35,23 @@ import (
 	"time"
 )
 
-// FS is the platform stack as it was when this binary was built: every package,
-// every environment, and the ApplicationSets that wire them. It is what makes
-// `adhar up` work from an installed binary alone — the stack used to be read
-// from a clone of the repository, so a `brew install adhar` could not bring a
-// platform up at all.
+// FS is the platform stack built into the binary: packages, environments and
+// the ApplicationSets. It lets `adhar up` run from an installed binary with no
+// repository clone.
 //
-// `all:` matters: packages carry `.gitkeep` and dot-prefixed files that a plain
-// directory pattern silently leaves out, and the seeded GitOps repositories
-// would then differ from the ones a source checkout seeds.
+// The `all:` prefix keeps dot-files (.gitkeep and the like). Without it they
+// are skipped, and the seeded GitOps repos would differ from the source tree.
 //
 //go:embed all:packages all:environments *.yaml README.md
 var FS embed.FS
 
-// generated holds what the build produces rather than what Git tracks. Today
-// that is one archive: the stack directories go:embed cannot carry. A directory
-// with its own go.mod is a separate module to the toolchain and is left out of
-// FS without a word, and two template skeletons are Go projects.
+// generated holds build output that FS cannot embed. go:embed skips any
+// directory with its own go.mod, and two template skeletons are Go modules, so
+// `go generate` (hack/stack-bundle) packs them into nested-modules.tar.gz here.
 //
-// The archive is written by `go generate` (hack/stack-bundle) on every
-// `make build`, `make test` and release, and is gitignored. The directory is
-// embedded as a whole — only its .gitkeep is tracked — so a bare `go build` on a
-// fresh clone still compiles; that binary simply lacks the two skeletons, and
-// inside a checkout the CLI reads the working tree anyway.
+// The archive is gitignored and rebuilt by `make build`, `make test` and
+// releases. Only .gitkeep is tracked: it keeps the directory non-empty, so a
+// plain `go build` still compiles, but that binary lacks the two skeletons.
 //
 //go:generate go run ../../hack/stack-bundle .
 //go:embed all:generated

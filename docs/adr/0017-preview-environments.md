@@ -1,6 +1,6 @@
 # ADR-0017: Ephemeral preview environments per pull request
 
-**Status**: Accepted — **implemented** (2026-09) for namespace-scoped previews: the `application/preview-environments` package ships the org-wide pull-request ApplicationSet and the Kyverno quota/limit guardrails, the supply-chain `app-ci` pipeline builds and tags PR heads by commit SHA, and the golden-path skeletons ship the `preview/` overlay. vcluster-backed previews still follow ADR-0016 Composition wiring. A live open-PR-to-URL run is the remaining verification. · **Date**: 2026-07 (implemented 2026-09)
+**Status**: Accepted — **implemented** (2026-09) for namespace-scoped previews: the `application/adhar-preview-environments` package ships the org-wide pull-request ApplicationSet and the Kyverno quota/limit guardrails, the supply-chain `app-ci` pipeline builds and tags PR heads by commit SHA, and the golden-path skeletons ship the `preview/` overlay. vcluster-backed previews still follow ADR-0016 Composition wiring. A live open-PR-to-URL run is the remaining verification. · **Date**: 2026-07 (implemented 2026-09)
 
 ## Context
 
@@ -14,7 +14,7 @@
 
 Preview environments are driven by an **ApplicationSet with the Pull Request generator**, one per application repo that opts in:
 
-- **Lifecycle is the PR**: an open PR (optionally gated on a `preview` label so previews are opt-in per PR) generates `Application` `preview-<repo>-pr-<number>`; every push re-syncs it; closing the PR prunes everything. No CI step creates or deletes environments — CI only builds the image (ADR-0018) and the generator picks up the new tag via the PR's head SHA.
+- **Lifecycle is the PR**: an open PR (optionally gated on a `preview` label so previews are opt-in per PR) generates `Application` `preview-<repo>-pr-<number>`; every push re-syncs it; closing the PR prunes everything. No CI step creates or deletes environments — CI only builds the image (the Tekton `app-ci` pipeline) and the generator picks up the new tag via the PR's head SHA.
 - **Isolation is tiered by what the PR changes**:
   - *Application PRs* (the common case) get a **namespace-scoped preview** — namespace `preview-pr-<number>`, standard tenant guardrails (ResourceQuota, LimitRange, NetworkPolicy, baseline PodSecurity), TTL-labeled
   - *PRs that change cluster-scoped machinery* (operators, CRDs, webhooks) get a **vcluster-backed preview** (ADR-0016), because a namespace cannot contain them
@@ -62,3 +62,7 @@ Where the shipped package differs from the sketch above, and why:
 - **`adhar.io/plane: preview`** is a third value of the ADR-0023 placement label; the
   `require-namespace-plane-label` policy was widened to `control | data | preview` so ephemeral
   namespaces do not show as governance violations.
+
+## Status note (2026-12-08)
+
+The package directory is now `application/adhar-preview-environments`, with its Kyverno guardrails split into a sibling element `adhar-preview-environments-kyverno`. Both are enabled in production and off locally. The CI that builds preview images is the Tekton `app-ci` pipeline of `application/adhar-supply-chain`, as the implementation notes above already say. Preview hostnames are policed too: `adhar-tenant-route-hostnames` (2026-12-01) admits `<repo>-pr-<n>.<domain>` only from a `preview-<repo>-<n>` namespace labelled `adhar.io/plane: preview`.

@@ -12,8 +12,9 @@ cannot isolate — CRDs, admission webhooks, cluster-scoped RBAC, and API-server
 reusing the host's capacity. It is the isolation boundary for *Kubernetes itself* (namespaces
 isolate workloads; vclusters isolate the cluster), the **local data plane** of ADR-0023, and the
 laptop-weight backing for a `Cluster` "give me a cluster" claim (ADR-0005 / ADR-0007).
-This doc documents the shipped `core/vcluster` package as built and how it wires into the rest of
-the platform.
+This doc documents the shipped `core/vcluster` package, the DataPlane controller's `mode: vcluster`
+path and the self-service `Cluster` vcluster Composition as built, and how they wire into the rest
+of the platform.
 
 ## 1. Package layout
 
@@ -21,15 +22,16 @@ The package is a standard Adhar GitOps package under `platform/stack/packages/co
 
 | File | Responsibility |
 |---|---|
-| `values.yaml` | The single Helm value override the platform sets (ingress off). |
+| `values.yaml` | The Helm value overrides the platform sets (ingress off; syncer CPU request 80m). |
 | `generate-manifests.sh` | `helm template` the upstream chart → `manifests/install.yaml`. |
 | `manifests/install.yaml` | Auto-generated, GitOps-applied render of the vcluster control plane. |
+| `adhar-package.yaml` | Marketplace contract (ADR-0014), incl. its `verification:` evidence. |
 | `.gitkeep` / `manifests/.gitkeep` | Keep the (otherwise generated) tree in git. |
 
 `generate-manifests.sh` pins the chart and renders it into the shared `adhar-system` namespace:
 
 ```bash
-CHART_VERSION="0.34.1"
+CHART_VERSION="0.36.1"
 helm repo add loft https://charts.loft.sh --force-update
 helm repo update loft
 helm template --namespace adhar-system vcluster loft/vcluster \
@@ -48,6 +50,12 @@ chain). To bump vCluster, re-run the script and commit the regenerated `install.
 controlPlane:
   ingress:
     enabled: false
+  # cpu request 200m -> 80m: the syncer measured max 50m on the AWS cluster
+  # (2026-10-24), the request was 4x use.
+  statefulSet:
+    resources:
+      requests:
+        cpu: 80m
 ```
 
 The rendered `ingress` block confirms it (`enabled: false`, with the chart's stray nginx
@@ -61,7 +69,7 @@ chart's own ingress path is never used.
 
 - **ServiceAccounts** `vc-vcluster` (the syncer identity) and `vc-workload-vcluster` (identity
   stamped onto synced workload pods on the host).
-- **`vc-config-vcluster` Secret** — the full `vcluster.yaml` config (base64), mounted at
+- **`vc-config-vcluster` Secret** — the full vcluster config (key `config.yaml`, base64), mounted at
   `/var/lib/vcluster`; its hash is pinned into the StatefulSet pod annotation
   `vClusterConfigHash` so a config change rolls the pod.
 - **RBAC** (§4).
@@ -73,7 +81,7 @@ chart's own ingress path is never used.
 
 | Area | Setting | Effect |
 |---|---|---|
-| Distro | `distro.k8s` image `ghcr.io/loft-sh/kubernetes:v1.35.0` | API server / controller-manager run **embedded in the syncer** (real upstream k8s, v1.35.0). |
+| Distro | `distro.k8s` image `ghcr.io/loft-sh/kubernetes:v1.36.0` | API server / controller-manager run **embedded in the syncer** (real upstream k8s, v1.36.0). |
 | Backing store | `backingStore.database.embedded`, `.etcd.deploy`, `.external` all **false** | Default embedded datastore, persisted to the `data` PVC (§3) — SQLite/embedded, no separate etcd pod. |
 | CoreDNS | `coredns.enabled: true`, `embedded: false` | The vcluster runs its **own** CoreDNS deployment (`k8s-app: vcluster-kube-dns`). |
 | Networking | `podCIDR: 10.244.0.0/16`, `clusterDomain: cluster.local`, `proxyKubelets.byHostname/byIP: true` | Virtual pod network; kubelet calls (logs/exec) proxied through the syncer. |
@@ -106,10 +114,10 @@ projected, packages must be *tested* in a vcluster before being certified "runs 
 `StatefulSet/vcluster` (`replicas: 1`, `serviceName: vcluster-headless`,
 `podManagementPolicy: Parallel`, `serviceAccountName: vc-vcluster`):
 
-- **initContainer `kubernetes`** (`ghcr.io/loft-sh/kubernetes:v1.35.0`) copies the k8s binaries
+- **initContainer `kubernetes`** (`ghcr.io/loft-sh/kubernetes:v1.36.0`) copies the k8s binaries
   into the shared `binaries` emptyDir — this is where the **virtual API-server version** comes
   from, independent of the host Kind node version (ADR-0016's version-skew testing story).
-- **container `syncer`** (`ghcr.io/loft-sh/vcluster-pro:0.34.1`): serves the API on `:8443`
+- **container `syncer`** (`ghcr.io/loft-sh/vcluster-pro:0.36.1`): serves the API on `:8443`
   (`/healthz` liveness, `/readyz` readiness + startup probe, HTTPS). Env includes `VCLUSTER_NAME`,
   `POD_NAME/IP`, `NODE_NAME/IP` (downward API). `securityContext: runAsUser/Group 0`,
   `allowPrivilegeEscalation: false`.
@@ -117,7 +125,7 @@ projected, packages must be *tested* in a vcluster before being certified "runs 
   `persistentVolumeClaimRetentionPolicy.whenDeleted: Retain` — the embedded datastore lives here;
   on the local Kind host this binds to `local-path`. Plus emptyDirs `binaries`, `certs`, `tmp`,
   `helm-cache`, and the `vcluster-config` secret mount.
-- **Footprint (fits the 8-CPU local profile, ADR-0012):** `requests cpu:200m mem:256Mi`,
+- **Footprint (fits the 8-CPU local profile, ADR-0012):** `requests cpu:80m mem:256Mi ephemeral-storage:1Gi` (CPU lowered from the chart's 200m in `values.yaml`),
   `limits mem:4Gi ephemeral-storage:10Gi`. One helm-sized control plane, seconds to start —
   namespace-grade cost for cluster-grade isolation.
 
@@ -138,50 +146,62 @@ cluster-scoped objects:
 
 ## 5. ApplicationSet wiring & enablement
 
-vcluster is a **wired but `enabled`-gated** package in the local/production generators and
-**enabled** in development — matching the ADR ("shipped in `core/vcluster`; Composition wiring
-lands with Roadmap Phase 2"):
+vcluster is a **wired, `enabled`-gated** package: off in the curated local core, **on in production**
+(and dev):
 
 | Generator element source | `enabled` | `manifestPath` |
 |---|---|---|
-| `platform/stack/adhar-appset-local.yaml` (L212) | `"false"` | `core/vcluster/manifests` |
-| `platform/stack/environments/local/config.yaml` (L198) | `"false"` | `core/vcluster/manifests` |
-| `platform/stack/environments/prod/config.yaml` (L198) | `"false"` | `core/vcluster/manifests` |
-| `platform/stack/environments/dev/config.yaml` (L14) | `true` | `core/vcluster` |
+| `platform/stack/adhar-appset-local.yaml` | `"false"` | `core/vcluster/manifests` |
+| `platform/stack/adhar-appset-production.yaml` | `"true"` | `core/vcluster/manifests` |
+| `platform/stack/environments/local/config.yaml` | `"false"` | `core/vcluster/manifests` |
+| `platform/stack/environments/prod/config.yaml` | `"true"` | `core/vcluster/manifests` |
+| `platform/stack/environments/dev/config.yaml` | `true` | `core/vcluster` (older unquoted shape; dev/test configs are not under the parity test) |
 
-All target `namespace: adhar-system`, `category: core`. Flipping `enabled: "true"` on the element
-(a Gitea commit; kubectl edits are reverted by ArgoCD selfHeal) is what turns the package on — the
-standard package-lifecycle path (ADR-0014). The ApplicationSet `selector` on `enabled: "true"`
-keeps it out of the curated local core until opted in.
+All target `namespace: adhar-system`, `category: core`. `adhar stack enable vcluster` (then
+`adhar upgrade`) is what turns the package on locally — the standard package-lifecycle path
+(ADR-0014; a kubectl edit is reverted by ArgoCD selfHeal). The ApplicationSet `selector` on
+`enabled: "true"` keeps it out of the curated local core until opted in.
 
-## 6. Relationship to ADR-0023 (control/data-plane separation)
+Note that this package and the two paths below are **independent installs of the same chart**:
+the package runs one `vcluster` in `adhar-system`; each data plane and each self-service
+`Cluster` gets its own vcluster in its own namespace, whether or not the package is enabled.
 
-vcluster is the **T1 (local) data plane** in the fleet design. In [ADR-0023](../adr/0023-control-dataplane-separation.md)
-/ [design 0023](0023-control-dataplane-separation.md):
+## 6. Relationship to ADR-0023 (control/data-plane separation) — built
 
-- The `DataPlaneReconciler`'s `ensureInfra` phase, for `spec.infrastructure.mode: vcluster`
-  (`InfraModeVCluster`), helm-renders this same vcluster chart into a data-plane namespace on the
-  control plane, waits for the StatefulSet, and reads its kubeconfig secret to build a client
-  (design 0023 §2.2, §7).
+vcluster is the **T1 (local) data plane** in the fleet design, and the path is implemented in
+`platform/controllers/dataplane/` ([ADR-0023](../adr/0023-control-dataplane-separation.md)
+/ [design 0023](0023-control-dataplane-separation.md)):
+
+- `DataPlaneReconciler.ensureInfra` dispatches on `spec.infrastructure.mode`; for `vcluster`,
+  `ensureVCluster` (`infra.go`) applies an **Argo CD Application** `dp-<name>-vcluster` that
+  installs the same `loft/vcluster` chart (`vclusterChartVersion = "0.36.1"`, kept in step with
+  this package) into the host namespace `dp-<name>` — through Argo CD rather than Helm-in-process,
+  so the install is visible, retried and cascade-deleted with the Application. It then waits for
+  vcluster's `vc-<name>` kubeconfig Secret and mirrors it for the rest of the controller.
 - The host stays the **control plane** (platform services in `adhar-system`); the vcluster is the
-  **data plane** where application packages actually run — so "apps run on a data plane" holds
-  even on a laptop, and the T3 registration/placement/agent code paths are exercised at T1
-  (ADR-0023 decision point 5, parity). `adhar up --single` collapses the roles for constrained
-  machines (design 0023 §7.5).
-- The vcluster is registered as an **ArgoCD destination cluster** (`ensureArgoRegistration`) with
-  placement labels; the workload ApplicationSet places app packages onto it while the control
-  appset keeps platform services on the host.
+  **data plane** where application packages run — so "apps run on a data plane" holds even on a
+  laptop, and the registration/placement code paths are exercised at T1 (ADR-0023 decision
+  point 5, parity).
+- The vcluster is registered as an **ArgoCD destination cluster** (`ensureArgoRegistration`,
+  `register.go`) with placement labels including `adhar.io/dataplane-mode: vcluster`; the
+  `adhar-workload-clusters` ApplicationSet (`platform/stack/adhar-appset-workload.yaml`) places
+  the thin agent set onto it (vcluster planes get `metrics.k8s.io` from vcluster's own
+  metrics-server proxy rather than a metrics-server package).
 
-## 7. Relationship to ADR-0005 / ADR-0007 (one API across sizes)
+## 7. Relationship to ADR-0005 / ADR-0007 (one API across sizes) — built
 
 The vcluster is the ephemeral/local realization of the durable `Cluster` abstraction.
 `platform/controlplane/configuration/xrd/cluster.xrd.yaml` defines
-`clusters.platform.adhar.io` (`kind: Cluster`, `scope: Namespaced`, `v1alpha1`).
-Per ADR-0016, `Cluster` gains a vcluster-backed Composition so the same claim shape
-resolves to a **vcluster** locally / for ephemeral needs and to **EKS/AKS/GKE** for durable
-workload clusters — provider-appropriate weight on ADR-0007's declarative path. That Composition
-is the "Composition wiring" the ADR defers to Roadmap Phase 2; the *package* (this control-plane
-chart) is what ships today.
+`clusters.platform.adhar.io` (`kind: Cluster`, `scope: Namespaced`, `v1alpha1`), and
+`platform/controlplane/configuration/compositions/cluster/vcluster.yaml` is the vcluster-backed
+Composition ADR-0016 deferred to Roadmap Phase 2: a team's `Cluster` with provider `VCLUSTER`
+composes a `<name>-info` ConfigMap and a provider-helm `Release` of `loft/vcluster` `0.36.1` **in
+the XR's own namespace** (a namespaced XR may not own cluster-scoped objects, and keeping the
+virtual control plane beside the team's other resources keeps its RBAC and quota inside the team
+boundary), exporting its kubeconfig as `vc-<name>` and enabling vcluster's metrics-server
+integration. The same claim shape resolves to EKS/AKS/GKE/DOKS/Civo k3s/Kind through the sibling
+compositions in `compositions/cluster/`. Its chart, version and values deliberately mirror the
+DataPlane controller so the self-service and operator paths produce the same vcluster.
 
 ## 8. Adjacent primitives (why vcluster, not the others)
 
@@ -197,7 +217,7 @@ chart) is what ships today.
   Ephemeral vclusters should be **rebuilt, not backed up**; a durable one must declare a real
   datastore/backup story (ADR-0021). Deleting the StatefulSet keeps the PVC (retention policy) —
   a stale PVC can shadow a fresh install; delete it explicitly to truly reset.
-- **Version skew:** the virtual API server is v1.35.0 (initContainer image) regardless of the host
+- **Version skew:** the virtual API server is v1.36.0 (initContainer image; the `Cluster` Composition can override the tag via `spec.parameters.version`) regardless of the host
   Kind version — intended, and the supported way to test workloads against an upcoming k8s minor.
 - **Sync edges:** disabled `toHost` resources (ingresses, namespaces, networkPolicies, PVs) and
   host-visible pod-name rewriting are the known fidelity gaps; certify packages *in* a vcluster.
@@ -211,9 +231,12 @@ chart) is what ships today.
   identical across `adhar-appset-local.yaml` and `environments/*/config.yaml` — the drift that
   test guards is exactly the four-row table in §5.
 - **Regeneration check (manual/CI):** re-running `generate-manifests.sh` with the pinned
-  `CHART_VERSION=0.34.1` must reproduce `manifests/install.yaml` byte-for-byte (modulo the config
+  `CHART_VERSION=0.36.1` must reproduce `manifests/install.yaml` byte-for-byte (modulo the config
   hash) — the guard against hand-edited renders.
-- **To add (with ADR-0023 M3):** an e2e assertion in `tests/e2e/bootstrap` that a sample app's
+- **DataPlane controller** unit tests (`platform/controllers/dataplane/*_test.go`) cover the
+  vcluster Application and registration; the vcluster DataPlane mode is live-verified on
+  DigitalOcean (vcluster and adopt Ready; composite untested).
+- **Still to add:** an e2e assertion in `tests/e2e/bootstrap` that a sample app's
   pods run inside the vcluster (data plane) and **not** directly in `adhar-system`, and that the
   vcluster StatefulSet reaches Ready — see design 0023 §10 (e2e T1).
 
@@ -221,14 +244,23 @@ chart) is what ships today.
 
 | Path | Responsibility |
 |---|---|
-| `platform/stack/packages/core/vcluster/values.yaml` | Sole override: `controlPlane.ingress.enabled: false`. |
-| `platform/stack/packages/core/vcluster/generate-manifests.sh` | Render `loft/vcluster` `0.34.1` → `manifests/install.yaml`. |
+| `platform/stack/packages/core/vcluster/values.yaml` | Overrides: `controlPlane.ingress.enabled: false`, syncer CPU request 80m. |
+| `platform/stack/packages/core/vcluster/generate-manifests.sh` | Render `loft/vcluster` `0.36.1` → `manifests/install.yaml`. |
 | `platform/stack/packages/core/vcluster/manifests/install.yaml` | Rendered control plane (SA/RBAC/Services/StatefulSet/config secret). |
-| `platform/stack/adhar-appset-local.yaml` (≈L212) | ApplicationSet generator element (`enabled: "false"`). |
-| `platform/stack/environments/{local,production}/config.yaml` (≈L198) | Env generator elements (`enabled: "false"`). |
-| `platform/stack/environments/dev/config.yaml` (≈L14) | Dev generator element (`enabled: true`). |
-| `platform/controlplane/configuration/xrd/cluster.xrd.yaml` | `Cluster` XRD the vcluster Composition will back (ADR-0005). |
-| `platform/controllers/dataplane/infra.go` (planned, design 0023) | `ensureInfra` `mode: vcluster` — renders this chart as the T1 data plane. |
+| `platform/stack/adhar-appset-{local,production}.yaml` | ApplicationSet generator element (`"false"` local / `"true"` production). |
+| `platform/stack/environments/{local,prod,dev}/config.yaml` | Env generator elements (local off; prod, dev on). |
+| `platform/controlplane/configuration/xrd/cluster.xrd.yaml` | `Cluster` XRD (ADR-0005). |
+| `platform/controlplane/configuration/compositions/cluster/vcluster.yaml` | Self-service vcluster `Cluster` Composition (provider-helm `Release`). |
+| `platform/controllers/dataplane/infra.go` | `ensureInfra` → `ensureVCluster`: Argo CD Application installing the chart into `dp-<name>`. |
+| `platform/controllers/dataplane/register.go` | `ensureArgoRegistration` — the vcluster as an Argo CD destination with placement labels. |
+| `platform/stack/adhar-appset-workload.yaml` | `adhar-workload-clusters` ApplicationSet placing the agent set onto registered planes. |
 | `platform/stack/packages/core/Kamaji/` | Hosted-control-plane alternative for node-pool multi-tenancy. |
 </content>
 </invoke>
+
+## 12. Drift from the ADR (as-built notes)
+
+- **Composition wiring has landed.** ADR-0016 shipped the package and deferred "Composition wiring" to Roadmap Phase 2; both halves now exist — the DataPlane controller's `mode: vcluster` (operator-driven, cluster-scoped `DataPlane`) and the `compositions/cluster/vcluster.yaml` Composition (self-service, namespaced `Cluster`).
+- **Three installs of one chart.** The ADR speaks of *the* vcluster package; as built the `core/vcluster` package (one vcluster in `adhar-system`), the DataPlane controller (`dp-<name>`) and the Composition (the XR's namespace) each install `loft/vcluster` 0.36.1 independently. They are kept in step by hand-pinned versions in three places (`generate-manifests.sh`, `infra.go`, the Composition) — no test pins them equal.
+- **The package is on in production, off locally.** The ADR's framing is "local-first", but in the shipped profiles the standalone package is enabled in production and opt-in in the local core; local data-plane vclusters come from a `DataPlane`/`Cluster` object, not from the package.
+- **The DataPlane controller installs through Argo CD, not `helm template` in-process** as design 0023 originally sketched.

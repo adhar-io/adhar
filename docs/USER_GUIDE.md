@@ -18,16 +18,17 @@ New here? [Getting Started](GETTING_STARTED.md) gets you a platform in 10 minute
 10. [Observe what is running](#10-observe-what-is-running)
 11. [Secrets and policy](#11-secrets-and-policy)
 12. [Operate the platform](#12-operate-the-platform)
-13. [Troubleshooting](#13-troubleshooting)
-14. [Where to go next](#14-where-to-go-next)
+13. [Run workflows](#13-run-workflows)
+14. [Troubleshooting](#14-troubleshooting)
+15. [Where to go next](#15-where-to-go-next)
 
 ## 1. How the platform works
 
 Four facts explain almost everything you will hit.
 
-- **Git is the write path.** The platform's desired state lives in three Gitea repositories under the `adhar` org — `packages` (rendered manifests for every package), `environments` (the package set per environment) and `templates` (service scaffolding). ArgoCD reconciles from them with `selfHeal` on, so a `kubectl edit` on a managed object is reverted within a minute. Change Git instead.
-- **Everything is a package behind an `enabled` flag.** 100+ packages, wired as ApplicationSet entries (a few packages ship more than one variant). The local profile enables a curated subset; production enables most of the catalogue. `adhar stack list` shows the live numbers.
-- **One namespace.** Every platform package installs into `adhar-system` (ADR-0011). The single exception is `buildpack` (kpack), which keeps `kpack-system` because kpack's and Cosign's webhooks both hardcode the same Secret name. Your applications get their own namespaces.
+- **Git is the write path.** The platform's desired state lives in Gitea repositories under the `adhar` org — `packages` (rendered manifests for every package, plus the profile's ApplicationSet as `applicationset.yaml`) and `environments` (the package set per environment); `adhar-templates` (service scaffolding) is a pull mirror of [github.com/adhar-io/adhar-templates](https://github.com/adhar-io/adhar-templates). ArgoCD reconciles from them with `selfHeal` on, so a `kubectl edit` on a managed object is reverted within a minute. Change Git instead.
+- **Everything is a package behind an `enabled` flag.** 105 packages, wired as 115 ApplicationSet entries (a few packages ship more than one variant). The local profile enables a curated 20; production enables 84. `adhar stack list` shows the live numbers for your build.
+- **One namespace.** Every platform package installs into `adhar-system` (ADR-0011) — kpack included, since 2026-09-19. Your applications get their own namespaces.
 - **Self-service infrastructure is a Kubernetes API.** Databases, clusters, networks and environments are requested as namespaced Crossplane composite resources (`Database`, `Cluster`, …) in *your* namespace, so ordinary RBAC decides who may ask for what.
 
 ## 2. Find your way around
@@ -49,18 +50,28 @@ Every UI is a subdomain of the platform host on the shared Cilium Gateway. Local
 | Keycloak | `https://keycloak.adhar.localtest.me:8443` | Identity provider for every other service |
 | Grafana | `https://grafana.adhar.localtest.me:8443` | Metrics, logs, traces, cost |
 | Prometheus | `https://prometheus.adhar.localtest.me:8443` | Raw metric queries |
-| Headlamp | `https://headlamp.adhar.localtest.me:8443` | Kubernetes UI |
-| Hubble | `https://hubble.adhar.localtest.me:8443` | Live network flows |
 | Harbor | `https://harbor.adhar.localtest.me:8443` | Container registry (signed + scanned) |
 | Nexus | `https://nexus.adhar.localtest.me:8443` | Language artifact repository |
 | Tekton | `https://tekton.adhar.localtest.me:8443` | CI pipeline runs |
-| LibreDB Studio | `https://libredb.adhar.localtest.me:8443` | Browser SQL IDE — see [§7](#7-query-the-platforms-data) |
+| Kargo | `https://kargo.adhar.localtest.me:8443` | Promotions between environments |
+| Argo Rollouts | `https://argo-rollout.adhar.localtest.me:8443` | Progressive delivery |
 | RustFS | `https://rustfs.adhar.localtest.me:8443` | S3-compatible object storage (the platform store) |
-| Kafka UI | `https://kafka-ui.adhar.localtest.me:8443` | Topics and consumer groups |
-| Loki / Mimir / Tempo | `https://{loki,mimir,tempo}.adhar.localtest.me:8443` | Log, metric and trace backends (use Grafana normally) |
-| Policy Reporter | `https://policy-reporter.adhar.localtest.me:8443` | Kyverno policy results |
 
-Other packages join the same pattern when enabled — `openbao`, `kargo`, `argo-workflows`, `opencost`, `kubeflow`, `trino`, `coder`, `ai`, `mcp`, `vllm`, `agent` and more. The authoritative list for *your* platform:
+**Also enabled in the production profile** (among others):
+
+| Service | URL | What it is |
+| --- | --- | --- |
+| Temporal | `https://temporal.<host>` | Durable-workflow UI (platform staff, read-only); opt-in locally from the Console's Marketplace |
+| Headlamp | `https://headlamp.<host>` | Kubernetes UI |
+| Hubble | `https://hubble.<host>` | Live network flows |
+| LibreDB Studio | `https://libredb.<host>` | Browser SQL IDE — see [§7](#7-query-the-platforms-data) |
+| Kafka UI | `https://kafka-ui.<host>` | Topics and consumer groups |
+| Loki / Mimir / Tempo | `https://{loki,mimir,tempo}.<host>` | Log, metric and trace backends (use Grafana normally) |
+| Policy Reporter | `https://policy-reporter.<host>` | Kyverno policy results |
+| OpenBao | `https://openbao.<host>` | Secrets backend |
+| Argo Workflows | `https://argo-workflows.<host>` | Workflow runs — see [§13](#13-run-workflows) |
+
+Other packages join the same pattern when enabled — `opencost`, `trino`, `coder`, `ai`, `mcp`, `agent`, `volcano` and more. The authoritative list for *your* platform:
 
 ```bash
 kubectl get httproute -A -o custom-columns=NAME:.metadata.name,HOST:.spec.hostnames[*]
@@ -124,12 +135,12 @@ click once; you will not type a password.
 ```bash
 adhar get secrets                 # everything the CLI knows about
 adhar get secrets -p <service>    # argocd | gitea | keycloak | adhar-console
-                                  # vault | postgres | redis | harbor | rustfs
+                                  # openbao | vault | postgres | redis | harbor | rustfs
 ```
 
 ## 3. The CLI
 
-`adhar --help` lists 36 top-level commands grouped as Develop / Observe / Operate / Administer / Utilities. These are the ones you will reach for.
+`adhar --help` lists 45 top-level commands (plus `help` and `completion`) grouped as Develop / Observe / Operate / Administer / Utilities. These are the ones you will reach for.
 
 ### Lifecycle
 
@@ -149,6 +160,7 @@ adhar get apps               # workload readiness — Deployments/StatefulSets (
 adhar get all                # comprehensive overview
 adhar get secrets [-p svc]   # credentials
 adhar get dataplanes         # workload clusters registered with the control plane
+adhar get agents             # AI agent workloads and what each one may do
 adhar health                 # platform health checks
 ```
 
@@ -202,7 +214,7 @@ as the next `-r<n>`, and the process exit code is the run's (`-o json` prints th
 outcome). The job itself changes through Git; the hold annotation is the one
 thing an operator sets by hand.
 
-Where Volcano is installed (opt-in; design 0025 Phase 2), a partitioned job runs
+Where Volcano is installed (on in the production profile, off locally; design 0025 Phase 2), a partitioned job runs
 as a Volcano Job whose manager and workers start together or not at all. `runs`
 then gains a GANG column (PodGroup phase and pods started of the gang size),
 a run waiting for its queue says why, `stop`/`resume` send Volcano's `AbortJob`/
@@ -264,7 +276,14 @@ adhar stack status           # how converged the platform is, and what is not re
 adhar stack describe nexus   # one package: contract, live state, dependencies
 adhar stack enable harbor    # edit the stack (you review and push), then: adhar upgrade
 adhar stack conflicts        # packages that must not both be on
+adhar stack export ./stack   # write the stack built into this binary to a directory you can edit
 ```
+
+The stack is **built into the `adhar` binary**, which is read-only: `enable`/`disable`
+refuse to edit it and point you at `adhar stack export <dir>`; then pass
+`--stack-dir <dir>` (or set `ADHAR_STACK_DIR`) to `adhar stack` and `adhar upgrade`.
+In a source checkout, pass `--stack-dir platform/stack` — a checkout is not picked up
+automatically.
 
 `adhar stack` is the platform's packages; `adhar application` is yours. See
 [Customization §1](CUSTOMIZATION.md#1-enable-or-disable-a-package).
@@ -280,7 +299,21 @@ adhar ai chat                # interactive, with this cluster in context
 ```
 
 Read-only, and routed through the cluster's own AI data plane rather than a vendor
-API — see [§8](#8-use-the-ai-layer).
+API — see [§8](#8-use-the-ai-layer). `adhar ai models list|add|remove` manages the
+models the platform hosts itself.
+
+### Workflows
+
+```bash
+adhar workflow list                          # Argo Workflows runs in your namespace
+adhar workflow submit --from template/nightly-report -p date=2026-12-08
+adhar workflow watch <run>                   # live node tree
+adhar workflow approve <run> --comment "ok"  # an approval gate
+adhar workflow cron list -A                  # schedules
+adhar workflow archive list --since 7d       # finished runs kept by argo-server
+```
+
+See [§13](#13-run-workflows).
 
 ### Scripting the CLI
 
@@ -308,6 +341,7 @@ Redirect stderr when you want the payload alone: `adhar get status -o json 2>/de
 ### Applications
 
 ```bash
+adhar application templates      # the golden paths this platform offers
 adhar application deploy <name> --template <t> | --repo <url> [--path p] [--wait]
 adhar application list [-A] [-l <selector>]
 adhar application status <name> [--detailed]
@@ -353,7 +387,7 @@ adhar push <name> --git-url <url> [--subpath dir] [--wait]
 adhar service new --name <name> --git-url <url> [--wait]
 ```
 
-Both drive the Tekton supply chain: build with buildpacks → scan with Trivy → sign with Cosign → push to Harbor → deploy through GitOps.
+Both drive the Tekton supply chain: build with buildpacks → push to Harbor → scan with Trivy → sign with Cosign → deploy through GitOps.
 
 ### Clusters and environments
 
@@ -401,38 +435,19 @@ adhar application deploy my-app --repo https://github.com/org/repo --path manife
 
 Fastest way to get something running. The cluster now depends on that repo being reachable.
 
-### b) Instantiate a CLI template
+### b) Instantiate a golden-path template (CLI)
 
 ```bash
-adhar application deploy my-app --template microservice --namespace my-app
+adhar application templates                     # what this platform offers
+adhar application templates springboot-web-service   # one template's parameters
+adhar application deploy orders --template springboot-web-service --wait   # --param key=value for its parameters
 ```
 
-Fetches `<template>.yaml` from the Gitea `templates` repo (`basic-git`, `microservice`, `frontend`), substitutes `${APP_NAME}` / `${APP_NAMESPACE}` and creates a `Application`. Crossplane expands it into the ArgoCD Application. The Console instantiates the same templates, so CLI and portal agree.
+Templates live in the Gitea repository `adhar/adhar-templates`, which bootstrap creates as a **pull mirror** of [github.com/adhar-io/adhar-templates](https://github.com/adhar-io/adhar-templates), so the templates on offer track upstream without a platform release. Each is a Backstage-style `templates/<id>/template.yaml` plus a `skeleton/` tree; instantiating one renders the skeleton into a **new Gitea repository** and wires it to Argo CD. "No templates available" almost always means the mirror could not be created (no egress), not a broken page.
 
 ### c) Scaffold a golden path in the Console
 
-The Console ships four golden paths. Each one creates a **real Gitea repository** with a working, hardened skeleton, then wires it to ArgoCD:
-
-| Golden path | Parameters | What you get |
-| --- | --- | --- |
-| `microservice` | `name`, `owner` | Go 1.24 service with `/healthz` + `/readyz`, graceful shutdown, JSON logs; multi-stage build to `distroless/static-debian12:nonroot`; Namespace/Deployment/Service/HTTPRoute, hardened (probes, requests+limits, non-root, drop ALL, RuntimeDefault); `preview/` overlay |
-| `frontend` | `name`, `owner` | `nginx-unprivileged:1.27-alpine` static site on :8080 with `/healthz` and SPA fallback; same manifest set; `preview/` overlay |
-| `data-pipeline` | `name`, `owner`, `description`, `sourceConnector` (postgres/mysql/s3/rest-api/kafka), `targetTable` | Dagster job → Iceberg REST catalog → dbt-trino models; Dagster webserver + Service + HTTPRoute, catalog ConfigMap, daily 06:00 CronJob; `preview/` overlay |
-| `ml` | `name`, `owner`, `description`, `modelName`, `framework` (scikit-learn/xgboost/pytorch), `trainingSchedule` | Kubeflow Pipelines v2 training pipeline, FastAPI model server, retraining CronJob — see below; `preview/` overlay |
-
-Every skeleton also emits a Backstage `catalog-info.yaml` (Component + System, TechDocs, ArgoCD and Kubernetes annotations) and `mkdocs.yml` + `docs/`, and every scaffolded service is reachable at `https://<name>.<host>` once its image is built.
-
-The Console executes a scaffold through its own `POST /api/scaffold`, which creates the Gitea repo, commits the generated tree and opens the ArgoCD Application. That endpoint lives in the separate `adhar-io/adhar-console` image, so its request body is not documented here; the underlying mechanism in this repo is the Backstage scaffolder actions each template declares — `publish:gitea` (creates the repo, default branch `main`) and `adhar:create-argocd-app` (`argoInstance: adhar-controlplane`, `projectName: default`, `path: manifests`).
-
-**The `ml` golden path in detail.** It is the one path that does *not* use `adhar:create-argocd-app`; instead the skeleton ships `.adhar/app.yaml`, a `Application`, and the platform's `adhar-services` ApplicationSet adopts any org repo carrying that descriptor. You get:
-
-- `pipelines/pipeline.py` — a KFP v2 pipeline (`kfp==2.11.0`) with two components: `load_data` (a scikit-learn sample dataset → parquet, **the placeholder you replace** with a real extract, e.g. the Iceberg table from the `data-pipeline` path) and `train_model` (RandomForest, logging `accuracy` / `f1` / `roc_auc`, `joblib.dump` to `Output[Model]`). Compile with `python pipelines/pipeline.py`; submit with `kfp --endpoint "$KFP_ENDPOINT" run create --experiment-name <modelName> --package-file pipelines/pipeline.yaml`.
-- **Artifacts on the platform object store (RustFS).** KFP v2's pipeline root is the shared `data/rustfs` store (`mlpipeline` bucket), so `Output[Model]` *is* the model registry entry — versioned per run, addressable as an `s3://` URI on the run's artifact page. MLflow is in the catalogue (`data/mlflow`) but off by default; to use it, `adhar stack enable mlflow`, then set `MLFLOW_TRACKING_URI` in the ConfigMap and uncomment the `mlflow.log_*` calls.
-- `serving/main.py` — FastAPI model server on :8080 with `/healthz`, `/readyz` and `POST /predict` taking `{"features": [...]}`. It downloads the model from `MODEL_URI` via boto3 at first use. **With `MODEL_URI` unset it serves a deterministic stub and still reports ready**, so the Deployment and every PR preview are green from the first commit.
-- `manifests/cronjob.yaml` — the retraining job, default `0 3 * * 0` (weekly, Sunday 03:00 UTC), `concurrencyPolicy: Forbid`. It does **not** train adhar-controlplane: it submits the compiled pipeline to Kubeflow Pipelines so runs are tracked and artifacts land in the platform store.
-- ConfigMap `<name>-model` carrying `MODEL_NAME`, `MODEL_VERSION`, `MODEL_URI`, `S3_ENDPOINT`, `KFP_ENDPOINT`, `KFP_EXPERIMENT`, `TRAINING_FRAMEWORK`.
-
-What **you** must supply: a real `load_data`, object-store credentials as an ExternalSecret named `<name>-object-store` (keys `accesskey` / `secretkey`; the reference is `optional: true`, so the server starts without it), and a first image build. KServe is shipped as an opt-in swap at `serving/kserve-inferenceservice.yaml` — it is deliberately outside `manifests/` because the platform ships no KServe package.
+The Console's *Create* page instantiates the same templates with the same renderer, so CLI and portal produce the same repository byte for byte. The collection covers web services (Spring Boot, Quarkus, Go, Node.js, Python), single-page and full-stack apps (React, Angular, TanStack Start), functions on Knative (Go, Java, Node.js, Python, Deno), Spring Batch jobs (including partitioned), a Spring Boot Temporal worker, an API gateway and an AI agent service — run `adhar application templates` for the current list. Skeletons ship hardened manifests, a `catalog-info.yaml`, docs, and a `preview/` overlay where previews apply; those that carry an `.adhar/app.yaml` descriptor are adopted into the control plane by the platform's `adhar-services` ApplicationSet.
 
 ### d) `CustomPackage` for team workloads
 
@@ -440,7 +455,7 @@ The platform-native path: your app manifest is pushed into Gitea, so the cluster
 
 ### Paved-road CI
 
-A repo carrying `.adhar/app.yaml` is adopted by the `adhar-services` ApplicationSet. A push then fires the supply-chain package's Tekton `app-ci` EventListener through a Gitea webhook: build (buildpacks or Dockerfile) → Cosign sign → Trivy scan → push to Harbor as **both `:latest` and `:<commit sha>`** → open a version-bump PR against the `environments` repo → report status back to the commit. A `pull_request` trigger builds the head of any PR labelled `preview`, with no writeback to `main`.
+A repo carrying `.adhar/app.yaml` is adopted by the `adhar-services` ApplicationSet. A push then fires the `adhar-supply-chain` package's Tekton `app-ci` EventListener through a Gitea webhook: clone → build with buildpacks and push to Harbor as **both `:latest` and `:<commit sha>`** → in parallel: tests, gitleaks, Trivy source and image scans (judged by the scan gate under the project's scan policy) and a Syft SBOM → Cosign sign (only once every gate passed) → SBOM attestation → verify → GitOps writeback (the built SHA, pushed with `[skip ci]`) → a summary reported back to the commit. A `pull_request` trigger builds the head of any PR labelled `preview`, with no writeback to `main`.
 
 ## 5. Preview a pull request
 
@@ -529,11 +544,12 @@ metadata:
   namespace: team-orders
 spec:
   parameters:
-    engine: postgres
-    size: small
+    engine: postgresql
+    engineVersion: "16"
+    storageSize: 20Gi
 ```
 
-Locally this becomes a CNPG PostgreSQL cluster; on AWS the same request becomes RDS. The shipped APIs include `Cluster`, `Application`, `Database`, `Network`, `Logging`, `Environment` and `PlatformConfig`, each backed by one composition per implementation. Working examples are in `examples/`; the full catalogue and conventions are in [Control Plane](CONTROL_PLANE.md).
+With no selector this gets the XRD's local default — a CNPG PostgreSQL cluster with backups into the object store; select `provider: aws` (via `spec.crossplane.compositionSelector`) and the same request becomes RDS. The 44 shipped APIs include `Database`, `Cache`, `Bucket`, `Topic`, `Queue`, `Search`, `Vector`, `Table`, `GraphDatabase`, `NoSqlDatabase`, `Cluster`, `Network`, `Function`, `BatchJob`, `Model`, the tenancy hierarchy (`Organisation`, `Team`, `Project`, `Environment`, `Application`, `Release`) and more, each backed by one composition per implementation. Working examples are in `examples/`; the full catalogue and conventions are in [Control Plane](CONTROL_PLANE.md).
 
 Or ask through the CLI, which fills in the boilerplate and the composition
 selection for the three requests developers make most:
@@ -547,7 +563,9 @@ adhar bucket create uploads                                  # S3 object storage
 `adhar cache` asks for a **Cache** — Valkey, the BSD-licensed drop-in for Redis,
 managed here by an operator that handles failover, scaling and metrics — and the
 connection details land in a `<name>-cache` Secret. Every standard Redis client
-works unchanged (`valkey://` and `redis://` are interchangeable). Replicas are
+works unchanged (`valkey://` and `redis://` are interchangeable). Locally the
+Valkey operator is opt-in (enable `valkey` from the Console's Marketplace), so turn it
+on before asking for a Cache there. Replicas are
 replicas per node; `--nodes` shards. `adhar bucket` asks for a **Bucket**
 (versioning, `--size` quota, `--expire-after` lifecycle; the data is kept when the
 Bucket is deleted unless `--keep-data=false`). Both name no composition and get
@@ -566,7 +584,7 @@ Workload clusters provisioned this way register themselves with ArgoCD and appea
 
 ## 7. Query the platform's data
 
-**LibreDB Studio** (`https://libredb.adhar.localtest.me:8443`) is a browser SQL IDE over 16 engines, enabled in the local, production and gitops profiles. Sign in with Keycloak — no separate account. Membership of `platform-admin`, `platform-engineer` or `admin` makes you a Studio admin (audit log, fleet health, the admin-only connections); every other realm user is a normal user.
+**LibreDB Studio** (`https://libredb.<host>`) is a browser SQL IDE over 16 engines, enabled in the production profile (off in the local one; `adhar stack enable libredb-studio`). Sign in with Keycloak — no separate account. Membership of `platform-admin`, `platform-engineer` or `admin` makes you a Studio admin (audit log, fleet health, the admin-only connections); every other realm user is a normal user.
 
 **13 platform datasources are pre-wired** and read-only in the UI — credentials are resolved server-side from the operators' own Secrets, so nobody has to copy a password anywhere:
 
@@ -601,17 +619,19 @@ OpenSearch no longer needs this: its package is operator-managed and generates `
 
 Studio re-reads its seed file on a 60-second cache, so the connections appear shortly after. Until then it logs one `Seed connection skipped` line per unresolved connection at ERROR level — expected, not a fault.
 
-The **Adhar AI RAG** connection is listed but ships no ExternalSecret on purpose: `adhar-ai` is opt-in, and an ExternalSecret whose remote key is absent fails and makes ArgoCD retry the Application forever. After enabling `adhar-ai`, add a `libredb-ds-adhar-ai` ExternalSecret by copying any of the shipped Postgres blocks in the package's `manifests/datasources.yaml`.
+The **Adhar AI RAG** connection is listed but ships no ExternalSecret on purpose: `adhar-ai` is off in the local profile, and an ExternalSecret whose remote key is absent fails and makes ArgoCD retry the Application forever. After enabling `adhar-ai`, add a `libredb-ds-adhar-ai` ExternalSecret by copying any of the shipped Postgres blocks in the package's `manifests/datasources.yaml`.
 
 ## 8. Use the AI layer
 
-The AI stack is **opt-in and disabled in every profile**. Nothing in the platform depends on it, and the platform runs unaffected while it is off or unkeyed. Three packages compose it:
+The AI stack is **on in the production profile and off in the local one**. Nothing else in the platform depends on it, and the platform runs unaffected while it is off or unkeyed. These packages compose it:
 
 | Package | Role | Endpoint |
 | --- | --- | --- |
 | `agentgateway` | The AI data plane — one proxy carrying identity, authorization, guardrails, budgets and telemetry for every LLM and MCP request | `https://ai.<host>/v1`, `https://mcp.<host>/mcp` |
+| `adhar-models` | The platform's **own models** (by default `qwen4` = `local/default`, `fast`, `embedding`) served on a models node pool by llama.cpp (CPU) or vLLM (GPU) — see [Host your own models](#host-your-own-models) | `local/<name>` through the gateway |
 | `adhar-ai` | The agent runtime and eight MCP tool servers | `https://agent.<host>` |
-| `vllm` | Optional self-hosted, OpenAI-compatible inference so prompts never leave the cluster | `http://vllm.adhar-system.svc.cluster.local:8000/v1` |
+| `k8sgpt`, `pr-agent` | Explains unhealthy objects; reviews every Gitea pull request — both through the gateway under their own identity | — |
+| `vllm`, `llm-d` | Opt-in (off in both profiles) self-hosted inference outside the `Model` path | `http://vllm.adhar-system.svc.cluster.local:8000/v1`, `local/*` |
 
 ### One endpoint, model-name routing
 
@@ -619,10 +639,11 @@ The AI stack is **opt-in and disabled in every profile**. Nothing in the platfor
 
 | Model name matches | Goes to |
 | --- | --- |
+| a platform Model's served name (`local/default`, `local/fast`, …) | that Model — each `Model` composes its own route |
 | `claude-*`, `anthropic/*` | Anthropic |
 | `gpt-*`, `o1-*`…`o9-*`, `chatgpt-*`, `openai/*` | OpenAI |
-| `local/*`, `vllm/*` | the adhar-controlplane vLLM |
-| anything else | Anthropic (the platform default posture) |
+| any other `local/*`, `vllm/*` | the opt-in llm-d router (503 when it is not installed) |
+| anything else | the platform's default model when models are on and no external provider is configured; otherwise the external provider (`globalSettings.ai.external`) |
 
 Neither hosted backend pins a model, so a new Claude or GPT model works the day it ships. Provider keys are read server-side from the `adhar-ai-llm` Secret and never reach a caller or a model context. In-cluster callers use `http://adhar-ai-gateway.adhar-system.svc.cluster.local:8080/v1`.
 
@@ -678,7 +699,7 @@ budget is metered in one place and the call is audited like any other.
 adhar auth login <you>       # the gateway's JWT policy is strict — no token, no service
 adhar ai key set             # give the platform its provider key (prompted, never echoed)
 adhar ai status              # data plane, key, runtime, MCP servers, inference, autonomy, session
-adhar ai models              # what --model may be set to, and which key slot each needs
+adhar ai models list         # what --model may be set to: served names, engine, node, readiness
 ```
 
 | Command | What it does |
@@ -689,6 +710,7 @@ adhar ai models              # what --model may be set to, and which key slot ea
 | `adhar ai diagnose [app]` | `agent` with the investigation spelled out — unhealthy pods → container states → crashed-container logs → events → Argo CD app |
 | `adhar ai explain kind/name` | What a live resource is for, and what its current status means here |
 | `adhar ai tools` | The tools a run may call, and which are writes |
+| `adhar ai models list` / `add` / `remove` | The models the platform serves — see [Host your own models](#host-your-own-models) |
 | `adhar ai mcp list` / `mcp call` | The federated MCP surface, checked from a terminal with no model in the loop |
 | `adhar ai autonomy` | The ladder, and the ceiling this platform grants |
 | `adhar ai budget` | The ceilings the gateway meters against |
@@ -728,7 +750,7 @@ adhar ai agent "metabase keeps OOMing — propose a fix" --autonomy suggest
 
 ### Turning it on
 
-1. Enable `adhar-ai` **and** `agentgateway` together — see [Customization §1](CUSTOMIZATION.md#1-enable-or-disable-a-package). agentgateway hard-depends on the eight MCP Services; if any is missing, its whole MCP backend is rejected at config-translation time until they appear (LLM routes are unaffected).
+1. On a cloud platform they are already on. Locally, enable `adhar-ai` **and** `agentgateway` together — see [Customization §1](CUSTOMIZATION.md#1-enable-or-disable-a-package). agentgateway hard-depends on the eight MCP Services; if any is missing, its whole MCP backend is rejected at config-translation time until they appear (LLM routes are unaffected).
 2. Put the keys in the secrets backend. **On a fresh platform, just export the key
    before `adhar up`** and there is no step 2 at all:
 
@@ -780,6 +802,41 @@ adhar ai agent "metabase keeps OOMing — propose a fix" --autonomy suggest
 
 Other provider layouts are documented in the package: `PROVIDER=openai` + `MODEL=gpt-4o`; `PROVIDER=azure` + `ENDPOINT` + a deployment name; `PROVIDER=openai-compatible` + `ENDPOINT`; `PROVIDER=ollama`.
 
+### Host your own models
+
+The platform serves open-weights models itself, as `Model` objects (`platform.adhar.io`, composed by `compositions/model/serving.yaml`). Each Model gets a weights cache, a serving Deployment and Service `model-<name>:8000` on the **models node pool** (label `adhar.io/node-pool=models`, taint `adhar.io/models=true:NoSchedule`), a ServiceMonitor and its own route on the AI gateway. `engine: auto` picks vLLM when a Ready models-pool node has a GPU, llama.cpp otherwise.
+
+The platform's catalog is declared in `config.yaml` and deployed by the `ai/adhar-models` package:
+
+```yaml
+globalSettings:
+  ai:
+    models:
+      enabled: true          # on by default on a cloud; off on kind whatever this says
+      placement: auto        # auto | gpu | cpu — auto takes a GPU node when the account has GPU quota
+      default: qwen4         # the catalog entry that also answers local/default
+      catalog: [qwen4, fast, embedding]
+    external:
+      enabled: false         # anthropic | openai | openrouter | openai-compatible as the secondary model
+```
+
+Re-run `adhar up -f config.yaml` to change the catalog on a running platform (`adhar upgrade` does not read the file). To add one model without touching the config:
+
+```bash
+adhar ai models list --available                       # built-in models and presets, with licence and memory needs
+adhar ai models add llama                              # a preset (gated: export ADHAR_HF_TOKEN, then adhar ai key set --provider huggingface)
+adhar ai models add coder --hf Qwen/Qwen3-Coder-30B-A3B-Instruct \
+    --gguf Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf --gguf-repo unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF
+adhar ai models add search --hf BAAI/bge-m3 --task embedding --served-name local/bge
+adhar ai models add coder --hf <repo> --dry-run        # print the Model, create nothing
+adhar ai models list --routes                          # how the gateway routes each name
+adhar ai models remove coder
+```
+
+`add` serves **any open model on Hugging Face**: before creating anything it checks the repository and revision exist (pinning the revision to a commit), the licence, whether it is gated, and the memory its weights need against the models-pool nodes. A model added this way lives in the cluster; to make it part of what a rebuilt platform serves, add it to `globalSettings.ai.models.catalog`.
+
+GPU and isolation: `infrastructure/gpu-operator` (NVIDIA driver, device plugin, MIG / time-slicing) and `infrastructure/kata-containers` (microVM RuntimeClasses) are off by default and turned on per cluster once a GPU or bare-metal pool exists — see [AI applications](#ai-applications-type-ai) below.
+
 ### Self-hosted inference (vLLM)
 
 `vllm` ships as three ApplicationSet entries from one directory. **Enable `vllm` plus exactly one profile** — both Deployments are named `vllm` and share one Service, so enabling both makes two Applications fight over the same object.
@@ -803,9 +860,9 @@ There is also a direct route at `https://vllm.<host>/v1` for curling from a lapt
 
 Locally, free headroom first: the CPU profile asks for 6Gi on top of the curated local profile, and cold start is image pull → ~1 GB model download → torch compile (all cached on the PVC, so the second start is fast). The GPU profile needs a GPU node pool with the NVIDIA device plugin advertising `nvidia.com/gpu` and nodes labelled `nvidia.com/gpu.present=true`; without it the pod stays `Pending` forever. Watch it in Grafana → *Platform* → **Adhar - vLLM Inference** (throughput, time-to-first-token, queue depth, KV-cache utilisation); sustained preemptions mean the KV cache is full. Gated models (Llama, Gemma) need a HuggingFace token at `secret/vllm/hf`, property `HF_TOKEN`, read through the `vault` ClusterSecretStore.
 
-### Self-hosted inference behind llm-d (the secondary model)
+### Self-hosted inference behind llm-d
 
-`vllm` above is the bare engine. **`llm-d`** is the platform's self-hosted model as the AI layer uses it: an endpoint-picker router with an agentgateway sidecar in front of vLLM, reached by naming a `local/*` model at `https://ai.<host>/v1` with your Keycloak token — governed, budgeted and attributed like every other call. Three entries from one directory; enable `llm-d` **plus exactly one profile**:
+`vllm` above is the bare engine. **`llm-d`** (opt-in, off in both profiles) is a distributed serving option: an endpoint-picker router with an agentgateway sidecar in front of vLLM, reached by naming a `local/*` model at `https://ai.<host>/v1` with your Keycloak token — governed, budgeted and attributed like every other call. Three entries from one directory; enable `llm-d` **plus exactly one profile**:
 
 | Entry | Model | Where it runs |
 | --- | --- | --- |
@@ -813,7 +870,7 @@ Locally, free headroom first: the CPU profile asks for 6Gi on top of the curated
 | `llm-d-cpu` | `Qwen/Qwen2.5-0.5B-Instruct` | any node — the development proof |
 | `llm-d-gpu` | **`Qwen/Qwen3.6-27B-FP8`** (`--max-model-len 32768`, tool calling on) | one GPU with ≥ 40 GB, on a `gpu-operator` node |
 
-Both profiles serve the alias **`local/default`**. The hosted key stays Adhar AI's **primary** provider; `local/default` is its **secondary** (`ADHAR_AI_LLM_SECONDARY_MODEL`): when the primary fails — unkeyed, down, 5xx after its retries — every agentic feature (chat, tasks, chores, journeys, retrieval rerank and rewrite) answers from the self-hosted model, and `GET https://ai.<host>/healthz` → `llm.answered_by` shows it. A budget or policy refusal is never retried there. `ADHAR_AI_LLM_PROVIDER=local` makes it primary instead.
+Both profiles serve the alias **`local/default`** — so enable llm-d only on a platform whose `adhar-models` does not already answer that name. The hosted key stays Adhar AI's **primary** provider; `local/default` is its **secondary** (`ADHAR_AI_LLM_SECONDARY_MODEL`): when the primary fails — unkeyed, down, 5xx after its retries — every agentic feature (chat, tasks, chores, journeys, retrieval rerank and rewrite) answers from the self-hosted model, and `GET https://ai.<host>/healthz` → `llm.answered_by` shows it. A budget or policy refusal is never retried there. `ADHAR_AI_LLM_PROVIDER=local` makes it primary instead.
 
 ```bash
 curl -s https://ai.<host>/v1/chat/completions -H "Authorization: Bearer $(adhar auth token)" \
@@ -855,7 +912,7 @@ The developer writes an ordinary Deployment with `nvidia.com/gpu: 1`; the type d
 
 ## 9. Check production readiness
 
-The `application/scorecards` package grades every service 0–100 (A–F) from real adhar-controlplane signals and surfaces it in the Console — a platform grade, a per-category breakdown and the full signal ledger. It is **enabled in production and gitops, off in the local core** (turn it on to see per-package readiness locally).
+The `application/adhar-scorecards` package grades every service 0–100 (A–F) from real adhar-controlplane signals and surfaces it in the Console — a platform grade, a per-category breakdown and the full signal ledger. It is **enabled in production and gitops, off in the local core** (turn it on to see per-package readiness locally).
 
 A CronJob runs every 30 minutes and writes ConfigMap `adhar-system/adhar-scorecards`.
 
@@ -931,9 +988,9 @@ spec:
 
 OpenBao initialises and unseals itself through an idempotent ArgoCD Sync-hook Job, storing the unseal key and root token in Secret `adhar-system/openbao-keys`. Keycloak groups map to OpenBao policies of the same name (`platform-admin`, `platform-developer`, `platform-viewer`). **Harden this before production**: where a cloud KMS exists, configure auto-unseal (`seal "awskms" {}` and friends), drop the init/unseal steps, and revoke the root token after creating scoped admin tokens. Secrets do not migrate from Vault automatically — export and re-import.
 
-**Policy.** Kyverno admits or rejects workloads; the denial message names the policy. Supply-chain policies (signature verification, no-`:latest`, registry allowlist) ship **twice** — an Audit pack enabled everywhere and an identical Enforce pack wired off — so Audit findings predict exactly what Enforce would block. Platform namespaces are excluded from every rule twice over, by name and by label, so flipping Enforce cannot brick the platform.
+**Policy.** Kyverno (1.20, CEL policy types only — `ValidatingPolicy`, `ImageValidatingPolicy`, …) admits or rejects workloads; the denial message names the policy. Supply-chain policies (signature verification, no-`:latest`, registry allowlist) ship **twice** — `adhar-supply-chain-policies` (Audit) and `adhar-supply-chain-policies-enforce` — both enabled in production and both off locally; the Audit findings predict exactly what Enforce blocks. Platform namespaces are excluded from every rule twice over, by name and by label, so flipping Enforce cannot brick the platform.
 
-**Images** should come from Harbor: Trivy scans and Cosign verification gate what runs.
+**Images** should come from Harbor: Trivy scans gate the build, and the `adhar-supply-chain-kyverno` ImageValidatingPolicy verifies Cosign signatures at admission.
 
 ## 12. Operate the platform
 
@@ -968,7 +1025,9 @@ With no config file `adhar up` creates a **local Kind** platform and runs the co
 | `--dev-password` | Set ArgoCD and Gitea admin passwords to `developer` |
 | `--kind-config <path>` | Custom Kind configuration file or URL |
 | `--extra-ports <map>` | Extra host ports, e.g. `'22:32222,9090:39090'` |
-| `-p, --package <path>` | Additional custom package locations (default `platform/stack`) |
+| `--name <n>` | Cluster name (default `adhar`); `adhar down --name` must match |
+| `--apps-timeout <d>` | How long to keep driving the platform apps to Synced + Healthy before exiting (default `30m`; `0` exits once the foundation is ready) |
+| `-p, --package <path>` | Custom package locations; a platform stack directory here replaces the stack built into `adhar` |
 | `-w, --watch` | Keep running and continuously sync directories (default on) |
 
 **Kubernetes version precedence**, highest first: an explicitly typed `--kube-version` → the environment's `kubeVersion` / `version` in `clusterConfig` → the platform default `v1.37.0`. A worker added later by `adhar cluster scale` or the autoscaler takes its version from the **running control plane**, so a scaled cluster cannot skew.
@@ -977,8 +1036,8 @@ With no config file `adhar up` creates a **local Kind** platform and runs the co
 
 - **Foundation installed in order** — Gateway API CRDs → Cilium → Gateway → (CNPG, if HA) → ArgoCD → Gitea → Crossplane. Every manifest is embedded in the binary (`//go:embed`), so `adhar up` is offline-capable.
 - **Gateway `Programmed=True`**, with the `cilium-gateway-adhar-gateway` Service a NodePort pinned to `30080` / `30443` / `8443`.
-- **GitOps seeded** — the `adhar` org exists in Gitea with `packages`, `environments` and `templates` populated, and the `gitea-argocd` Service (ArgoCD → Gitea repo auth) is present.
-- **2 ApplicationSets** — the platform one plus the workload one (which generates nothing until workload clusters register).
+- **GitOps seeded** — the `adhar` org exists in Gitea with `packages` and `environments` populated (and `adhar-templates` mirrored when the cluster has egress), and the `gitea-argocd` Service (ArgoCD → Gitea repo auth) is present.
+- **3 ApplicationSets** — the platform one (`helm-charts-local` / `helm-charts-production`), the workload one (`adhar-workload-clusters`, which generates nothing until workload clusters register) and the service adopter (`adhar-services`) — plus the `adhar-platform-applicationset` Application that keeps the platform one equal to the packages repo.
 - **The curated local profile's applications** converging locally (`adhar stack list` shows which). A few (CNPG-backed apps, Keycloak) sit `Progressing`/`Degraded` for the first 2–3 minutes; that is normal.
 - **`AdharPlatform` conditions all True** — `ArgoCDReady`, `GatewayReady`, `GiteaReady`, `CrossplaneReady`, `GitOpsReady`, and aggregate `Ready`.
 
@@ -995,7 +1054,7 @@ curl -sk -o /dev/null -w 'argocd HTTP %{http_code}\n' https://argocd.adhar.local
 
 ### Resume an interrupted bootstrap
 
-Re-running `adhar up` **without `--recreate`** is the designed way to resume. It is safe because the reconcile returns early on a healthy existing node, every foundation manifest re-applies with server-side apply and `ForceOwnership` (re-adopting rather than duplicating), repo **seeding** is guarded by a status flag, and the ArgoCD **ApplicationSet is re-applied on every reconcile** — it is not gated on the repos already existing.
+Re-running `adhar up` **without `--recreate`** is the designed way to resume. It is safe because the reconcile returns early on a healthy existing node, every foundation manifest re-applies with server-side apply and `ForceOwnership` (re-adopting rather than duplicating), repo **seeding** is guarded by a status flag, and the ArgoCD **ApplicationSet is re-created whenever it is missing** — it is not gated on the repos already existing.
 
 This matters most locally, where the controller is in-process and exits on convergence: if it is interrupted (Ctrl-C, closed terminal, laptop sleep), nothing is left to retry, and re-running `adhar up` resumes from the exact gate that was pending.
 
@@ -1009,12 +1068,12 @@ This matters most locally, where the controller is in-process and exits on conve
 
 ```bash
 adhar upgrade --diff-only     # show the stack diff, change nothing
-adhar upgrade                 # converge foundation, re-apply ApplicationSet, re-push stack, sync
+adhar upgrade                 # converge foundation, diff and re-push the stack, sync
 adhar upgrade -y              # non-interactive (CI)
 adhar upgrade --skip-foundation   # only diff and sync the stack
 ```
 
-Phase 1 re-applies this binary's embedded foundation manifests (unchanged ones are no-ops). Phase 2 diffs the platform stack (built into the binary; `--stack-dir` or `ADHAR_STACK_DIR` names another copy) against the adhar-controlplane Gitea repos, and on confirmation force-pushes, re-applies the ApplicationSet and requests an ArgoCD refresh. Run it from the repository root, or pass `--stack-dir`.
+Phase 1 re-applies this binary's embedded foundation manifests (unchanged ones are no-ops). Phase 2 diffs the platform stack (built into the binary; `--stack-dir` or `ADHAR_STACK_DIR` names another copy) against the adhar-controlplane Gitea repos, and on confirmation force-pushes and requests an ArgoCD refresh. It needs no source checkout; in one, pass `--stack-dir platform/stack` to push your working tree — and read `git status -- platform/stack/` first, because the push carries the **whole** tree. `adhar upgrade split-planes` is the staged control-plane / data-plane migration (ADR-0023).
 
 ### Teardown
 
@@ -1065,17 +1124,45 @@ The same CRDs, reconcile pipeline and embedded manifests drive both. They differ
 | | Local (Kind) | Production (cloud / on-prem) |
 | --- | --- | --- |
 | Entry | `adhar up` | `adhar up -f config.yaml` |
-| Cluster | one `adhar` Kind node (CNI and kube-proxy off) | provider factory: `aws`/`azure`/`gcp`/`digitalocean`/`civo`/`custom` |
+| Cluster | one `adhar` Kind node (CNI and kube-proxy off) | provider factory: `aws`/`azure`/`gcp`/`digitalocean`/`civo`/`custom`, in `clusterMode` `compute` (default), `managed` or `provided` |
 | Controller | **in-process, exits on convergence** | in-process bootstrap → `adhar-controller-manager` Deployment, continuous |
 | Foundation | single replica | HA: replicas, PDBs, HA redis, CNPG for Gitea |
-| Gateway edge | NodePort pinned 30080/30443/8443 | LoadBalancer + cert-manager listener cert |
-| Packages enabled | the curated local profile (a small core) | the production profile (most of the 100+ packages); `adhar stack list` for live numbers |
+| Gateway edge | NodePort pinned 30080/30443/8443 | LoadBalancer + cert-manager listener cert (host-network on nodes where no cloud LB exists) |
+| Packages enabled | the curated local profile (20 elements) | the production profile (84 of 115 elements); `adhar stack list` for live numbers |
 | Secrets backend | none (kubernetes-provider stores) | OpenBao |
 | Recovery | **re-run `adhar up`** | the adhar-controlplane controller self-heals every 15s |
 
 Production HA and DR posture: [Production Guide](PRODUCTION.md).
 
-## 13. Troubleshooting
+## 13. Run workflows
+
+The platform runs three kinds of orchestrated work, each on the engine built for it.
+
+**Argo Workflows** (`application/argo-workflows`, on in production, off locally) is the platform's orchestration engine: DAGs of containers, Kubernetes resources, HTTP calls and approval gates, for automation, batch steps and game days ([ADR-0030](adr/0030-argo-workflows-orchestration-engine.md), [design 0026](design/0026-workflows-and-gamedays.md)). The Console's Workflows area and `adhar workflow` do the same things to the same objects:
+
+| Command | What it does |
+| --- | --- |
+| `adhar workflow list` / `get <run>` / `watch <run>` / `logs <run> [-f]` | Runs, their node tree and their logs |
+| `adhar workflow submit --from template/NAME\|cluster-template/NAME\|cron/NAME [-p k=v]` | Start a run from a template or schedule |
+| `adhar workflow stop` / `terminate --yes` / `suspend` / `resume` / `delete` | Control a run |
+| `adhar workflow retry` / `resubmit` | Re-run a failed run (memoized resubmit with `--memoized`) |
+| `adhar workflow approve` / `reject <run> [--node N] [--comment C]` | Decide an approval gate |
+| `adhar workflow cron list` / `suspend` / `resume` | Schedules |
+| `adhar workflow archive list` / `get` / `retry` / `resubmit` | Finished runs argo-server archived |
+| `adhar workflow lint -f FILE` | Validate a durable-workflow definition before you commit it |
+
+Everything that is a Kubernetes object goes through your own kubeconfig; what only argo-server serves (retry, approvals, the archive) goes through the API server's service proxy carrying **your** token, so argo-server acts as you, never as itself.
+
+**Temporal** (`application/temporal`, on in **both** profiles) runs durable workflows — human tasks, signals, timers and sagas that last minutes to months, multi-tenant per project ([ADR-0029](adr/0029-temporal-alongside-argo-workflows.md), [design 0029](design/0029-temporal-durable-workflows.md)). Two ways in:
+
+- **Declarative**: a `DurableWorkflow` (the Argo DAG vocabulary — `depends`, CEL `when`, `withItems`, retries, compensation, `onExit`) started by a `DurableRun`, decided by a `DurableApproval`, controlled by a `DurableRunAction` — all `workflows.adhar.io` objects with immutable specs. A per-namespace interpreter executes it; each step runs as a Kubernetes Job of the small `adhar-step` binary.
+- **Code-first**: your own Temporal worker as a `DurableWorker` XR (the `springboot-temporal-worker` template scaffolds one); the project's namespaces get their Temporal namespaces through `TemporalNamespace` XRs.
+
+No person holds Temporal write access: every action is a Kubernetes request object, authorised by Kubernetes RBAC. The Temporal UI (`https://temporal.<host>`) is read-only and for platform staff.
+
+**Event triggers and resilience**: Argo Events (`application/argo-events`, production) turns events into workflow and pipeline runs; Litmus (chaos) and k6 (load) run experiments whose results feed the Resilience and Performance categories of [§9](#9-check-production-readiness). Scheduled batch is a `BatchJob` — see [Batch jobs](#batch-jobs) and [BATCH.md](BATCH.md).
+
+## 14. Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
@@ -1109,7 +1196,7 @@ hubble observe --since 5m --namespace <ns>
 
 Failure signatures with root-cause probes and recovery steps: [Troubleshooting](TROUBLESHOOTING.md).
 
-## 14. Where to go next
+## 15. Where to go next
 
 | You want to… | Read |
 | --- | --- |
@@ -1117,6 +1204,8 @@ Failure signatures with root-cause probes and recovery steps: [Troubleshooting](
 | Run it for real — HA, hardening, backup/DR | [Production Guide](PRODUCTION.md) |
 | Set up a specific cloud | [Provider Guide](PROVIDER_GUIDE.md) |
 | Build on the Crossplane APIs | [Control Plane](CONTROL_PLANE.md) |
+| Run batch jobs | [Batch](BATCH.md) |
+| Onboard people and organisations | [Onboarding](ONBOARDING.md) |
 | Understand the design and its decisions | [Architecture](ARCHITECTURE.md) and the [ADRs](adr/README.md) |
 
 Community: [Slack](https://join.slack.com/t/adhar-io/shared_invite/zt-4e93jrspf-HpEo6FRHwi1LA05TEJUCVg) · [Discussions](https://github.com/adhar-io/adhar/discussions) · [Issues](https://github.com/adhar-io/adhar/issues)

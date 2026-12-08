@@ -9,6 +9,7 @@ for why it is not node-local). Routed at `https://nexus.<host>`.
 | --- | --- |
 | `manifests/install.yaml` | PVC, Deployment, Service |
 | `manifests/secrets-key.yaml` | Generates the secrets encryption key once (Sync hook, wave 0) |
+| `manifests/local-budget-gate.yaml` | Local profile only: holds the Deployment (Sync hook, wave 0) until `adhar-local-nexus-memory` is ready, so Nexus is admitted at the local size; exits at once in every other profile |
 | `manifests/config-job.yaml` | `bootstrap.sh`: admin password, service account, EULA, repositories, realms, SSO header capability, re-encryption, Keycloak users. Runs as a PostSync hook and every 10 minutes from the `nexus-reconcile` CronJob |
 | `manifests/dashboard-sso.yaml` | Keycloak oauth2-proxy in front of the UI |
 | `manifests/httproute.yaml` | Gateway route to the proxy |

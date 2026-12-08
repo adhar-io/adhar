@@ -1,6 +1,6 @@
 # ADR-0011: Single shared namespace (`adhar-system`) for platform packages
 
-**Status**: Accepted · **Date**: 2026-07
+**Status**: Accepted · Amended 2026-12-08 (buildpack is no longer an exception) · **Date**: 2026-07
 
 ## Context
 
@@ -44,3 +44,13 @@ Rules for package authors:
 - ⚠️ Name-collision hygiene is a standing review obligation (CONFLICTS.md scan); upstream charts must be audited, not trusted
 - ⚠️ Packages whose binaries hardcode an object name have no escape hatch inside one namespace: cosign and buildpack both hardcode `Secret/webhook-certs`, hence the buildpack exception (CONFLICTS.md)
 - ⚠️ PodSecurity enforcement must be set on `adhar-system` deliberately (baseline, not restricted) because eBPF/system packages (Cilium, Falco, Tetragon) need privileged pods
+
+## Amendment (2026-12-08): buildpack joined `adhar-system`; cosign is the one held back
+
+Since 2026-09-19 the buildpack (kpack) package also installs into `adhar-system`, so the `kpack-system` exception above no longer exists. The `Secret/webhook-certs` collision is resolved the other way. The sigstore policy-controller (`security/cosign`) is `stability: beta` and disabled in every profile. Image signatures are enforced instead by Kyverno `ImageValidatingPolicy` objects (`adhar-supply-chain-kyverno`, `adhar-supply-chain-policies`) against the same cosign key. The rule "a name a package hardcodes in its binary cannot be renamed" stands, and kpack and cosign remain mutually exclusive in one namespace. Buildpack has left the exception list, but the list is not empty. These packages still create namespaces of their own:
+
+- `knative` keeps its operator in `adhar-system`, but Knative Serving and Eventing run in `knative-serving` and `knative-eventing`, labelled `adhar.io/plane: control`. Knative and Tekton both read `config-logging`/`config-observability` by fixed name, the unrenameable case the Decision anticipated.
+- `adhar-supply-chain` runs CI Testcontainers in the boxed-in `adhar-ci-sandbox`.
+- Kargo creates its own `kargo-shared-resources` and `kargo-system-resources`.
+
+CoreDNS stays in `kube-system`. Relocating it was tried and reverted, because a Service only selects pods in its own namespace and moving it took cluster DNS down. The other namespaces outside `adhar-system` are the Kargo `adhar-environments` project, data-plane vclusters (`dp-<name>`), and the tenant namespaces that the ADR-0026 hierarchy compositions create (`adhar.io/plane: workload`).

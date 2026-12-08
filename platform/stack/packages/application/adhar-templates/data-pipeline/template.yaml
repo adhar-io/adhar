@@ -7,7 +7,7 @@ metadata:
     orchestration. Ships a minimal, runnable Dagster asset + schedule, a dbt
     staging model, hardened Kubernetes manifests (Dagster UI Deployment,
     Gateway API route, a materialization CronJob, and the Iceberg REST catalog
-    endpoint as config), and the paved-road CI stub (ADR-0018).
+    endpoint as config), and the paved-road CI stub.
   name: data-pipeline
   title: Golden Path - Data Pipeline
 spec:

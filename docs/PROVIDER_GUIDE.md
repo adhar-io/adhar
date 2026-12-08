@@ -49,7 +49,10 @@ paths have run against real hardware.
 | **DigitalOcean — DOKS via `Cluster`** | ✅ **Live-verified** | A `Cluster` XR provisioned a real DOKS cluster in ~11 min, auto-registered it with ArgoCD (`cluster-wl-blr1`, labels `adhar.io/cluster`, `adhar.io/dataplane`, `adhar.io/dataplane-mode`), the thin workload profile landed 5/5 Healthy, teardown left nothing behind |
 | **Cilium Cluster Mesh** | ✅ **Live-verified** | `adhar-mgmt` (id 1, `10.244.0.0/16`) meshed with `adhar-test` (id 2, `10.245.0.0/16`); `clustermesh status` green both sides, bidirectional traffic over a global service. See [PRODUCTION §7](PRODUCTION.md#7-cluster-mesh-t3) for the VPC rule and why SPIFFE/SPIRE is deliberately not deployed |
 | **GCP — GCE instances + kubeadm** | ✅ **Live-verified** | Cluster creation on `adhar-cloud` (kubeadm on e2-standard-8, external CCM, PD CSI), a real load balancer for the Gateway, node autoscaling, the full production profile, and a clean `adhar down` that removed every instance, the forwarding rule, the target pool, the `k8s-*` firewall rules and 41 `pvc-*` disks with no manual intervention. See [GCP_PROVIDER.md](GCP_PROVIDER.md) |
-| **AWS, Azure, Civo** | ⚙️ **Built, render-verified only** | Provider registration, config-schema validation and `--dry-run` pass; the kubeadm code path — node prep, join, drain, scale plan, cloud-controller-manager, CSI + default StorageClass, upgrade — is shared with DigitalOcean (see §2.1 for the per-row status), and the managed opt-in (EKS / AKS / GKE / Civo k3s via `clusterMode: managed`) is implemented end to end (create, kubeconfig, node groups, scale, upgrade, health, delete). **No live run yet** — treat first use on these clouds as a bring-up exercise |
+| **Azure — VMs + kubeadm** | 🟡 **Live bring-ups; not every row verified** | From 2026-09-26 on `test.adhar.io`: kubeadm control plane + worker joins, a real Azure load balancer for the Gateway, Azure Disk CSI provisioning, a Let's Encrypt wildcard via Azure DNS, a 1 + 2 shape that autoscaled to 1 + 4, and (2026-10-10) a scale-up that joined a worker VM left unjoined by a controller restart. The full profile then lost its control plane on a 2-vCPU master (2026-10-11, leader-election collapse — size the control plane at ≥ 4 vCPU). No AKS (`clusterMode: managed`) run is recorded. See [AZURE_PROVIDER.md](AZURE_PROVIDER.md) |
+| **AWS — EC2 + kubeadm** | 🟡 **Live bring-ups; not every row verified** | Kubeadm clusters ran in ap-southeast-1 (October 2026): the CCM's host-network requirement, the 8 GB root-disk default and the scale path's cluster-name handling were each found and fixed on a live cluster, and the 2026-10-31 teardown that left six untagged EBS volumes is why volumes now carry an install id. No EKS (`clusterMode: managed`) run is recorded. See [AWS_PROVIDER.md](AWS_PROVIDER.md) |
+| **Civo** | 🟡 **Partial** | Compute mode reached Cilium + Gateway + Argo CD + Gitea on `mum1` (2026-10-02), before the host-network edge existed — that edge is built but not yet live-verified. Managed k3s (the shipped mode) created clusters with Cilium as their CNI (2026-10-09), but runs up to 2026-10-20 lost the k3s API server minutes into the GitOps phase; the fixes for that (reserving the k3s server node, sparing it the Cilium restart) are not yet live-verified. See [CIVO_PROVIDER.md](CIVO_PROVIDER.md) |
+| **EKS, AKS, GKE** (`clusterMode: managed`) | ⚙️ **Built, unit-tested** | Create, kubeconfig, node groups, scale, upgrade, health and delete are implemented end to end; no live run is recorded. Treat first use as a bring-up exercise |
 | **`custom` (bring your own hosts)** | ⚙️ Render-verified | Same kubeadm flow over SSH against machines you own |
 | **Kind (local)** | ✅ Exercised continuously | `make e2e` runs a full `adhar up` → verify → `adhar down` cycle |
 
@@ -60,9 +63,10 @@ commands and the limits that bite:
 [GCP](GCP_PROVIDER.md) · [Civo](CIVO_PROVIDER.md) ·
 [Your own hosts](CUSTOM_PROVIDER.md)
 
-Phase 3 (preview environments, the ML golden path, the AI stack) is built but
-awaits a live run; scorecards and the package marketplace contracts are
-live-verified.
+Beyond the clusters themselves: the AI stack (adhar-ai, agentgateway, k8sgpt)
+has run on a live AWS cluster (2026-10-09); preview environments and the ML
+golden path have no recorded live run; scorecards and the package marketplace
+contracts are live-verified.
 
 ### 2.1 Self-managed lifecycle parity (kubeadm on raw compute)
 
@@ -75,25 +79,25 @@ unit-tested where it is pure; **live** means it ran on that cloud:
 
 | Capability | DigitalOcean | AWS | Azure | GCP | Civo |
 | --- | --- | --- | --- | --- | --- |
-| Create control plane + workers (shared node-prep, `kubeadm init/join`) | ✅ live | ✅ built | ✅ built | ✅ built | ✅ built |
-| Scale up: fresh join token, prep, join (`ScaleNodeGroup`) | ✅ live | ✅ built (was a stub returning `nil`) | ✅ built (was a stub that only logged) | ✅ built (was a stub) | ✅ built (reached the managed node-pool API) |
+| Create control plane + workers (shared node-prep, `kubeadm init/join`) | ✅ live | ✅ live | ✅ live | ✅ live | ✅ live (foundation only, 2026-10-02) |
+| Scale up: fresh join token, prep, join (`ScaleNodeGroup`) | ✅ live | ✅ built; cluster-name handling fixed on a live cluster | ✅ live (incl. joining an orphaned VM) | ✅ live | ✅ built (reached the managed node-pool API) |
 | Scale down: drain + delete Node, then delete the instance | ✅ live | ✅ built (terminated without draining before) | ✅ built | ✅ built | ✅ built |
 | `GetNodeGroup` / `ListNodeGroups` report real members | ✅ | ✅ (by tag) | ✅ (by VM prefix) | ✅ (by instance prefix) | managed pools only |
-| Cloud-controller-manager (`--cloud-provider=external`) | ✅ DO CCM | ✅ built (`aws-cloud-controller-manager` chart) | ✅ built (`cloud-provider-azure` chart) | ✅ built (`cloud-provider-gcp` manifest) | ⛔ **none in compute mode, by design** — the Civo CCM resolves `CIVO_CLUSTER_ID` against the MANAGED Kubernetes API, which a kubeadm cluster on plain instances does not have, so it nil-panics and never clears `node.cloudprovider.kubernetes.io/uninitialized`. `clusterMode: managed` is where it works |
-| CSI driver + block StorageClass (not default) | ✅ DO CSI | ✅ built (EBS CSI chart, `adhar-block` gp3) | ✅ Azure Disk CSI chart, `adhar-block` StandardSSD | ✅ built (PD CSI kustomize, `adhar-block` pd-balanced) | ⛔ **none in compute mode** — the Civo CSI plugin needs `.spec.providerID`, which only the CCM sets. Node-local `adhar-local` is the only StorageClass; block storage needs `clusterMode: managed` |
+| Cloud-controller-manager (`--cloud-provider=external`) | ✅ DO CCM | ✅ live (`aws-cloud-controller-manager` chart, host network) | ✅ live (`cloud-provider-azure` chart) | ✅ live (`cloud-provider-gcp` manifest) | ⛔ **none in compute mode, by design** — the Civo CCM resolves `CIVO_CLUSTER_ID` against the MANAGED Kubernetes API, which a kubeadm cluster on plain instances does not have, so it nil-panics and never clears `node.cloudprovider.kubernetes.io/uninitialized`. `clusterMode: managed` is where it works |
+| CSI driver + block StorageClass (not default) | ✅ DO CSI | ✅ built (EBS CSI chart, `adhar-block` gp3) | ✅ live (Azure Disk CSI chart, `adhar-block` StandardSSD) | ✅ live (PD CSI kustomize, `adhar-block` pd-standard under the default `disk_type: auto`, else the node disk type) | ⛔ **none in compute mode** — the Civo CSI plugin needs `.spec.providerID`, which only the CCM sets. Node-local `adhar-local` is the only StorageClass; block storage needs `clusterMode: managed` |
 | Default StorageClass `adhar-local` (node-local, no attach limit) | ✅ | ✅ built | ✅ live-verified | ✅ built | ✅ built |
 | CSI startup taint (`node.adhar.io/csi-not-ready`, lifted by the autoscaler; CSI node DaemonSet tolerates it) | ✅ live | ✅ built | ✅ built | ✅ built | ⛔ **not requested in compute mode** — with no CSI driver to register a CSINode, the only way out is the autoscaler's 10-minute `startupTaintMaxWait`, so asking for it cost every bring-up a flat ten minutes of unschedulable workers (fixed 2026-10-06) |
-| Node autoscaler (needs the two rows above) | ✅ live | built, unverified | built, unverified | built, unverified | built, unverified |
+| Node autoscaler (needs the two rows above) | ✅ live | built, unverified | ✅ live (1 + 2 → 1 + 4) | ✅ live | built, unverified |
 | Nodes pull kpack-built images from the adhar-controlplane Harbor (containerd certs.d) | ✅ live | ✅ shared node-prep | ✅ shared node-prep | ✅ shared node-prep | ✅ shared node-prep |
 | Upgrade (`adhar upgrade`, control plane then workers — shared `KubeadmUpgradeCluster`) | ✅ live | ✅ built | ✅ built | ✅ built | ✅ built |
-| Managed-service mode (`clusterMode: managed`), same operations | ✅ DOKS live (via `Cluster`) | ✅ EKS built | ✅ AKS built (BYO CNI) | ✅ GKE built | ✅ k3s built |
-| Platform edge (Gateway address) | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer | ⚙️ **host-network Gateway** — no CCM in compute mode, so Envoy binds :80/:443 on every node, the firewall opens both, external-dns publishes the instances' public IPs and CoreDNS points `*.<host>` at a node-backed shim Service. Built 2026-10-07, not yet live-verified; `clusterMode: managed` uses the ordinary LoadBalancer path |
+| Managed-service mode (`clusterMode: managed`), same operations | ✅ DOKS live (via `Cluster`) | ✅ EKS built | ✅ AKS built (BYO CNI) | ✅ GKE built | ⚠️ k3s ran live; the k3s API server loss is unresolved (§2) |
+| Platform edge (Gateway address) | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer (live) | ✅ CCM LoadBalancer (live) | ⚙️ **host-network Gateway** — no CCM in compute mode, so Envoy binds :80/:443 on every node, the firewall opens both, external-dns publishes the instances' public IPs and CoreDNS points `*.<host>` at a node-backed shim Service. Built 2026-10-07, not yet live-verified; `clusterMode: managed` uses the ordinary LoadBalancer path |
 | Cleanup leaves no billed resources | ✅ live | ✅ built | ✅ built | ✅ **live** | ✅ built |
 | Teardown sweeps what the IN-CLUSTER controllers created (CCM load balancers, CSI volumes) — invisible to the resource tracker | ✅ live | ✅ built (classic ELB **and** NLB, target groups, `k8s-elb-*` SGs, EBS volumes) | ✅ built (resource-group delete; per-resource when the group is not ours) | ✅ **live** (forwarding rule, target pool, `k8s-*` firewall rules, PD disks) | ✅ built (load balancers by instance identity, volumes detached first) |
 | Block volumes attributed at creation and deleted by `adhar down` after confirmation ([below](#block-volumes-on-adhar-down-attributed-at-creation-deleted-after-confirmation)) | ⚙️ built — the live cluster's CSI driver carries `--do-tag=adhar-cluster-id:<id>` (2026-11-03); a teardown of it not yet run | ✅ built (EBS `--extra-tags` + `adhar-block` tagSpecification; read-only discovery run against a real account) | ✅ built (`adhar-block` `tags`; missing in v0.1.66) | ✅ built (`adhar-block` `labels`) | n/a in compute mode (no block CSI) |
 | `--purge-orphaned-volumes` for untagged CSI leftovers (never takes a volume carrying an install id; refused beside a provided environment) | ✅ live | ✅ built | ✅ built (incl. disks outside the resource group) | ✅ **live** (41 disks swept on a real teardown) | ✅ built |
 | Teardown works with NO local state (rediscovers the cluster from the cloud) | ✅ live | ✅ built (tag-based discovery) | ✅ built (VM tag + name) | ✅ **live** | ✅ built (instance tag) |
-| Quota preflight: refuse before provisioning anything, naming the limit | — | ✅ built (Service Quotas `L-1216C47A` vCPU vs running usage) | ✅ built (regional `cores` **and** the size family) | ✅ **live** (`CPUS_ALL_REGIONS` + `SSD_TOTAL_GB`/`DISKS_TOTAL_GB`) | ✅ built (instances, CPU, RAM, disk, networks) |
+| Quota preflight: refuse before provisioning anything, naming the limit | — | ✅ built (Service Quotas `L-1216C47A` vCPU vs running usage) | ✅ **live** (regional `cores` **and** the size family; caught a 4-vCPU subscription) | ✅ **live** (`CPUS_ALL_REGIONS` + `SSD_TOTAL_GB`/`DISKS_TOTAL_GB`) | ✅ built (instances, CPU, RAM, disk, networks, volumes) |
 
 The `custom` (bring-your-own hosts) provider shares the same rows where they
 apply: create/join, scale by moving the boundary within `workerIPs` (join the
@@ -133,15 +137,15 @@ startup-taint toleration) and they run over SSH on the control plane right
 after the first joins; a failing step names itself. The step lists are
 unit-tested (`*/cloud_integration_test.go`), the cloud calls are not.
 
-**What "fully in sync" still needs, per cloud** is now the same thing
-everywhere: **one live bring-up** (credentials + spend approval) that runs
-`adhar up`, scale-up/down, the autoscaler, `adhar upgrade` and `adhar down`,
-and then flips the column's rows from *built* to *live*. Known specifics to
-watch on that run:
+**What "fully in sync" still needs, per cloud** is the same thing everywhere:
+a live run (credentials + spend approval) of whatever is still *built* in that
+column — scale-up/down, the autoscaler, `adhar upgrade` and `adhar down` on AWS,
+upgrade and cleanup on Azure, nearly everything on Civo — which then flips those
+rows to *live*. Known specifics to watch:
 
 - **AWS**: the CCM chart values (`args[]`) and the EBS CSI `awsAccessSecret`
-  keys follow the upstream chart pins in `aws/cloud_integration.go`; with an
-  instance profile no `aws-secret` is written. EKS mode needs the `aws` CLI on
+  keys follow the upstream chart pins in `aws/cloud_integration.go`; without
+  static keys in the provider config no `aws-secret` is written. EKS mode needs the `aws` CLI on
   PATH wherever the kubeconfig is used (`aws eks get-token`) and IAM rights to
   create the two roles (`adhar-<cluster>-eks-cluster`, `-eks-node`).
 - **Azure**: `azure.json` (kube-system/`azure-cloud-provider`) is built from
@@ -168,8 +172,10 @@ CSI disks survived the first `adhar down`, and an exhausted regional vCPU quota
 failed a create ten minutes in. AWS, Azure and Civo now carry the same three
 protections — an adhar-controlplane-resource sweep ordered before the network teardown, an
 opt-in orphan-volume purge, and a preflight that refuses a create the account
-cannot hold. The selection rules are unit-tested (`*/teardown_test.go`); the cloud
-calls still await a live run.
+cannot hold. The selection rules are unit-tested (`*/teardown_test.go`); AWS and
+Azure teardowns and preflights have since run against real accounts (each run
+found defects that are now fixed), and a Civo bring-up that met a 40/40 volume
+quota (2026-10-17) is why Civo's preflight now checks volumes too.
 
 The autoscaler's own logic is provider-agnostic and unit-tested; on a cloud
 without a CSI driver it simply never sees `exceed max volume count`.
@@ -292,7 +298,7 @@ provider:
 | Fix | Where it lives | Providers it covers |
 | --- | --- | --- |
 | Probe timeouts raised off the 1-second chart defaults (62 probes, 20 packages) | stack packages | all |
-| ExternalSecrets that read `keycloak-clients` refresh at 30s, so a lost race against Keycloak's client provisioning costs seconds | stack packages | all |
+| ExternalSecrets that read `keycloak-clients` refresh at 10s, so a lost race against Keycloak's client provisioning costs seconds | stack packages | all |
 | oauth2-proxy Deployments cap `progressDeadlineSeconds` at 120s instead of 600s | stack packages | all |
 | `ignoreDifferences` for API- and webhook-defaulted fields, plus ArgoCD server-side diff | ApplicationSets + ArgoCD bootstrap | all |
 | ArgoCD reconciliation 120s + 15s jitter (was 300s + 60s, which idled an app needing two passes for up to 12 minutes) | ArgoCD bootstrap | all |
@@ -313,7 +319,9 @@ on an environment template, which every environment using it inherits):
 
 ```yaml
 environments:
-  production:
+  prod:
+    type: production              # production | non-production
+    template: defaults            # an environmentTemplates entry (required)
     provider: digitalocean        # cluster name comes from --name (default: adhar);
     region: nyc3                  # an environment has no `name` field
     clusterConfig:
@@ -365,9 +373,13 @@ would add a node and immediately qualify to remove it.
 Taints, unsatisfiable node affinity and `volume node affinity conflict` are
 deliberately not triggers: a new worker is a clone of the existing ones.
 
-**Two guards refuse a scale-down:** a recent move in either direction (one node
-per `scaleDownDelay` window, so the cluster settles), and a node hosting a pod
-with a **ReadWriteOnce** volume — that volume is attached to that machine.
+**Three guards refuse a scale-down:** a recent move in either direction (one node
+per `scaleDownDelay` window, so the cluster settles), a node hosting a pod
+with a **ReadWriteOnce** volume — that volume is attached to that machine — and a
+node holding any node-local (`adhar-local`) PersistentVolume, wherever its pod
+currently is: that volume is the node's own disk and is lost with it. A cordon
+the autoscaler placed is marked (`adhar.io/autoscaler-cordoned-at`) and lifted
+again if the node is not removed.
 
 Inspect decisions at `.status.autoscaling` on the `AdharPlatform` (`workers`,
 `lastScaleUp`, `lastScaleDown`, `underutilizedSince`, `lastReason`) and via
@@ -383,7 +395,9 @@ adhar cluster scale <cluster> --workers 8 --node-group workers -p digitalocean -
 ## 4. Cluster provisioning model: raw compute by default
 
 On every cloud, Adhar's **default** is to provision plain compute instances
-(Ubuntu 22.04) and install Kubernetes itself with kubeadm, driven over SSH:
+(Ubuntu LTS — 22.04 unless configured on DigitalOcean, Azure, GCP and Civo,
+24.04 on AWS; the shipped DigitalOcean and GCP examples pick 24.04) and install
+Kubernetes itself with kubeadm, driven over SSH:
 
 1. Instances boot with a prep script: containerd (systemd cgroup driver),
    kubeadm/kubelet/kubectl from the pinned [pkgs.k8s.io](https://pkgs.k8s.io)
@@ -396,8 +410,11 @@ On every cloud, Adhar's **default** is to provision plain compute instances
    rewritten to the public endpoint.
 
 A per-cluster ed25519 SSH key is generated under `~/.adhar/clusters/<name>/` and
-registered with the cloud; resources are tagged/named `adhar-<cluster>-*` for
-discovery and cleanup. Day-2 operations work identically everywhere: **in-place
+registered with the cloud; machines are named `<cluster>-cp-<n>` and
+`<cluster>-<group>-<n>` (the Kubernetes node carries the same name — two of the
+cloud-controller-managers find a node's instance by name), and resources are
+tagged with the cluster for discovery and cleanup. Clusters built before that
+naming keep their old names. Day-2 operations work identically everywhere: **in-place
 upgrades** (`kubeadm upgrade` — control plane first, then workers, package
 stream switched per minor) and **worker scaling** (scale-up provisions + joins;
 scale-down drains, removes the node, then deletes the instance). Single
@@ -439,7 +456,7 @@ providers:
 | Provider | `clusterMode: compute` | `clusterMode: managed` |
 | --- | --- | --- |
 | digitalocean | Droplets + kubeadm | Managed DOKS |
-| civo | Instances + kubeadm | Managed k3s (sizes come from a different family: `g4s.kube.*`, not `g3.*`) |
+| civo | Instances + kubeadm | Managed k3s (sizes come from the `*.kube.*` family — default `g4c.kube.small` — not the `g3.*` instance sizes) |
 | aws | EC2 + kubeadm | Managed EKS (needs the `aws` CLI for `eks get-token`) |
 | azure | VMs + kubeadm | Managed AKS (BYO CNI, Cilium from the bootstrap) |
 | gcp | GCE + kubeadm | Managed GKE (needs `gke-gcloud-auth-plugin`) |
@@ -552,8 +569,9 @@ implements:
 - **Operations** — health checks, metrics, cost reporting, addon management
 
 Providers register in `platform/providers/factory.go`; the `ProviderManager`
-selects and instantiates them from configuration. Each provider validates its
-own config against `config.schema.json` before any resources are created.
+selects and instantiates them from configuration. The configuration file is
+validated (`platform/config/schema.go`) before any resources are created;
+`config.schema.json` describes the same shape for editors and tests.
 
 Implementations: `kind/`, `aws/`, `azure/`, `gcp/`, `digitalocean/`, `civo/`,
 `custom/`.
@@ -662,12 +680,23 @@ No credentials, no cost. Adhar templates the Kind config
 kube-proxy **disabled** (Cilium replaces both) and host ports 8080/8443 mapped
 to the Gateway NodePorts.
 
+No configuration file is needed — `adhar up` alone builds Kind. In a file next
+to cloud providers it is an ordinary environment (every environment needs a
+`type` of `production` or `non-production`, a `template`, and a non-empty
+`clusterConfig`; there is no `name` field):
+
 ```yaml
+providers:
+  kind:
+    type: kind
+    region: local
 environments:
   local:
+    type: non-production
     provider: kind
-    name: adhar-local
-    type: development
+    template: defaults
+    clusterConfig:
+      - { key: kubeVersion, value: v1.37.0 }
 ```
 
 Port conflict? `adhar up --port 9443` (HTTP auto-derives as 9080).
@@ -685,7 +714,9 @@ globalSettings:
   defaultHost: platform.example.io   # a DigitalOcean DNS zone → records + wildcard TLS are automatic
   email: admin@example.io
 environments:
-  production:
+  prod:
+    type: production
+    template: defaults
     provider: digitalocean
     # no `name` here: an environment has no name field; the cluster name
     # comes from --name (default: adhar)
@@ -718,10 +749,12 @@ both `-t` and `DIGITALOCEAN_ACCESS_TOKEN` when its config has a `context:`; use
 `doctl --context default -t "$TOKEN"`.
 ([TROUBLESHOOTING §5.5](TROUBLESHOOTING.md#55-a-scoped-digitalocean-token-401s-on-v2account).)
 
-**external-dns.** Releases ≥ v0.19 dropped the in-tree `digitalocean` provider
-(use the webhook provider), while ≤ v0.15 crashes on Kubernetes ≥ 1.33
-(`failed to sync *v1.Endpoints`). On modern clusters use external-dns ≥ v0.19
-plus the DigitalOcean webhook.
+**external-dns.** The platform ships v0.15.1, which still carries the in-tree
+`digitalocean` provider, and avoids its Endpoints-sync crash on large clusters
+by leaving out the `service` source (it publishes `gateway-httproute` and
+`ingress` only) and raising `--request-timeout`. Releases ≥ v0.19 dropped the
+in-tree `digitalocean` provider: bumping it means switching to the DigitalOcean
+webhook provider.
 
 **Teardown** (`adhar down -f config.yaml --env dev`) removes everything the
 cluster created in the account: droplets, the CCM-provisioned LoadBalancer(s)
@@ -746,44 +779,65 @@ export AWS_ACCESS_KEY_ID="…" AWS_SECRET_ACCESS_KEY="…"
 ```
 
 ```yaml
+providers:
+  aws:
+    type: aws
+    region: ap-southeast-1
+    useEnvironment: true                  # the AWS SDK's default chain
+    clusterMode: compute
+    config:
+      controlPlaneMachineType: r6i.xlarge # the defaults
+      workerMachineType: r6i.2xlarge
 environments:
-  production:
+  prod:
+    type: production
+    template: defaults
     provider: aws
-    name: adhar-aws-prod
-    region: us-west-2
     clusterConfig:
-      - { key: instance_type,    value: m5.large }
-      - { key: desired_capacity, value: "3" }
-      - { key: min_size,         value: "1" }
-      - { key: max_size,         value: "10" }
+      - { key: nodeCount, value: "3" }
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }
 ```
 
 Use IRSA for workload identity, including Crossplane's credentials
 ([PRODUCTION §5](PRODUCTION.md#5-security-hardening)). `clusterMode: managed`
 on the provider switches to EKS (control plane + managed node groups + EBS CSI
-addon). Render-verified only.
+addon). Compute mode has had live bring-ups; no EKS run is recorded
+([§2](#2-verification-status-what-is-proven-where)). Full page:
+[AWS_PROVIDER.md](AWS_PROVIDER.md).
 
 ### Azure (VM compute)
 
 ```bash
-az login   # or:
-export AZURE_CLIENT_ID="…" AZURE_CLIENT_SECRET="…" AZURE_TENANT_ID="…"
+az login   # provisioning (useAzureCLI); the CCM/CSI inside the cluster still need a service principal:
+export AZURE_CLIENT_ID="…" AZURE_CLIENT_SECRET="…" AZURE_TENANT_ID="…" AZURE_SUBSCRIPTION_ID="…"
 ```
 
 ```yaml
+providers:
+  azure:
+    type: azure
+    region: centralindia
+    useAzureCLI: true
+    clusterMode: compute
+    config:
+      subscriptionId: 22222222-2222-2222-2222-222222222222
+      resourceGroup: adhar-rg
+      controlPlaneMachineType: Standard_E4bds_v5   # the defaults
+      workerMachineType: Standard_E8bds_v5
 environments:
-  production:
+  prod:
+    type: production
+    template: defaults
     provider: azure
-    name: adhar-azure-prod
-    region: East US
     clusterConfig:
-      - { key: node_vm_size,        value: Standard_D2s_v3 }
-      - { key: node_count,          value: "3" }
-      - { key: enable_auto_scaling, value: "true" }
+      - { key: nodeCount, value: "3" }
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }
 ```
 
 `clusterMode: managed` on the provider switches to AKS (BYO CNI, one agent
-pool per node group). Render-verified only.
+pool per node group). Compute mode has had live bring-ups; no AKS run is recorded
+([§2](#2-verification-status-what-is-proven-where)). Full page:
+[AZURE_PROVIDER.md](AZURE_PROVIDER.md).
 
 ### GCP (GCE compute)
 
@@ -793,39 +847,58 @@ export GOOGLE_APPLICATION_CREDENTIALS="path-to-service-account.json"
 ```
 
 ```yaml
+providers:
+  gcp:
+    type: gcp
+    region: asia-southeast1
+    projectId: your-gcp-project
+    serviceAccountKeyFile: ~/.config/gcloud/your-service-account.json  # edge DNS needs a key
+    clusterMode: compute
+    config:
+      zone: asia-southeast1-a
+      controlPlaneMachineType: e2-highmem-8
+      workerMachineType: e2-highmem-8
 environments:
-  production:
+  prod:
+    type: production
+    template: defaults
     provider: gcp
-    name: adhar-gcp-prod
-    region: us-central1
     clusterConfig:
-      - { key: machine_type, value: e2-standard-4 }
-      - { key: disk_size,    value: "50" }
-      - { key: node_count,   value: "3" }
+      - { key: nodeCount, value: "3" }
+    autoscaling: { enabled: true, minWorkers: 2, maxWorkers: 4 }
 ```
 
 Use Workload Identity for Crossplane credentials. `clusterMode: managed` on
-the provider switches to GKE (zonal, one node pool per node group).
-Render-verified only.
+the provider switches to GKE (zonal, one node pool per node group). Compute
+mode is live-verified; no GKE run is recorded. Full page: [GCP_PROVIDER.md](GCP_PROVIDER.md).
 
 ### Civo (instances; k3s via `clusterMode: managed`)
 
 ```bash
-export CIVO_API_KEY="…"
+export CIVO_TOKEN="…"
 ```
 
 ```yaml
-environments:
-  staging:
-    provider: civo
-    name: adhar-civo-staging
+providers:
+  civo:
+    type: civo
     region: LON1
+    useEnvironment: true             # reads CIVO_TOKEN
+    clusterMode: managed             # the shipped mode; see CIVO_PROVIDER.md
+    config:
+      workerMachineType: g4c.kube.small   # managed pools take *.kube.* sizes
+environments:
+  dev:
+    type: non-production
+    template: defaults
+    provider: civo
     clusterConfig:
-      - { key: node_size,  value: g4s.kube.medium }
-      - { key: node_count, value: "3" }
+      - { key: nodeCount, value: "3" }
 ```
 
-Sweet spot: fast, cheap dev/staging. Render-verified only.
+Sweet spot: fast, cheap dev/staging. Live runs so far are partial — see
+[§2](#2-verification-status-what-is-proven-where) and
+[CIVO_PROVIDER.md](CIVO_PROVIDER.md).
 
 ## 9. Configuration resolution
 
@@ -844,13 +917,16 @@ Provider-specific test configurations live under `tests/`.
 
 Two flags worth internalising:
 
-- `adhar up -f config.yaml` provisions **every** environment in the file.
-  Always pass `--env <name>`.
+- `adhar up -f config.yaml` without `--env` takes **every** environment in the
+  file: those with `isolation: namespace` (the default) become namespaces on ONE
+  shared cluster, sized from the most demanding of them, and each
+  `isolation: cluster` environment gets a cluster of its own. Pass
+  `--env <name>` to build just one.
 - `adhar cluster list` **requires `--file <config>`**, or it queries no provider
   and reports "No clusters found"
   ([TROUBLESHOOTING §5.6](TROUBLESHOOTING.md#56-adhar-cluster-list-says-no-clusters-found)).
-  `scale`, `upgrade` and `delete` take the same file; on `cluster delete`, `-f`
-  means `--force`, so spell out `--file` there.
+  `scale`, `upgrade` and `delete` take the same file (`-f` is `--file` on all of
+  them; `cluster delete --force` has no short form).
 
 Debug verbosely with `adhar up -f config.yaml --debug` (or `-v`) and inspect the
 controller logs in `adhar-system`. Provider-level symptoms:
@@ -858,7 +934,7 @@ controller logs in `adhar-system`. Provider-level symptoms:
 | Symptom | Check |
 | --- | --- |
 | Auth errors at create | Does the provider CLI work independently? (`aws sts get-caller-identity`, `az account show`, `gcloud auth list`, `civo apikey list`) — for DigitalOcean, probe droplets rather than `doctl account get` |
-| Schema validation failure | Compare your block against `config.schema.json`; `--dry-run` reports the exact path |
+| Schema validation failure | `--dry-run` reports the exact field path; compare your block against `config.schema.json` and `examples/<provider>-config.yaml` |
 | Cluster created but bootstrap stalls | Node kernel/eBPF support for Cilium; security groups must allow node-to-node traffic |
 | LB never gets an address | Cloud quota/permissions for load balancers; provider console events |
 | Kind: ports already bound | `adhar up --port 9443` |

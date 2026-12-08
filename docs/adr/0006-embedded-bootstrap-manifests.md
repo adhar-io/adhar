@@ -24,3 +24,7 @@ The same pattern extends down the stack: GitOps packages are pre-rendered too (A
 - ⚠️ Foundation upgrades are release-coupled: bumping Cilium/ArgoCD/Gitea means regenerating embedded manifests (`hack/` scripts) and cutting a release — a deliberate trade for determinism
 - ⚠️ Binary size grows with embedded content (accepted; distribution is via compressed archives)
 - ⚠️ Customizing foundation components is a platform-developer operation (regenerate + rebuild), not a user operation — user-level knobs must be surfaced through the `AdharPlatform` CR spec instead
+
+## Status note (2026-12-08)
+
+The pattern has grown on both sides of the bootstrap boundary. `platform/controllers/adharplatform/resources/` now also embeds `crossplane/` (core install, applied before the GitOps repos are seeded) and `cnpg/`, besides argocd/, cilium/, gitea/, gateway/ and gateway-api/. Since 2026-11-17 the GitOps stack itself (`packages/`, `environments/` and the ApplicationSets) is embedded too, via `platform/stack/embed.go`, so `adhar up` and `adhar upgrade` need no source checkout. The CLI extracts it to the user cache and re-verifies it byte for byte on every run.

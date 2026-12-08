@@ -56,7 +56,6 @@
       "Bash(brew link:*)",
       "Bash(docker ps:*)",
       "Bash(kind create:*)",
-      "Bash(./bin/adhar-dev batch *)",
       "Bash(unzip -p ~/.m2/repository/org/quartz-scheduler/quartz/2.5.2/quartz-2.5.2-sources.jar org/quartz/CronExpression.java)",
       "Bash(gofmt -l api cmd/up globals platform/config platform/providers platform/controllers/autoscaler platform/controllers/adharplatform/batch_node_pool_test.go)",
       "Bash(KUBEBUILDER_ASSETS=/Users/tapas-pc/Documents/Work/Adhar/adhar/bin/k8s/1.36.2-darwin-arm64 go test ./platform/controllers/autoscaler/... ./platform/providers/... ./platform/config/... ./platform/controllers/adharplatform/ ./cmd/up/ ./api/... -count=1)",

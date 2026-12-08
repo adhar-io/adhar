@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Status | **Built in the tree on 2026-12-02** and proven at the reader in throwaway clusters (§9):<br>• metrics, Mimir rules and alert routing<br>• Prometheus enforcement, and the network boundary<br>• Loki with `auth_enabled: true` (§6)<br>• Tempo with one tenant per organisation behind `tempo-tenant-router` (§10)<br>• one Grafana org per organisation (§10)<br>• the console, adhar-ai's observability MCP server and `adhar traces`<br>None is live-verified on a real cluster yet. |
+| Status | **Built in the tree on 2026-12-02** and proven at the reader in throwaway clusters (§9):<br>• metrics, Mimir rules and alert routing<br>• Prometheus enforcement, and the network boundary<br>• Loki with `auth_enabled: true` (§6)<br>• Tempo with one tenant per organisation behind `tempo-tenant-router` (§10)<br>• one Grafana org per organisation (§10)<br>• the console, adhar-ai's observability MCP server and `adhar traces`<br>None is live-verified on a real cluster yet.<br>**Re-checked 2026-12-08:** the pieces in §3 are in the tree (`mimir/manifests/tenant-router.yaml`, `mimir/tenants/reconcile.py`, `tenancy-network.yaml` in kube-prometheus, mimir, loki-stack and tempo, Loki `auth_enabled: true`, Tempo `multitenancy_enabled: true`, `observability_tenancy_test.go`), and §11 items 1, 2 and 4 have since landed (see there). |
 | Pairs with | [Design 0010](0010-observability-lgtm-otel.md) (LGTM + OTel collection), [ADR-0026](../adr/0026-concept-hierarchy.md) (Organisation → Team → …), [ADR-0011](../adr/0011-shared-platform-namespace.md) (every platform service in `adhar-system`). |
-| Not | an ADR. ADR-0030 is reserved for design 0026's record (design 0029 Q-9). |
+| Decision record | None yet. ADR-0030 went to design 0026 ([Argo Workflows](../adr/0030-argo-workflows-orchestration-engine.md)). D1–D7 change [ADR-0010](../adr/0010-observability-lgtm-otel.md)'s single-tenant model, so they warrant a record of their own (the next free ADR number) or an amendment to ADR-0010. |
 
 ## 0. The problem
 
@@ -208,7 +208,7 @@ Done in this lane on 2026-12-02, at the lead's request:
 - `core/adhar-console`: `MIMIR_TENANT=adhar`.
 - `cmd/traces`: `--tenant`.
 
-Still owed:
+Still owed (as of 2026-12-02; **re-checked 2026-12-08:** items 1, 2 and 4 are done — `keycloak-config.yaml` creates `platform-telemetry-writer` and converges its members to the `mimir`/`loki`/`tempo` service accounts; `compositions/agent/kubernetes.yaml` places the PrometheusRule in adhar-system with the XR's `adhar.io/organisation`; the console's `workflows/handler.ts` reads Loki and Mimir as the caller's tenant. Item 3 stays optional):
 1. **Keycloak (platform lane):** the group `platform-telemetry-writer` holding the service-account users of clients `mimir`, `loki` and `tempo`. Their client_credentials tokens must carry the `groups` claim (the `groups` client scope as a default scope on those clients), or a spoke's push is refused once the proxies roll out.
 2. **Control plane, `compositions/agent/kubernetes.yaml`:** emit the agent's PrometheusRule into `adhar-system` through an Object, with `labels: {organisation: <org>}` on each alert (§5).
 3. **Optional, control plane:** per-organisation limits as Mimir, Loki and Tempo runtime overrides. Also optional, if the platform lane wants Grafana orgs owned by the control plane instead of the reconciler, the Organisation composition would compose the following, needing provider-grafana and a `ClusterProviderConfig` holding Grafana's admin credential. The reconciler's Grafana half would then be switched off, but the org mapping would still need one aggregated value, which the reconciler keeps writing:

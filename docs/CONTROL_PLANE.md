@@ -12,7 +12,7 @@ Use it to:
 
 The terse rule-book companion is [`platform/controlplane/CONVENTIONS.md`](../platform/controlplane/CONVENTIONS.md); the decision is [ADR-0005](adr/0005-crossplane-v2-namespaced.md); the architectural context is [Architecture §5](ARCHITECTURE.md#5-infrastructure--control-plane).
 
-**Verified**: 2026-09, against the repository and a live DigitalOcean platform.
+**Verified**: 2026-09 against a live DigitalOcean platform; counts and file references re-checked against the repository 2026-12.
 
 ---
 
@@ -52,7 +52,7 @@ Crossplane extends the Kubernetes API server into a **universal control plane**.
 
 The power move is the split: the **XRD is the contract** (what users ask for) and a **Composition is one implementation** of it. Several Compositions can implement the same XRD — one per cloud — and selection happens per request via labels. That is exactly how Adhar does multi-cloud.
 
-**Composition functions**: in v2, Compositions run a **pipeline of functions** — small programs that receive the XR and return the desired resources. Adhar mostly uses `function-kcl` (resources computed in the [KCL](https://kcl-lang.io) language), plus go-templating, patch-and-transform, `function-auto-ready` (derives readiness) and `function-python` (Operations).
+**Composition functions**: in v2, Compositions run a **pipeline of functions** — small programs that receive the XR and return the desired resources. Adhar uses `function-go-templating` (most Kubernetes-native compositions) and `function-kcl` (resources computed in the [KCL](https://kcl-lang.io) language — the cloud compositions), plus `function-auto-ready` (derives readiness) and `function-python` (Operations); `function-patch-and-transform` is installed but no shipped composition uses it.
 
 ## 3. What Crossplane v2 Changed
 
@@ -81,11 +81,11 @@ platform/controlplane/
 ├── configuration/
 │   ├── crossplane.yaml          # package metadata + provider dependencies (NOT applied at runtime)
 │   ├── rbac/                    # ClusterRole aggregated into Crossplane's SA for composed natives
-│   ├── xrd/                     # 25 XRDs — the platform's API surface
-│   ├── compositions/<domain>/   # 47 Compositions — one file per implementation
+│   ├── xrd/                     # 44 XRDs — the platform's API surface
+│   ├── compositions/<domain>/   # 66 Compositions — one file per implementation
 │   ├── functions/functions.yaml # the 5 composition functions
 │   ├── providers/               # provider packages, ClusterProviderConfigs, credential templates
-│   └── operations/              # day-2: 3 CronOperations + 2 WatchOperations
+│   └── operations/              # day-2: 4 CronOperations + 2 WatchOperations
 ├── CONVENTIONS.md               # the rule book (authoritative)
 ├── embed.go                     # go:embed of configuration/ into the Adhar binary
 └── dist/adhar-control-plane-<version>.xpkg  # same content as a Crossplane package
@@ -106,7 +106,7 @@ spec:
   scope: Namespaced                       # v2 model: lives in the user's namespace
   names: { kind: Database, plural: databases }
   defaultCompositionRef:
-    name: database-aws-rds-postgresql   # used when the user doesn't choose
+    name: database-local-cnpg           # used when the user doesn't choose (local-safe: no cloud credentials)
   versions:
     - name: v1alpha1
       served: true
@@ -114,9 +114,9 @@ spec:
       schema:
         openAPIV3Schema:
           # spec.parameters — the user-facing contract:
-          #   engine (postgresql|mysql|mariadb|mongodb|redis), engineVersion,
+          #   engine (postgresql|mysql|mariadb|mongodb|redis|valkey), engineVersion,
           #   instanceClass, storageSize, multiAZ, backup/encryption toggles, …
-          # spec.compositionSelector — defaults to matchLabels: {feature: database}
+          # spec.compositionSelector — defaults to matchLabels: {feature: database, provider: local}
 ```
 
 The schema is deliberately rich in **platform vocabulary** (engine, size, backups) and empty of **cloud vocabulary** (no ARNs, no zones-as-required-fields) — cloud specifics get defaults inside the implementations.
@@ -142,8 +142,8 @@ spec:
         # namespaced MRs (rds.aws.m.upbound.io Instance, SubnetGroup, …),
         # wires providerConfigRef {name: "default", kind: ClusterProviderConfig},
         # and creates a native Secret with connection details
-    - step: auto-ready
-      functionRef: { name: function-auto-ready }   # XR Ready when composed resources are
+    # Most pipelines then end with a function-auto-ready step (XR Ready when its
+    # composed resources are) — CONVENTIONS: "unless it computes the XR status itself".
 ```
 
 Two composition idioms (CONVENTIONS §2):
@@ -241,13 +241,14 @@ What makes this an *operating model*, not a provisioning script:
 
 ## 7. Day-2 Automation: Operations
 
-Some tasks are not "reconcile a desired state" — they are *scheduled or triggered actions*. Crossplane v2's **Operations** (`ops.crossplane.io/v1alpha1`, alpha, enabled by the core `--enable-operations` flag in `hack/crossplane/values*.yaml`) cover these, reusing the same function machinery. Adhar ships five objects in four files under `configuration/operations/`:
+Some tasks are not "reconcile a desired state" — they are *scheduled or triggered actions*. Crossplane v2's **Operations** (`ops.crossplane.io/v1alpha1`, alpha, enabled by the core `--enable-operations` flag in `hack/crossplane/values*.yaml`) cover these, reusing the same function machinery. Adhar ships six objects in five files under `configuration/operations/`:
 
 | Object | Kind | What it does |
 |-----------|------|--------------|
 | `adhar-daily-backup` | CronOperation `0 2 * * *`, `concurrencyPolicy: Forbid` | Emits a Velero `Backup` via `function-python`; keeps run history (5 ok / 3 failed) for audit |
 | `adhar-weekly-secret-rotation` | CronOperation `0 3 * * 0` | Rotates platform-managed credentials |
 | `adhar-configmap-drift` | WatchOperation | Watches ConfigMaps and reacts to out-of-band changes |
+| `adhar-lakehouse-maintenance` | CronOperation `0 3 * * *` | Asks the RustFS S3 Tables catalog to plan and run Iceberg maintenance (snapshot expiry, orphan cleanup, compaction) for every table in the `lakehouse` warehouse |
 | `adhar-reconstructability-drill` | CronOperation `0 4 1 * *` | Monthly proof that the platform is reconstructable from Git |
 | `adhar-reconstructability-drill-observer` | WatchOperation | Records the drill's outcome |
 
@@ -261,23 +262,23 @@ adhar up
 
 # 2. Confirm it is healthy
 kubectl get providers.pkg.crossplane.io,functions.pkg.crossplane.io   # INSTALLED + HEALTHY
-kubectl get xrd                                                       # 25 composite*.platform.adhar.io
-kubectl get compositions                                              # 47 implementations
+kubectl get xrd                                                       # 44 <plural>.platform.adhar.io
+kubectl get compositions                                              # 66 implementations
 kubectl get clusterproviderconfigs                                    # must NOT be empty (see §5)
 
 # 3. Request infrastructure (samples in examples/)
-kubectl create namespace demo
-kubectl apply -n demo -f examples/database.yaml
+kubectl create namespace team-payments
+kubectl apply -f examples/database.yaml        # Database payments-db in team-payments
 
 # 4. Watch it converge
-kubectl get database -n demo -w                # SYNCED / READY columns
-kubectl describe database -n demo orders-db    # events tell the story
+kubectl get database -n team-payments -w                  # SYNCED / READY columns
+kubectl describe database -n team-payments payments-db    # events tell the story
 
 # 5. See what it composed
-crossplane beta trace database orders-db -n demo   # full resource tree
+crossplane beta trace database payments-db -n team-payments   # full resource tree
 ```
 
-`examples/` contains a ready-made resource for each major API (`cluster.yaml`, `database.yaml`, `application.yaml`, `environment.yaml`, `team.yaml`, `pipeline.yaml`, `registry.yaml`, …) — the fastest way to learn each schema.
+`examples/` contains one ready-made resource for every platform API (`cluster.yaml`, `database.yaml`, `application.yaml`, `environment.yaml`, `team.yaml`, `pipeline.yaml`, `bucket.yaml`, …), indexed in [`examples/README.md`](../examples/README.md) — the fastest way to learn each schema.
 
 ## 9. Debugging the Control Plane
 
@@ -305,14 +306,14 @@ Two platform-wide traps that bite here specifically:
 Covered step by step in [Customization §9](CUSTOMIZATION.md#9-extend-the-infrastructure-apis-crossplane); in brief:
 
 - **New implementation of an existing API** (your org's opinionated PostgreSQL): add a Composition with distinct labels (`provider: kubernetes, flavor: acme`); users opt in via `spec.crossplane.compositionSelector` — the XRD contract does not change
-- **New platform API** (e.g. `CompositeQueue`): XRD (`/v2`, `Namespaced`) + one Composition per implementation + an entry in `crossplane.yaml` if it needs new providers; follow [CONVENTIONS.md](../platform/controlplane/CONVENTIONS.md) exactly
+- **New platform API** (e.g. a `Queue`-like kind — named after the thing, no `Composite` prefix): XRD (`/v2`, `Namespaced`) + one Composition per implementation + an entry in `crossplane.yaml` if it needs new providers; follow [CONVENTIONS.md](../platform/controlplane/CONVENTIONS.md) exactly
 - Rebuild the package with `make build-control-plane`; the embedded copy ships with the next Adhar release
 
 Review checklist for any control-plane PR:
 
 - [ ] XRD is `apiextensions.crossplane.io/v2` with `scope: Namespaced`
 - [ ] Schema does **not** declare `spec.crossplane`
-- [ ] Composition carries dispatch labels and ends with `function-auto-ready`
+- [ ] Composition carries dispatch labels and ends with `function-auto-ready` (unless it computes the XR status itself)
 - [ ] Managed resources use `.m` API groups and a `ClusterProviderConfig` reference
 - [ ] **No `deletionPolicy` on any namespaced MR** — retention is `managementPolicies`
 - [ ] Connection secrets are created explicitly (no `connectionSecretKeys`, no XR-level `writeConnectionSecretToRef`)
@@ -320,16 +321,17 @@ Review checklist for any control-plane PR:
 
 ## 11. Reference: the Platform APIs
 
-**37 XRDs** in `configuration/xrd/`, implemented by **60 Compositions** in `configuration/compositions/<domain>/`. The count in parentheses is the number of implementations available today.
+**44 XRDs** in `configuration/xrd/`, implemented by **66 Compositions** in `configuration/compositions/<domain>/`. The count in parentheses is the number of implementations available today.
 
 Kinds are named after the THING — `Database`, not `CompositeDatabase` (renamed 2026-10-07; the old names are rejected, not aliased). The cost of that is short-name ambiguity with other API groups — `Secret` and `Service` (core), `Cluster` (CNPG), `Application` (Argo CD), `Project` (Kargo), `Release` (provider-helm), `Restore` (Velero) — so qualify them when it matters: `kubectl get applications.platform.adhar.io`.
 
 | Domain | API (kind) — file | Implementations |
 |--------|-----------|---|
-| **Workloads** | `Application` (apps), `Service` (service), `Pipeline` (pipeline), `Webhook` (webhook), `Project` (project), `Repository` (repository) | apps (3: ArgoCD app, multi-env, local) · pipeline (3: Argo Workflows, Tekton, local) · service, webhook, project (1 each) · repository (1: Gitea repo + Harbor project + Nexus hosted repos) |
-| **Infrastructure** | `Cluster` (cluster), `Network` (network), `Storage` (storage), `Database` (database), `Messaging` (messaging) | cluster (6: EKS, AKS, GKE, DOKS, Civo K3s, Kind) · database (6: RDS, Azure SQL, Cloud SQL, CNPG, Redis, Valkey) · network (3: AWS VPC, Azure VNet, GCP VPC) · storage (2) · messaging (1: Strimzi) |
-| **Data services** | `Search` (search), `Vector` (vector), `Cache` (cache), `Bucket` (bucket), `Table` (table), `Topic` (topic), `Queue` (queue) | search (1: OpenSearchCluster through the platform's opensearch-k8s-operator — generated credentials, ISM policy, daily snapshot to RustFS) · vector (1: Qdrant via provider-helm — generated API keys, declared collections, ServiceMonitor) · cache (1: Valkey through the valkey-operator) · bucket (1: RustFS, with versioning/quota/lifecycle) · table (1: Iceberg in the lakehouse, created with Trino DDL) · topic (1: KafkaTopic on the shared `adhar-kafka`) · queue (1: RabbitMQ queue + exchange + DLQ through the management API) |
-| **Environments** | `Environment` (env), `PlatformConfig` (config), `GitOps` (gitops) | env (2) · config, gitops (1 each) |
+| **Hierarchy & tenancy** ([ADR-0026](adr/0026-concept-hierarchy.md)) | `Organisation` (organisation), `Team` (team), `Project` (project), `Environment` (env), `Application` (apps), `Release` (release), `AgentWorkload` (agentworkload) | organisation, team, project (1 each) · env (2: local, kubernetes-namespace) · apps (3: ArgoCD app, multi-env, local) · release (1: Kargo Promotion) · agentworkload (1) |
+| **Workloads** | `Service` (service), `Pipeline` (pipeline), `Webhook` (webhook), `Repository` (repository), `Function` (function), `BatchJob` (batchjob), `DurableWorker` (durableworker), `TemporalNamespace` (temporalnamespace), `Model` (model) | pipeline (2: Tekton, local) · repository (1: Gitea repo + Harbor project + Nexus hosted repos) · function (1: Knative, [ADR-0027](adr/0027-functions-on-knative.md)) · batchjob (1: CronJob + run template, see [BATCH.md](BATCH.md)) · durableworker, temporalnamespace (1 each: Temporal) · model (1: llama.cpp / vLLM serving) · service, webhook (1 each) |
+| **Infrastructure** | `Cluster` (cluster), `Network` (network), `Storage` (storage), `Database` (database), `Messaging` (messaging) | cluster (7: EKS, AKS, GKE, DOKS, Civo K3s, Kind, vcluster) · database (6: RDS, Azure SQL, Cloud SQL, CNPG, Redis, Valkey) · network (3: AWS VPC, Azure VNet, GCP VPC) · storage (2: RustFS bucket, PersistentVolume) · messaging (1: Strimzi) |
+| **Data services** | `Search` (search), `Vector` (vector), `Cache` (cache), `Bucket` (bucket), `Table` (table), `Topic` (topic), `Queue` (queue), `GraphDatabase` (graph-database), `NoSqlDatabase` (nosql-database) | search (1: OpenSearchCluster through the platform's opensearch-k8s-operator — generated credentials, ISM policy, daily snapshot to RustFS) · vector (1: Qdrant via provider-helm — generated API keys, declared collections, ServiceMonitor) · cache (1: Valkey through the valkey-operator) · bucket (1: RustFS, with versioning/quota/lifecycle) · table (1: Iceberg in the lakehouse, created with Trino DDL) · topic (1: KafkaTopic on the shared `adhar-kafka`) · queue (1: RabbitMQ queue + exchange + DLQ through the management API) · graph-database (1: Neo4j) · nosql-database (1: MongoDB through the Community operator) |
+| **Platform config** | `PlatformConfig` (config), `GitOps` (gitops) | config, gitops (1 each) |
 | **Security** | `AuthStack` (auth), `Secret` (secrets), `SecretRotation` (secretrotation), `CompliancePolicy` (compliancepolicy) | auth (1: Keycloak) · secrets (2: ESO, local) · secretrotation (2: AWS Secrets Manager, local) · compliance (3: Kyverno, OPA Gatekeeper, local) |
 | **Observability** | `Metrics` (metrics), `Logging` (logs), `Trace` (traces), `Health` (health), `CostTracker` (costtracker) | Prometheus ServiceMonitor · Loki stack · Jaeger · healthcheck · OpenCost (1 each) |
 | **Operations** | `BackupPolicy` (backup), `Restore` (restore), `Scale` (scale) | Velero backup · Velero restore · HPA (1 each) |
@@ -342,10 +344,8 @@ Honest list, verified in this tree. None of these block the paths exercised so f
 
 | Gap | Where | Impact |
 |---|---|---|
-| `deletionPolicy` emitted on namespaced MRs | `compositions/database/{aws-rds-postgresql,azure-sql,gcp-cloudsql}.yaml`, `compositions/network/{aws-vpc,azure-vnet,gcp-vpc}.yaml`, and the ApplicationSet branch of `compositions/gitops/argocd-project.yaml` | The field does not exist on `.m` resources, so the apply fails schema validation. The four cluster compositions were already converted to `managementPolicies`; these were not |
-| `crossplane-system` referenced in backup scope | `configuration/operations/backup-cronoperation.yaml`, `configuration/operations/README.md`, `configuration/providers/README.md` §"Namespace Isolation", `providers/cloud/credential-secrets-template.yaml` | Stale: the platform never creates that namespace. The backup simply covers a namespace that does not exist |
 | Cloud providers can outlive their platform's cloud | Live DigitalOcean cluster carries `provider-aws-eks` / `provider-family-aws` in `INSTALLED=True, HEALTHY=False` | Pre-dates the per-cloud filter in [§5](#5-how-it-is-integrated-into-the-platform); harmless but noisy. Delete the `Provider` objects to clear |
-| XR-level `writeConnectionSecretToRef` | `compositions/gitops/argocd-project.yaml` | v1-only per CONVENTIONS §1; coordinates belong on `status` |
+| XR-level `writeConnectionSecretToRef` | `xrd/gitops.xrd.yaml` declares it and `compositions/gitops/argocd-project.yaml` reads it | v1-only per CONVENTIONS §1; coordinates belong on `status` |
 
 ---
 

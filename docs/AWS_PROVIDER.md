@@ -3,15 +3,19 @@
 Adhar on AWS: EC2 instances bootstrapped with kubeadm, the same code path that
 is live-verified on DigitalOcean.
 
-> **Status: render-verified, not live-verified.** Provider registration, config
-> validation and `adhar up --dry-run` pass, and the provisioning code is shared
-> with the DigitalOcean path that has run end to end. **No full run on AWS has
-> been completed.** Treat your first use as a bring-up exercise, budget time for
-> it, and check [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where)
-> for the current matrix. The [DigitalOcean provider guide](DIGITALOCEAN_PROVIDER.md)
+> **Status: live bring-ups, not every path verified.** Kubeadm clusters have run
+> in ap-southeast-1 (October 2026), and several defects were found and fixed on
+> those live clusters: the cloud-controller-manager must run on the host network
+> (from the Cilium overlay it cannot reach the instance metadata service), the
+> root disk defaulted to the AMI's 8 GB and hit disk-pressure minutes after boot,
+> the scale path addressed instances by the wrong cluster name, and the
+> 2026-10-31 teardown left six untagged EBS volumes — the reason volumes now
+> carry an install id. No EKS (`clusterMode: managed`) run is recorded. Check
+> [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where)
+> for the per-capability matrix. The [DigitalOcean provider guide](DIGITALOCEAN_PROVIDER.md)
 > is the reference for everything that is not cloud-specific.
 >
-> Preparing for that first run (2026-09-26) found two defects by reading the
+> Preparing for the first run (2026-09-26) found two defects by reading the
 > provider, before spending anything:
 >
 > - **No default route to the internet gateway.** `CreateVPC` created and attached
@@ -23,7 +27,7 @@ is live-verified on DigitalOcean.
 > - **The node image was pinned to Ubuntu 22.04 and unconfigurable** while GCP
 >   booted 24.04. See [Node image](#node-image).
 >
-> Both are fixed, and neither has been exercised against a live account yet.
+> Both are fixed.
 
 | | |
 |---|---|
@@ -121,9 +125,11 @@ aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A 
   --query 'Quota.Value' --output text
 ```
 
-For the shipped `examples/aws-config.yaml` — one control plane plus up to 6 workers of
-`m6i.2xlarge` (8 vCPU each) — that is **56 vCPU**. New accounts often start at 5.
-Request the increase before the first run; it is not instant.
+For the shipped `examples/aws-config.yaml` — an `r6i.xlarge` control plane (4 vCPU)
+plus up to 4 workers of `r6i.2xlarge` (8 vCPU each) — that is **36 vCPU**. New
+accounts often start at 5. Request the increase before the first run; it is not
+instant. When the quota falls short, the preflight names the `maxWorkers` that
+would fit.
 
 ### 0.4 DNS: create and delegate the platform host
 
@@ -182,7 +188,7 @@ delegated on the public internet rather than merely present in Route 53.
 # Adhar AWS preflight. Read-only plus dry-runs: creates nothing.
 REGION=${REGION:-ap-south-1}
 HOST=${HOST:-dev.adhar.io}
-NEED_VCPU=${NEED_VCPU:-56}
+NEED_VCPU=${NEED_VCPU:-36}
 
 scp_deny() { grep -q "explicit deny in a service control policy" <<<"$1"; }
 iam_deny() { grep -qE "no identity-based policy allows|AccessDenied|UnauthorizedOperation" <<<"$1"; }
@@ -201,7 +207,7 @@ echo
 echo "reads:"
 check "DescribeAvailabilityZones" aws ec2 describe-availability-zones --region "$REGION"
 check "DescribeImages"            aws ec2 describe-images --owners 099720109477 --max-items 1 --region "$REGION"
-check "DescribeInstanceTypes"     aws ec2 describe-instance-types --instance-types m6i.2xlarge --region "$REGION"
+check "DescribeInstanceTypes"     aws ec2 describe-instance-types --instance-types r6i.2xlarge --region "$REGION"
 check "DescribeVpcs"              aws ec2 describe-vpcs --max-items 1 --region "$REGION"
 check "DescribeKeyPairs"          aws ec2 describe-key-pairs --region "$REGION"
 check "DescribeRouteTables"       aws ec2 describe-route-tables --max-items 1 --region "$REGION"
@@ -209,7 +215,7 @@ check "elbv2 DescribeLBs"         aws elbv2 describe-load-balancers --max-items 
 echo "writes (dry-run):"
 check "CreateVpc"                 aws ec2 create-vpc --cidr-block 10.99.0.0/16 --dry-run --region "$REGION"
 check "CreateSecurityGroup"       aws ec2 create-security-group --group-name adhar-preflight --description p --vpc-id vpc-00000000 --dry-run --region "$REGION"
-check "RunInstances"              aws ec2 run-instances --image-id ami-0abcdef1234567890 --instance-type m6i.2xlarge --dry-run --region "$REGION"
+check "RunInstances"              aws ec2 run-instances --image-id ami-0abcdef1234567890 --instance-type r6i.2xlarge --dry-run --region "$REGION"
 
 echo "quota:"
 q=$(aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A \
@@ -247,7 +253,7 @@ edit is not stability.
 
 ## 1. Credentials
 
-The provider accepts five authentication methods. Pick one.
+Two ways to give the provider a credential from `config.yaml`:
 
 ```yaml
 providers:
@@ -255,13 +261,20 @@ providers:
     type: aws
     region: us-east-1
     primary: true
-    useEnvironment: true        # standard AWS_* environment variables
-    # profile: my-profile       # a named profile from ~/.aws/credentials
-    # credentialsFile: /path/to/credentials
-    # roleArn: arn:aws:iam::123456789012:role/AdharProvisioner
-    # externalId: …             # paired with roleArn
-    # useInstanceProfile: true  # EC2 instance profile / IRSA
+    useEnvironment: true        # the AWS SDK's default chain: AWS_* variables,
+                                # AWS_PROFILE / ~/.aws, then instance metadata
+    # accessKeyId: …            # or a static key pair (+ sessionToken); keep it
+    # secretAccessKey: …        # out of a committed file
 ```
+
+The provider code also knows a credentials file, an assume-role ARN and an
+instance-profile switch, but none of them reaches it from a configuration file
+today: `credentialsFile`, `roleArn`, `externalId` and `useInstanceProfile` have
+no field in the config schema and are dropped when the file is read (and
+assume-role itself is not implemented yet). A `profile:` does reach the
+provider but is ignored without a credentials file, which cannot be set — set
+`AWS_PROFILE` instead. Running `adhar up` on an EC2 instance with an instance profile works
+through the default chain.
 
 With `useEnvironment: true`:
 
@@ -398,15 +411,16 @@ providers:
     region: us-east-1
     primary: true
     useEnvironment: true
+    clusterMode: compute
+    vpcConfig:
+      cidr: 10.4.0.0/16                 # VPC range (default 10.0.0.0/16)
+      subnetCidrs: [10.4.1.0/24, 10.4.2.0/24]   # public (every node), private
     config:
-      cidr: 10.4.0.0/16                 # VPC range
-      # subnetCidrs: [10.4.1.0/24, 10.4.2.0/24]
+      controlPlaneMachineType: r6i.xlarge   # 4 vCPU / 32 GiB (the default)
+      diskSizeGb: 256                       # root disk; platform volumes live on it
 
 environmentTemplates:
   nonprod-defaults:
-    clusterConfig:
-      - key: autoScale
-        value: "true"
     coreServices:
       cilium:
         chart:
@@ -423,18 +437,20 @@ environments:
       - key: name
         value: adhar-mgmt
       - key: nodeSize
-        value: m6i.2xlarge          # 8 vCPU / 32 GiB
+        value: m6i.2xlarge          # 8 vCPU / 32 GiB (default r6i.2xlarge)
       - key: nodeCount
         value: "3"
     autoscaling:
       enabled: true
       minWorkers: 3
-      maxWorkers: 10
+      maxWorkers: 10                # 4 + 10 × 8 = 84 vCPU of quota at full size
 ```
 
-`clusterConfig.nodeSize` is an EC2 instance type. The full catalogue wants
-roughly 8 vCPU and 16–32 GiB per worker; a curated profile is comfortable on
-half that.
+`clusterConfig.nodeSize` is an EC2 instance type (`machineType`,
+`instanceType` and `workerMachineType` are the same key). The full catalogue
+wants roughly 8 vCPU and 16–32 GiB per worker; a curated profile is comfortable
+on half that. `clusterConfig.name` is the cluster's Cilium cluster-mesh name, not
+the AWS cluster name — that comes from `--name` (default `adhar`).
 
 
 ### Node image
@@ -489,10 +505,12 @@ node groups, the cluster and the roles, then the shared tag-based network
 cleanup runs.
 
 What compute mode installs on the control plane after the first joins
-(`aws/cloud_integration.go`): the `aws-cloud-controller-manager` chart, the
-`aws-ebs-csi-driver` chart (with `kube-system/aws-secret` when static keys are
-configured; nothing when `useInstanceProfile: true`), the default `adhar-block`
-gp3 StorageClass and the CSI startup-taint toleration.
+(`aws/cloud_integration.go`): the `aws-cloud-controller-manager` chart (on the
+host network), the `aws-ebs-csi-driver` chart (with `kube-system/aws-secret` when
+static keys are configured), the `adhar-block` gp3 StorageClass — installed but
+**not** the default — the CSI startup-taint toleration, and
+`local-path-provisioner` with the **default** node-local `adhar-local`
+StorageClass ([why node-local](PROVIDER_GUIDE.md#storage-node-local-by-default)).
 
 ## 3. Run it
 
@@ -569,19 +587,22 @@ access logs a warning and proceeds.
 
 ## 4. What to watch on a first run
 
-- **EBS volume attachments per instance.** This is the AWS analogue of the limit
-  that actually bounds the DigitalOcean cluster. Nitro instances allow far more
-  than DigitalOcean's 7, so the wall should arrive much later — but it is the
-  first thing to check if StatefulSet pods sit `Pending` with
-  `exceed max volume count`. The autoscaler treats that message as a scale-up
-  signal on every cloud.
+- **Root disk, not volume attachments.** The default StorageClass is node-local
+  (`adhar-local`), so most PersistentVolumes live on each node's root EBS volume
+  (`diskSizeGb`, 256 GiB by default) next to the containerd image cache; a node
+  at around 90% disk is tainted `disk-pressure` and stops scheduling. Only claims
+  that name `adhar-block` (RustFS, Nexus, the Harbor registry, Loki) take an
+  EBS attachment, so `exceed max volume count` should not appear — if it does,
+  the autoscaler treats it as a scale-up signal.
 - **Service quotas.** vCPU is checked before the create starts (see the quota
   preflight above), so a `VcpuLimitExceeded` halfway through should no longer
   happen. Elastic IPs, NAT gateways and load balancers are *not* pre-checked and
   are all quota-limited per region; a `422`-style rejection during create is
   usually one of those, not a bug.
-- **Cost.** NAT gateways bill per hour *and* per GB. Verify the teardown removed
-  them: `./adhar cluster list -f config.yaml` and then check the console.
+- **Cost.** The provider creates no NAT gateway, but the cloud-controller-manager's
+  load balancer and any `adhar-block` EBS volumes bill until removed. Verify the
+  teardown removed them: `./adhar cluster list -f config.yaml` and then check the
+  console.
 
 ## 5. Related
 

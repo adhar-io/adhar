@@ -25,3 +25,7 @@ Build the control plane on **Crossplane v2.3+ with the namespaced model**:
 - ✅ Platform APIs are versioned, packaged, and upgradable as one artifact
 - ⚠️ Requires Crossplane v2.3+ and the v2-style Upbound providers; legacy `ProviderConfig` remains only for DigitalOcean/Civo until their providers catch up
 - ⚠️ Composition authoring (KCL/templating) is a skill the platform team must own; conventions doc mitigates
+
+## Status note (2026-12-08)
+
+The decision holds. The control plane now runs Crossplane core **v2.5.0** (up from v2.3, through v2.4.2), and the API surface has grown from 23 to **44 XRDs** with **66 Compositions** (`platform/controlplane/configuration/`). Self-service kinds are named after the thing they provide, with no `Composite` prefix (2026-10-07). Two v2.5 constraints shape compositions: a namespaced XR may not compose a cluster-scoped resource by setting `metadata.namespace` on it (provider-kubernetes `Object` is the route), and `status.crossplane` is reserved. Conventions: `platform/controlplane/CONVENTIONS.md`.

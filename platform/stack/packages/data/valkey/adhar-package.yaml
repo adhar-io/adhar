@@ -29,7 +29,7 @@ provenance:
 planeAffinity: control-plane
 stability: stable
 resources:
-  localSafe: true   # mirrors the enabled gate in adhar-appset-local.yaml
+  localSafe: true   # fits locally; off by default there (no local consumer of adhar-cache)
 keywords:
   - valkey
   - cache

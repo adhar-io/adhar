@@ -94,7 +94,7 @@ The brand gradient runs **Blue → Indigo → Violet**, left-to-right (or top-le
 
 ## Boilerplate (for press)
 
-> Adhar is a 100% open-source Internal Developer Platform that provisions a complete, production-grade cloud-native platform with a single command. It integrates 50+ CNCF and open-source services — GitOps, security, observability, and self-service infrastructure — across AWS, Azure, GCP, DigitalOcean, Civo, or local clusters. Adhar is licensed under Apache 2.0 and maintained by Adharlabs. Learn more at [www.adhar.io](https://www.adhar.io) or [github.com/adhar-io/adhar](https://github.com/adhar-io/adhar).
+> Adhar is a 100% open-source Internal Developer Platform that provisions a complete, production-grade cloud-native platform with a single command. It integrates 100+ CNCF and open-source packages — GitOps, security, observability, workflows, AI and self-service infrastructure — across AWS, Azure, GCP, DigitalOcean, Civo, or local clusters. Adhar is licensed under Apache 2.0 and maintained by Adharlabs. Learn more at [www.adhar.io](https://www.adhar.io) or [github.com/adhar-io/adhar](https://github.com/adhar-io/adhar).
 
 ## License & Contact
 

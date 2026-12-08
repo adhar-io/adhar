@@ -1,6 +1,11 @@
 # Low-Level Design — Workflows (Argo Workflows) and Game Days
 
-🔜 **Forward-looking design** (proposed, not yet built). Written 2026-11-04 (SGT).
+Written 2026-11-04 (SGT). Decision record: [ADR-0030](../adr/0030-argo-workflows-orchestration-engine.md).
+
+| | |
+|---|---|
+| Status (2026-12-08) | **Partly built.** W0, W1 and W2 are built and unit-tested; G0 is half built (console only); W3–W5 and G1–G3 are not started. Nothing here is live-verified yet. Per-phase evidence is in the table at the top of §14. |
+| Amended by | [Design 0029](0029-temporal-durable-workflows.md) / [ADR-0029](../adr/0029-temporal-alongside-argo-workflows.md) (2026-11-29): Temporal runs **beside** Argo Workflows. See the notes under §1.2 and §4.2. |
 
 This is the single, authoritative design for three things the user asked for on 2026-11-03:
 
@@ -52,6 +57,7 @@ The facts they establish are restated here with their evidence, so this document
 - **Numbering.** `docs/design/README.md` pairs each design document with the ADR of the same number. The request fixed this file's name, but **ADR-0026 is the concept hierarchy**. The parallel batch design takes ADR-0028.
   - **Recommendation:** accept this design as **ADR-0029** ("Argo Workflows is the platform's orchestration engine; game days are plans compiled to WorkflowTemplates"), then either rename this file to `0029-…` or add an explicit row to the design README.
   - Not done here: this lane edits no file except this one.
+  - *Resolved (2026-12-02/08):* ADR-0029 went to the Temporal decision (design 0029, Q-9). This design's record is **[ADR-0030](../adr/0030-argo-workflows-orchestration-engine.md)**, written 2026-12-08; this file keeps its `0026` name.
 - **Batch alignment.** At 06:18 SGT on 2026-11-04, `docs/design/0025-batch-platform.md` and `docs/adr/0028-batch-scheduler.md` **did not exist**. §10 states the contract this design needs from them. It follows the batch lane's research:
   - Volcano recommended, Armada rejected
   - a `BatchJob` XRD
@@ -84,6 +90,7 @@ The facts they establish are restated here with their evidence, so this document
 ### 1.2 Non-goals
 
 - A second workflow engine: no Temporal, no Volcano JobFlow in the designer, no Litmus ChaosCenter execution plane, and no per-team controllers via `instanceID`.
+  - *Amended 2026-11-29 by [ADR-0029](../adr/0029-temporal-alongside-argo-workflows.md):* Temporal now runs **beside** Argo Workflows for durable, long-running and human-in-the-loop work (`application/temporal`, design 0029). Argo stays the engine for pod-per-step DAGs, batch orchestration and game days. The other three exclusions stand.
 - Embedding the Argo UI in the console. It stays a power-user link for platform staff.
 - Free-form inline `Workflow` specs in team namespaces. Teams start saved templates; drafts are templates too.
 - S3 artifact repositories for team namespaces before scoped object-store credentials exist (§5.5, W5). Logs after pod clean-up come from Loki.
@@ -225,8 +232,9 @@ Findings F-1 to F-10 are from the research notes. F-11 to F-16 are new in this d
 | **Orchestrating containers, Kubernetes resources, HTTP calls and approvals; ops automation; batch orchestration; game days** | **Argo Workflows** | — |
 | Triggers | WorkflowEventBinding (tenants); Argo Events (platform plumbing) | per-team Sensors on the shared bus |
 | In-application durable code workflows | Dapr Workflows (already integrated) | Argo (pod-per-step granularity is too coarse) |
+| *Amended 2026-11-29 (ADR-0029):* durable, long-running, human-in-the-loop and code-first workflows | Temporal (design 0029), the canvas through the platform interpreter | Dapr Workflows stays supported for existing Dapr users |
 | Data-team analytics DAGs | Dagster (installed; batch R3 G4) | — |
-| Batch capacity, gangs, queues, fair share | Volcano (pending ADR-0028) | Argo `parallelism` alone |
+| Batch capacity, gangs, queues, fair share | Volcano ([ADR-0028](../adr/0028-batch-scheduler.md); on in production since 2026-11-19) | Argo `parallelism` alone |
 | Fault injection | Litmus chaos-operator and faults | ChaosCenter execution plane |
 | Load | k6 | — |
 
@@ -2175,6 +2183,20 @@ W0 ─┬─► W1 ─► W2 ─► W3 ─► W4 ─► W5
 
 **W0 + G0 together are the first release.**
 
+**Where each phase stands (checked against the trees on 2026-12-08).** "Built" means in the trees and unit-tested; no phase has passed its live acceptance.
+
+| Phase | State | Evidence |
+|---|---|---|
+| W0 | Built (platform), not live-accepted | `application/argo-workflows` at v4.1.6 (`generate-manifests.sh` `APP_VERSION`), minimal CRDs (`manifests/base/crds-minimal.yaml`), `platform`/`catalog`/`platform-tasks` overlays, nine `policy-tests/`; `enabled: "true"` in `adhar-appset-production.yaml`, `"false"` in the local and gitops appsets; Argo CD excludes `WorkflowTaskResult` and carries the `argoproj.io` health checks; `compositions/pipeline/argo-workflows.yaml` is gone. The contract's `verification` still describes the v4.1.2 overlay (drift 2). |
+| G0 | Half built | Console half done: `chaos-scenarios.ts` runs every step on `litmuschaos/k8s:3.33.0` as a verdict gate and sets all three TTL fields (D-22, D-23). Platform half **not** done: `litmus/manifests/gameday-rbac.yaml` still has the `adhar-chaos-gameday` → `k8s-chaos-admin` ClusterRoleBinding (G0-1); no Kyverno #8, `adhar-chaos-settings` or `policy-tests/chaosengine` in `application/litmus` (G0-2); the execution-plane `go-runner` images are still 3.31.0 (G0-3); the scorer still excludes only `adhar-chaos-*` engines, not by `adhar.io/chaos-gameday` (G0-4). |
+| W1 | Built, not live | `cmd/workflow` (list, get, watch, logs, submit, retry/resubmit, approve/reject, stop/terminate/suspend/resume, cron, archive); `workflowParallelism` on the Environment XRD; console `modules/platform/src/workflows` and `server/workflows`. Status block below. |
+| W2 | Built, not live | Platform half (2026-11-27) and the console builder (2026-11-28, console `ecd8b08`); status blocks below. |
+| W3 | Not started | The designer's Publish button says it "arrives with GitOps publishing" (console `canvas/toolbar.tsx`). |
+| W4 | Not started | No Schedules or Triggers pages, no `WorkflowEventBinding` path in the console or CLI, no events relay. |
+| W5 | Not started | — |
+| G1–G3 | Not started | No `GameDay` XRD, no `platform/gameday`, no `adhar gameday`. |
+| Docs (§16) | Not written | No `docs/WORKFLOWS.md` or `docs/GAMEDAYS.md`. |
+
 **Rules for the implementing agents:**
 - Never commit or push. The user releases, and **lists every path you touched** (memory `agent-edits-swept-into-user-releases`).
 - Mutation-test every new guard: revert the fix and watch the test fail.
@@ -2581,7 +2603,7 @@ All are Deno `*_test.ts` beside pure modules, following the existing convention.
 | adhar | `docs/GAMEDAYS.md` (new) | practice; plan schema; safety layers and the lever; steps (`#steps`); scoring; runbook for a stranded fault and an engaged lever | G1–G3 |
 | adhar | `docs/TROUBLESHOOTING.md`, `docs/PRODUCTION.md`, `docs/USER_GUIDE.md` | controller and archive failures; sizing and backup/restore of the archive; CLI | W0–W4 |
 | adhar | `platform/stack/packages/application/argo-workflows/README.md`, `CONFLICTS.md`, `platform/events/CONTRACT.md`, `docs/design/cli-command-landscape.md`, `examples/gameday.yaml` + `examples/README.md`, CLAUDE.md | operator notes; the Litmus row; event domains; CLI rows; example; counts and notes | per phase |
-| adhar | **ADR-0029** + a `docs/design/README.md` row (§0.2) | the decision record for this design | before W1 |
+| adhar | **ADR-0030** (was ADR-0029; see §0.2) + a `docs/design/README.md` row | the decision record for this design | before W1 (written 2026-12-08) |
 | adhar-console | `docs/phases/platform.md`, `docs/phases/deliver.md`, `docs/rbac.md`, `docs/guides/workflows-designer.md` (new), `CHANGELOG.md` | module pages; game days; permissions; designer guide | W1–G2 |
 | adhar-templates | template READMEs | `deploy/base/workflows/` | W3 |
 

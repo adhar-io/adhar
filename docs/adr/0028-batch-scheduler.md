@@ -1,6 +1,6 @@
 # ADR-0028: Volcano is the batch scheduler; Armada is not adopted
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-11-19, production gate passed by maintainer sign-off; see [Status note](#status-note-2026-12-08)). Phases 0–3 and the Phase 4 platform items of design 0025 are built; the framework was closed at logical feature-completeness on 2026-11-22.
 - **Date**: 2026-11-04 (amended 2026-11-14: see [Amendments](#amendments-2026-11-14))
 - **Owners**: Platform Engineering
 - **Design**: [docs/design/0025-batch-platform.md](../design/0025-batch-platform.md). The design index normally numbers a design after its ADR. This design was commissioned as `0025`; see its §19.
@@ -214,6 +214,17 @@ Phase 2's first stage ran the real v1.16.0 scheduler and controllers against a r
 | D22 | Decision 5: leaves keyed on `adhar.io/tier`; a mutate and a validate policy |
 
 The decision itself, Volcano over Armada, is unchanged, as is the production gate.
+
+## Status note (2026-12-08)
+
+The decision is implemented and running:
+- **Phase 1 (native Kubernetes)** is built: the `BatchJob` XRD, `compositions/batchjob/kubernetes.yaml`, `core/adhar-batch` (enabled in both profiles), `cmd/batch`, the Console's Develop → Batch and the `springboot-batch-service` template.
+- **Phase 2 (Volcano)** is built: `core/volcano` pins v1.16.0. It and `adhar-batch-volcano` are `enabled: "true"` in `adhar-appset-production.yaml` since 2026-11-19 and off locally (`localSafe: false`). The composition's Volcano branch, gangs, `mode: partitioned` and the `springboot-batch-partitioned` template are built.
+- **Phase 3** and the **Phase 4 platform items** are built. The deferrals CL-1 to CL-8 and DF-1 to DF-4 are listed in design 0025 §15.2.
+- The CLI is `adhar batch` and the user guide is `docs/BATCH.md`. One composition renders both paths: the Volcano path when the `adhar-batch-scheduler` descriptor is present, plain Jobs otherwise.
+- **The Volcano Dashboard is shipped**, although Decision 1 left it out: `core/volcano/manifests/dashboard.yaml` installs it with read-only RBAC, behind an oauth2-proxy that admits only `platform-admin`.
+
+**How it was accepted.** The [Verification](#verification) route above (the Kind v1.37 canary, A2.1–A2.10 green) is not recorded as passed. The ADR was accepted through the design's other route instead (§4.6): a maintainer's sign-off on 2026-11-19, after v1.16.0 ran healthy on Kubernetes 1.37.2 (DigitalOcean, 2026-11-18). The canary targets still exist (`make e2e-batch-volcano`, `make e2e-volcano-rehearsal`), and running them stays owed. Move to v1.17 when it ships. Volcano over Armada is unchanged.
 
 ## Sources
 

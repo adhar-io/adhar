@@ -2,6 +2,12 @@
 
 Adhar on Google Cloud: Compute Engine instances bootstrapped with kubeadm, the full adhar platform on GCP.
 
+> **Status: live-verified in compute mode** — cluster creation, a real load
+> balancer for the Gateway, node autoscaling, the full production profile and a
+> clean `adhar down` ([§6](#6-what-the-first-live-bring-up-cost-and-why) is what
+> that took). No GKE (`clusterMode: managed`) run is recorded. Matrix:
+> [PROVIDER_GUIDE §2](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where).
+
 | | |
 |---|---|
 | Provisioning model | kubeadm on Compute Engine instances (default); GKE via `clusterMode: managed`; an existing cluster via `clusterMode: provided` |
@@ -119,16 +125,21 @@ After that, everything else can be enabled from the CLI.
 
 ### 1.5 Quota
 
-A new project commonly caps CPUs per region between 8 and 24. The default cluster
-in this guide asks for 16 vCPU at rest and the autoscaler may push it past 32, so
-a low cap shows up as a create that fails partway with instances already running.
+Two CPU quotas apply and either can stop a create: `CPUS` per region (a new
+project commonly caps it between 8 and 24) and the project-wide
+`CPUS_ALL_REGIONS`, which is often the lower of the two. The shipped `examples/gcp-config.yaml`
+— an `e2-highmem-8` control plane and 3 `e2-highmem-8` workers, autoscaling to
+4 — asks for 32 vCPU at rest and 40 at full size. `pd-balanced` and `pd-ssd`
+boot disks also count against `SSD_TOTAL_GB`. The preflight checks these before
+anything is created and refuses naming the limit, but raise them before the first
+run:
 
 ```bash
 gcloud compute regions describe $REGION --project $PROJECT \
-  --format='table(quotas.metric,quotas.limit,quotas.usage)' | grep -E 'CPUS|DISKS|ADDRESSES'
+  --format='table(quotas.metric,quotas.limit,quotas.usage)' | grep -E 'CPUS|DISKS|SSD|ADDRESSES'
+gcloud compute project-info describe --project $PROJECT \
+  --format='table(quotas.metric,quotas.limit,quotas.usage)' | grep CPUS_ALL_REGIONS
 ```
-
-Raise `CPUS` for the region before the first run if it is below 24.
 
 ### 1.6 Cloud DNS zone and registrar delegation
 
@@ -237,10 +248,10 @@ providers:
     type: gcp
     region: us-central1
     primary: true
+    projectId: my-gcp-project
     useApplicationDefault: true          # gcloud auth application-default login
-    # serviceAccountKeyPath: /path/to/key.json
+    # serviceAccountKeyFile: /path/to/key.json   # needed for edge DNS, see below
     # useComputeMetadata: true           # when Adhar runs on a GCE instance
-    # useWorkloadIdentity: true
     # impersonateServiceAccount: adhar@project.iam.gserviceaccount.com
 ```
 
@@ -298,21 +309,54 @@ providers:
     type: gcp
     region: us-central1
     primary: true
-    useApplicationDefault: true
+    projectId: my-gcp-project           # required (or config.project_id)
+    serviceAccountKeyFile: ~/.config/gcloud/my-gcp-project-adhar.json
+    clusterMode: compute
     config:
-      project_id: my-gcp-project        # required
       zone: us-central1-a
       vpc_name: adhar-vpc
       subnet_name: adhar-subnet
       subnet_cidr: 10.6.0.0/16          # firewall rules are built from this
-      machine_type: n2-standard-8       # 8 vCPU / 32 GiB
-      disk_type: pd-balanced
-      disk_size_gb: 100
-      image_family: ubuntu-2404-lts-amd64
+      controlPlaneMachineType: e2-highmem-4   # the default
+      workerMachineType: n2-standard-8        # 8 vCPU / 32 GiB (default e2-highmem-8)
+      disk_type: auto                   # the default; see below
+      disk_size_gb: 256
+      image_family: ubuntu-2404-lts-amd64   # default ubuntu-2204-lts
       image_project: ubuntu-os-cloud
       # Who may reach SSH (22) and the API server (6443). Omitting it opens both
       # to the internet and logs a warning at provisioning time.
       # admin_source_ranges: ["203.0.113.4/32"]
+
+environmentTemplates:
+  nonprod-defaults:
+    coreServices:
+      cilium:
+        chart:
+          repoURL: https://helm.cilium.io/
+          name: cilium
+          version: 1.15.7
+
+environments:
+  dev:
+    type: non-production
+    provider: gcp
+    template: nonprod-defaults
+    clusterConfig:
+      - key: name                       # the Cilium cluster-mesh name
+        value: adhar-mgmt
+      - key: nodeCount
+        value: "3"
+    autoscaling:
+      enabled: true
+      minWorkers: 3
+      maxWorkers: 10
+```
+
+Keys in the nested `config:` block are read as if they were at the provider
+level (a root-level key wins). `disk_type: auto` (the default since 2026-12-05)
+gives boot disks `pd-balanced` when the region's `SSD_TOTAL_GB` quota has room
+for them, and `pd-standard` with a warning otherwise; PersistentVolumes on `adhar-block` then stay on
+`pd-standard` so they cannot exhaust `SSD_TOTAL_GB` at runtime.
 
 Three things about this block used to behave differently from how it reads, and
 were fixed on 2026-09-19:
@@ -333,37 +377,7 @@ includes HTTP/HTTPS, the NodePort range, and Google's load balancer health-check
 ranges — without the last of those the Gateway's LoadBalancer has backends that
 never turn healthy, so the platform is unreachable even with every pod running.
 
-environmentTemplates:
-  nonprod-defaults:
-    clusterConfig:
-      - key: autoScale
-        value: "true"
-    coreServices:
-      cilium:
-        chart:
-          repoURL: https://helm.cilium.io/
-          name: cilium
-          version: 1.15.7
-
-environments:
-  dev:
-    type: non-production
-    provider: gcp
-    template: nonprod-defaults
-    clusterConfig:
-      - key: name
-        value: adhar-mgmt
-      - key: machineType
-        value: n2-standard-8
-      - key: nodeCount
-        value: "3"
-    autoscaling:
-      enabled: true
-      minWorkers: 3
-      maxWorkers: 10
-```
-
-`project_id` has no sensible default — set it. A missing or placeholder project
+The project id has no sensible default — set it. A missing or placeholder project
 id is the most common first-run failure, and the shipped sample configs
 historically carried `YOUR_PROJECT_ID` placeholders that create an orphan
 instance before failing.
@@ -394,8 +408,11 @@ subnet and network.
 What compute mode installs on the control plane after the first joins
 (`gcp/cloud_integration.go`): the `cloud-provider-gcp` manifest, the
 Persistent Disk CSI driver (remote kustomization; `gce-pd-csi-driver/cloud-sa`
-from the service-account key, or application-default credentials), the default
-`adhar-block` pd-balanced StorageClass and the CSI startup-taint toleration.
+from the service-account key, or application-default credentials), the
+`adhar-block` StorageClass — installed but **not** the default — the CSI
+startup-taint toleration, and `local-path-provisioner` with the **default**
+node-local `adhar-local` StorageClass
+([why node-local](PROVIDER_GUIDE.md#storage-node-local-by-default)).
 
 ## 4. Run it
 
@@ -411,14 +428,16 @@ gcloud auth activate-service-account --key-file ~/.config/gcloud/$PROJECT-adhar.
 gcloud config set project $PROJECT
 
 # Validates the config and prints the resolved cluster shape. Creates nothing.
-./adhar up -f config.yaml --env production --dry-run
+./adhar up -f config.yaml --env prod --dry-run
 
-./adhar up -f config.yaml --env production
+./adhar up -f config.yaml --env prod
 ```
 
-`--env` is worth passing every time. Without it, `adhar up` provisions **every**
-environment in the file, and a leftover sample block sized for another cloud will
-create an orphan instance and then fail.
+Without `--env`, `adhar up` takes **every** environment in the file: the
+`isolation: namespace` ones (the default — dev, test and prod in the shipped
+example) become namespaces on ONE cluster sized from the most demanding of them,
+and each `isolation: cluster` environment gets a cluster of its own. Check the
+file for leftover blocks before running it bare.
 
 Then:
 
@@ -432,29 +451,29 @@ export KUBECONFIG=~/.adhar/clusters/adhar/kubeconfig   # cluster is `adhar` unle
 Teardown:
 
 ```bash
-./adhar down -f config.yaml --env production
+./adhar down -f config.yaml --env prod
 ```
 
 Read the teardown output rather than assuming it was complete — see
-[section 5](#5-what-to-watch-on-a-first-run) for the two classes of resource it
-reports but does not delete.
+[section 5](#5-what-to-watch-on-a-first-run) for the resources the controllers
+inside the cluster created, and how the teardown treats them.
 
 ## 5. What to watch on a first run
 
-- **Persistent-disk attachments per instance.** The GCP analogue of the limit
-  that bounds the DigitalOcean cluster. The cap is generous on modern machine
-  types, so the wall should arrive late — but `exceed max volume count` on
-  Pending StatefulSet pods is the signal, and the autoscaler acts on it.
-- **Quotas: CPUs per region, in-use IP addresses, SSD total GB.** These are the
-  usual cause of a create that fails partway.
-- **Cloud NAT and forwarding rules bill continuously.** Confirm the teardown
-  removed them rather than assuming. Two classes of resource are created by
-  controllers *inside* the cluster and are therefore not in Adhar's own state
-  file: the load balancer the cloud controller manager provisions for the Gateway
-  Service, and one persistent disk per PersistentVolume from the CSI driver.
-  `adhar down` now lists whatever of these is left, with the commands to inspect
-  them, instead of leaving them silently billing — but it does not delete them,
-  because a disk may still hold data you want:
+- **Node disk, not disk attachments.** The default StorageClass is node-local
+  (`adhar-local`), so most PersistentVolumes live on each node's boot disk
+  (`disk_size_gb`) next to the containerd image cache. Only claims that name
+  `adhar-block` take a persistent-disk attachment; `exceed max volume count`
+  should not appear, and the autoscaler acts on it if it does.
+- **Quotas: CPUs per region, `CPUS_ALL_REGIONS`, in-use IP addresses, SSD total
+  GB.** These are the usual cause of a create that fails partway; the preflight
+  checks the CPU and disk ones first.
+- **Forwarding rules and disks bill continuously.** Two classes of resource are
+  created by controllers *inside* the cluster and are therefore not in Adhar's
+  own state file: the load balancer the cloud controller manager provisions for
+  the Gateway Service, and one persistent disk per `adhar-block`
+  PersistentVolume from the CSI driver. Confirm the teardown removed them rather
+  than assuming:
 
   ```bash
   gcloud compute forwarding-rules list --project <PROJECT>
@@ -478,8 +497,8 @@ reports but does not delete.
   [Provider Guide](PROVIDER_GUIDE.md#block-volumes-on-adhar-down-attributed-at-creation-deleted-after-confirmation).
 
   ```bash
-  adhar down -f config.yaml --env production
-  adhar down -f config.yaml --env production --purge-orphaned-volumes
+  adhar down -f config.yaml --env prod
+  adhar down -f config.yaml --env prod --purge-orphaned-volumes
   ```
 
 - **Teardown no longer depends on local state.** A missing

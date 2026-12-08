@@ -1,6 +1,6 @@
 # ADR-0022: Custom Kubernetes clusters on raw cloud infrastructure — no managed Kubernetes services
 
-**Status**: Accepted (direction; compositions land incrementally, EKS/AKS/GKE paths remain until parity) · **Date**: 2026-07
+**Status**: Accepted (direction; compositions land incrementally, EKS/AKS/GKE paths remain until parity) · Amended 2026-12-08 (kubeadm, not k3s; managed Kubernetes kept as an opt-in mode) · **Date**: 2026-07
 
 ## Context
 
@@ -24,3 +24,11 @@ Today `Cluster` provisions managed Kubernetes (EKS/AKS/GKE/DOKS/Civo), and the m
 - ⚠️ The platform inherits control-plane operations: etcd health/backup, version upgrades, node lifecycle — mitigated by k3s's operational simplicity, the existing backup machinery (ADR-0021), and upgrade automation that must land with the compositions
 - ⚠️ Large migration surface: five cloud composition families to rewrite plus provider-interface cluster CRUD; managed-K8s paths remain supported until each cloud's custom path reaches parity (tracked per cloud on the Roadmap)
 - ⚠️ Managed-K8s conveniences (cloud-controller integrations, IAM-for-pods) need explicit replacements (CCM per cloud, workload identity via SPIFFE — ADR-0024 territory)
+
+## Amendment (2026-12-08): kubeadm compute by default, managed and provided as opt-in modes
+
+The direction holds: self-built clusters are the default. The as-built shape differs from the Decision in three ways.
+
+- **The distribution is kubeadm, not k3s.** `clusterMode: compute`, the code default, builds the cluster with kubeadm on raw instances over SSH (`platform/providers/kubeadm.go`). On AWS, Azure, GCP and DigitalOcean it installs the cloud's CCM, CSI driver and StorageClasses itself (`cloudintegration.go`), so the Gateway still gets a real load balancer. The API server trusts the platform Keycloak (`apiserver_oidc.go`), which delivers the "OIDC flags belong to the platform" consequence.
+- **Managed Kubernetes was kept, as an explicit mode.** `clusterMode: managed` builds EKS/AKS/GKE/DOKS/Civo k3s, and `clusterMode: provided` installs onto an existing cluster the platform does not own. The per-cloud spellings and `useManagedK8s` are rejected rather than mapped (`provider.ParseClusterMode`). Civo ships `managed`, because its CCM works only against Civo's managed Kubernetes API. Civo compute reaches the edge through a host-network Gateway instead.
+- **The `Cluster` Compositions are not yet rewritten.** `compositions/cluster/` still provisions managed services (`aws-eks`, `azure-aks`, `gcp-gke`, `digitalocean-doks`, `civo-k3s`), plus `vcluster` and `kind-kubernetes`. Custom-built workload clusters through Crossplane remain the open half of this ADR. The day-0 management cluster and the node autoscaler (`platform/controllers/autoscaler`, compute mode only) take the provider-interface path (ADR-0007).

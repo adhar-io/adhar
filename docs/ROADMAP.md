@@ -1,49 +1,123 @@
 # Adhar Roadmap
 
-This roadmap tracks the platform direction by delivery phase. Each point is
-kept compact and outcome-focused.
+This roadmap tracks the platform direction by delivery phase, with an explicit
+status for every item.
+
+**Legend:**  ✅ done · 🟡 partial ·
+🔜 not started. "Built" means in the tree and unit-tested; "live" means it ran on a
+real cluster. Evidence names the package, command, API or document that proves it.
+Per-provider evidence lives in [Provider Guide §2](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where);
+package enablement in `adhar stack list`.
 
 ## Current focus
 
-- Stabilize Knative-first Functions end to end (API, templates, docs, runtime).
+- Live acceptance of what is built but unproven on a cluster: batch, Argo Workflows,
+  Temporal beyond Kind, and the Civo and managed-Kubernetes rows still marked "built".
+- Workflows: game days (G1+) and the Temporal console and schedules (T2+).
 - Keep local startup predictable while preserving production parity.
-- Continue reducing package overlap and operational drag.
 
 ## Phase 0 — Local Excellence (v0.1.x)
 
-- Fast local bootstrap with deterministic order and clear health checks.
-- GitOps seeding flow that is repeatable on a clean machine.
-- Day-0 defaults that fit a laptop without hiding production behavior.
+| Item | Status | Evidence |
+| --- | --- | --- |
+| One-command local platform | ✅ | `adhar up` on Kind; `make e2e` runs up → verify → down |
+| Deterministic bootstrap order | ✅ | Gateway API CRDs → Cilium → Gateway → ArgoCD → Gitea → Crossplane, embedded manifests ([ADR-0006](adr/0006-embedded-bootstrap-manifests.md)) |
+| Resumable, repeatable GitOps seeding | ✅ | Re-running `adhar up` resumes; the ApplicationSet is re-created when missing |
+| Stack built into the binary (no clone needed) | ✅ | `platform/stack/embed.go`; `adhar stack export`, `--stack-dir` / `ADHAR_STACK_DIR` |
+| Fast repeat bring-ups | ✅ | Local pull-through registry caches; host-side git bundle seeding |
+| Local profile that can run the delivery chain | ✅ live | Tekton, buildpacks, Harbor, Nexus, Kargo and Argo Rollouts on locally; `adhar up` on Kind in ~13 min with 10 CPU / 20 GB |
+| Health surfaces | ✅ | `AdharPlatform` conditions; `adhar get status`, `adhar stack status` |
 
 ## Phase 1 — Single-Cluster Production
 
-- Harden one-cluster operations: identity, ingress, backups, recovery, and drift control.
-- Ensure provider docs map directly to working configs and operational limits.
-- Keep upgrades and rollback paths explicit for operators.
+| Item | Status | Evidence |
+| --- | --- | --- |
+| DigitalOcean (kubeadm on droplets) | ✅ live | Full production profile, HA mode, autoscaling both ways, `adhar upgrade`, Velero backup + restore, trusted TLS, clean teardown |
+| GCP (kubeadm on GCE) | ✅ live | Real LB, autoscaling, full profile, clean `adhar down` ([GCP_PROVIDER.md](GCP_PROVIDER.md)) |
+| Azure (kubeadm on VMs) | ✅ live | Full profile on kubeadm VMs, autoscaling (scale-up, orphaned-VM join); needs a 4+ vCPU control plane — a 2-vCPU one collapsed under the full profile ([AZURE_PROVIDER.md](AZURE_PROVIDER.md)) |
+| AWS (kubeadm on EC2) | ✅ live | Full profile on kubeadm EC2, AI gateway and agents live (2026-10-09) ([AWS_PROVIDER.md](AWS_PROVIDER.md)) |
+| Civo | 🟡 partial | Managed k3s lost its API server in the GitOps phase; fixes and the host-network edge not yet live-verified ([CIVO_PROVIDER.md](CIVO_PROVIDER.md)) |
+| Managed Kubernetes (`clusterMode: managed`: EKS / AKS / GKE / DOKS / k3s) | 🟡 | Built and unit-tested; DOKS live only through a `Cluster` XR |
+| Install onto an existing cluster (`clusterMode: provided`) | 🟡 | Built and unit-tested (`platform/providers/provided.go`, `examples/provided-config.yaml`); no live run recorded |
+| Bring your own hosts (`custom`) | 🟡 | Render-verified ([CUSTOM_PROVIDER.md](CUSTOM_PROVIDER.md)) |
+| Identity, SSO, edge TLS | ✅ | Keycloak SSO across apps; cert-manager + external-dns; per-app oauth2-proxy sessions |
+| Node autoscaling | ✅ live | `platform/controllers/autoscaler` drives each provider's `ScaleNodeGroup` (AWS, Azure, GCP, DigitalOcean, Civo, custom); ran live on DigitalOcean, GCP and Azure |
+| Upgrades | ✅ | `adhar upgrade` (foundation converge + reviewed stack diff) |
+| Backup and restore | ✅ | Velero package, `adhar backup` / `adhar restore`, CNPG barman backups to RustFS |
+| Multi-master control plane (compute mode) | 🔜 | One control-plane node only; providers reject more ([PRODUCTION.md](PRODUCTION.md)) |
 
 ## Phase 2 — Multi-Cluster Platform
 
-- Control-plane/data-plane separation with one control surface for many clusters.
-- DataPlane lifecycle APIs for register, observe, and retire flows.
-- Shared policy, identity, and observability patterns across fleet members.
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Control-plane / data-plane separation | ✅ | [ADR-0023](adr/0023-control-dataplane-separation.md); `adhar upgrade split-planes` |
+| DataPlane API — `vcluster` and `adopt` modes | ✅ live | `platform/controllers/dataplane` runs in the management cluster, so it is the same on every provider; `adhar get dataplanes` |
+| DataPlane API — `composite` mode | 🟡 | Built, untested live |
+| Workload clusters from a `Cluster` XR | ✅ live | DOKS provisioned, auto-registered with ArgoCD, thin profile 5/5 Healthy |
+| Cilium Cluster Mesh | ✅ live | `adhar-mgmt` ↔ `adhar-test` on DigitalOcean |
+| Multi-cluster control plane | 🟡 | `core/karmada` on in production (replaced open-cluster-management); fleet ops via `adhar fleet` |
+| Shared observability hub | ✅ | Data planes run collectors; the control plane hosts Mimir / Loki / Tempo |
 
 ## Phase 3 — Developer Experience & Ecosystem
 
-- Golden-path templates for service, frontend, data, and function workloads.
-- Progressive delivery and CI/CD primitives with secure-by-default settings.
-- Console UX improvements for marketplace, operations, and troubleshooting paths.
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Developer portal | ✅ | `core/adhar-console` (catalog, Marketplace, cloud shell, batch and workflow views) |
+| Golden-path templates | ✅ | `adhar/adhar-templates`, mirrored from github.com/adhar-io/adhar-templates: web services, SPAs, functions, batch, Temporal worker, agent service |
+| Scaffolding from CLI and Console (same renderer) | ✅ | `adhar application templates` / `deploy --template` |
+| Paved-road CI with signing | ✅ | `application/adhar-supply-chain` (`app-ci`: build → scans → sign → attest → verify → writeback) |
+| Progressive delivery and promotion | ✅ | `kargo`, `argo-rollout`; `adhar release create` |
+| Preview environments | 🟡 | `application/adhar-preview-environments` on in production; no recorded live run |
+| Scorecards | ✅ live | `application/adhar-scorecards`, fed by k6 and Litmus |
+| Cloud development environments | ✅ | `application/coder` on in production |
+| Inner loop | ✅ | `adhar dev`, `adhar push` |
+| Functions | ✅ | `Function` XR on Knative ([ADR-0027](adr/0027-functions-on-knative.md)); `adhar function` |
 
 ## Phase 4 — Data & Intelligence Platform
 
-- First-class data services (lakehouse, databases, event streams, search/vector paths).
-- AI runtime and gateway capabilities integrated with platform policy and identity.
-- Safer defaults for model/runtime integrations and auditability.
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Object store + lakehouse | ✅ | `data/rustfs` (S3 + Iceberg REST catalog), `data/trino` on in production ([ADR-0020](adr/0020-iceberg-data-lakehouse.md)) |
+| Self-service data services | ✅ | XRs `Database`, `Cache`, `Bucket`, `Table`, `Topic`, `Queue`, `Search`, `Vector`, `GraphDatabase`, `NoSqlDatabase` |
+| Data pipelines and BI | ✅ | `airbyte`, `dagster`, `metabase` on in production |
+| ML tooling (MLflow, Kubeflow, JupyterHub, OpenMetadata) | 🟡 | Wired, off in every profile (opt-in) |
+| AI data plane and agents | ✅ | `ai/agentgateway`, `ai/adhar-ai`, `ai/k8sgpt`, `ai/pr-agent` on in production ([ADR-0025](adr/0025-ai-gateway-agentgateway.md)); live on AWS (2026-10-09) |
+| Self-hosted models | ✅ | `ai/adhar-models` — `Model` XRs on llama.cpp (CPU) / vLLM (GPU); `adhar ai models add` serves any open Hugging Face model |
+| Distributed / bare inference | 🟡 | `ai/llm-d`, `ai/vllm` built, opt-in |
+| GPU and microVM isolation | 🟡 | `infrastructure/gpu-operator`, `infrastructure/kata-containers` built, off until a GPU / bare-metal pool exists |
+| Batch | ✅ built | `BatchJob` XR, `adhar batch`, Volcano on in production ([ADR-0028](adr/0028-batch-scheduler.md), [BATCH.md](BATCH.md)); live acceptance owed |
+| Orchestration — Argo Workflows | 🟡 | W0–W2 built, on in production; W3–W5 not started ([design 0026](design/0026-workflows-and-gamedays.md)) |
+| Game days | 🟡 | G0 half built (console); G1–G3 not started |
+| Durable workflows — Temporal | 🟡 | T0–T1 built and accepted on Kind, on in production (opt-in locally); T2 partial; T3, T5, T6 not started; T4 platform + template built, kit not ([ADR-0029](adr/0029-temporal-alongside-argo-workflows.md), [design 0029](design/0029-temporal-durable-workflows.md)) |
+| Event bus | ✅ | CloudEvents on Kafka via the Strimzi bridge; `adhar events` |
 
 ## Phase 5 — Enterprise Readiness & Scale
 
-- Availability, compliance, and operational controls for larger organizations.
-- Capacity and cost controls across control plane and workload fleets.
-- Stronger tenancy boundaries and governance automation.
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Tenancy hierarchy | ✅ | `Organisation` / `Team` / `Project` / `Environment` / `Application` / `Release` XRs ([ADR-0026](adr/0026-concept-hierarchy.md)) |
+| Per-organisation credentials | ✅ | Gitea bot, Harbor robot, RustFS user, RabbitMQ vhost, Kafka user and Dapr state store per organisation |
+| Tenant route isolation | ✅ | `adhar-tenant-route-hostnames` ValidatingPolicy (production) |
+| Open sign-up with invitations | ✅ | [ONBOARDING.md](ONBOARDING.md) |
+| Observability tenancy | ✅ built | One tenant per organisation across Mimir / Loki / Tempo ([design 0030](design/0030-observability-tenancy.md)) |
+| Secrets backend | ✅ | `security/openbao` in production (MPL-2.0 Vault fork) + External Secrets |
+| Policy | ✅ | Kyverno 1.20 CEL policy types only; audit + enforce supply-chain packs on in production |
+| Runtime security and scanning | ✅ | `falco`, `tetragon`, `trivy` on in production |
+| Credential rotation | ✅ | `security/adhar-credential-rotation`; weekly rotation Operation |
+| Cost controls | ✅ | `opencost`, `adhar-cost-governance`, `adhar cost` |
+| Compliance reporting | 🟡 | `adhar compliance`, `adhar-policy-packs` (CIS / SOC 2) built, off by default |
+
+## Next
+
+Derived from the open items recorded in the provider guide, the ADRs and the designs:
+
+1. **Live acceptance** of batch (design 0025 §15), Argo Workflows W0–W2, and Temporal on a cloud cluster (ADR-0029 Verification: replay corpus, scale to zero).
+2. **Providers**: an EKS / AKS / GKE run, the Civo managed-k3s fixes and host-network edge, and a `clusterMode: provided` run.
+3. **Multi-master control plane** for compute-mode clusters (load balancer + stacked etcd).
+4. **Game days** G1–G3 (`GameDay` XRD, step library, `adhar gameday`) and the G0 platform half.
+5. **Temporal** T2 (console read routes and runs), T3 (designer), T4 kit, T5 schedules, T6.
+6. **Argo Workflows** W3–W5 (GitOps publishing, schedules / triggers pages, events relay) and user docs (`docs/WORKFLOWS.md`).
+7. **DataPlane `composite` mode** live run.
 
 ## Cross-cutting commitments
 

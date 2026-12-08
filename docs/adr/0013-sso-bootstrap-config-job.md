@@ -29,3 +29,7 @@ Hard-won rules encoded in the job (each one is a fix for an observed production 
 - ⚠️ The job is imperative bash against the Admin API — the price of covering both provisioning *and* secret export; kept reviewable in one file (`keycloak-config.yaml`)
 - ⚠️ Job-script changes need an explicit sync to take effect (hook semantics above)
 - ⚠️ Integrating a new service means: client payload file + job wiring + an ExternalSecret — a documented three-step recipe, deliberately boring
+
+## Status note (2026-12-08)
+
+The Sync-hook Job still exists (`Job/config`, wave 20, in `security/keycloak/manifests/keycloak-config.yaml`). It now has a companion: the `keycloak-client-reconcile` CronJob (wave 25, every 5 minutes), which runs only the client part of `configure.sh`, plus the realm's mail settings from `Secret/adhar-smtp`. That removes the main cost recorded above. A package can ship its own Keycloak client as a ConfigMap labelled `adhar.io/keycloak-client=true` (see `hack/gen-sso.sh`), and the client is provisioned and its secret exported into `keycloak-clients` without a keycloak re-sync. The three-step recipe is now one step. The seeded test users (`user1`/`user2`) are created only when the platform ApplicationSet is the local one (2026-12-01).

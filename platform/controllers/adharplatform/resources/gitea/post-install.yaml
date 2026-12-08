@@ -104,7 +104,7 @@ stringData:
 ---
 # Ensures gitea-credential carries an admin API token (key `token`). The chart
 # secret ships username/password only; consumers that need token auth
-# (Lighthouse's oauth secret, the preview-environments PR generator) read the
+# (the preview-environments PR generator) read the
 # `token` key. Idempotent: exits immediately when the key already exists. The
 # dev-password flow also (re)writes this key when rotating the password.
 apiVersion: v1

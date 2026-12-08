@@ -69,6 +69,9 @@ their next sign-in: Keycloak sends them a verification mail.
   (org groups as members) with a pull-only robot, the RustFS user `org-<org>`
   (buckets `<org>.*`), the RabbitMQ vhost `<org>`, and Secret
   `tenant-<org>-delivery`;
+* the KafkaUser `org-<org>` on the shared `adhar-kafka` (SCRAM-SHA-512; ACLs on
+  topics `<org>.*` and its environments' Dapr prefixes) and the organisation's own
+  Dapr state store `dapr-state-<org>`;
 * the ClusterSecretStore `tenant-<org>`, which serves that Secret to the
   organisation's namespaces only.
 
@@ -77,16 +80,22 @@ their next sign-in: Keycloak sends them a verification mail.
 Job log), or `True`. A **Team** reports `GiteaTeamReady` the same way; a
 **Project** reports `TenancyReady` (its organisation and team exist).
 
-**Gitea membership** comes from Keycloak groups at the person's next Gitea
-sign-in (keycloak `gitea-team-map.yaml`, every five minutes):
+**Gitea accounts and membership** come from Keycloak: every five minutes the
+keycloak package's `gitea-team-map` job pre-creates each person's Gitea account
+(linked to their Keycloak identity, so the first sign-in needs no password) and
+keeps the mapped teams on their groups (`gitea-team-map.yaml`):
 `org-<org>-admin` → Owners, `org-<org>` → `members`, `ws-team-<org>.<team>` → the
 team `<team>`. Each Repository grants its owning team (and the delivery bot)
 exactly that repository. `owners`, `members` and `delivery` are reserved team
 names.
 
-What an organisation does NOT get yet: a Grafana organisation / per-tenant LGTM
-isolation, a Plane workspace, Coder access beyond platform groups, Nexus
-permissions, an aggregate quota across its projects.
+Observability is per organisation too: one Mimir / Loki / Tempo tenant and one
+Grafana org each ([design 0030](design/0030-observability-tenancy.md); built, not
+yet live-verified).
+
+What an organisation does NOT get yet: a Plane workspace of its own (Plane members
+are pre-created for the platform organisation only), Coder access beyond platform
+groups, Nexus permissions, an aggregate quota across its projects.
 
 ### Reusing an organisation name
 

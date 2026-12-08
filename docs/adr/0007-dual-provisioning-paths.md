@@ -26,3 +26,7 @@ Maintain **two deliberate provisioning paths with a defined hand-off**:
 - ✅ CLI remains useful without a running platform (create, inspect, destroy clusters)
 - ⚠️ Two places understand each cloud — provider work has a dual cost; parity is a review-checklist item, and capability gaps between paths must be documented per provider
 - ⚠️ Risk of scope creep: imperative day-2 features that belong in Crossplane should be resisted; the hand-off rule is the test
+
+## Status note (2026-12-08)
+
+The hand-off rule is unchanged. The imperative path now has three cluster modes on every cloud: `clusterMode: compute` (kubeadm on raw instances, the default), `managed` (the cloud's hosted Kubernetes) and `provided` (an existing cluster the platform installs onto and owns none of; `platform/providers/provided.go` refuses every lifecycle call). The shared kubeadm and cloud-integration machinery lives in `platform/providers/{kubeadm,cloudintegration,managed}.go`. On self-managed clusters the in-cluster node autoscaler (`platform/controllers/autoscaler`) calls the provider interface after bootstrap. That is a deliberate, bounded day-2 use of the imperative path, because no Crossplane provider grows a kubeadm node pool. See ADR-0022's status note.

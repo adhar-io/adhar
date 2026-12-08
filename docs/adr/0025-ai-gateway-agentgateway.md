@@ -85,3 +85,10 @@ This ADR does **not** modify `adhar-ai`; that rewiring is a separate change. It 
 - ⚠️ A coordinated change with `adhar-ai` (above). Until it lands the two packages claim the same two hostnames and one route reports a conflict condition
 - ⚠️ Local rate limits are per proxy replica, so they multiply with replica count. Exact with the single replica this package provisions; true per-identity budgets need `rateLimit.global` and an external rate-limit service the platform does not yet run
 - ⚠️ Response masking does not apply to **streamed** responses upstream, so the request-side guard is the primary control and the response guard is defence in depth for non-streaming callers
+
+## Status note (2026-12-08)
+
+agentgateway is still pinned at v1.5.0. The "opt-in/disabled by default" posture has changed: it is **enabled in production** together with `adhar-ai`, and off locally. It is wired in `adhar-appset-local.yaml`, `adhar-appset-production.yaml` and `adhar-appset-gitops.yaml`. The "Required changes in `adhar-ai`" have landed. `manifests/llm-gateway.yaml` is gone, and the runtime authenticates to the gateway as itself through an Allow rule keyed on `jwt.azp == "adhar-ai"` (`ai/adhar-ai/manifests/gateway-grant.yaml`). `k8sgpt` also calls `/v1/` completions, under its own ServiceAccount identity. Two operational facts proved load-bearing:
+
+- an Allow rule's `matchExpressions` are OR'd, and only one `jwtAuthentication` policy is honoured per target (see `ai/agentgateway/manifests/security.yaml`);
+- a 401/403 from the gateway is a decision about the caller and must never open a model circuit breaker.

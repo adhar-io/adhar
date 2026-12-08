@@ -2,7 +2,22 @@
 
 Detailed design for [ADR-0024](../adr/0024-agentic-ai-platform.md). This is the single, authoritative design document: it specifies the `adhar-io/adhar-ai` Python code, MCP tool schemas, the PR-authoring write path, the LLM gateway, the agent loop, identity/RBAC, RAG schema, deployment manifests, the Go-CLI contract, the threat model, milestones, and tests. Status tracking lives in the [Roadmap](../ROADMAP.md) (Phase 3).
 
+> **As-built status (re-verified against v0.1.82, 2026-12-08).** The platform side is built and enabled in
+> the production profile (`adhar-ai`, `agentgateway`, `k8sgpt`, `pr-agent`, `adhar-models` on; all AI packages
+> off locally; `vllm`/`llm-d` off in both). Three things changed the shape of this design and are reflected
+> below: **(1)** LLM completions and federated MCP moved out of the runtime into **agentgateway**
+> ([ADR-0025](../adr/0025-ai-gateway-agentgateway.md)) — the runtime is a gateway *client*, not a gateway;
+> **(2)** RAG moved from pgvector to **Qdrant** (a `Vector` XR) plus **Neo4j** for the knowledge graph, with CNPG
+> kept only for runtime state; **(3)** the Go CLI talks to agentgateway directly and runs its own read-only
+> tool loop — it does not call the runtime's `/chat`. §1–§8 describe code in the separate
+> `adhar-io/adhar-ai` repository, which is not in this repo; those sections were checked only against what the
+> platform package wires (images, env, config, routes) and are otherwise the original design.
+
 ## 1. Repository layout (`adhar-io/adhar-ai`, Python 3.12+)
+
+*Design layout; the shipped images are `ghcr.io/adhar-io/adhar-ai-runtime` and one
+`ghcr.io/adhar-io/adhar-ai-mcp-<domain>` image per tool server (§2). The `llm/` gateway below was superseded
+by agentgateway (§4).*
 
 ```
 adhar-ai/
@@ -38,6 +53,13 @@ adhar-ai/
 ## 2. MCP tool servers
 
 Built with the official `mcp` SDK (`FastMCP`). Every tool declares a Pydantic input model, is tagged `read`/`write`, and passes through `policy.guard`. Writes return a `PRRef`, never an applied mutation.
+
+**As built (platform side):** each tool group is its own Deployment + Service in `adhar-system`
+(`mcp-servers.yaml`): `adhar-ai-mcp-{cluster,gitops,provision,observability,security,cost,catalog,delivery}`
+— eight, `delivery` added for Tekton/Kargo (`pipeline_runs`, `build_logs`, …). They are federated at
+`mcp.<host>/mcp` by agentgateway, which validates the JWT and authorizes per tool by `groups` (read tools →
+`platform-developer`, PR-opening tools → `platform-admin`); the servers themselves no longer validate OIDC.
+`mcp-networkpolicy.yaml` admits only the gateway, the runtime (which mounts the servers directly) and Prometheus.
 
 ```python
 # adhar_ai/mcp/gitops.py
@@ -112,7 +134,18 @@ async def open_pr(ctx, repo, changes, title, why) -> PRRef:
 
 The PR then flows through normal review → CI (Tekton app-ci) → ArgoCD sync — identical to a human contribution. The agent never holds an apply credential.
 
-## 4. LLM gateway (`llm/gateway.py`)
+## 4. LLM gateway (`llm/gateway.py`) — superseded by agentgateway (ADR-0025)
+
+> **As built:** the runtime calls the OpenAI-compatible `LLM_GATEWAY_URL`
+> (`http://adhar-ai-gateway.adhar-system.svc.cluster.local:8080/v1`), i.e. **agentgateway** (`ai/agentgateway`),
+> which holds the provider keys server-side, routes by model name (Anthropic, OpenAI, or the platform's own
+> `local/*` models served by `adhar-models` / `llm-d` / `vllm`), meters budgets (429) and enforces
+> JWT/CEL authorization. The runtime selects models by env (`ADHAR_AI_LLM_MODEL`, `_SECONDARY_MODEL`,
+> `_FAST_MODEL`, `_EMBEDDING_MODEL`) and uses its own client-credentials identity (Keycloak client
+> `adhar-ai`), granted on `/v1/` by `gateway-grant.yaml` (an `AgentgatewayPolicy`). Refusals (401/403) and
+> budget exhaustion are decisions about the caller and are excluded from the per-model circuit breaker.
+> The keys arrive through `ExternalSecret` `adhar-ai-llm` (from the secrets backend — OpenBao in
+> production, store still named `vault`) and are set with `adhar ai key set`. The original design:
 
 One interface, provider-agnostic, tool-calling aware. One secret drives it.
 
@@ -174,7 +207,27 @@ class AlertTriage(Operator):
 
 Autonomy ladder (policy-set, per operator): `read-only → suggest → approve-to-apply → scoped-autonomy`. Even `scoped-autonomy` writes are Git PRs that CI can auto-merge under a narrow policy — never a direct cluster mutation.
 
+**As built:** the policy lives in ConfigMap `adhar-ai-config` (`config.yaml`): `autonomy.default: suggest`,
+`limits.maxSteps: 12`, `maxToolCallsPerOp: 40`, `writePolicy.allowedRepos: [packages, environments]`, and five
+operators — `alert-triage` (alertmanager, suggest), `drift-explain` (argocd-notifications, read-only),
+`cost-advisor` (cron, suggest), `upgrade-preflight` (manual, suggest) and `build-failure` (tekton, suggest).
+`adhar ai autonomy` prints the ladder and the ceiling. There is no separate `adhar-ai-policy` ConfigMap.
+
 ## 6. Grounding / RAG (`rag/`)
+
+> **As built (2026-10-11 onward):** three stores (`stores.yaml`, `runtime-database.yaml`):
+> - **Vector** — Qdrant through a `Vector` XR `adhar-ai-knowledge`, collection `adhar_knowledge`, 1536-d cosine,
+>   on disk (`ADHAR_AI_VECTOR_URL`/`_COLLECTION`/`_API_KEY`). The collection name is passed in, never discovered.
+> - **Graph** — the platform's shared Neo4j (`data/neo4j`) over bolt (`ADHAR_AI_GRAPH_*`).
+> - **State** — CNPG `Database` XR `adhar-ai-rag` (database `adhar_ai_rag`) for threads, runs, task queue and
+>   findings; no `vector` extension any more.
+>
+> Retrieval rewrites and reranks (`rag.rewrite`/`rerank: true`, `k: 6`, 24 candidates) and degrades to lexical
+> retrieval while Qdrant is still being composed. The corpus is the **knowledge bundle** built into the `adhar`
+> binary (`platform/knowledge/`: docs, examples, changelog and the live Cobra CLI reference of THIS release),
+> mounted into the runtime as ConfigMaps — no Git mirror, no egress. Refresh is in-process every 30 min
+> (`ADHAR_AI_KNOWLEDGE_REFRESH_SECONDS`) plus CronJob `adhar-ai-knowledge-reindex` (not a CronOperation),
+> incremental by content hash. The original pgvector design:
 
 - **Store**: pgvector on the platform CNPG (`ai` database). Schema:
 
@@ -200,6 +253,16 @@ CREATE INDEX ON kb_chunk USING hnsw (embedding vector_cosine_ops);
 - **Policy** (`common/policy.py`): a `adhar-ai-policy` ConfigMap declares, per operator/tool, allowed repos/paths, autonomy level, and rate caps; a Kyverno policy on the control plane also admits/denies the resulting PRs' target paths as defense-in-depth.
 - **Audit** (`common/audit.py`): every tool call emits a structured event `{audit_id, user, intent, tool, access, model, tokens, pr?, decision}` to Loki; a Grafana "Adhar AI" dashboard shows usage, cost, action outcomes, and denials.
 
+**As built:** the runtime validates `agent.<host>` tokens itself against Keycloak's JWKS and admits writes
+only for `ADHAR_AI_WRITE_GROUPS=platform-admin`; the read token exchange works because agentgateway sets
+`preserveToken: true`. The admission backstop is a CEL `ValidatingPolicy` `adhar-ai-guardrails`
+(`kyverno-policy.yaml`, Audit, admission-only): objects the `adhar-ai` ServiceAccount writes must carry
+`adhar.io/origin: adhar-ai`, and it must not mutate platform workloads directly. Agent workloads composed by
+the `AgentWorkload` XR are fenced by `agent-workload-guardrails` (ValidatingPolicy) and
+`agent-workload-identity` (MutatingPolicy). Telemetry goes to Alloy over OTLP and two ServiceMonitors feed
+the "AI / Gateway & Runtime" dashboard. Diagnose failures from the gateway's request log first: no bearer,
+`authorization failed`, or 429 are refusals, not outages.
+
 ## 8. FastAPI surface (`api/app.py`)
 
 ```
@@ -211,32 +274,57 @@ POST /operators/{name}/event       -> operator webhook (Alertmanager, ArgoCD not
 
 The `/mcp/sse` endpoint is the **outward** MCP surface: Claude Code, IDE assistants, and ChatOps connect here (through the Gateway HTTPRoute + OIDC) and drive Adhar with the same governed tools.
 
+**As built:** the runtime is published at **`agent.<host>`** (`httproute.yaml.tmpl`; `/` redirects to the
+OpenAPI `/docs`) and serves `/healthz`, `/config`, `/chat`, `/findings` and `/operators/{name}/event`
+(webhook token from `adhar-ai-webhook`). The outward MCP surface is **`mcp.<host>/mcp`** on agentgateway
+(streamable HTTP, federated), and `ai.<host>/v1` is agentgateway's completions endpoint — the runtime gave
+both hostnames up, since two HTTPRoutes claiming one hostname resolve by creation time.
+
 ## 9. Platform package (`platform/stack/packages/ai/adhar-ai/manifests/`)
 
-Standard package (control-plane set; disabled by default at T1). Manifests:
+Standard package, `planeAffinity: control-plane`, `stability: alpha`; **enabled in production, disabled
+locally**. Manifests as built:
 
-- `Deployment` (image `ghcr.io/adhar-io/adhar-ai:<pinned>`, non-root 65532, `envFrom` the `adhar-ai-llm` + `adhar-ai-bot` secrets), `Service`, `HTTPRoute` `ai.<domain>` and `mcp.<domain>`.
-- `ServiceAccount` + minimal RBAC (list/get across the fleet via ArgoCD cluster creds; **no** cluster mutation verbs).
-- `ExternalSecret` `adhar-ai-llm` (Vault → key) and `adhar-ai-bot` (Gitea bot token).
-- `ConfigMap` `adhar-ai-policy` (operators, autonomy, path allowlists).
-- `CNPG` `ai-db` (pgvector) + init `Job` (`CREATE EXTENSION vector`).
-- `CronOperation` `adhar-ai-reindex` (nightly RAG refresh).
-- OIDC client `adhar-ai` registered via the Keycloak config job ([ADR-0013](../adr/0013-sso-bootstrap-config-job.md)).
+- `agent-runtime.yaml` — ConfigMap `adhar-ai-config` (§5) and Deployment/Service `adhar-ai-runtime` (image `ghcr.io/adhar-io/adhar-ai-runtime:latest`, `imagePullPolicy: Always`, non-root 65532, args `runtime --config=… --listen=:8080`).
+- `mcp-servers.yaml` — the eight MCP Deployments/Services (`:latest`), `mcp-networkpolicy.yaml`.
+- `namespace-and-rbac.yaml` — ServiceAccount `adhar-ai`, ClusterRole `adhar-ai-readonly` + `view` binding (**no** cluster mutation verbs), Role `adhar-ai-self`.
+- `llm-secret-external.yaml.tmpl` — ExternalSecrets `adhar-ai-llm` (provider keys), `adhar-ai-bot` (Gitea bot token), `adhar-ai-webhook` (+ `Password` generator); `bot-provision.yaml` — Job creating the Gitea bot.
+- `stores.yaml` (`Vector`), `runtime-database.yaml` (`Database` XR `adhar-ai-rag`), `knowledge-reindex.yaml` (CronJob, image `adhar-ai-runtime:0.3.7`).
+- `oidc-client.yaml` — client payload ConfigMap + `adhar-ai-oidc-register` Sync-hook Job writing `ADHAR_AI_CLIENT_SECRET` into `keycloak-clients`; `oidc-reload.yaml`, `secret-reload.yaml` restart consumers when those secrets change.
+- `gateway-grant.yaml` (AgentgatewayPolicy), `kyverno-policy.yaml`, `agent-workload-guardrails.yaml`, `servicemonitor.yaml`, `httproute.yaml.tmpl` (`agent.<host>`); `policy-tests/{guardrails,agent-workloads}`.
+
+Sibling packages: `ai/agentgateway` (the AI data plane), `ai/k8sgpt` (explains unhealthy objects through the
+gateway under its own identity), `ai/pr-agent` (PR review), `ai/adhar-models` (the platform's served models),
+`ai/llm-d` and `ai/vllm` (heavier inference; off in both profiles). The Console's Adhar AI agent delegates to
+the runtime and falls back to its own `sre` agent when a delegated run fails.
 
 Runs only on the control plane ([ADR-0023](../adr/0023-control-dataplane-separation.md)); data planes need no AI components.
 
 ## 10. Go-CLI contract (`cmd/ai/`)
 
-Thin HTTP clients over the Gateway using the user's `adhar auth` token — no LLM logic in Go:
+**As built** — `adhar ai` (alias `agent`; bare `adhar ai` shows the status panel). It talks to
+**agentgateway** (`/v1/chat/completions`, `/mcp`) with the user's `adhar auth` token, over a port-forward to
+`adhar-ai-gateway` unless `--endpoint` is given; `--model` routes by name (e.g. `local/…`). The agent loop for
+`agent`/`diagnose`/`explain` runs IN the CLI over read-only tools using the caller's kubeconfig — so the
+design's "no LLM logic in Go" does not hold:
 
 ```
-adhar ai "<prompt>"        -> POST /chat, prints answer or the opened PR URL
-adhar ai chat              -> REPL over /chat (session id kept locally)
-adhar agent run <playbook> -> POST /operators/<name>/event with a manual trigger
-adhar ai review <pr>       -> summarize/explain a PR (read tools)
+adhar ai ask "<question>"            -> one completion
+adhar ai chat                        -> interactive session
+adhar ai agent "<task>"              -> CLI-side tool-calling loop over read-only platform tools
+adhar ai diagnose <app-or-namespace> -> agentic triage
+adhar ai explain <kind/name>         -> explain a live resource
+adhar ai tools                       -> tools the agent can call, writes marked
+adhar ai mcp list | call <tool>      -> the federated MCP surface
+adhar ai models list | add | remove  -> platform-served models
+adhar ai key set | status            -> provider keys (never printed)
+adhar ai status | budget | autonomy  -> stack health, budgets, autonomy ceiling
 ```
 
-Versioning: the package pins a compatible `adhar-ai` image; a compatibility matrix documents `adhar` ↔ `adhar-ai`. The stable contract is the **MCP tool schemas** + the `/chat` API; a Go contract test asserts the CLI targets tools that exist in a checked-in schema snapshot. CI asserts the platform runs fully with the package disabled (`G-6`).
+🔜 Not built from the original contract: `adhar ai "<prompt>"` as a bare prompt, `adhar agent run <playbook>`
+(operators are triggered by webhooks only), and `adhar ai review <pr>` (PR review is the `pr-agent` package).
+
+Versioning: the package was meant to pin a compatible `adhar-ai` image (as built it ships `:latest` with `imagePullPolicy: Always`, except the reindex CronJob's `0.3.7` — see Drift); a compatibility matrix documents `adhar` ↔ `adhar-ai`. The stable contract is the **MCP tool schemas** + the `/chat` API; a Go contract test asserts the CLI targets tools that exist in a checked-in schema snapshot. CI asserts the platform runs fully with the package disabled (`G-6`).
 
 ## 11. Threat model & mitigations
 
@@ -250,6 +338,15 @@ Versioning: the package pins a compatible `adhar-ai` image; a compatibility matr
 | Supply chain | `adhar-ai` image is Chainguard-based, signed, scanned (ADR-0019); pinned by digest in the package |
 
 ## 12. Tests
+
+**As built in this repo** (the Python suites below live in `adhar-io/adhar-ai`): `cmd/ai/*_test.go`
+(routing table/explain, models, seeding), and in `platform/controllers/adharplatform/`:
+`TestEveryMCPTargetSatisfiesTheCRDRules`, `TestAIConsumersReadThePrimaryAndSecondaryKeys`,
+`TestAdharAIMayReadModels`, `TestAdharAIGrantAdmitsLocalModels`, `TestPRAgentAsksForTheModelItIsGranted`,
+`TestEveryStartTimeSecretOfAnAIConsumerIsWatched`, `TestTheAIRuntimeMountsEveryKnowledgePart`,
+`TestAgentWorkloadXRDAndCompositionAgree`, `TestLLMFallbackFollowsTheAISettings`; `platform/knowledge/bundle_test.go`;
+Kyverno `policy-tests/{guardrails,agent-workloads}` (`make policy-test`). No Go contract test against an MCP
+schema snapshot, and no e2e. The original plan:
 
 - **unit** (`tests/unit`): each tool vs mocked backend; assert `write` tools call `open_pr` and nothing else mutates; RBAC scoping honored; audit emitted.
 - **contract** (`tests/contract`): snapshot the MCP tool schemas; a Go test in `adhar` asserts CLI targets exist in the snapshot.
@@ -266,3 +363,18 @@ Versioning: the package pins a compatible `adhar-ai` image; a compatibility matr
 | M3 | `common/pr.py`, `mcp` write tools, `agent/approval.py`, Kyverno agent-action policy |
 | M4 | `agent/operators/*`, ChatOps webhook, autonomy policy |
 | M5 | `/mcp/sse` outward, Ollama provider, red-team gate, compatibility matrix, GA docs |
+
+Status (platform side): **M1–M4 shipped** (runtime, eight MCP servers, RAG, PR-only writes, operators,
+autonomy policy, Console chat); **M5 partly** — the outward MCP surface exists as agentgateway's federated
+`mcp.<host>/mcp` and self-hosted models replaced Ollama (`adhar-models`/`llm-d`/`vllm`), but there is no
+compatibility matrix, no pinned image and no red-team CI gate in this repo.
+
+## 14. Drift (design vs. as built, 2026-12-08)
+
+- **Gateway moved out.** The in-runtime `llm/gateway.py` and per-provider modules became agentgateway (ADR-0025): keys, routing, budgets and authorization live in the data plane, and the runtime is a client with its own identity.
+- **Stores changed.** pgvector → Qdrant `Vector` + Neo4j graph; CNPG keeps runtime state only. Reindex is a CronJob plus an in-process timer, not a CronOperation; the corpus is the binary's knowledge bundle, not a Git walk.
+- **Routes changed.** The runtime is `agent.<host>`; `ai.<host>` and `mcp.<host>` belong to agentgateway; MCP is streamable HTTP at `/mcp`, not `/mcp/sse`.
+- **MCP servers are eight Deployments** (plus `delivery`), not one FastMCP app; they no longer validate OIDC themselves.
+- **CLI contract differs** (§10): CLI → agentgateway directly, with a CLI-side read-only agent loop; no `/chat` client, no `agent run`, no `ai review`.
+- **Images are not pinned.** Runtime and MCP servers run `:latest` with `Always`; the reindex CronJob pins `0.3.7`. This contradicts §11's "pinned by digest" and the platform's own pinning practice.
+- **Policy ConfigMap is `adhar-ai-config`**, not `adhar-ai-policy`; the Kyverno backstop is a CEL ValidatingPolicy in Audit.

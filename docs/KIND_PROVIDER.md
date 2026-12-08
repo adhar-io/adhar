@@ -11,7 +11,7 @@ no configuration file, and the only path exercised continuously by CI.
 |---|---|
 | Provisioning model | Kind (Kubernetes in containers) on Docker, Podman or nerdctl; Adhar supplies the CNI |
 | Kubernetes | `globals.DefaultKubernetesVersion` (v1.37.0) unless pinned |
-| Package set | The curated local profile (a small core of the 100+ package catalogue; `adhar stack list` for the live set): the console with its database, SSO, cache and object store, the golden path (Tekton, buildpack, Harbor, supply-chain with its Kyverno policies), plus metrics-server, kube-prometheus and Headlamp. Production delivery, CI infrastructure and heavy JVM services (Kafka, Nexus, Dapr, the Loki/Tempo/Mimir pipelines, preview environments) stay wired but disabled, not the full catalogue |
+| Package set | The curated local profile — about twenty of the 100+ packages in the catalogue (`adhar stack list` for the live set): the console with its database, SSO and object store (Keycloak, CNPG, RustFS, External Secrets, cert-manager, Kyverno), the golden path (Tekton, buildpack, Harbor, supply-chain with its Kyverno policies) and the delivery chain its output depends on (Nexus, adhar-libraries, Kargo, Argo Rollouts), plus metrics-server and kube-prometheus. Heavy or off-path services (Kafka, Dapr, KEDA, Headlamp, the Loki/Tempo/Mimir pipelines, preview environments) stay wired but disabled |
 
 ## 1. Requirements
 
@@ -109,7 +109,9 @@ make build
 
 That creates a Kind cluster named `adhar` with host ports 8080 and 8443 mapped,
 disables Kind's default CNI and kube-proxy (Cilium replaces both), and seeds the
-GitOps stack from `platform/stack`.
+GitOps stack built into the binary (no source checkout needed; point
+`ADHAR_STACK_DIR` at a directory — `adhar stack export <dir>` writes one — to
+seed your own copy).
 
 Useful variants:
 
@@ -159,14 +161,14 @@ passed explicitly.
 
 | | Kind | Cloud |
 |---|---|---|
-| Packages enabled | 32 (curated local-safe core) | 76 (full production set) |
+| Packages enabled | ~20 (curated local core) | ~80 (production set) |
 | TLS | Self-signed platform certificate | Let's Encrypt wildcard via DNS-01 |
-| Ingress | Host port mapping to node ports 30080/30443 | Cloud load balancer |
-| Storage | Kind's local-path provisioner | Cloud block storage, with attach limits |
+| Ingress | Host port mapping to node ports 30080/30443 | Cloud load balancer (host-network Gateway on Civo compute and custom hosts) |
+| Storage | Kind's local-path provisioner (`adhar-block` is an alias of it) | Node-local `adhar-local` by default; `adhar-block` on the cloud's block CSI for the stores that must outlive a node |
 | Autoscaling | Not applicable | Adds and removes real machines |
 
 The curated core exists because the full catalogue does not fit on one Kind
-node: it wants ~55 PersistentVolumes and far more memory than a laptop has.
+node: it wants ~90 PersistentVolumeClaims and far more memory than a laptop has.
 Enabling extra packages locally is possible but is the usual cause of a Kind
 cluster that never converges.
 

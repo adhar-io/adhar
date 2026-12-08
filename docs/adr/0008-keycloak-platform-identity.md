@@ -23,3 +23,7 @@ The platform ships many UIs (ArgoCD, Gitea, Grafana, Console, Harbor, …), each
 - ✅ RBAC becomes group management in Keycloak instead of N per-service admin panels
 - ⚠️ Keycloak becomes availability-critical for *login* (running sessions and reconciliation are unaffected) — HA in production, and break-glass local accounts documented per service
 - ⚠️ Each package's OIDC wiring is per-service configuration that must be maintained as packages upgrade (tracked in the [Roadmap](../ROADMAP.md))
+
+## Status note (2026-12-08)
+
+The decision holds and the target flow is implemented. `security/adhar-credential-rotation` (enabled in production, off locally) performs a one-time rotation of `gitea_admin` and the Argo CD `admin` password. It records both as break-glass values in the platform secrets backend, which in production is **OpenBao** rather than Vault (see ADR-0009's amendment). Two components named in the Decision have been replaced. MinIO is disabled in every profile and RustFS is the object store, with its own OIDC console login. The production secrets UI is OpenBao. Single sign-on comes from Keycloak's session, and each oauth2-proxy keeps its own cookie (`_adhar_sso_<client>`). A shared parent-domain cookie was tried and broke token audiences. Keycloak now runs with open sign-up hardening, and its test users are created only in the local profile (2026-12-01).

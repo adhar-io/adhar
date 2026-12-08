@@ -28,3 +28,14 @@ The principle generalizes: **any component whose failure is cluster-wide (CNI, G
 - ⚠️ Wider probes mean genuinely-hung components are detected more slowly (worst case ~2.5 min instead of ~30s) — acceptable: false-positive kills were causing far more downtime than slow detection would
 - ⚠️ Capped ArgoCD concurrency makes large reconcile storms take longer wall-clock; this is the intended trade (steady progress over collapse)
 - ⚠️ These values are opinions encoded in embedded manifests (ADR-0006); upgrading upstream charts requires re-applying the tuning — the values and their rationale are commented inline at each site to survive regeneration reviews
+
+## Status note (2026-12-08)
+
+The principle holds. Most of the Kind values are still as stated (`maxPods: 250`; leader-election flags in `kind.yaml.tmpl`), but the Argo CD numbers have moved. The embedded `argocd/install.yaml` and `install-ha.yaml` are now generated from `hack/argocd/values*.yaml`, and they ship the following:
+
+- probes with `timeoutSeconds: 5` (repo-server 3 failures; server liveness 6);
+- `controller.operation.processors: 8` and `controller.status.processors: 16`;
+- `controller.kubectl.parallelism.limit: 4`. Raising it to 16 failed a local `adhar up` with API-server deadline errors;
+- `timeout.reconciliation: 120s`. A 30s period pegged a two-core control plane until its leader elections failed.
+
+`TestArgoCDReconciliationMatchesItsGeneratorValues` pins the values files and the generated manifests together, because drift between them was the actual bug. The one-second probe rule is a test now, not just a review comment: `TestNoProbeShipsAOneSecondTimeout` checks every package and `TestNoBootstrapProbeShipsAOneSecondTimeout` checks the bootstrap manifests.

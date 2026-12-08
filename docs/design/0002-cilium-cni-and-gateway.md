@@ -28,7 +28,7 @@ helm template cilium cilium/cilium --namespace $CILIUM_NAMESPACE \
 
 Three things in that command are load-bearing, and each was once missing: it must run under **Helm 4** (the script refuses anything else — Helm 3 coalesces a null the opposite way and renders empty settings from the same values), `--kube-version` pins what the chart branches on (AppArmor as a field, `hostUsers`), and the existing `cilium-ca` is fed back in because Helm would otherwise mint a new CA and split every Cluster Mesh. See [`hack/cilium/README.md`](../../hack/cilium/README.md).
 
-The result is the ~108 KB [`resources/cilium/install.yaml`](../../platform/controllers/adharplatform/resources/cilium/install.yaml) (Cilium CRDs + agent DaemonSet + operator + Hubble + Envoy). The decisive [`values.yaml`](../../hack/cilium/values.yaml) settings that realise ADR-0002:
+The result is the ~92 KB [`resources/cilium/install.yaml`](../../platform/controllers/adharplatform/resources/cilium/install.yaml) (Cilium CRDs + agent DaemonSet + operator + Hubble + Envoy). The decisive [`values.yaml`](../../hack/cilium/values.yaml) settings that realise ADR-0002:
 
 | Value | Setting | Why |
 |---|---|---|
@@ -52,30 +52,35 @@ installers := []namedInstaller{
     {v1alpha1.CiliumPackageName,         r.ReconcileCilium},         // "cilium"
     {v1alpha1.GatewayPackageName,        r.ReconcileGateway},        // "gateway"
 }
-// … then [CNPG if HA] → ArgoCD → Gitea → Crossplane
+// … then [CNPG if HA] → ArgoCD → Gitea   (Crossplane is reconciled after the ApplicationSet)
 ```
 
-The outer reconcile keeps re-running this block until `Status.Gateway.Available` (among the other core gates) is true (`controller.go:163`). Each sub-reconciler is idempotent SSA via `applyManifest` (`FieldManager = "adhar"`, `ForceOwnership`).
+The outer reconcile keeps re-running this block until `Status.Gateway.Available` (with `ArgoCD.Available` and `Gitea.Available`) is true (`Reconcile` in `controller.go`). Each sub-reconciler is idempotent SSA via `applyManifest` (`FieldManager = "adhar"`, `ForceOwnership`).
 
 ### 3.1 `ReconcileGatewayAPICRDs` ([`gateway.go`](../../platform/controllers/adharplatform/gateway.go))
 
-Applies the single embedded [`resources/gateway-api/crds.yaml`](../../platform/controllers/adharplatform/resources/gateway-api/) (~1.4 MB, the full upstream Gateway API bundle). This precedes Cilium so the agent's `gatewayAPI.enabled: true` finds its CRDs registered.
+Applies the single embedded [`resources/gateway-api/crds.yaml`](../../platform/controllers/adharplatform/resources/gateway-api/) (~1.4 MB, the full upstream Gateway API bundle). This precedes Cilium so the agent's `gatewayAPI.enabled: true` finds its CRDs registered. It is skipped when the cluster already carries standard-channel Gateway API CRDs from someone else (`foreignGatewayAPICRDs`), because upstream forbids layering the experimental bundle over them.
 
 ### 3.2 `ReconcileCilium` ([`cilium.go`](../../platform/controllers/adharplatform/cilium.go))
 
-1. Read `resources/cilium/install.yaml`.
-2. `rewriteCiliumAPIEndpoint` (§5) — no-op on Kind, substitutes the real API host and pins the NIC on cloud.
-3. `applyManifest(... "Cilium install")`.
-4. Apply `resources/cilium/post-install.yaml` — currently only a comment block (Hubble UI is a SPA with a hardcoded `<base href="/">`, so it cannot be served under a sub-path; access is `kubectl port-forward -n adhar-system svc/hubble-ui 12000:80`, or the `hubble.adhar.localtest.me` `HTTPRoute` shipped by the observability package).
+1. **`clusterMode: provided`**: if `adhar-cluster-spec` says `provided` and a `cilium` DaemonSet already runs outside the platform namespace (`foreignCilium`), the operator's Cilium is reused untouched and the embedded manifests are skipped.
+2. Read `resources/cilium/install.yaml`.
+3. `rewriteCiliumClusterIdentity` — stamps the Cluster Mesh name/id (`ClusterMeshIdentity`; `adhar-mgmt` / 1 by default).
+4. `rewriteCiliumAPIEndpoint` (§5) — no-op on Kind; substitutes the real API host on cloud.
+5. `rewriteCiliumGatewayHostNetwork` — only where `gatewayHostNetworkRequired` (Civo compute, `custom`): sets `gateway-api-hostnetwork-enabled: "true"`, adds `NET_BIND_SERVICE` to the cilium-envoy container, and adds `--keep-cap-net-bind-service` to cilium-envoy-starter (§4.3).
+6. `applyManifest(... "Cilium install")`.
+7. Apply `resources/cilium/post-install.yaml` — currently only a comment block (Hubble UI is a SPA with a hardcoded `<base href="/">`, so it cannot be served under a sub-path; access is `kubectl port-forward -n adhar-system svc/hubble-ui 12000:80`, or the `hubble.adhar.localtest.me` `HTTPRoute` shipped by the observability package).
 
-`RawCiliumInstallResources` exposes the same bytes for the GitOps/day-2 path.
+`RawCiliumInstallResources` exposes the same bytes for the GitOps/day-2 path. Two further steps run on **every** reconcile, not only during install: `reconcileClusterMeshAPIServer` applies the opt-in `resources/cilium/clustermesh.yaml` (roadmap P2.4) when the mesh is switched on, and `reconcileHubbleTLS` issues and renews Hubble's per-cluster certificates.
 
 ### 3.3 `ReconcileGateway` ([`gateway.go`](../../platform/controllers/adharplatform/gateway.go))
 
 Provider-branched (`isKind := Provider == ProviderKind || Provider == ""`):
 
 - **Kind** → apply `resources/gateway/gateway.yaml`, then `pinGatewayNodePorts` (§4).
-- **Cloud/on-prem** → template `resources/gateway/gateway-cloud.yaml` with `r.Config` (injects the wildcard host), apply, skip pinning.
+- **Cloud/on-prem** → template `resources/gateway/gateway-cloud.yaml` with `r.Config` (wildcard host, issuer, per-environment listeners), apply, skip pinning. On a host-network cluster, `ensureGatewayHostResolves` points CoreDNS's `*.<host>` at a selector-less shim Service whose EndpointSlice lists the nodes' internal addresses.
+
+Every pass, `reconcileCiliumGatewayControllers` also checks that cilium-operator still answers routes attached to `adhar-gateway`, and restarts it if not. An API-server restart can leave the operator running without its Gateway API controllers, so new routes are never programmed.
 
 On success it sets `resource.Status.Gateway.Available = true`, which flips `ConditionGatewayReady` in [`conditions.go`](../../platform/controllers/adharplatform/conditions.go) (`"Cilium Gateway is not programmed yet"` → `Ready`) and contributes to the aggregate `Ready`.
 
@@ -128,7 +133,9 @@ networking:
 
 ### 4.3 Cloud/production edge variant
 
-[`resources/gateway/gateway-cloud.yaml`](../../platform/controllers/adharplatform/resources/gateway/gateway-cloud.yaml) (selected for non-Kind, rendered with the platform host — marked roadmap P1.3): `service.type: LoadBalancer` (no pinning — LB port allocation would never converge under `retry`), the `https` listener carries `hostname: "*.{{ .Host }}"` and a `cert-manager.io/cluster-issuer: adhar-selfsigned` annotation so cert-manager's Gateway support manages the wildcard cert, HTTP stays open for ACME HTTP-01 / external-dns, and there is **no** 8443 listener (that exists only for Kind's loopback mapping).
+[`resources/gateway/gateway-cloud.yaml`](../../platform/controllers/adharplatform/resources/gateway/gateway-cloud.yaml) (selected for non-Kind, rendered with the platform host): `service.type: LoadBalancer` (no pinning — LB port allocation would never converge under `retry`), the `https` listener carries `hostname: "*.{{ .Host }}"`, and `cert-manager.io/cluster-issuer: {{ .ACMEIssuer }}` selects the DNS-01 ACME issuer `adhar-letsencrypt-dns` when a DNS provider with credentials is configured (a publicly trusted wildcard), else `adhar-selfsigned`. Extra HTTPS listeners add `*.<env>.<host>` per environment and `*.coder.<host>` for Coder workspace apps, each a SAN on `adhar-cert`. HTTP stays open for ACME HTTP-01 / external-dns, and there is **no** 8443 listener (that exists only for Kind's loopback mapping).
+
+Where the cluster has no cloud load balancer (Civo compute mode, the `custom` provider; `provider.GatewayHostNetworkRequired`), Cilium's Gateway API **host-network mode** serves 80/443 from the nodes themselves. The CLI records the nodes' public IPs in `adhar-cluster-spec`, and the controller hands them to external-dns as `external-dns.alpha.kubernetes.io/target`. Guards: `cilium_hostnetwork_test.go`, `gateway_hostnetwork_test.go`. Built and unit-tested, not yet live-verified on Civo.
 
 ## 5. Cloud API endpoint + NIC rewrite (`rewriteCiliumAPIEndpoint`)
 
@@ -147,7 +154,7 @@ var cloudPrivateNIC = map[v1alpha1.EnvironmentProvider]string{
 
 ## 6. The routing seam — per-package `HTTPRoute`
 
-Packages attach to the shared Gateway rather than owning a controller. 45 `HTTPRoute`s across `platform/stack/packages/**` follow one shape (e.g. [adhar-console](../../platform/stack/packages/core/adhar-console/manifests/httproute.yaml)):
+Packages attach to the shared Gateway rather than owning a controller. 96 `HTTPRoute`s in 64 files across `platform/stack/packages/**` (plain `.yaml` and seed-time `.yaml.tmpl`) follow one shape (e.g. [adhar-console](../../platform/stack/packages/core/adhar-console/manifests/httproute.yaml)):
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -162,7 +169,7 @@ spec:
       backendRefs: [ { name: console, port: 80 } ]
 ```
 
-TLS terminates at the Gateway (`adhar-cert`); backends serve plain HTTP. Routes needing a path strip use a Gateway API `URLRewrite` filter in place of the old nginx `rewrite-target` (the Hubble UI route replaces the `/hubble` prefix with `/`). ArgoCD `sync-wave` annotations order route creation after the Gateway is programmed.
+TLS terminates at the Gateway (`adhar-cert`); backends serve plain HTTP. The Gateway admits routes from every namespace (`from: All`), so outside `adhar-system` the `adhar-tenant-route-hostnames` ValidatingPolicy (security/adhar-kyverno-policies, 2026-12-01) limits which hostnames a tenant route may claim. That package is disabled in the local profile. Routes needing a path strip use a Gateway API `URLRewrite` filter in place of the old nginx `rewrite-target` (the Hubble UI route replaces the `/hubble` prefix with `/`). ArgoCD `sync-wave` annotations order route creation after the Gateway is programmed.
 
 ## 7. Ordering, idempotency, failure modes
 
@@ -174,6 +181,8 @@ TLS terminates at the Gateway (`adhar-cert`); backends serve plain HTTP. Routes 
 ## 8. Testing
 
 - [`cilium_test.go`](../../platform/controllers/adharplatform/cilium_test.go) — `ReconcileCilium` runs against a fake client; asserts the embedded manifest path resolves.
+- [`cilium_generated_manifests_test.go`](../../platform/controllers/adharplatform/cilium_generated_manifests_test.go) — `TestCiliumCloudDevicePinDoesNotActivateSilently` (§5) and the generated-manifest invariants.
+- [`cilium_hostnetwork_test.go`](../../platform/controllers/adharplatform/cilium_hostnetwork_test.go), [`gateway_hostnetwork_test.go`](../../platform/controllers/adharplatform/gateway_hostnetwork_test.go) — all three host-network edits land, and the shim Service / external-dns target.
 - [`gateway_test.go`](../../platform/controllers/adharplatform/gateway_test.go) — `ReconcileGatewayAPICRDs` reads and applies the embedded CRD bundle without a "reading … manifest" error (apply errors against the fake client tolerated).
 - [`conditions_test.go`](../../platform/controllers/adharplatform/conditions_test.go) — sets `Status.Gateway.Available = true` and asserts `ConditionGatewayReady`/aggregate `Ready` flip.
 - [`ha_test.go`](../../platform/controllers/adharplatform/ha_test.go) — installer ordering with the CNPG slot inserted.
@@ -190,17 +199,19 @@ TLS terminates at the Gateway (`adhar-cert`); backends serve plain HTTP. Routes 
 | [`resources/gateway-api/crds.yaml`](../../platform/controllers/adharplatform/resources/gateway-api/) | Upstream Gateway API CRD bundle |
 | [`resources/gateway/gateway.yaml`](../../platform/controllers/adharplatform/resources/gateway/gateway.yaml) | Kind GatewayClass/config/Gateway (NodePort, 3 listeners) |
 | [`resources/gateway/gateway-cloud.yaml`](../../platform/controllers/adharplatform/resources/gateway/gateway-cloud.yaml) | Cloud edge variant (LoadBalancer + cert-manager) |
-| [`cilium.go`](../../platform/controllers/adharplatform/cilium.go) | `ReconcileCilium`, `rewriteCiliumAPIEndpoint`, `cloudPrivateNIC` |
-| [`gateway.go`](../../platform/controllers/adharplatform/gateway.go) | `ReconcileGatewayAPICRDs`, `ReconcileGateway`, `pinGatewayNodePorts` |
+| [`cilium.go`](../../platform/controllers/adharplatform/cilium.go) | `ReconcileCilium`, `rewriteCiliumClusterIdentity`, `rewriteCiliumAPIEndpoint`, `rewriteCiliumGatewayHostNetwork`, `foreignCilium`, `reconcileClusterMeshAPIServer`, `cloudPrivateNIC` |
+| [`gateway.go`](../../platform/controllers/adharplatform/gateway.go) | `ReconcileGatewayAPICRDs`, `ReconcileGateway`, `pinGatewayNodePorts`, `ensureGatewayHostResolves`, `reconcileCiliumGatewayControllers` |
+| [`resources/cilium/clustermesh.yaml`](../../platform/controllers/adharplatform/resources/cilium/clustermesh.yaml) | Opt-in clustermesh-apiserver (P2.4) |
 | [`controller.go`](../../platform/controllers/adharplatform/controller.go) | `installCorePackagesSync` ordering + `Gateway.Available` gate |
 | [`conditions.go`](../../platform/controllers/adharplatform/conditions.go) | `ConditionGatewayReady` wiring |
 | [`platform/providers/kind/resources/kind.yaml.tmpl`](../../platform/providers/kind/resources/kind.yaml.tmpl) | CNI/kube-proxy off, host port map, NodePort range |
-| `platform/stack/packages/**/httproute.yaml` (×45) | Per-package Gateway API routes |
+| `platform/stack/packages/**/*.yaml{,.tmpl}` (96 `HTTPRoute`s) | Per-package Gateway API routes |
 
 ## 10. Drift from ADR-0002
 
 - **WireGuard encryption** — the ADR states "WireGuard for node-to-node encryption in production", but `values.yaml` ships `encryption.enabled: false` (type `ipsec` default, unused). Node-to-node encryption is **not yet wired**; it is a values flip when the production edge (P1.3) lands.
-- **Zero-trust network policies** — the ADR cites "Cilium network policies for zero-trust microsegmentation". The capability is present (Cilium is the CNI, CRDs installed), but no default-deny `CiliumNetworkPolicy` set is shipped in the bootstrap; microsegmentation is opt-in per package today.
-- **Cloud Gateway** — `gateway-cloud.yaml` (LoadBalancer + cert-manager wildcard) is present but annotated **roadmap P1.3**; the fully exercised path is the Kind NodePort variant.
+- **Zero-trust network policies** — the ADR cites "Cilium network policies for zero-trust microsegmentation". The capability is present (Cilium is the CNI, CRDs installed), but no default-deny `CiliumNetworkPolicy` set is shipped in the bootstrap. Tenant namespaces composed by the hierarchy (`project`/`env` compositions) and a few packages carry their own `NetworkPolicy`/`CiliumNetworkPolicy`; `adhar-system` has no default deny.
+- **Cloud Gateway** — `gateway-cloud.yaml` (LoadBalancer + cert-manager wildcard) still carries its **roadmap P1.3** header, but it is the live path on every cloud bring-up (DigitalOcean, AWS, Azure, GCP, Civo managed), with a Let's Encrypt DNS-01 wildcard where a DNS provider is configured. The host-network variant (Civo compute, `custom`) is unit-tested only.
+- **Gateway API CRDs from someone else** (`clusterMode: provided`) — `ReconcileGatewayAPICRDs` skips its experimental-channel bundle when another party already installed the standard-channel CRDs (`foreignGatewayAPICRDs`; Civo ships them), and `ReconcileCilium` reuses an operator's Cilium. The preflight refuses a cluster on another CNI or a Cilium without `gatewayAPI.enabled=true`. The ADR's "Cilium installs before anything schedules" holds only for clusters the platform builds.
 </content>
 </invoke>

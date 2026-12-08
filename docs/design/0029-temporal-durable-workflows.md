@@ -1,6 +1,11 @@
 # Low-Level Design — Temporal Durable Workflows alongside Argo Workflows
 
-🔜 **Forward-looking design** (proposed, not yet built). Written 2026-11-29 (SGT); revised the same day after an adversarial review (Appendix A).
+Written 2026-11-29 (SGT); revised the same day after an adversarial review (Appendix A).
+
+| | |
+|---|---|
+| Status (2026-12-08) | **Partly built; enabled in both profiles since 2026-12-07.** T0 and T1 are built and were accepted on throw-away Kind clusters (§13.3.1, §13.3.2); the platform and template halves of T4 are built (§13.3.3). T2 and T3 are partial, T5 and T6 are not started, and nothing is verified on a cloud cluster yet. Per-phase evidence and the drift found are in the table at the top of §14. |
+| Decision record | [ADR-0029](../adr/0029-temporal-alongside-argo-workflows.md) (Accepted 2026-12-07) |
 
 This is the single, authoritative design for what the user asked for on 2026-11-29:
 
@@ -38,6 +43,7 @@ The document covers the goals and invariants, the platform package, the control-
 - **Numbering.** The user fixed the names: this design is `0029`, paired with **ADR-0029** (`docs/adr/0029-temporal-alongside-argo-workflows.md`), as `docs/design/README.md` pairs designs with ADRs.
   - **Collision to resolve (Q-9).** Design 0026 recommended taking ADR-0029 for *its own* decision record (`0026-workflows-and-gamedays.md:53`; deliverable row `:2584`). That ADR was never written: `docs/adr/` ends at 0028. 0026's record should now take **ADR-0030**.
   - Not done here: this run may edit only this file and ADR-0029. The README rows and the 0026 amendments are T0 work package T0-9.
+  - *Resolved 2026-12-08:* 0026's record is [ADR-0030](../adr/0030-argo-workflows-orchestration-engine.md), and 0026 now carries both amendments (its §1.2 and §4.2).
 - **Companions:**
   - [0026](0026-workflows-and-gamedays.md), the Argo Workflows design. W1 and W2 are built offline and not yet live (`0026…md:2257`).
   - [0025](0025-batch-platform.md) / [ADR-0028](../adr/0028-batch-scheduler.md), batch.
@@ -1796,6 +1802,22 @@ Throw-away Kind cluster `durable-t4` (kind v0.32, node v1.37.0; the same approac
                                                                    └─► T4 (kit + templates; needs T1's XRDs)
 T3-B (builder UX, both engines) ── placed in the queue by the user (Q-8); not started before
 ```
+
+**Where each phase stands (checked against the trees on 2026-12-08).**
+
+| Phase | State | Evidence |
+|---|---|---|
+| T0 | Built; checks passed on Kind (§13.3.1) | `application/temporal` (chart 1.8.0, server 1.32.2, generator with the rendered-config assertion), `manifests/platform/{db,schema-job,tls,networkpolicy,archive,ui-proxy,keycloak-clients,metrics,rules,…}.yaml`, `policy-tests/`, `temporal_package_test.go`. T0-7 is **half done**: the `TemporalNamespace`/`DurableWorker` health checks are in `hack/argocd/values*.yaml` but not in the generated `resources/argocd/install{,-ha}.yaml`. T0-10 is **superseded**: the element is `enabled: "true"` in both appsets (below). |
+| T1 | Built; accepted on Kind (§13.3.2) | `platform/workflows/durable/**`, `platform/workflows/steps/**`, `cmd/workflow/interpreter.go` (`interpreter`, `lint`), `cmd/adhar-step`, XRDs and compositions `temporalnamespace` and `durableworker`, the Project composition composing `TemporalNamespace`, CRDs `DurableWorkflow`/`DurableRun`/`DurableApproval`/`DurableRunAction`. **Not met:** acceptance 7 (no replay corpus: `TestInterpreterReplaysEveryReleasedHistory` does not exist), acceptance 8 (scale to zero composed as a KEDA `ScaledObject`, never observed), V-23/V-28/V-29, continue-as-new. |
+| T2 | Partial | Console: Develop → Workers (`DurableWorker` views, console `485ec2a`, 2026-12-07) and refusal notifications for the request kinds (`server/events/durable-sources.ts`). **Not built:** the `/api/workflows/temporal/*` read routes, Temporal runs and history in the Workflows module, and `adhar workflow … --engine temporal`. |
+| T3 | Not started (T3-C) | The designer has an engine-adapter stub that opens a `DurableWorkflow` read-only (console `model/temporal/adapter.ts`); no Temporal palette, projection or test run. |
+| T4 | Platform and template built; kit not | T4-1, T4-2 (`codefirst.go`, `codeinput_test.go`) and T4-T1 (`adhar-templates/templates/springboot-temporal-worker`, on `temporal-spring-boot-starter` 1.41.1 directly) are built. **Not built:** `adhar-kit-temporal` and its test support (T4-K1, T4-K2) and the `withTemporal` option of `springboot-web-service` (T4-T2). |
+| T5 | Not started | No `durable/schedules.go`, no `durable-run` step in `argo-workflows/manifests/catalog`. |
+| T6 | Not started | — |
+
+**Drift found on 2026-12-08** (not fixed here):
+- **Local profile — resolved 2026-12-08.** `temporal` is `enabled: "false"` again in `adhar-appset-local.yaml` and `environments/local/config.yaml`, matching `localSafe: false` and Q-6 (local stays opt-in); the appset comment now says so.
+- **Production config mirror.** `environments/prod/config.yaml` still carries the "Disabled until T1 acceptance" comment; the production appset says "On since 2026-12-07 (T1 accepted)".
 
 **Rules for the implementing agents:**
 - Never commit or push. The user releases. **List every path you touched** (memory `agent-edits-swept-into-user-releases`).

@@ -11,8 +11,9 @@ Upstream charts default to a namespace-per-package layout (`cert-manager`, `harb
 - **INV-1** There is exactly one platform namespace, named by one constant: `globals.AdharSystemNamespace = "adhar-system"` ([globals/project.go](../../globals/project.go)). Bootstrap foundation and GitOps packages share it.
 - **INV-2** The namespace a package targets is **data**, not hardcoded — the ApplicationSet destination is `namespace: "{{ .namespace }}"`, per list element. A package can opt out of the shared namespace by carrying a different value.
 - **INV-3** A shared namespace is only safe under two hygiene rules that become platform invariants: **no two enabled packages define the same `kind/name`** (object-name collisions), and **any component that reads config from env sets `enableServiceLinks: false`** (service-link collisions). Both are audited by the scan in [CONFLICTS.md](../../platform/stack/packages/CONFLICTS.md).
-- **INV-4** No package ever ships a `kind: Namespace` object — pruning `Namespace/adhar-system` would delete the platform.
+- **INV-4** No package ever ships `Namespace/adhar-system` — pruning it would delete the platform. (A few packages do ship a namespace of their OWN — Knative, Kargo, the CI sandbox; §3.)
 - **INV-5** PodSecurity on `adhar-system` is **baseline, not restricted** — eBPF/system packages (Cilium, Falco, Tetragon) need privileged pods.
+- **INV-6** `adhar-system` carries `adhar.io/plane: control` (ADR-0023), stamped by the controller, not by Argo CD.
 
 ## 2. The namespace constant and where it is created
 
@@ -23,9 +24,9 @@ Upstream charts default to a namespace-per-package layout (`cert-manager`, `harb
 AdharSystemNamespace string = "adhar-system"
 ```
 
-It is created imperatively during bootstrap, before any manifest is applied, by `k8s.EnsureNamespace` ([platform/k8s/client.go](../../platform/k8s/client.go)) — a get-or-create with no PodSecurity labels, invoked from the Kind TLS setup path ([platform/providers/kind/tls.go](../../platform/providers/kind/tls.go)) so the self-signed cert and ArgoCD TLS secrets have a home. The `AdharPlatform` CR itself is created **in** `adhar-system` (`Namespace: globals.AdharSystemNamespace`, [cmd/up/bootstrap.go](../../cmd/up/bootstrap.go); the local path targets the same via `types.NamespacedName{Name: name, Namespace: globals.AdharSystemNamespace}` in [cmd/up/local.go](../../cmd/up/local.go)). Every embedded foundation manifest hardcodes `namespace: adhar-system` (e.g. `resources/gitea/install.yaml`, `resources/argocd/install.yaml`), and readiness/health probes list Deployments in it (`gitea`, `argo-cd-argocd-server`, `crossplane` — `isPlatformAlreadyDeployed`, [controller.go](../../platform/controllers/adharplatform/controller.go)).
+It is created imperatively during bootstrap, before any manifest is applied, by `k8s.EnsureNamespace` ([platform/k8s/client.go](../../platform/k8s/client.go)) — a get-or-create with no PodSecurity labels, invoked from the Kind TLS setup path ([platform/providers/kind/tls.go](../../platform/providers/kind/tls.go)) and the edge-certificate path ([platform/domain/edgecert.go](../../platform/domain/edgecert.go)) so the platform cert and ArgoCD TLS secrets have a home. On every reconcile, `ReconcilePlatformNamespace` ([controller.go](../../platform/controllers/adharplatform/controller.go)) create-or-updates `adhar-system` and stamps `adhar.io/plane: control`. The `AdharPlatform` CR itself is created **in** `adhar-system` (`Namespace: globals.AdharSystemNamespace`, [cmd/up/bootstrap.go](../../cmd/up/bootstrap.go); the local path targets the same via `types.NamespacedName{Name: name, Namespace: globals.AdharSystemNamespace}` in [cmd/up/local.go](../../cmd/up/local.go)). Every embedded foundation manifest hardcodes `namespace: adhar-system` (e.g. `resources/gitea/install.yaml`, `resources/argocd/install.yaml`), and readiness/health probes list Deployments in it (`gitea`, `argo-cd-argocd-server`, `crossplane` — `isPlatformAlreadyDeployed`, [controller.go](../../platform/controllers/adharplatform/controller.go)).
 
-> **Drift — the vestigial project namespace.** `ReconcileProjectNamespace` ([controller.go](../../platform/controllers/adharplatform/controller.go) L800) creates `globals.GetProjectNamespace(resource.Name)` = `adhar-<CR-name>` (i.e. `adhar-adhar` for the default CR). Nothing deploys there; the operative namespace is the constant `adhar-system`, not the per-CR-name derivation. The `GetProjectNamespace` helper is a leftover from the pre-consolidation model.
+> **Resolved — the vestigial project namespace.** An earlier version of this note described `ReconcileProjectNamespace` creating an unused `adhar-<CR-name>` namespace via `globals.GetProjectNamespace`. Both are gone; the reconciler is now `ReconcilePlatformNamespace` and acts on `adhar-system` only.
 
 ## 3. Per-element destination and the one escape hatch (`adhar-appset-local.yaml`)
 
@@ -39,26 +40,29 @@ destination:
   namespace: "{{ .namespace }}"
   server: https://kubernetes.default.svc
 syncOptions:
-  - CreateNamespace=true      # ArgoCD creates whatever ns the element names
-  - ServerSideApply=true
+  - ServerSideApply=true      # NOT CreateNamespace (see below)
 ```
 
-Of the 76 wired elements, **all set `namespace: "adhar-system"`** in both `adhar-appset-local.yaml` and `adhar-appset-production.yaml`.
+Of the 115 wired elements, **all set `namespace: "adhar-system"`** in both `adhar-appset-local.yaml` and `adhar-appset-production.yaml` — including `buildpack` (kpack), which joined on 2026-09-19.
 
-`CreateNamespace=true` means ArgoCD stamps the target namespace on first sync; because no package ships a `kind: Namespace` (INV-4), this is the only creator of package namespaces post-bootstrap. Enablement is orthogonal to placement — the generator `selector: matchLabels.enabled: "true"` filters which of the 77 elements deploy (24 in the local core); the namespace field is unaffected.
+**`CreateNamespace=true` was removed.** Every element targets `adhar-system`, which exists before any app syncs, so the option could create nothing; it only added the namespace to each sync's wave 0 and made the sync wait on its health. Argo CD does not manage that namespace (it was created imperatively, no managedFields), so the health never resolved: on 2026-10-14 ten Applications sat at `waiting for healthy state of /Namespace/adhar-system`. Enablement is orthogonal to placement — the generator `selector: matchLabels.enabled: "true"` filters which of the 115 elements deploy (20 locally, 84 in production); the namespace field is unaffected.
+
+**Namespaces some packages own.** A few components still need their own namespace, which the package ships as a `kind: Namespace`: Knative Serving/Eventing (`knative-serving`, `knative-eventing` — their `config-*` ConfigMaps collide with Tekton's by fixed name), Kargo (`kargo-shared-resources`, `kargo-system-resources`) and the supply chain's `adhar-ci-sandbox` (Testcontainers). CoreDNS stays in `kube-system` (relocating it took cluster DNS down). Tenant namespaces are composed by the ADR-0026 hierarchy, not by packages.
 
 ## 4. Failure class 1 — object-name collisions
 
-Two enabled packages defining the same `kind/name` in `adhar-system` each get an ArgoCD Application claiming ownership; they flap OutOfSync↔Synced and overwrite each other every sync. The known pairs ([CONFLICTS.md §1](../../platform/stack/packages/CONFLICTS.md)):
+Two enabled packages defining the same `kind/name` in `adhar-system` each get an ArgoCD Application claiming ownership; they flap OutOfSync↔Synced and overwrite each other every sync. The known pairs and how each was resolved ([CONFLICTS.md](../../platform/stack/packages/CONFLICTS.md)):
 
-| Object | Packages | Why unrenamable |
+| Object | Packages | Resolution |
 |---|---|---|
-| `ConfigMap/config-logging` | knative, **tekton** | both read this name by fixed convention |
-| `ConfigMap/config-observability` | knative, **tekton** | same |
-| `Secret/webhook-certs` | cosign, **tekton** | last writer owns the cert; the other's webhook fails TLS |
-| `ServiceAccount/minio-sa` | mimir, **minio** | mimir bundles its own MinIO |
+| `ConfigMap/config-logging`, `config-observability` | knative, tekton (and kpack) | Knative runs in its own namespaces; kpack's copies are renamed `buildpack-config-*` by its generator |
+| `Secret/webhook-certs` | cosign, tekton | tekton reads the name from `WEBHOOK_SECRET_NAME`; its generator renames it `tekton-webhook-certs` |
+| `Secret/webhook-certs` | cosign, buildpack (kpack) | both binaries hard-code the name; **cosign is disabled** (`stability: beta`) and kpack lives in `adhar-system`. Image signatures are enforced by a Kyverno `ImageValidatingPolicy` instead |
+| workflow-controller objects + `argoproj.io` CRDs | kubeflow / litmus vs. argo-workflows | kubeflow's generator strips its bundled controller; Litmus's bundled one is refused by Kyverno policy |
+| `ClusterSecretStore/vault`, `Service/vault` | openbao, vault | mutually exclusive — exactly one backend enabled |
+| `ServiceAccount/minio-sa` | mimir, minio | minio is disabled in every profile |
 
-(Bold = enabled in the local core, so enabling the *other* triggers the clash.) These **cannot** be fixed by renaming — Knative and Tekton read the ConfigMaps by fixed name, which is precisely why upstream isolates them in `knative-serving`/`tekton-pipelines`. The invariant: treat the pair as **mutually exclusive** when they target one namespace.
+Where renaming is impossible (a name compiled into a binary), the invariant is: treat the pair as **mutually exclusive** in one namespace.
 
 ## 5. Failure class 2 — service-link env collisions
 
@@ -77,7 +81,7 @@ The fix is disabling service links on every component that reads config from env
 enableServiceLinks: false
 ```
 
-`enableServiceLinks: false` appears across ~19 stack packages plus the embedded crossplane (`install.yaml` + `install-ha.yaml`) and gitea (`post-install.yaml`, `install-ha.yaml`) foundation manifests. Generically-named Services currently live in the namespace and are standing hazards: `webhook` (cosign, buildpack), `controller` (buildpack), `proxy` (jupyterhub), and `dashboard` (devtron). The standing ADR-0011 rule: **any component that parses `*_PORT`-shaped env must set `enableServiceLinks: false`** — service links are almost never used, and disabling them erases the whole failure class.
+`enableServiceLinks: false` appears across ~57 stack packages plus the embedded crossplane (`install.yaml` + `install-ha.yaml`, re-applied by `hack/crossplane/generate-manifests.sh` after every render) and gitea foundation manifests; the Crossplane `default` `DeploymentRuntimeConfig` sets it for provider and function pods too. Generically-named Services are standing hazards: `webhook` (cosign when enabled, buildpack), `controller` (buildpack), `proxy` (jupyterhub). The CONFLICTS.md instance that actually bit was Litmus's graphql server parsing cosign's `WEBHOOK_PORT` as an integer. The standing ADR-0011 rule: **any component that parses `*_PORT`-shaped env must set `enableServiceLinks: false`** — service links are almost never used, and disabling them erases the whole failure class.
 
 ## 6. Package-author rules (enforced by review + scan)
 
@@ -87,7 +91,7 @@ enableServiceLinks: false
 
 ## 7. PodSecurity posture
 
-`adhar-system` is created with **no** `pod-security.kubernetes.io/*` labels (`EnsureNamespace`, §2), which leaves the cluster default. It must remain **baseline** and never be tightened to `restricted`: the platform runs privileged, host-networked, eBPF-based system components (Cilium, and optionally Falco/Tetragon) that a `restricted` policy rejects — enforcement on the shared namespace must be a deliberate, baseline choice (ADR-0011 consequence ⚠️). This is the trade-off of consolidation: one namespace cannot carry the strict PSA level a per-app namespace could, so isolation between platform packages drops to **label/NetworkPolicy** granularity — accepted because these are *platform* components under one operator.
+`adhar-system` is created with **no** `pod-security.kubernetes.io/*` labels (`EnsureNamespace`, §2; `ReconcilePlatformNamespace` adds only `adhar.io/plane`), which leaves the cluster default. It must remain **baseline** and never be tightened to `restricted`: the platform runs privileged, host-networked, eBPF-based system components (Cilium, and optionally Falco/Tetragon) that a `restricted` policy rejects — enforcement on the shared namespace must be a deliberate, baseline choice (ADR-0011 consequence ⚠️). This is the trade-off of consolidation: one namespace cannot carry the strict PSA level a per-app namespace could, so isolation between platform packages drops to **label/NetworkPolicy** granularity — accepted because these are *platform* components under one operator.
 
 ## 8. What consolidation buys — short, stable cross-package names
 
@@ -103,25 +107,31 @@ One RBAC boundary, one ResourceQuota target, one backup label selector, and one 
 
 ## 9. Relation to the plane split (ADR-0023)
 
-ADR-0011 collapses *platform* packages into one namespace on **one** cluster. ADR-0023 layers the next boundary on top: `adhar-system` becomes the **control plane** (fleet/platform services), while **application** workloads move off it onto data planes (vcluster locally, provisioned clusters in production). The two are complementary, not contradictory — 0011 says "platform components share a namespace"; 0023 says "app workloads don't run in that namespace at all." The `adhar.io/plane: control|workload|both` labeling and the Kyverno `control-plane-no-apps` policy proposed in [design/0023](0023-control-dataplane-separation.md) are the mechanism that keeps app workloads *out* of the shared `adhar-system`, which is what lets the baseline-PSA, low-isolation trade-off of §7 stay acceptable.
+ADR-0011 collapses *platform* packages into one namespace on **one** cluster. ADR-0023 layers the next boundary on top: `adhar-system` becomes the **control plane** (fleet/platform services), while **application** workloads move off it onto data planes (vcluster locally, provisioned clusters in production). The two are complementary, not contradictory — 0011 says "platform components share a namespace"; 0023 says "app workloads don't run in that namespace at all." The `adhar.io/plane` labels (`control` on `adhar-system`; `workload`, `ci`, `preview` and `data` elsewhere, audited by `require-namespace-plane-label`) and the control-plane Kyverno policy from [design/0023](0023-control-dataplane-separation.md) are the mechanism that keeps app workloads *out* of the shared `adhar-system`, which is what lets the baseline-PSA, low-isolation trade-off of §7 stay acceptable.
 
 ## Testing
 
 - **Parity — namespace is part of the wiring identity** (`parity_test.go`, [platform/controllers/adharplatform/parity_test.go](../../platform/controllers/adharplatform/parity_test.go)): `wiring(e) = {Name, Namespace, Category, ManifestPath}`. `TestLocalProductionAppSetParity` asserts local and production ApplicationSets wire the **identical** package set including the `namespace` field, and no package can silently drift to a different namespace in one environment. `TestEnvironmentConfigsMatchAppSets` mirrors the same tuple against the per-env `config.yaml` package lists.
 - **Collision scan** (manual/CI, [CONFLICTS.md](../../platform/stack/packages/CONFLICTS.md)): the Python scan enumerates `(kind,name)` owned by >1 package; a non-empty result is a merge blocker for the affected pair.
-- **E2E** (`tests/e2e/bootstrap`, `make e2e`): a full `adhar up` brings the whole enabled core up in `adhar-system` and verifies foundation + GitOps health — the practical proof that 24 co-tenant packages coexist without object/service-link clashes.
+- **E2E** (`tests/e2e/bootstrap`, `make e2e`): a full `adhar up` brings the whole enabled core up in `adhar-system` and verifies foundation + GitOps health — the practical proof that the 20 locally enabled co-tenant packages coexist without object/service-link clashes.
 
 ## Code & file map
 
 | Path | Responsibility |
 |---|---|
-| `globals/project.go` | `AdharSystemNamespace = "adhar-system"` constant; `GetProjectNamespace` (vestigial per-CR ns) |
+| `globals/project.go` | `AdharSystemNamespace = "adhar-system"` constant |
 | `platform/k8s/client.go` | `EnsureNamespace` — get-or-create of `adhar-system` at bootstrap (no PSA labels) |
 | `platform/providers/kind/tls.go` | calls `EnsureNamespace(adhar-system)` before writing cert/TLS secrets |
 | `cmd/up/{bootstrap,local}.go` | creates the `AdharPlatform` CR **in** `adhar-system` |
-| `platform/controllers/adharplatform/controller.go` | `adhar-system`-scoped health/list checks; `ReconcileProjectNamespace` (legacy `adhar-<name>` ns) |
+| `platform/controllers/adharplatform/controller.go` | `adhar-system`-scoped health/list checks; `ReconcilePlatformNamespace` (create-or-update + `adhar.io/plane: control`) |
 | `platform/controllers/adharplatform/resources/{gitea,argocd,crossplane,cnpg}/*.yaml` | embedded foundation, all pinned to `namespace: adhar-system`; crossplane/gitea set `enableServiceLinks: false` |
-| `platform/stack/adhar-appset-local.yaml` / `-production.yaml` | per-element `namespace` destination + `CreateNamespace=true`; all package elements set `adhar-system` |
+| `platform/stack/adhar-appset-local.yaml` / `-production.yaml` | per-element `namespace` destination (no `CreateNamespace`); all 115 elements set `adhar-system` |
 | `platform/stack/packages/CONFLICTS.md` | the two failure classes, the unrenamable-pair table, package-author rules, the collision scan |
-| `platform/stack/packages/**/manifests/*.yaml` | ~19 packages set `enableServiceLinks: false`; none ship `kind: Namespace` |
+| `platform/stack/packages/**/manifests/*.yaml` | ~57 packages set `enableServiceLinks: false`; only knative, kargo and adhar-supply-chain ship a `kind: Namespace` (their own) |
+
+## Drift & notes (2026-12-08)
+
+- **buildpack is no longer an exception** (ADR-0011 amendment). Two stale texts still say it is: the comment above the `buildpack` element in both ApplicationSets ("the ONE package outside adhar-system", "ArgoCD creates (CreateNamespace=true)") and the first `Secret/webhook-certs` row of `CONFLICTS.md` ("kept in its own `kpack-system` namespace").
+- **`CreateNamespace=true` is gone** (§3); this doc previously showed it in the template.
+- **INV-4 narrowed**: packages may ship their own namespaces, never `adhar-system`.
 | `platform/controllers/adharplatform/parity_test.go` | namespace is part of the parity `wiring` tuple; both appsets must agree |

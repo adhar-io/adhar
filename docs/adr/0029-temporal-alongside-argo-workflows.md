@@ -1,11 +1,11 @@
 # ADR-0029: Temporal runs alongside Argo Workflows; the canvas runs on it through a platform interpreter; Temporal namespaces per project namespace, with people on read only
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-07). The T1 acceptance passed on a throw-away Kind cluster (design §13.3.2), and `temporal` has been enabled in the production profile since then (opt-in locally from 2026-12-08: ~0.4 CPU idle on a laptop). Still open under [Verification](#verification): the replay-corpus guards (T1 acceptance 7), scale to zero (8), and a run on a cloud cluster. The phase status is in [design 0029 §14](../design/0029-temporal-durable-workflows.md#14-phased-implementation-plan).
 - **Date**: 2026-11-29 (revised the same day after an adversarial review; design Appendix A)
 - **Owners**: Platform Engineering
 - **Design**: [docs/design/0029-temporal-durable-workflows.md](../design/0029-temporal-durable-workflows.md). Citations `[S#]` share that design's numbering (§16 there).
 - **Related**: [ADR-0004](0004-applicationset-package-model.md), [ADR-0005](0005-crossplane-v2-namespaced.md), [ADR-0008](0008-keycloak-platform-identity.md), [ADR-0011](0011-shared-platform-namespace.md), [ADR-0014](0014-package-lifecycle-operations.md), [ADR-0026](0026-concept-hierarchy.md), [ADR-0028](0028-batch-scheduler.md); design [0026](../design/0026-workflows-and-gamedays.md) (Argo Workflows)
-- **Numbering note**: Design 0026 proposed taking ADR-0029 for its own Argo decision (`0026-workflows-and-gamedays.md:53`), but that ADR was never written. The user fixed this number for Temporal on 2026-11-29. 0026's record should take **ADR-0030** (design Q-9).
+- **Numbering note**: Design 0026 proposed taking ADR-0029 for its own Argo decision (`0026-workflows-and-gamedays.md:53`), but that ADR was never written. The user fixed this number for Temporal on 2026-11-29. 0026's record should take **ADR-0030** (design Q-9). It does: [ADR-0030](0030-argo-workflows-orchestration-engine.md).
 
 ## Context
 
@@ -188,3 +188,7 @@ See design 0029 §16. The key ones:
 - [S42] https://github.com/alexandrevilain/temporal-operator
 - [S47] https://github.com/crossplane/crossplane/tree/v2.5.0
 - [S50] https://www.keycloak.org/securing-apps/token-exchange
+
+## Status note (2026-12-08)
+
+T1 was built on 2026-12-04 and its acceptance is recorded in the Status line. `platform/workflows/durable` runs a `DurableWorkflow` from `DurableRun`/`DurableApproval`/`DurableRunAction` request objects through a per-namespace interpreter, with steps as Jobs using the small `cmd/adhar-step` binary. Schedules (T5), continue-as-new and the replay history corpus are deferred. The `temporal` package (`application/temporal`) is `enabled: "true"` in `adhar-appset-production.yaml` and opt-in locally. Argo CD health checks for `TemporalNamespace`/`DurableWorker` are in `hack/argocd/values*.yaml` but not yet in the generated install manifests, so Argo CD treats those kinds as Healthy as soon as they exist.

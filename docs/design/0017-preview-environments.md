@@ -1,183 +1,197 @@
 # Low-Level Design — Ephemeral preview environments per pull request
 
-Detailed design for [ADR-0017](../adr/0017-preview-environments.md). Preview environments are built entirely from machinery the platform already runs — the **ArgoCD ApplicationSet Pull Request generator** (ADR-0004), the adhar-controlplane **Gitea** forge (ADR-0003), the shared **Cilium Gateway** (ADR-0002), and the **Crossplane** guardrail/day-2 stack (ADR-0005) — with **no preview-specific controller**. This document maps the shipped namespace-scoped path (`examples/preview-environments-appset.yaml`) to the concrete Gitea/ArgoCD/Gateway wiring, then specifies the still-🔜 pieces (per-PR routing injection, vcluster-backed previews, the TTL reaper) as forward-looking design.
+Detailed design for [ADR-0017](../adr/0017-preview-environments.md). Preview environments are built entirely from machinery the platform already runs — the **ArgoCD ApplicationSet SCM-provider and Pull Request generators** (ADR-0004), the adhar-controlplane **Gitea** forge (ADR-0003), the shared **Cilium Gateway** (ADR-0002), **Kyverno** for guardrails and the paved-road **`app-ci`** pipeline for the image — with **no preview-specific controller**. This document is the as-built description of the `application/adhar-preview-environments` package (one org-wide ApplicationSet plus a guardrail policy), and specifies the still-🔜 pieces (vcluster-backed previews, a stale-open-PR reaper) as forward-looking design.
 
 ## 0. Context recap
 
-"Does this change work?" should be answerable at a URL, not by a reviewer checking out the branch. ADR-0017 makes **the PR the lifecycle**: an open PR (opt-in via a `preview` label) materialises one ArgoCD `Application`; every push re-syncs it at the PR head; closing the PR prunes it. CI never creates or deletes environments — it only builds the image (ADR-0018) and posts the URL back. The ADR is **partially built**: namespace-scoped previews ship today as a copy-per-repo ApplicationSet; vcluster-backed previews (ADR-0016), automatic per-PR `HTTPRoute` injection, and the TTL reaper (CronOperation, ADR-0005) are designed here but not yet wired.
+"Does this change work?" should be answerable at a URL, not by a reviewer checking out the branch. ADR-0017 makes **the PR the lifecycle**: an open PR (opt-in via a `preview` label) materialises one ArgoCD `Application`; every push re-syncs it at the PR head; closing the PR prunes it. CI never creates or deletes environments — it only builds the image (the Tekton `app-ci` pipeline) for the PR head. The ADR is **largely built**: namespace-scoped previews with per-PR routing and quota guardrails ship as a gated platform package; vcluster-backed previews (ADR-0016) and a reaper for abandoned-but-open PRs are designed here but not wired.
 
 ## 1. Invariants
 
-- **INV-1 — Forge is the source of truth.** Preview state is a pure function of `{open PRs in Gitea} × Git content at each PR head`. A dead CI job cannot leak an environment because CI never owns the lifecycle (ADR-0015 pillar 2: Git-only write path).
+- **INV-1 — Forge is the source of truth.** Preview state is a pure function of `{repos in org adhar shipping preview/kustomization.yaml} × {open PRs labelled preview} × Git content at each PR head`. A dead CI job cannot leak an environment because CI never owns the lifecycle (ADR-0015 pillar 2: Git-only write path).
 - **INV-2 — No new controller.** Every moving part is an existing installed component; a preview is "just another ArgoCD Application" reconciled by the ApplicationSet controller.
-- **INV-3 — Opt-in twice.** Previews are opt-in *per repo* (you copy the ApplicationSet) and *per PR* (the `preview` label gates generation).
-- **INV-4 — Guardrails are not preview-specific.** A preview namespace is governed by the same tenant guardrails (ResourceQuota/LimitRange/NetworkPolicy/PodSecurity) and Kyverno pack as any other tenant namespace.
-- **INV-5 — Capacity is real.** N open previews × quota must fit the target cluster; on the local profile (ADR-0012) previews contend with the platform itself, so local previews default to 1–2 concurrent.
+- **INV-3 — Opt-in twice.** Previews are opt-in *per repo* (the repo ships `preview/kustomization.yaml` on its default branch) and *per PR* (the `preview` label gates generation).
+- **INV-4 — Guardrails are not hand-maintained per preview.** Every namespace labelled `adhar.io/preview: "true"` gets a ResourceQuota and LimitRange from one Kyverno `GeneratingPolicy`, and is governed by the same Kyverno pack as any other namespace.
+- **INV-5 — Capacity is real.** N open previews × quota must fit the target cluster; on the local profile (ADR-0012) previews contend with the platform itself, which is why the package is off in the local core.
 
-## 2. The shipped artifact — PR-generator ApplicationSet (`examples/preview-environments-appset.yaml`)
+## 2. The shipped artifact — org-wide matrix ApplicationSet (`manifests/20-preview-appset.yaml`)
 
-One ApplicationSet per opted-in application repo, committed to the `environments` repo or applied directly into `adhar-system`. The generator polls Gitea for open PRs; the template materialises one Application per PR:
+One ApplicationSet, `preview-environments` in `adhar-system` (sync-wave 5), covers every repository in the `adhar` Gitea org. The generator is a **matrix**: the Gitea `scmProvider` finds participating repos, the Gitea `pullRequest` generator finds their open labelled PRs, and the template materialises one Application per (repo, PR):
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
-  name: preview-<app>
+  name: preview-environments
   namespace: adhar-system
 spec:
   goTemplate: true
-  goTemplateOptions: [ missingkey=error ]
+  goTemplateOptions: ["missingkey=error"]
+  syncPolicy: { preserveResourcesOnDeletion: false }
   generators:
-    - pullRequest:
-        requeueAfterSeconds: 60                 # poll bound on "push → preview updated"
-        gitea:
-          owner: gitea_admin
-          repo: <app>
-          api: http://gitea-http.adhar-system.svc.cluster.local:3000
-          tokenRef: { secretName: gitea-credential, key: token }
-        labels: [ preview ]                     # opt-in per PR
+    - matrix:
+        generators:
+          - scmProvider:
+              gitea:
+                owner: adhar
+                api: http://gitea-http.adhar-system.svc.cluster.local:3000
+                allBranches: false
+                tokenRef: { secretName: gitea-credential, key: token }
+              filters:
+                - pathsExist: ["preview/kustomization.yaml"]   # opt-in per repo
+          - pullRequest:
+              requeueAfterSeconds: 60                          # poll bound on "push → preview updated"
+              gitea:
+                owner: adhar
+                repo: "{{ .repository }}"
+                api: http://gitea-http.adhar-system.svc.cluster.local:3000
+                tokenRef: { secretName: gitea-credential, key: token }
+                labels: [ preview ]                            # opt-in per PR
   template:
     metadata:
-      name: "preview-<app>-pr-{{ .number }}"
-      labels:
-        adhar.io/preview: "true"
-        adhar.io/preview-app: "<app>"
-      finalizers: [ resources-finalizer.argoproj.io ]   # PR close → prune resources
+      name: "{{ .repository }}-pr-{{ .number }}"
+      labels: { adhar.io/preview: "true", adhar.io/preview-repo: "{{ .repository }}", adhar.io/preview-pr: "{{ .number }}" }
+      annotations:
+        adhar.io/preview-url: "https://{{ .repository }}-pr-{{ .number }}.adhar.localtest.me:8443"
+        adhar.io/preview-head-sha: "{{ .head_sha }}"
+      finalizers: [ resources-finalizer.argocd.argoproj.io ]   # PR close → prune resources
     spec:
       project: default
       source:
-        repoURL: http://gitea-http.adhar-system.svc.cluster.local:3000/gitea_admin/<app>
+        repoURL: "http://gitea-http.adhar-system.svc.cluster.local:3000/adhar/{{ .repository }}"
         targetRevision: "{{ .head_sha }}"       # deploy the PR head; every push updates
-        path: manifests
+        path: preview
+        kustomize:
+          namespace: "preview-{{ .repository }}-{{ .number }}"
+          images: [ "harbor-core.adhar-system.svc.cluster.local/library/{{ .repository }}:{{ .head_sha }}" ]
+          patches:
+            - target: { group: gateway.networking.k8s.io, kind: HTTPRoute }
+              patch: |-
+                - op: replace
+                  path: /spec/hostnames
+                  value: [ "{{ .repository }}-pr-{{ .number }}.adhar.localtest.me" ]
       destination:
         server: https://kubernetes.default.svc
-        namespace: "preview-<app>-pr-{{ .number }}"
+        namespace: "preview-{{ .repository }}-{{ .number }}"
       syncPolicy:
         automated: { prune: true, selfHeal: true }
-        syncOptions: [ CreateNamespace=true, ServerSideApply=true ]
+        managedNamespaceMetadata: { labels: { adhar.io/plane: preview, adhar.io/preview: "true" } }
+        syncOptions: [ CreateNamespace=true, ServerSideApply=true, SkipDryRunOnMissingResource=true ]
+        retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }
 ```
 
-Generator template variables (`{{ .number }}`, `{{ .head_sha }}`, `.branch`, `.title`, `.labels`) come from ArgoCD's Gitea PR generator. `goTemplateOptions: [missingkey=error]` fails loudly on a typo rather than emitting an empty name.
+The literal `adhar.localtest.me` is rewritten to the cluster's real host when the stack is seeded into Gitea (`stageStack`), like every other package's hostnames. `goTemplateOptions: ["missingkey=error"]` fails loudly on a typo rather than emitting an empty name.
 
 ### 2.1 Why each field is what it is
 
 | Field | Reason |
 |---|---|
-| `api: http://gitea-http.adhar-system.svc.cluster.local:3000` | the adhar-controlplane Gitea HTTP Service (ADR-0003) — no external forge dependency for local/self-hosted repos |
+| `scmProvider` + `pathsExist: preview/kustomization.yaml` | one ApplicationSet for the whole org instead of one copied per repo; the overlay file is the opt-in marker *and* what reconciles the two repo layouts (`../manifests` for golden paths, `../deploy` for Console-scaffolded repos). `pathsExist` is evaluated on the default branch, so a PR that *adds* `preview/` does not preview itself |
+| `api: http://gitea-http.adhar-system.svc.cluster.local:3000` | the adhar-controlplane Gitea HTTP Service (ADR-0003) — no external forge dependency, no external TLS, no per-repo credentials |
 | `tokenRef.secretName: gitea-credential`, `key: token` | the platform's Gitea admin secret (`utils.GiteaAdminSecret = "gitea-credential"`, `adhar-system`) already carries an API token under `token`, populated idempotently by the `gitea-token-gen` Job in `resources/gitea/post-install.yaml` |
-| `labels: [preview]` | opt-in per PR (INV-3); drop it to preview every open PR |
-| `targetRevision: "{{ .head_sha }}"` | pins the deploy to the PR's head commit so every push re-renders the Application (ArgoCD picks up the new image tag CI pushed, ADR-0018) |
-| `finalizers: [resources-finalizer.argoproj.io]` + `automated.prune` | closing the PR removes the generator element → Application is deleted → finalizer cascades prune of every synced resource; the namespace goes with it |
-| `syncOptions: [CreateNamespace=true, ServerSideApply=true]` | ArgoCD creates the ephemeral namespace and applies with SSA (same field-ownership model as the rest of the platform) |
+| `labels: [preview]` | opt-in per PR (INV-3); removing the label tears the preview down |
+| `targetRevision: "{{ .head_sha }}"` + `kustomize.images` `:<head_sha>` | pins the deploy to the PR's head commit *and* to the image `app-ci` built from it (it pushes `:latest` and `:<sha>`), so a preview never silently shows `:latest` from main |
+| `kustomize.patches` on `HTTPRoute` | one preview, one hostname — the per-PR routing the earlier copy-per-repo example lacked |
+| `finalizers: [resources-finalizer.argocd.argoproj.io]` + `automated.prune` + `preserveResourcesOnDeletion: false` | closing the PR removes the generator element → Application is deleted → finalizer cascades prune of every synced resource, including the Namespace the overlay declares |
+| `CreateNamespace=true` + `managedNamespaceMetadata` | removes the first-sync race and stamps `adhar.io/plane: preview` / `adhar.io/preview: "true"` — the labels the guardrail policy and the route-hostname policy key on |
 
 ### 2.2 Lifecycle as a state machine
 
 ```
-PR opened + `preview` label     ──▶  generator yields element {number, head_sha}
+repo ships preview/kustomization.yaml on main
+PR opened + `preview` label     ──▶  matrix yields element {repository, number, head_sha}
         │                                     │
         │                                     ▼
-        │                       Application preview-<app>-pr-<n>  (auto-sync)
-        │                                     │  CreateNamespace=true
-   push to PR ──▶ new head_sha ──▶  targetRevision changes ──▶ re-sync (selfHeal)
+        │                       Application <repo>-pr-<n>  (auto-sync)
+        │                                     │  CreateNamespace=true → preview-<repo>-<n>
+        │                                     │  Kyverno generates preview-quota + preview-limits
+   push to PR ──▶ app-ci builds :<sha> ──▶ new head_sha ──▶ targetRevision + image change ──▶ re-sync
         │
-   PR closed / merged  ──▶  element disappears  ──▶  Application deleted
+   PR closed / merged / label removed  ──▶  element disappears  ──▶  Application deleted
                                      │
                                      ▼
                     resources-finalizer prunes ns + all resources
 ```
 
-No `adhar` CLI verb and no CI step touches this transition — the `requeueAfterSeconds: 60` poll (or a Gitea webhook, §6) is the only clock.
+No `adhar` CLI verb and no CI step touches this transition — the `requeueAfterSeconds: 60` poll is the clock.
 
 ## 3. Isolation — tiered by blast radius
 
 The ADR splits previews by what the PR changes:
 
-- **Application PRs (common case) → namespace-scoped preview.** The `Application` targets a fresh namespace `preview-<app>-pr-<n>` on the management cluster. Standard tenant guardrails apply through the **`Environment`** control-plane API (ADR-0005): `configuration/xrd/env.xrd.yaml` + composition `configuration/compositions/env/kubernetes-namespace.yaml` emit the `Namespace`, a `ResourceQuota`, a `LimitRange`, and (opt-in) a `NetworkPolicy` from one KCL program. Baseline PodSecurity and image/supply-chain admission come from the **Kyverno pack** (`platform/stack/packages/security/{kyverno,kyverno-policies}`) that already guards every namespace. A preview therefore inherits the identical guardrails as a real tenant namespace — nothing preview-specific to maintain (INV-4).
+- **Application PRs (common case) → namespace-scoped preview (built).** The `Application` targets a fresh namespace `preview-<repo>-<n>` on the management cluster. Guardrails come from `kyverno/10-preview-guardrails.yaml` — a Kyverno `GeneratingPolicy` `preview-namespace-guardrails` (its own ApplicationSet element, `adhar-preview-environments-kyverno`) that stamps every namespace labelled `adhar.io/preview: "true"` with `ResourceQuota/preview-quota` (requests 2 CPU / 4Gi, limits 4 CPU / 8Gi, 20 pods) and `LimitRange/preview-limits`; a `ClusterRole` aggregated to Kyverno's background controller lets it write them. Baseline PodSecurity and image/supply-chain admission come from the **Kyverno pack** that already guards every namespace, and the tenant route-hostname policy (`adhar-tenant-route-hostnames`) admits exactly `<repo>-pr-<n>.<domain>` in a `preview-<repo>-<n>` namespace labelled plane `preview`. Nothing preview-specific is maintained per repo (INV-4).
 
-  Two ways to attach the guardrails: (a) the app's `manifests/` include a `Environment` for the preview namespace, or (b) the copied ApplicationSet is extended to render one. Today the example leaves quota to the app manifests; wiring an automatic `Environment` per preview is a §7 milestone.
+- **Cluster-scoped PRs (operators, CRDs, webhooks) → vcluster-backed preview (🔜).** A namespace cannot contain a CRD or a validating webhook, so these previews would target a disposable **vcluster** (ADR-0016) instead. Design: the PR carries a second label (e.g. `preview-vcluster`); a matching template requests a `Cluster` with provider `VCLUSTER` (the vcluster Composition, design 0016 §7) in `preview-<repo>-<n>`, registers it as an ArgoCD cluster, and points the Application's `destination.server` at it. All the pieces now exist; only the appset branch that provisions-then-targets is new.
 
-- **Cluster-scoped PRs (operators, CRDs, webhooks) → vcluster-backed preview (🔜).** A namespace cannot contain a CRD or a validating webhook, so these previews target a disposable **vcluster** (ADR-0016, `platform/stack/packages/core/vcluster/`) instead. Design: the PR carries a second label (e.g. `preview-vcluster`); a matching ApplicationSet first syncs a vcluster into `preview-<app>-pr-<n>`, registers it as an ArgoCD cluster, and points the app Application's `destination.server` at that vcluster. This reuses the ADR-0016 vcluster package end-to-end; only the appset matrix that provisions-then-targets is new.
+## 4. Routing — injected per PR, over the shared Gateway
 
-## 4. Routing — convention over the shared Gateway
+Each preview is reachable at `https://<repo>-pr-<n>.<domain>` on the shared **`adhar-gateway`** (ADR-0002, `namespace: adhar-system`). The Gateway's listeners set `allowedRoutes.namespaces.from: All` (`resources/gateway/gateway.yaml`), so an `HTTPRoute` in a `preview-*` namespace attaches with no per-namespace grant. TLS terminates at the Gateway with the platform certificate — previews are HTTPS from the first push. The hostname is a single label under the domain (not `pr-<n>.<app>.<domain>` as first designed), so the platform's `*.<domain>` wildcard certificate covers it and the tenant route-hostname policy can recognise it by shape.
 
-Each preview is reachable at `https://pr-<n>.<app>.<domain>` on the shared **`adhar-gateway`** (ADR-0002, `namespace: adhar-system`). The Gateway's listeners set `allowedRoutes.namespaces.from: All` (`resources/gateway/gateway.yaml`), so an `HTTPRoute` in a `preview-*` namespace attaches with no per-namespace grant. TLS terminates at the Gateway with the platform certificate — previews are HTTPS from the first push. On cloud the HTTPS listener carries the wildcard hostname `*.{{ .Host }}` (`resources/gateway/gateway-cloud.yaml`) so `pr-<n>.<app>.<domain>` matches; locally the listeners set no hostname (serve all) and CoreDNS resolves `*.adhar.localtest.me`.
+The repo's overlay ships whatever `HTTPRoute` its manifests already carry; the ApplicationSet's kustomize patch replaces its `spec.hostnames` with the per-PR name, so no app-manifest cooperation with the PR number is needed. The URL is published on the Application as `adhar.io/preview-url`.
 
-The per-preview `HTTPRoute` looks like the platform's own routes:
-
-```yaml
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: preview
-  namespace: preview-<app>-pr-<n>
-spec:
-  parentRefs:
-    - name: adhar-gateway
-      namespace: adhar-system
-  hostnames: [ "pr-<n>.<app>.<domain>" ]
-  rules:
-    - matches: [ { path: { type: PathPrefix, value: / } } ]
-      backendRefs: [ { name: <app>, port: 80 } ]
-```
-
-**Gap (🔜):** the shipped ApplicationSet syncs the app repo's static `manifests/` verbatim, so the `HTTPRoute` hostname is *not* templated with `{{ .number }}`. Getting a stable per-PR URL today requires either the app manifests to accept the PR number (via a Kustomize/Helm parameter the appset passes) or an appset-injected `HTTPRoute`. §7-M2 adds hostname injection to the template. The URL is posted back to the PR by CI (ADR-0018) once resolved.
+**Not behind SSO.** Every other package's oauth2-proxy front needs a Keycloak client per hostname; preview hostnames are born and destroyed with PRs, and provisioning/reaping a client per PR is exactly the preview operator ADR-0017 rejected. Previews are reachable only on the platform Gateway (locally `localhost:8443`; in cloud whatever fronts it), so they are unauthenticated-but-internal — synthetic data only.
 
 ## 5. Data — disposable and synthetic
 
-Previews get ephemeral dependencies, never production data (ADR-0017): a per-preview PostgreSQL from the **CNPG** package (`platform/stack/packages/data/cnpg/`) seeded with fixtures, torn down when the namespace is pruned. Secrets flow through **ESO** like everything else (ADR-0009) — a `preview` `ExternalSecret` referencing dev-grade secret stores; committing "harmless" preview credentials to Git is exactly the anti-pattern the ADR calls out (INV-1). Previews that need shared services consume the platform's dev-grade instances, not prod.
-
-> Drift: there is **no Kubernetes-native `Database` composition** yet — `configuration/compositions/database/` ships `aws-rds-postgresql`, `azure-sql`, `gcp-cloudsql` only. So "a CNPG database from a template" locally means an app-authored CNPG `Cluster` manifest (from the cnpg package), not a `Database` XR. Adding a `database/kubernetes-cnpg.yaml` composition would let previews request `Database` uniformly (see ADR-0005 design).
+Previews get ephemeral dependencies, never production data (ADR-0017). A preview overlay may request a per-preview PostgreSQL as a `Database` XR, which locally composes a CNPG cluster through `compositions/database/local-cnpg.yaml` and is pruned with the namespace. Secrets flow through **ESO** like everything else (ADR-0009); committing "harmless" preview credentials to Git is exactly the anti-pattern the ADR calls out (INV-1). Previews that need shared services consume the platform's dev-grade instances, not prod.
 
 ## 6. Push→preview latency and webhooks
 
 The generator has two clocks:
 
-- **Poll** — `requeueAfterSeconds: 60` bounds "push → preview updated" at ~1 min (the example's value).
-- **Webhook** — configuring a Gitea webhook to ArgoCD's `/api/webhook` collapses the delay to near-real-time; this is per-forge setup documented in `docs/USER_GUIDE.md §4`. Gitea/GitHub/GitLab are all supported PR-generator providers (ADR-0003), so the same pattern works against an external forge by swapping the `pullRequest` generator block.
+- **Poll** — `requeueAfterSeconds: 60` bounds "push → preview updated" at ~1 min, plus the `app-ci` build of the PR head (its `pull_request` trigger builds any PR labelled `preview`; a PR build never writes back to main).
+- **Webhook** — a Gitea webhook to ArgoCD's `/api/webhook` can collapse the delay, but note that Gitea reports repos under their public `ROOT_URL` while the generators address the adhar-controlplane `gitea-http` Service, the same host mismatch that keeps Gitea push webhooks from refreshing Applications today. Gitea/GitHub/GitLab are all supported PR-generator providers (ADR-0003), so the same pattern works against an external forge by swapping the generator blocks.
 
 ## 7. Milestones
 
-- **M1 — namespace previews (shipped).** `examples/preview-environments-appset.yaml`, PR generator against Gitea, `gitea-credential` token, `preview` label gating, prune-on-close. Documented in `USER_GUIDE §4`.
-- **M2 — first-class routing + guardrails.** Extend the template to inject a per-PR `HTTPRoute` (`pr-<n>.<app>.<domain>`) and a `Environment` (quota/limits/netpol) so a copied appset yields a governed, HTTPS-routable preview with zero app-manifest changes. CI posts the resolved URL to the PR.
-- **M3 — TTL reaper.** A `CronOperation` (ADR-0005, modelled on `configuration/operations/backup-cronoperation.yaml`) that lists namespaces labeled `adhar.io/preview: "true"`, and deletes those whose backing PR is closed or whose last sync is older than N days — a backstop for missed forge webhooks (structural cost control, ADR-0017). Requires the `--enable-operations` core flag already set in `hack/crossplane/values.yaml`.
-- **M4 — vcluster-backed previews.** Second label + appset matrix that provisions a vcluster (ADR-0016), registers it with ArgoCD, and targets the app Application at it — enabling PRs that change CRDs/operators/webhooks.
-- **M5 — `enabled`-gating per environment.** Ship a preview ApplicationSet as a gated package in the stack (matchLabels `enabled` selector, like `adhar-appset-local.yaml`) so previews are off by default on prod clusters and on by policy elsewhere.
+- **M1 — namespace previews (shipped).** PR generator against Gitea, `gitea-credential` token, `preview` label gating, prune-on-close. The copy-per-repo `examples/preview-environments-appset.yaml` is now superseded and says so.
+- **M2 — first-class routing + guardrails (shipped).** Per-PR `HTTPRoute` hostname via kustomize patch; quota/limits via the Kyverno `GeneratingPolicy` rather than an `Environment` XR per preview; image pinned to the PR head SHA. The golden-path skeletons ship `preview/kustomization.yaml`.
+- **M3 — reaper (partly unnecessary, rest 🔜).** Closed-PR teardown is automatic (§2.2), so no reaper is needed for it. An abandoned-but-open PR keeps its preview; a stale-PR `CronOperation` (ADR-0005, modelled on `configuration/operations/backup-cronoperation.yaml`) is the place to reap those if a fleet needs it — not built.
+- **M4 — vcluster-backed previews (🔜).** Second label + a template branch that requests a vcluster `Cluster` (design 0016 §7), registers it with ArgoCD, and targets the app Application at it.
+- **M5 — `enabled`-gating per environment (shipped).** The package is two ApplicationSet elements (`adhar-preview-environments`, `adhar-preview-environments-kyverno`), enabled in production, off in the local core (`adhar stack enable adhar-preview-environments` turns it on).
 
 ## 8. Risks & failure modes
 
-- **Capacity exhaustion** — N previews × quota can starve the cluster; on local, contention is with the platform itself (ADR-0012). Mitigation: ResourceQuota per preview + the M3 TTL reaper + low local concurrency default (1–2).
-- **Stale environments on missed webhook** — poll-only is the safety net; M3 reaper is the backstop.
+- **Capacity exhaustion** — N previews × quota can starve the cluster; on local, contention is with the platform itself (ADR-0012). Mitigation: `preview-quota` per preview + off-by-default locally; abandoned open PRs are still uncapped in count (M3).
+- **Stale environments on a missed poll** — the 60 s poll re-lists PRs, so a missed event only delays teardown.
 - **Leaked secrets in Git** — enforce ESO-only secret flow via Kyverno; never commit preview credentials (INV-1).
-- **URL not resolving without M2** — until hostname injection lands, per-PR routing needs app-manifest cooperation; the preview is still reachable via port-forward/ArgoCD in the interim.
-- **`missingkey=error` template break** — a malformed generator field fails the whole ApplicationSet loudly (intended), so validate the copied file before commit.
+- **Unauthenticated URL** — previews are internal-only by network position, not by SSO (§4).
+- **Image not yet built** — the Application resolves `:<head_sha>` before `app-ci` has pushed it; the pod sits in `ImagePullBackOff` until the build lands, then recovers.
+- **`missingkey=error` template break** — a malformed generator field fails the whole ApplicationSet loudly (intended).
 
 ## 9. Testing
 
-- **Existing coverage.** The PR-generator machinery is ArgoCD's; the platform's `parity_test.go` (`platform/controllers/adharplatform/`) guards the appset/environment split it plugs into. The Gitea token path (`gitea-credential.token`) is exercised by the `gitea-token-gen` Job under the bootstrap e2e (`tests/e2e/bootstrap`).
+- **Existing coverage.** The generator machinery is ArgoCD's. The guardrail policy has Kyverno fixtures (`policy-tests/preview-guardrails/`, run by `make policy-test`); the route-hostname policy's preview rule has its own fixtures under `security/adhar-kyverno-policies`. `parity_test.go` keeps the two elements in step across profiles and environment configs. The Gitea token path (`gitea-credential.token`) is exercised by the `gitea-token-gen` Job under the bootstrap e2e (`tests/e2e/bootstrap`).
 - **Tests to add.**
-  - *Lint/parity*: a check that any committed `preview-*` ApplicationSet references `gitea-credential`/`token`, uses `goTemplateOptions: [missingkey=error]`, and carries the `resources-finalizer.argoproj.io` finalizer (prune-on-close is not optional).
-  - *e2e (local)*: open a PR labeled `preview` against a seeded Gitea repo, assert an `Application preview-<app>-pr-<n>` and namespace appear and become `Healthy`; push a commit, assert re-sync at the new `head_sha`; close the PR, assert the namespace is pruned.
-  - *M3*: unit-test the reaper's "closed PR or stale > N days" predicate over labeled namespaces.
+  - *Lint*: assert the preview ApplicationSet references `gitea-credential`/`token`, uses `missingkey=error`, carries `resources-finalizer.argocd.argoproj.io`, and stamps the two namespace labels the policies key on.
+  - *e2e*: open a PR labelled `preview` against a seeded repo with `preview/`, assert `Application <repo>-pr-<n>`, namespace and `preview-quota` appear and become `Healthy`; push, assert re-sync at the new `head_sha`; close, assert the namespace is pruned.
 
 ## 10. Code & file map
 
 | Path | Responsibility |
 |---|---|
-| `examples/preview-environments-appset.yaml` | shipped copy-per-repo PR-generator ApplicationSet (namespace-scoped previews) |
-| `platform/utils/gitea.go` | `GiteaAdminSecret = "gitea-credential"` — the secret the generator's `tokenRef` reads |
-| `platform/controllers/adharplatform/resources/gitea/post-install.yaml` | `gitea-token-gen` Job — ensures `gitea-credential` carries the `token` key the generator needs; also the model `HTTPRoute` shape |
-| `platform/controllers/adharplatform/resources/gateway/{gateway.yaml,gateway-cloud.yaml}` | `adhar-gateway` listeners (`allowedRoutes.from: All`), cloud wildcard host `*.{{ .Host }}` — where preview `HTTPRoute`s attach |
-| `platform/controlplane/configuration/xrd/env.xrd.yaml` + `compositions/env/kubernetes-namespace.yaml` | `Environment` — Namespace + ResourceQuota + LimitRange + NetworkPolicy guardrails for a preview namespace |
-| `platform/stack/packages/security/{kyverno,kyverno-policies}/` | baseline PodSecurity / supply-chain admission over preview namespaces |
-| `platform/stack/packages/data/cnpg/` | ephemeral per-preview PostgreSQL |
-| `platform/stack/packages/core/vcluster/` | disposable virtual cluster for cluster-scoped PRs (M4, ADR-0016) |
-| `platform/controlplane/configuration/operations/backup-cronoperation.yaml` | the `CronOperation` template the M3 TTL reaper is modelled on |
-| `docs/USER_GUIDE.md` §4 | user-facing preview workflow (copy the appset, label the PR) |
+| `platform/stack/packages/application/adhar-preview-environments/manifests/20-preview-appset.yaml` | the org-wide matrix ApplicationSet (scmProvider × pullRequest) |
+| `platform/stack/packages/application/adhar-preview-environments/kyverno/10-preview-guardrails.yaml` | `GeneratingPolicy` `preview-namespace-guardrails` → `preview-quota` + `preview-limits` |
+| `platform/stack/packages/application/adhar-preview-environments/manifests/10-preview-guardrails.yaml` | Kyverno background-controller RBAC for the generated objects |
+| `platform/stack/packages/application/adhar-preview-environments/policy-tests/preview-guardrails/` | Kyverno CLI fixtures |
+| `platform/stack/adhar-appset-{local,production}.yaml` | elements `adhar-preview-environments` + `-kyverno` (off locally, on in production) |
+| `platform/stack/packages/application/adhar-supply-chain/manifests/70-app-ci.yaml` | `pull_request` trigger: builds the head of any PR labelled `preview` as `:<sha>` |
+| `platform/stack/packages/security/adhar-kyverno-policies/manifests/tenant-route-hostnames.yaml` | admits `<repo>-pr-<n>.<domain>` only in its preview namespace |
+| `platform/utils/gitea.go` | `GiteaAdminSecret = "gitea-credential"` — the secret the generators' `tokenRef` reads |
+| `platform/controllers/adharplatform/resources/gitea/post-install.yaml` | `gitea-token-gen` Job — ensures `gitea-credential` carries the `token` key |
+| `platform/controllers/adharplatform/resources/gateway/{gateway.yaml,gateway-cloud.yaml}` | `adhar-gateway` listeners (`allowedRoutes.from: All`), cloud wildcard host `*.{{ .Host }}` |
+| `platform/controlplane/configuration/compositions/database/local-cnpg.yaml` | `Database` → CNPG for an ephemeral per-preview PostgreSQL |
+| `platform/controlplane/configuration/compositions/cluster/vcluster.yaml` | vcluster `Cluster` for cluster-scoped PRs (M4, ADR-0016) |
+| `examples/preview-environments-appset.yaml` | superseded copy-per-repo example, kept with a pointer to the package |
+| `docs/USER_GUIDE.md` §5 | user-facing preview workflow (add `preview/`, label the PR) |
 
 ## 11. Drift & notes (as-built vs. ADR)
 
-- **Namespace name.** ADR text says `preview-pr-<number>`; the shipped example uses `preview-<app>-pr-<number>` (app-qualified — necessary when multiple repos preview into one cluster). The `<app>`-qualified form is the correct one.
-- **Repo owner.** The example points at `owner: gitea_admin` and `repoURL .../gitea_admin/<app>`, i.e. the admin user's namespace — not the platform org `adhar` (`globals.GiteaPlatformOrg`). Repos created via the golden path live under the `adhar` org; adjust `owner`/`repoURL` accordingly per repo.
-- **Routing is convention, not yet automated.** The shipped appset does not template the `HTTPRoute` hostname with the PR number (§4 gap); stable per-PR URLs need M2.
-- **CNPG-from-template.** No Kubernetes-native `Database` composition exists yet (§5); ephemeral DBs are app-authored CNPG `Cluster`s for now.
-- **TTL reaper / vcluster previews are 🔜.** The ADR lists both as part of the decision; they are designed here (M3/M4) but not implemented — consistent with the ADR's "namespace-scoped previews first" status.
+- **One ApplicationSet per org, not per repo.** The ADR (and the first version of this design) had teams copy an ApplicationSet per repo; the package uses an `scmProvider` × `pullRequest` matrix over org `adhar`, and opting in is a file in the repo.
+- **Namespace and Application names.** ADR text says `preview-pr-<number>`; as built the namespace is `preview-<repo>-<number>` and the Application `<repo>-pr-<number>` (repo-qualified — necessary when many repos preview into one cluster).
+- **Hostname shape.** Designed as `pr-<n>.<app>.<domain>`; built as `<repo>-pr-<n>.<domain>`, which the wildcard certificate covers and the tenant route policy recognises.
+- **Guardrails via Kyverno, not `Environment`.** The design planned an `Environment` XR per preview; the shipped guardrail is a Kyverno `GeneratingPolicy` keyed on the namespace label, which needs no per-preview object.
+- **Repo owner is the `adhar` org.** The superseded example pointed at `gitea_admin`; the package reads org `adhar` (`globals.GiteaPlatformOrg`), where golden-path repos live. Repos in tenant organisations are not previewed.
+- **No reaper for closed PRs by design.** The ADR lists a TTL reaper; prune-on-close made it unnecessary for closed PRs. Abandoned open PRs remain unreaped.
+- **No SSO in front of previews** (§4) — a deliberate gap the ADR does not discuss.
+- **vcluster previews are 🔜** — consistent with the ADR's "namespace-scoped previews first" status.

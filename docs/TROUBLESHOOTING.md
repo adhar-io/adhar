@@ -40,11 +40,11 @@ the local Kind topology (`adhar up` with no `-f`), whose default host
 | Apps `Degraded`/`Progressing` for the first few minutes after bootstrap | [3.3 First-convergence churn](#33-applications-degraded-during-first-convergence) |
 | ArgoCD Keycloak login → **`Invalid redirect URL`** | [3.4 Wrong `argocd-cm.url`](#34-ha-only-invalid-redirect-url-on-keycloak-login) |
 | Keycloak login succeeds but the **application list is empty** (admin sees all) | [3.5 Empty RBAC policy](#35-ha-only-empty-application-list-after-a-keycloak-login) |
-| The ApplicationSet disappeared and nothing restored it | [3.6 Re-apply the ApplicationSet](#36-the-applicationset-was-deleted-and-nothing-restores-it) |
+| The ApplicationSet disappeared and did not come back | [3.6 Re-apply the ApplicationSet](#36-the-applicationset-was-deleted) |
 | `kubectl get clusterproviderconfigs.<group>` → **`No resources found`** on a healthy platform | [4.1 Zero ProviderConfigs](#41-zero-providerconfigs-crossplane-silently-skipped-them) |
 | `field not declared in schema` on `spec.deletionPolicy` | [4.2 Namespaced managed resources](#42-deletionpolicy-field-not-declared-in-schema) |
 | Applications hang `Terminating` forever after deleting a `Cluster` | [4.3 Teardown finalizer trap](#43-applications-hang-terminating-after-a-cluster-is-deleted) |
-| `0/N nodes are available: N node(s) exceed max volume count` | [5.1 The 7-volume wall](#51-exceed-max-volume-count--the-digitalocean-7-volume-wall) |
+| `0/N nodes are available: N node(s) exceed max volume count` | [5.1 The volume attach wall](#51-exceed-max-volume-count--the-digitalocean-7-volume-wall) |
 | `node(s) had volume node affinity conflict` | [5.2 Not a capacity problem](#52-volume-node-affinity-conflict--not-a-capacity-problem) |
 | Autoscaler logs `holding`, or never adds a node | [5.3 The autoscaler is not scaling](#53-the-autoscaler-is-not-scaling) |
 | A node flaps `NotReady`; `SystemOOM` events; containerd died | [5.4 Node OOM flaps](#54-a-node-flaps-notready-systemoom) |
@@ -53,7 +53,7 @@ the local Kind topology (`adhar up` with no `-f`), whose default host
 | `ImagePullBackOff` / `manifest unknown` on a `…-debian-11-rNN` tag | [6.1 Pruned Bitnami tags](#61-imagepullbackoff-on-a-bitnami--debian-11-rnn-tag) |
 | `if kind is a CRD, it should be installed before calling Start` | [6.2 Chart rendered without `--include-crds`](#62-if-kind-is-a-crd-it-should-be-installed-before-calling-start) |
 | `converting 'tcp://10.x.x.x:443' to type int` / `WEBHOOK_PORT` | [6.3 Service-link env injection](#63-webhook_porttcp-crashes-a-strict-env-decoder) |
-| kpack webhook: `secret "webhook-certs" not found` | [6.4 kpack keeps its own namespace](#64-kpack-webhook-secret-webhook-certs-not-found) |
+| kpack webhook: `secret "webhook-certs" not found` | [6.4 kpack and cosign cannot share a namespace](#64-kpack-webhook-secret-webhook-certs-not-found) |
 | `no matches for kind OCIRepository in version source.toolkit.fluxcd.io/v1beta2` | [6.5 tf-controller API skew](#65-no-matches-for-kind-ocirepository-in-version-v1beta2) |
 | Webhook `certificate signed by unknown authority`; APIService discovery broken | [6.6 A chart baked its namespace](#66-a-chart-baked-its-own-namespace) |
 | Scorecard job: `jq: Argument list too long` or `DeadlineExceeded` | [6.7 Scorecards](#67-the-scorecard-job-fails-or-scores-everything-the-same) |
@@ -95,7 +95,9 @@ kubectl get gateway -n adhar-system adhar-gateway \
 # 2. Local only: the Cilium-generated edge Service is a NodePort pinned to 30080/30443
 kubectl get svc -n adhar-system cilium-gateway-adhar-gateway \
   -o custom-columns=NAME:.metadata.name,TYPE:.spec.type,PORTS:.spec.ports[*].nodePort
-# want: TYPE=NodePort with 30080 and 30443 (cloud: TYPE=LoadBalancer with an ADDRESS)
+# want: TYPE=NodePort with 30080 and 30443 (cloud: TYPE=LoadBalancer with an ADDRESS;
+# Civo compute mode and the `custom` provider use the host-network Gateway, which
+# has no Service at all — Envoy listens on :80/:443 on every node)
 
 # 3. The platform ApplicationSet(s) exist and the ArgoCD->Gitea auth landed
 kubectl get applicationset -n adhar-system
@@ -106,10 +108,14 @@ kubectl get applications -n adhar-system \
   -o custom-columns=NAME:.metadata.name,SYNC:.status.sync.status,HEALTH:.status.health.status
 
 # 5. The 'adhar' Gitea org and its repos were seeded
+#    (the admin credential lives in Secret gitea-credential; a cloud platform
+#    rotates it on day 0, so do not rely on the compiled-in bootstrap password)
 GITEA_POD=$(kubectl get pod -n adhar-system -l app=gitea -o jsonpath='{.items[0].metadata.name}')
+GITEA_CRED=$(kubectl -n adhar-system get secret gitea-credential \
+  -o go-template='{{.data.username|base64decode}}:{{.data.password|base64decode}}')
 kubectl exec -n adhar-system "$GITEA_POD" -c gitea -- \
   curl -s -o /dev/null -w '%{http_code}\n' \
-  -u 'gitea_admin:r8sA8CPHD9!bt6d' http://localhost:3000/api/v1/orgs/adhar
+  -u "$GITEA_CRED" http://localhost:3000/api/v1/orgs/adhar
 # want: 200
 
 # 6. End-to-end reachability through the Gateway
@@ -139,10 +145,12 @@ The bootstrap runs in two phases (design/0001 §4):
 
 1. **Bootstrap (imperative)** — an ordered, embedded, Server-Side-Applied
    foundation: `Gateway API CRDs → Cilium → Gateway → [CNPG, if HA] → ArgoCD →
-   Gitea → Crossplane`.
+   Gitea`.
 2. **GitOps (declarative)** — seed the Gitea `packages`/`environments` repos,
    apply the ArgoCD repo auth, apply the platform ApplicationSet, then hand
-   every further change to ArgoCD.
+   every further change to ArgoCD. Crossplane (core + control-plane
+   configuration) is reconciled *after* the ApplicationSet, so a slow or
+   failing control plane never holds up app deployment.
 
 ### 2.1 Gateway never Programmed (HTTP 000)
 
@@ -209,9 +217,11 @@ kubectl get applicationset,applications -n adhar-system   # No resources found
 kubectl get svc -n adhar-system gitea-argocd              # not found = repo auth never applied
 
 GITEA_POD=$(kubectl get pod -n adhar-system -l app=gitea -o jsonpath='{.items[0].metadata.name}')
+GITEA_CRED=$(kubectl -n adhar-system get secret gitea-credential \
+  -o go-template='{{.data.username|base64decode}}:{{.data.password|base64decode}}')
 kubectl exec -n adhar-system "$GITEA_POD" -c gitea -- \
   curl -s -o /dev/null -w '%{http_code}\n' \
-  -u 'gitea_admin:r8sA8CPHD9!bt6d' http://localhost:3000/api/v1/orgs/adhar
+  -u "$GITEA_CRED" http://localhost:3000/api/v1/orgs/adhar
 # 404 -> the org was never seeded
 
 kubectl get adharplatform -n adhar-system -o jsonpath='{.items[0].status.gitea}{"\n"}'
@@ -228,9 +238,10 @@ cluster and resumes from the pending gate (`RepositoriesCreated`); satisfied
 gates short-circuit.
 
 **Prevention** — `shouldShutDown` refuses to exit until `RepositoriesCreated`,
-`ControlPlaneApplied` *and* `isPlatformAlreadyDeployed` (≥1 ApplicationSet plus
-the `gitea-argocd` Service) all hold, so a clean run cannot report success with
-an empty ArgoCD.
+`Gateway.Available`, `ControlPlaneApplied` *and* `isPlatformAlreadyDeployed`
+(the Gitea, Argo CD server and Crossplane Deployments ready, plus ≥1
+ApplicationSet) all hold, so a clean run cannot report success with an empty
+ArgoCD.
 
 ### 2.3 A core installer errored (partial foundation)
 
@@ -264,15 +275,16 @@ ordered slice re-runs and re-adopts applied objects. If it does not converge,
 ```bash
 kubectl get deploy,pods -n adhar-system -l app=gitea
 GITEA_POD=$(kubectl get pod -n adhar-system -l app=gitea -o jsonpath='{.items[0].metadata.name}')
-kubectl exec -n adhar-system "$GITEA_POD" -c gitea -- curl -sf http://localhost:3000/api/v1/version
+kubectl exec -n adhar-system "$GITEA_POD" -c gitea -- curl -sf http://localhost:3000/api/healthz
 kubectl logs -n adhar-system "$GITEA_POD" -c gitea --tail=50
 ```
 
 **Root cause** — Gitea's deployment/pod/API took longer than the seeding step's
 budget (slow disk, image pull, or in HA mode a CNPG database still
 initialising). Seeding never races an unready API: `waitForGiteaReady` blocks on
-deployment ready → pods Ready → an in-pod `GET /api/v1/version`, with a 10-minute
-budget.
+deployment ready (up to 10 minutes) → pods Ready → an in-pod `GET /api/healthz`
+(not `/api/v1/version`, which answers 401 because Gitea requires sign-in for
+every `/api/v1` route).
 
 **Fix:**
 
@@ -481,28 +493,38 @@ kubectl -n adhar-system get cm argocd-rbac-cm -o jsonpath='{.data.policy\.csv}{"
 mapped to any role and every SSO user saw an empty, permission-filtered list.
 Fixed in both installs.
 
-**Fix (live)** — restore the group→role mapping and restart the server:
+**Fix (live)** — restore the shipped group→role mapping (the `policy.csv` in
+`hack/argocd/values.yaml`) and restart the server:
 
 ```bash
 kubectl -n adhar-system patch cm argocd-rbac-cm --type merge -p '{"data":{"policy.csv":
-"g, platform-admin, role:admin\ng, platform-developer, role:readonly\ng, platform-viewer, role:readonly\n"}}'
+"p, role:platform-developer, applications, get, */*, allow\np, role:platform-developer, applications, sync, */*, allow\np, role:platform-developer, applications, action/*, */*, allow\np, role:platform-developer, logs, get, */*, allow\np, role:platform-developer, repositories, get, *, allow\np, role:platform-developer, projects, get, *, allow\np, role:platform-developer, clusters, get, *, allow\ng, platform-admin, role:admin\ng, platform-developer, role:platform-developer\ng, platform-viewer, role:readonly\n"}}'
 kubectl -n adhar-system rollout restart deploy/argo-cd-argocd-server
 ```
 
-### 3.6 The ApplicationSet was deleted and nothing restores it
+### 3.6 The ApplicationSet was deleted
 
-There is no background process that re-applies the ApplicationSet. In local mode
-the controller is ephemeral and exits after the first successful convergence, so
-if the ApplicationSet is deleted later on a running cluster it stays deleted.
-Re-apply by hand:
+Since v0.1.54 the platform ApplicationSet is itself owned by an Argo CD
+Application, `adhar-platform-applicationset`, which syncs `applicationset.yaml`
+from the `adhar/packages` repo with `selfHeal: true` — that file is also what
+the Console Marketplace commits to when it enables or disables a package. A
+deleted ApplicationSet therefore comes back on that Application's next sync:
 
 ```bash
-kubectl apply -n adhar-system \
-  -f platform/stack/adhar-appset-local.yaml \
-  -f platform/stack/adhar-appset-workload.yaml
-# if the repo secrets / gitea-argocd Service are also missing:
-kubectl apply -n adhar-system -f platform/stack/argocd-auth.yaml
+kubectl -n adhar-system get application adhar-platform-applicationset
+kubectl -n adhar-system annotate application adhar-platform-applicationset \
+  argocd.argoproj.io/refresh=hard --overwrite      # restore it now
 ```
+
+If that Application is gone too (or the cluster predates v0.1.54), re-run the
+CLI bootstrap rather than applying files by hand: `adhar up` locally, or
+`adhar upgrade` on a cloud cluster. Both re-apply the ArgoCD repo auth, create
+the ApplicationSet only if it is missing, and re-apply
+`adhar-platform-applicationset`, the workload-cluster ApplicationSet and the
+service-adopter ApplicationSet. `adhar upgrade` also force-pushes the whole
+stack to Gitea, so preview it with `adhar upgrade --diff-only` first. (The stack
+is built into the binary; to inspect the exact files it applies,
+`adhar stack export <dir>`.)
 
 ---
 
@@ -564,10 +586,11 @@ and `writeConnectionSecretToRef`. There is no `deletionPolicy`.
 managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
 ```
 
-Fixed in the four namespaced cluster compositions. **Still wrong** in the
-namespaced `database/` and `network/` compositions (`aws-rds`, `gcp-cloudsql`,
-`azure-sql`, `aws-vpc`, `azure-vnet`, `keycloak`) — expect this error if you use
-them.
+Every shipped composition does this now — the namespaced cluster compositions
+first, and the `database/` (`aws-rds-postgresql`, `gcp-cloudsql`, `azure-sql`)
+and `network/` (`aws-vpc`, `azure-vnet`, `gcp-vpc`) ones since v0.1.12, which
+map the XR's `deletionPolicy: Orphan|Retain` parameter onto management
+policies. If you see this error, it is from a composition of your own.
 
 Related: **DOKS version slugs expire.** A hard-coded fallback such as
 `1.33.1-do.3` eventually stops existing. Query
@@ -596,6 +619,8 @@ the whole plane is being destroyed.
 ---
 
 ## 5. Capacity and cloud provider
+
+<a id="51-exceed-max-volume-count--the-digitalocean-7-volume-wall"></a>
 
 ### 5.1 `exceed max volume count` — the per-VM volume attach wall
 
@@ -699,7 +724,9 @@ kubectl get adharplatform -n adhar-system -o jsonpath='{.items[0].status.autosca
 | `cluster idle for Xs of the required 10m` | `scaleDownDelay` has not elapsed. |
 | `cluster idle … but minWorkers=N reached` | The floor. |
 | `cluster idle but a worker was added/removed recently; holding` | **Guard 1** — one move per delay window, so the cluster settles. |
-| `cluster idle but no worker is safe to drain: pod <ns>/<name> holds ReadWriteOnce volume <claim>` | **Guard 2** — a node hosting a ReadWriteOnce volume is never retired; the volume is attached to that machine. |
+| `cluster idle but every worker joined too recently to retire` | A freshly joined worker is never the one removed. |
+| `cluster idle but no worker is safe to drain: pod <ns>/<name> holds ReadWriteOnce volume <claim>` | **Guard 2** — a node hosting a ReadWriteOnce volume is never retired; the volume is attached to that machine. The same message names a pod annotated `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"` or one not managed by a controller. |
+| `… no worker is safe to drain: <node>: holds node-local volume of <claim> (its data lives on this machine)` | **Guard 3** (v0.1.76) — a node holding any bound `adhar-local` PersistentVolume is never a candidate, wherever its pod currently runs. |
 
 **Pending pods that are deliberately not scale-up triggers** — taints, node
 affinity no current worker satisfies, and `volume node affinity conflict`. A new
@@ -709,6 +736,15 @@ cannot be fixed by buying another.
 Scale-up is always evaluated before scale-down: a cluster that is
 simultaneously "idle on average" and unable to schedule a pod has a
 fragmentation problem, and removing a node makes it worse.
+
+**A worker left cordoned.** The autoscaler marks its own cordon with the
+annotation `adhar.io/autoscaler-cordoned-at`, lifts it when node removal fails
+after a successful drain, and on every tick lifts any of its marked cordons older
+than the drain timeout plus 25 minutes (v0.1.76). A cordon *without* that annotation is
+an operator's and is never touched — `kubectl uncordon <node>` it yourself. On
+older releases a scale-down cut short could strand a cordoned node holding
+node-local volumes (Harbor's database, for one), leaving those pods Pending; the
+remedy there is the same `kubectl uncordon`.
 
 Configuration and defaults are in [PROVIDER_GUIDE §3](PROVIDER_GUIDE.md#3-node-autoscaling).
 
@@ -730,8 +766,9 @@ sudo systemctl restart containerd kubelet
 ```
 
 Then relieve the pressure: add workers ([5.1](#51-exceed-max-volume-count--the-digitalocean-7-volume-wall))
-and make sure memory-hungry agents carry limits (beyla ships a 1 GiB limit for
-exactly this reason).
+and make sure memory-hungry agents carry limits (beyla — off by default, opt-in —
+ships a 2 GiB limit for exactly this reason; 1 GiB OOM-looped it on a busy
+cluster).
 
 ### 5.5 A scoped DigitalOcean token 401s on `/v2/account`
 
@@ -788,8 +825,8 @@ adhar cluster list --file config.yaml
 ```
 
 `adhar cluster delete`, `adhar cluster scale` and `adhar cluster upgrade` take
-the same config file (`--file`, and `-f` on `scale`/`upgrade`; on
-`cluster delete` `-f` is **`--force`**, so spell out `--file` there).
+the same config file (`--file` / `-f` on all of them; `cluster delete` spells
+out `--force`, which has no short form).
 
 ---
 
@@ -867,7 +904,9 @@ A pod that has nothing to do with webhooks panics at start-up.
 `Service/webhook`, which becomes `WEBHOOK_PORT=tcp://<clusterIP>:443`. Any pod
 that decodes env strictly (envconfig reading `WEBHOOK_PORT` as an integer)
 crashes. cosign hardcodes that Service name in its binary, so the *consumer* has
-to opt out.
+to opt out. (`cosign` is disabled in both shipped profiles — see
+[6.4](#64-kpack-webhook-secret-webhook-certs-not-found) — so this bites when you
+enable it, or when another package ships a Service with a generic name.)
 
 **Fix** — set `enableServiceLinks: false` on the affected pod spec:
 
@@ -895,9 +934,14 @@ Two knative webhooks sharing one namespace fight over one Secret and one of them
 ends up with a cert for the wrong SAN. Renaming kpack's Secret in the manifest
 does not work either — the name is compiled into the binary.
 
-**Fix / why it is designed this way** — **`buildpack` (kpack) is the single
-package that keeps its own namespace, `kpack-system`.** Every other platform
-package installs into `adhar-system`. Do not "consolidate" it.
+**Fix / why it is designed this way** — since 2026-09-19 `buildpack` (kpack)
+installs into `adhar-system` like every other package (ADR-0011), so the two
+cannot coexist there. `cosign` (the policy-controller) is therefore
+`stability: beta` and **disabled in both profiles**; image signatures are
+enforced instead by the `adhar-supply-chain-kyverno` ImageValidatingPolicy
+`verify-supply-chain-images`, against the same cosign key. If you see this
+error, someone enabled `cosign` — disable it again rather than moving either
+package to another namespace.
 
 **Before moving any knative-framework webhook** (kpack, cosign, tekton,
 knative-serving) into a shared namespace, check `SecretName`/`ServiceName` in
@@ -917,9 +961,11 @@ no matches for kind "OCIRepository" in version "source.toolkit.fluxcd.io/v1beta2
 **Root cause** — the tf-controller chart emits an `OCIRepository` at
 `source.toolkit.fluxcd.io/v1beta2` while the bundled Flux CRDs serve only `v1`.
 
-**Fix** — the terraform package's `generate-manifests.sh` repins those objects
-from `v1beta2` to `v1` after rendering. If you re-render the chart by hand,
-apply the same rewrite.
+**Fix** — fixed in v0.1.17 by moving to tofu-controller 0.16 (chart
+`0.16.5`), which renders `v1`. The terraform package's `generate-manifests.sh`
+still repins any `v1beta2` source object to `v1` after rendering as a guard
+against a future chart bump; if you re-render the chart by hand, apply the same
+rewrite.
 
 ### 6.6 A chart baked its own namespace
 
@@ -990,16 +1036,27 @@ kubectl -n adhar-system logs keycloak-db-1 -c postgres --tail=50
 WAL accumulated on the database volume until it filled. Keycloak archives
 roughly **2.2 GiB of WAL per day**; a 5 GiB volume fills in days.
 
-**Fix** — clear the archiving failure first, then expand the volume:
+**Fix** — clear the archiving failure first, then look at which StorageClass
+the claim is on (`kubectl -n adhar-system get pvc keycloak-db-1 -o
+jsonpath='{.spec.storageClassName}'`):
 
-```bash
-kubectl -n adhar-system patch pvc keycloak-db-1 --type merge \
-  -p '{"spec":{"resources":{"requests":{"storage":"20Gi"}}}}'
-```
+- **`adhar-local`** (the default on self-managed clouds since v0.1.27, and
+  Kind's `standard`) — a node-local directory. The class does not allow
+  expansion and the size request is not enforced: the volume shares the node's
+  filesystem, so "full" means the *node's disk* is full. Free space on that node
+  (once archiving works CNPG retires the WAL itself) or move to workers with
+  larger disks.
+- **`adhar-block`** or a cloud CSI class — expand the claim online:
 
-The DigitalOcean CSI expands online. Note that CNPG's own `resizeInUseVolumes`
-does nothing while the cluster is in the disk-space phase — patch the PVC
-directly.
+  ```bash
+  kubectl -n adhar-system patch pvc keycloak-db-1 --type merge \
+    -p '{"spec":{"resources":{"requests":{"storage":"20Gi"}}}}'
+  ```
+
+  CNPG's own `resizeInUseVolumes` does nothing while the cluster is in the
+  disk-space phase — patch the PVC directly. To make it stick, raise
+  `storageSize` on the package's `Database` (`keycloak-db` in the keycloak
+  package) as well.
 
 ### 7.2 Object store filled → CNPG WAL archiving stops platform-wide
 
@@ -1036,7 +1093,11 @@ NAME:.metadata.name,STATUS:.status.phase,LASTFAILED:.status.lastFailedBackup
 
 1. Expand `rustfs-data` (the request in
    `platform/stack/packages/data/rustfs/manifests/install.yaml`, plus a live
-   PVC patch so it takes effect now; PVCs can grow but never shrink).
+   PVC patch so it takes effect now; PVCs can grow but never shrink). It is the
+   one platform volume that names `adhar-block` rather than the node-local
+   default, so on AWS/Azure/GCP/DigitalOcean the live patch expands a real
+   block volume. Where `adhar-block` is only an alias of a node-local default
+   (Kind, Civo) the volume shares the node's disk instead — free space there.
 2. Keep a CNPG `retentionPolicy` (7d is the platform default) on **every**
    platform database so WAL is actually retired.
 3. Expand any Postgres PVC that already filled ([7.1](#71-keycloak-503-on-every-login--its-database-filled)).
@@ -1109,7 +1170,10 @@ environment's cluster first.
 > deployed* cloud cluster adopts its machines but does not re-seed what is
 > already there — use `adhar upgrade --yes` (or `--diff-only` to preview) to
 > roll out changed edge settings or a newer stack. And `adhar up -f config.yaml`
-> provisions **every** environment in the file: always pass `--env <name>`.
+> acts on **every** environment in the file: the `isolation: namespace` ones
+> (the default) become namespaces on ONE shared cluster, and each
+> `isolation: cluster` environment gets a cluster of its own. Pass
+> `--env <name>` to act on one.
 
 ---
 
@@ -1121,19 +1185,22 @@ volumes, which needs nodes. Run the manager out-of-cluster instead:
 
 ```bash
 # kubeconfig: the cluster is `adhar` unless --name was passed; --platform-name is
-# the AdharPlatform resource, which is named after the environment (here `dev`).
+# the AdharPlatform resource, which is named after the environment.
+kubectl -n adhar-system get adharplatform        # read the name, e.g. `prod`
 # Stop the released one first, or leader election keeps the lease and your build idles
 kubectl -n adhar-system scale deploy adhar-controller-manager --replicas=0
 
 ./adhar controller \
   --kubeconfig ~/.adhar/clusters/adhar/kubeconfig \
-  --platform-name dev \
+  --platform-name prod \
   --leader-elect=false \
   --log-level debug
 ```
 
-`--platform-name` must match the `AdharPlatform` CR, which is the **environment**
-name (`dev`), not the default `adhar`. The manager reads everything it needs from
+`--platform-name` must match the `AdharPlatform` CR, which is named after the
+**environment** that built the cluster, not the default `adhar`. When several
+`isolation: namespace` environments share one cluster, that is the first
+`type: production` one (else the first by name). The manager reads everything it needs from
 the cluster — the cloud token from the provider credentials Secret, the join key
 from `adhar-cluster-ssh`, and provider/region/size from the
 `adhar-cluster-spec` ConfigMap `adhar up` wrote — so a laptop-run manager

@@ -461,7 +461,7 @@ spec:
           # Kyverno policies that bound operating a job to its deployed template. Runs no
           # workloads. Every BatchJob needs its PriorityClass, so it is on everywhere.
           - name: "adhar-batch"
-            enabled: "true"
+            enabled: "false"
             namespace: "adhar-system"
             category: "core"
             manifestPath: "core/adhar-batch/manifests"
@@ -573,10 +573,10 @@ spec:
             category: "application"
             manifestPath: "application/argo-workflows/manifests/platform"
           # temporal: the durable workflow engine beside Argo Workflows
-          # (docs/design/0029). Off in both profiles until T1 acceptance (D-30),
-          # and opt-in locally after that (Q-6: ~0.4 CPU idle for the engine).
+          # (docs/design/0029). Opt-in locally (Q-6: ~0.4 CPU idle for the
+          # engine); on in production since T1 acceptance.
           - name: "temporal"
-            enabled: "true"
+            enabled: "false"
             namespace: "adhar-system"
             category: "application"
             manifestPath: "application/temporal/manifests/platform"
@@ -800,8 +800,10 @@ spec:
             namespace: "adhar-system"
             category: "data"
             manifestPath: "data/redis/manifests"
+          # valkey: off locally (2026-12-08) — no enabled local package reads
+          # the shared adhar-cache. Enable it to serve a team's `Cache` request.
           - name: "valkey"
-            enabled: "true"
+            enabled: "false"
             namespace: "adhar-system"
             category: "data"
             manifestPath: "data/valkey/manifests"

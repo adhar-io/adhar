@@ -3,12 +3,16 @@
 Adhar on Azure: virtual machines bootstrapped with kubeadm, the same code path
 that is live-verified on DigitalOcean.
 
-> **Status: render-verified, not live-verified.** Provider registration, config
-> validation and `adhar up --dry-run` pass, and the provisioning code is shared
-> with the DigitalOcean path that has run end to end. **No full run on Azure has
-> been completed.** Treat your first use as a bring-up exercise. See
+> **Status: live bring-ups, not every path verified.** Kubeadm on VMs has run on
+> a real subscription from 2026-09-26 (below): control plane and joins, the
+> cloud-controller-manager's load balancer, Azure Disk CSI, a Let's Encrypt
+> wildcard through Azure DNS, autoscaling, and a scale-up that joined an orphaned
+> worker VM (2026-10-10). On 2026-10-11 that cluster's 2-vCPU control plane
+> collapsed under the full profile (leader-election lease timeouts) — the shipped
+> control-plane size is now 4 vCPU. No AKS (`clusterMode: managed`) run is
+> recorded. See
 > [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where)
-> for the matrix, and the [DigitalOcean provider guide](DIGITALOCEAN_PROVIDER.md)
+> for the per-capability matrix, and the [DigitalOcean provider guide](DIGITALOCEAN_PROVIDER.md)
 > for everything that is not cloud-specific.
 
 > Preparing the first live run (2026-09-26) on subscription `b8e6d308` got as far
@@ -81,7 +85,8 @@ resource group and network already exist.
 Azure enforces **two** limits and a create can fail on either:
 
 - **Total Regional vCPUs** — the region-wide ceiling.
-- **The VM family quota**, e.g. `standardDSv3Family` for `Standard_D8s_v3`.
+- **The VM family quota**, e.g. `standardDSv3Family` for `Standard_D8s_v3`, or
+  `standardEBDSv5Family` for the default `Standard_E*bds_v5` sizes.
 
 ```bash
 az vm list-usage --location <region> -o table
@@ -93,8 +98,11 @@ southeastasia, eastasia, centralindia, southindia, eastus, westus2, westeurope,
 uksouth, australiaeast and japaneast alike. Four vCPUs cannot host this platform.
 
 Size the request against the cluster's **maximum**, not its starting node count.
-For the shipped `examples/azure-config.yaml` — one control plane plus up to 6 workers of
-`Standard_D8s_v3` at 8 vCPU each — that is **56 vCPU**. Ask for 64 to leave room.
+For the shipped `examples/azure-config.yaml` — a `Standard_E4bds_v5` control plane
+(4 vCPU) plus up to 4 workers of `Standard_E8bds_v5` at 8 vCPU each — that is
+**36 vCPU**, in both the regional total and `standardEBDSv5Family`. Ask for 40 or
+more to leave room. When the quota falls short, the preflight names the
+`maxWorkers` that would fit.
 
 Sizing to the floor is the subtle version of this mistake: the cluster boots on 2
 workers, the catalogue needs more, the autoscaler asks, and a limit nobody checked
@@ -163,14 +171,22 @@ providers:
     type: azure
     region: eastus
     primary: true
-    subscriptionId: "00000000-0000-0000-0000-000000000000"
     tenantId: "00000000-0000-0000-0000-000000000000"
     clientId: "…"
-    clientSecret: "…"
-    # useAzureCLI: true          # reuse an `az login` session
+    clientSecretFile: /path/to/azure-client-secret   # or clientSecret: "…"
+    # useAzureCLI: true          # provision with your `az login` session
     # useManagedIdentity: true   # when Adhar runs on an Azure VM
     # useEnvironment: true       # AZURE_* environment variables
+    config:
+      subscriptionId: "00000000-0000-0000-0000-000000000000"   # under config:
 ```
+
+`subscriptionId` belongs under `config:` — at the provider level it is not a
+recognised key and is dropped. Unset fields fall back to `AZURE_CLIENT_ID`,
+`AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. Even when
+provisioning uses `useAzureCLI`, the cloud-controller-manager and the disk CSI
+driver inside the cluster cannot use a CLI session: they need the service
+principal (written into `azure.json`), so set those fields or variables too.
 
 A service principal needs Contributor on the target subscription or resource
 group: it creates a resource group, virtual network and subnet, network security
@@ -193,19 +209,21 @@ providers:
     region: eastus
     primary: true
     useAzureCLI: true
+    clusterMode: compute
     config:
-      resource_group: adhar-platform
+      subscriptionId: "00000000-0000-0000-0000-000000000000"
+      resourceGroup: adhar-platform           # default <cluster>-rg
+      dnsResourceGroup: adhar-dns             # the group holding the DNS zone
       location: eastus
-      vnet_cidr: 10.5.0.0/16
-      subnet_cidr: 10.5.1.0/24
-      vm_size: Standard_D8s_v5      # 8 vCPU / 32 GiB
-      disk_type: Premium_LRS
+      vnetCidr: 10.5.0.0/16                   # must not overlap 10.244.0.0/16 (pods)
+      subnetCidr: 10.5.1.0/24
+      controlPlaneMachineType: Standard_E4bds_v5   # 4 vCPU / 32 GiB (the default)
+      workerMachineType: Standard_D8s_v5           # 8 vCPU / 32 GiB (default Standard_E8bds_v5)
+      diskSizeGb: 256
+      diskType: Premium_LRS
 
 environmentTemplates:
   nonprod-defaults:
-    clusterConfig:
-      - key: autoScale
-        value: "true"
     coreServices:
       cilium:
         chart:
@@ -232,7 +250,12 @@ environments:
 ```
 
 Note that `location` and the provider-level `region` mean the same thing here;
-set both to the same value to avoid surprises.
+set both to the same value to avoid surprises. Keys under `config:` are matched
+ignoring case and separators (`resource_group` and `resourceGroup` are the same
+key), and any key the provider does not recognise is logged as ignored. The
+legacy `vmSize` still sizes every VM when the two role sizes are absent.
+`clusterConfig.name` is the cluster's Cilium cluster-mesh name, not the Azure
+resource name.
 
 
 ### Managed mode (AKS)
@@ -357,11 +380,16 @@ names which limit, how much is in use and how much is needed. A credential witho
 
 ## 4. What to watch on a first run
 
-- **Data-disk limits per VM size.** This is the Azure analogue of the attach
-  limit that bounds the DigitalOcean cluster: each VM size caps how many managed
-  disks can attach. Smaller sizes cap low enough to matter for a full catalogue
-  (~55 PersistentVolumes). If StatefulSet pods sit `Pending` with
-  `exceed max volume count`, raise the VM size or the worker count.
+- **Data-disk limits per VM size.** Each VM size caps how many managed disks can
+  attach. With node-local `adhar-local` as the default only the claims that name
+  `adhar-block` take a slot, so this should no longer bind; if StatefulSet pods
+  sit `Pending` with `exceed max volume count`, check which StorageClass the
+  claims ask for before raising the VM size or the worker count.
+- **Control-plane size.** Keep the control plane at 4 vCPU or more. A 2-vCPU
+  master cannot serve the platform's ~600 CRDs: kube-controller-manager,
+  kube-scheduler and the cloud-controller-manager lose their leader-election
+  leases and crash-loop, and everything downstream (stale EndpointSlices, Pending
+  pods, Argo CD apps at `Unknown`) looks like a different problem.
 - **vCPU quota per region and per family.** Quota rejections during create look
   like provisioning failures.
 - **Resource-group ownership.** The teardown removes what it created. If you

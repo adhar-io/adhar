@@ -6,7 +6,7 @@ Decisions with lasting consequences for the Adhar platform are recorded here in 
 |---|-------|--------|
 | [0001](0001-management-cluster-first.md) | Management-cluster-first with two-phase bootstrap | Accepted |
 | [0002](0002-cilium-cni-and-gateway.md) | Cilium as CNI, kube-proxy replacement, and Gateway API implementation | Accepted |
-| [0003](0003-adhar-controlplane-gitea.md) | Self-hosted adhar-controlplane Gitea as the platform source of truth | Accepted |
+| [0003](0003-in-cluster-gitea.md) | Self-hosted adhar-controlplane Gitea as the platform source of truth | Accepted |
 | [0004](0004-applicationset-package-model.md) | Single ApplicationSet with enabled-gated package list | Accepted |
 | [0005](0005-crossplane-v2-namespaced.md) | Crossplane v2 namespaced XRs for self-service infrastructure | Accepted |
 | [0006](0006-embedded-bootstrap-manifests.md) | Embedded, pre-rendered manifests for bootstrap | Accepted |
@@ -30,10 +30,14 @@ Decisions with lasting consequences for the Adhar platform are recorded here in 
 | [0025](0025-ai-gateway-agentgateway.md) | agentgateway as the platform’s AI data plane (LLM routing, federated MCP, guardrails) | Accepted |
 | [0026](0026-concept-hierarchy.md) | Organisation → Team → Project → Application → Environment → Release as one declarative control plane (XRDs, one label vocabulary, Kargo-backed releases) | Accepted |
 | [0027](0027-functions-on-knative.md) | Functions standardize on Knative Serving/Eventing; OpenFunction removed from the platform stack | Accepted |
-| [0028](0028-batch-scheduler.md) | Volcano is the batch scheduler; Armada is not adopted ([design 0025](../design/0025-batch-platform.md)) | Proposed |
+| [0028](0028-batch-scheduler.md) | Volcano is the batch scheduler; Armada is not adopted ([design 0025](../design/0025-batch-platform.md)) | Accepted (2026-11-19) |
+| [0029](0029-temporal-alongside-argo-workflows.md) | Temporal runs durable workflows alongside Argo Workflows ([design 0029](../design/0029-temporal-durable-workflows.md)) | Accepted (2026-12-07) |
+| [0030](0030-argo-workflows-orchestration-engine.md) | Argo Workflows is the platform's orchestration engine; game days are plans compiled to WorkflowTemplates ([design 0026](../design/0026-workflows-and-gamedays.md)) | Accepted (engine) · Proposed (game days) |
 
 ## Proposing an ADR
 
 1. Copy the format of an existing ADR into `docs/adr/NNNN-short-title.md` (next free number), status **Proposed**
 2. Open a PR; discussion happens on the PR
 3. On merge with maintainer approval, set status to **Accepted** and add it to the table above
+
+ADR number 0018 is retired and not reused. The next free number is **0031** — [design 0030](../design/0030-observability-tenancy.md) (observability tenancy) is the open candidate, since it changes ADR-0010's single-tenant model.

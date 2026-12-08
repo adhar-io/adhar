@@ -1,20 +1,26 @@
 # Civo provider
 
-Adhar on Civo: instances bootstrapped with kubeadm, the same code path that is
-live-verified on DigitalOcean. Civo is the closest analogue to DigitalOcean in
-this repository — small, flat API, cheap instances.
+Adhar on Civo: Civo's managed k3s (the shipped mode), or instances bootstrapped
+with kubeadm — the same code path that is live-verified on DigitalOcean. Civo is
+the closest analogue to DigitalOcean in this repository — small, flat API, cheap
+instances.
 
-> **Status: render-verified, not live-verified.** Provider registration, config
-> validation and `adhar up --dry-run` pass, and the provisioning code is shared
-> with the DigitalOcean path that has run end to end. **No full run on Civo has
-> been completed.** See
+> **Status: partial live runs, no complete one.** Compute mode reached Cilium,
+> the Gateway, Argo CD and Gitea on `mum1` (2026-10-02) — six provider defects
+> were fixed to get there — but that run predates the host-network edge
+> ([§4.1](#41-the-edge-in-compute-mode-host-network-gateway)), which is built and
+> unit-tested, not live-verified. Managed k3s runs (2026-10-09 to 2026-10-20)
+> created clusters with Cilium as their CNI, then lost the k3s API server a few
+> minutes into the GitOps phase with the node still answering ping; the fixes
+> (reserving the k3s server node before anything installs, sparing it the
+> Cilium restart) are not yet live-verified. See
 > [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where)
 > for the matrix, and the [DigitalOcean provider guide](DIGITALOCEAN_PROVIDER.md)
 > for everything that is not cloud-specific.
 
 | | |
 |---|---|
-| Provisioning model | kubeadm on Civo instances (`cluster_mode: compute`), or Civo's managed K3s |
+| Provisioning model | Civo managed k3s (`clusterMode: managed`, the shipped default in `examples/civo-config.yaml`), or kubeadm on Civo instances (`clusterMode: compute`, the code default when unset) |
 | Kubernetes | `globals.DefaultKubernetesVersion` (v1.37.0) unless pinned |
 | DNS | Civo DNS, or any zone you point at the load balancer |
 
@@ -92,8 +98,10 @@ providers:
     primary: true
     useEnvironment: true        # read CIVO_TOKEN
     # token: "…"                # or inline (avoid in a committed file)
-    # tokenFile: /path/to/token
 ```
+
+With `useEnvironment: true` the provider reads `CIVO_TOKEN` only; the DNS and
+Crossplane credential steps also accept `CIVO_API_KEY`, so set `CIVO_TOKEN`.
 
 ## 2. Configuration
 
@@ -112,23 +120,19 @@ providers:
     region: LON1
     primary: true
     useEnvironment: true
+    clusterMode: managed               # Civo k3s; `compute` = kubeadm on instances
     config:
-      cluster_mode: compute            # kubeadm on instances; "k3s" uses Civo's managed offering
-      network_label: adhar-network
+      network_label: adhar-network     # compute mode; or network_id: an existing network
       reuse_existing_network: true
-      cidr: 10.7.0.0/16
-      size: g3.xlarge                  # check `civo instance size` for your region
-      disk_image: ubuntu-noble
-      default_node_count: 3
-      tags:
+      controlPlaneMachineType: g3.2xlarge   # compute mode only (an instance size)
+      workerMachineType: g4c.kube.small     # managed: a *.kube.* size; compute default g3.2xlarge
+      # image: ubuntu-jammy           # compute-mode instance image (the default)
+      tags:                            # managed pools only
         - adhar
         - adhar-mgmt
 
 environmentTemplates:
   nonprod-defaults:
-    clusterConfig:
-      - key: autoScale
-        value: "true"
     coreServices:
       cilium:
         chart:
@@ -142,20 +146,23 @@ environments:
     provider: civo
     template: nonprod-defaults
     clusterConfig:
-      - key: name
+      - key: name                     # the Cilium cluster-mesh name
         value: adhar-mgmt
-      - key: nodeSize
-        value: g3.xlarge
       - key: nodeCount
         value: "3"
     autoscaling:
       enabled: true
-      minWorkers: 3
-      maxWorkers: 10
+      minWorkers: 2
+      maxWorkers: 4
 ```
 
 Instance sizes and image names differ per region. Confirm them with the Civo CLI
-before the first run rather than copying these values verbatim.
+before the first run rather than copying these values verbatim. Two keys that
+look meaningful are not: `disk_image` has never been read by either mode (the
+compute image is `image`), and the old `cluster_mode: k3s` spelling is rejected —
+use `clusterMode: managed`. The legacy single `size` still sizes every node the
+role sizes above do not. Note that the node autoscaler can only grow compute-mode
+clusters (it creates an instance and kubeadm-joins it).
 
 ## 3. Run it
 
@@ -221,15 +228,26 @@ hard failure. A token that cannot read the quota logs a warning and proceeds.
 
 ## 4. What to watch on a first run
 
-- **Volume attachments per instance.** Civo's cap is the analogue of
-  DigitalOcean's 7-per-droplet limit and is the most likely capacity wall for the
-  full catalogue (~55 PersistentVolumes). `exceed max volume count` on Pending
-  pods is the signal; the autoscaler treats it as a reason to add a worker.
-- **Account quotas.** Civo accounts start with modest instance and volume
-  quotas; the full profile will exceed a default account. `adhar up` now checks
-  instances, CPU, RAM, disk and networks before provisioning anything (see the
-  quota preflight above) and names what is short, so this surfaces as a refusal
-  in the first seconds rather than a half-built cluster ten minutes in.
+- **The account's volume quota, not attachments.** On managed k3s every Civo
+  volume counts against an account-wide quota (40 on the account measured), so
+  the platform makes node-local `adhar-local` the default there too and demotes
+  `civo-volume`; the stores that must outlive a node ask for `adhar-block`,
+  which on Civo is an alias of the default class. Unattached `pvc-*` volumes of a
+  cluster deleted outside `adhar down` keep counting — a bring-up on 2026-10-17
+  found the quota at 40/40 from them and Gitea Pending. Sweep them with
+  `adhar down --purge-orphaned-volumes`.
+- **Account quotas.** Civo accounts start with modest instance, RAM and volume
+  quotas; the full profile will exceed a default account. `adhar up` checks
+  instances, CPU, RAM, disk, networks and volumes before provisioning anything
+  (see the quota preflight above) and names what is short, so this surfaces as a
+  refusal in the first seconds rather than a half-built cluster ten minutes in.
+- **On managed k3s the control plane runs on one of YOUR nodes.** The k3s server
+  (API + datastore) lives on the pool's first node — the one with the public IP.
+  The platform taints and labels that node as the control plane before it
+  installs anything else, because a k3s server sharing its node with the
+  platform stopped answering ~30 minutes into the sync. If port 6443 stops
+  answering while the node still pings, it is the k3s server, not the network;
+  Civo managed has no SSH, so recreate rather than wait.
 - **No cloud integration on `compute`, by design.** The Civo
   cloud-controller-manager resolves `CIVO_CLUSTER_ID` against the MANAGED
   Kubernetes API, which a kubeadm cluster on plain instances does not have: it
@@ -246,8 +264,9 @@ hard failure. A token that cannot read the quota logs a warning and proceeds.
   Service + load-balancer path.
 - **`clusterMode`.** Three values, the same on every cloud: `compute` (the
   Adhar-managed kubeadm path this documentation describes), `managed` (Civo's
-  own k3s — Civo owns the control plane, and the node sizes come from a
-  different family: `g4s.kube.*`, not `g3.*`) and `provided` (a cluster that
+  own k3s — Civo runs the control plane, and the node sizes come from the
+  `*.kube.*` family, default `g4c.kube.small`, not the `g3.*` instance sizes)
+  and `provided` (a cluster that
   already exists; Adhar installs onto it and never deletes it). The old
   `cluster_mode: k3s` spelling is rejected rather than mapped.
 

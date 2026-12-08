@@ -1,5 +1,5 @@
 # The stages that make `app-ci` a secure supply chain rather than a build script
-# (ADR-0018, ADR-0019). Each is a Task the Pipeline in 70-app-ci.yaml composes:
+# (ADR-0019). Each is a Task the Pipeline in 70-app-ci.yaml composes:
 #
 #   clone → build, then in parallel   test-auto · gitleaks-scan · source-scan · trivy-scan · syft-sbom
 #   then                              cosign-sign → cosign-attest-sbom → cosign-verify-attested → deploy

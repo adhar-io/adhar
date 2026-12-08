@@ -1,0 +1,122 @@
+# Local-profile gate: Nexus starts only after it can be resized (2026-12-08).
+#
+# WHY: the local profile shrinks Nexus at ADMISSION with the Kyverno
+# MutatingPolicy `adhar-local-nexus-memory` (security/kyverno/local-budget/
+# nexus-memory.yaml). That policy and this package are two Argo CD
+# Applications syncing at the same time, and Argo CD cannot order resources
+# across Applications. On the first fresh `adhar up` after the policy shipped,
+# the Nexus pod was admitted 15 s before the policy existed and ran at its full
+# cloud size (2Gi request, 2g heap + 2g direct memory) on the laptop.
+#
+# This Sync hook runs at wave 0, before the Nexus Deployment (wave 1):
+#   * no `adhar-local-budget` Application (every profile but local) -> exit at
+#     once, so production never waits;
+#   * otherwise wait until the policy reports ready, then let Nexus start.
+# It never fails the sync: after 5 minutes Nexus starts at full size, which is
+# what it did before this gate existed.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nexus-local-budget-gate
+  namespace: adhar-system
+  # Wave -1 so it exists BEFORE the wave-0 hook (a hook admitted before its
+  # ServiceAccount sits in ContainerCreating forever).
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nexus-local-budget-gate
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [adhar-local-budget]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nexus-local-budget-gate
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: nexus-local-budget-gate}
+subjects: [{kind: ServiceAccount, name: nexus-local-budget-gate, namespace: adhar-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nexus-local-budget-gate
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+rules:
+  - apiGroups: [policies.kyverno.io]
+    resources: [mutatingpolicies]
+    resourceNames: [adhar-local-nexus-memory]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nexus-local-budget-gate
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nexus-local-budget-gate}
+subjects: [{kind: ServiceAccount, name: nexus-local-budget-gate, namespace: adhar-system}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nexus-local-budget-gate
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "0"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 420
+  template:
+    spec:
+      serviceAccountName: nexus-local-budget-gate
+      restartPolicy: Never
+      enableServiceLinks: false
+      containers:
+        - name: gate
+          image: alpine/k8s:1.31.1
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: NS, value: adhar-system}
+            - {name: BUDGET_APP, value: adhar-local-budget}
+            - {name: POLICY, value: adhar-local-nexus-memory}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          command: [bash, -c]
+          args:
+            - |
+              set -uo pipefail
+              if ! kubectl -n "${NS}" get applications.argoproj.io "${BUDGET_APP}" >/dev/null 2>&1; then
+                echo "no ${BUDGET_APP} Application: not the local profile, nothing to wait for"
+                exit 0
+              fi
+              for _ in $(seq 1 60); do
+                ready=$(kubectl get mutatingpolicies.policies.kyverno.io "${POLICY}" \
+                  -o jsonpath='{.status.conditionStatus.ready}' 2>/dev/null || true)
+                if [ "${ready}" = "true" ]; then
+                  # A few seconds for Kyverno to publish the webhook rule the
+                  # ready policy compiled to.
+                  sleep 5
+                  echo "${POLICY} is ready; Nexus will be admitted at the local size"
+                  exit 0
+                fi
+                sleep 5
+              done
+              echo "${POLICY} not ready after 5 minutes; starting Nexus at its full size"
+              exit 0

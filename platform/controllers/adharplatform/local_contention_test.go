@@ -257,3 +257,127 @@ func TestNexusReconcileDoesNotBounceUnchangedRepositories(t *testing.T) {
 		t.Error("upsertrepo must return without writing when the live config already matches")
 	}
 }
+
+// The local profile shrinks Nexus — the largest memory reservation it runs —
+// and nothing else, and never below the size that boots (2026-12-08). An
+// earlier trim to a 1Gi heap under a 2Gi limit starved Nexus's start-up so it
+// never went Ready, so the heap floor is pinned; the limit must hold heap +
+// direct memory + the JVM's own overhead or the kernel OOM-kills it mid-build.
+// The policy must stay Pod-only: mutating the Deployment would make Argo CD
+// see drift on every sync.
+func TestTheLocalBudgetShrinksOnlyNexus(t *testing.T) {
+	policy := localBudgetMutatingPolicy(t, "security/kyverno/local-budget/nexus-memory.yaml")
+
+	if c, ok := dig(policy, "spec", "autogen", "podControllers", "controllers").([]any); !ok || len(c) != 0 {
+		t.Error("nexus-memory.yaml must turn the Pod-controller variant off: a mutated Deployment is drift Argo CD reverts on every sync")
+	}
+	if got := dig(policy, "spec", "matchConstraints", "objectSelector", "matchLabels", "app.kubernetes.io/name"); got != "nexus" {
+		t.Errorf("objectSelector selects %v; it must select only app.kubernetes.io/name=nexus", got)
+	}
+	var cond string
+	for _, c := range anySlice(dig(policy, "spec", "matchConditions")) {
+		cm, _ := c.(map[string]any)
+		cond += compactCEL(toString(cm["expression"])) + " "
+	}
+	if !strings.Contains(cond, `request.namespace == "adhar-system"`) || !strings.Contains(cond, `== "nexus"`) {
+		t.Errorf("matchConditions %q must pin the platform Nexus (namespace adhar-system, name label nexus); a team's Nexus is not ours to resize", cond)
+	}
+
+	var jvm string
+	for _, v := range anySlice(dig(policy, "spec", "variables")) {
+		vm, _ := v.(map[string]any)
+		if vm["name"] == "jvm" {
+			jvm = compactCEL(toString(vm["expression"]))
+		}
+	}
+	mi := func(re string, s string) int {
+		m := regexp.MustCompile(re).FindStringSubmatch(s)
+		if m == nil {
+			return -1
+		}
+		n, _ := strconv.Atoi(m[1])
+		if m[2] == "g" || m[2] == "Gi" {
+			n *= 1024
+		}
+		return n
+	}
+	heap := mi(`"-Xmx(\d+)(m|g)"`, jvm)
+	direct := mi(`"-XX:MaxDirectMemorySize=(\d+)(m|g)"`, jvm)
+	if heap < 1536 {
+		t.Errorf("local Nexus heap is %dm; below 1536m its boot thrashes GC and it never goes Ready (the 1Gi trim)", heap)
+	}
+	if direct < 0 {
+		t.Error("the jvm variable no longer caps MaxDirectMemorySize; Nexus then sizes direct memory to the heap and overruns the limit")
+	}
+	mutation := compactCEL(toString(dig(anySlice(dig(policy, "spec", "mutations"))[0].(map[string]any), "jsonPatch", "expression")))
+	limit := mi(`/resources/limits/memory", value: "(\d+)(Mi|Gi)"`, mutation)
+	if limit < heap+direct+256 {
+		t.Errorf("local Nexus limit %dMi cannot hold a %dm heap + %dm direct memory + JVM overhead; the kernel OOM-kills it mid-build", limit, heap, direct)
+	}
+
+	// The policy finds Nexus by these names; if the package renames them it
+	// silently stops applying.
+	install := readStackFile(t, "application/nexus/manifests/install.yaml")
+	for _, want := range []string{"app.kubernetes.io/name: nexus", "- name: nexus\n", "INSTALL4J_ADD_VM_PARAMS"} {
+		if !strings.Contains(install, want) {
+			t.Errorf("application/nexus/manifests/install.yaml no longer contains %q; nexus-memory.yaml would match nothing", want)
+		}
+	}
+}
+
+// Nexus and the local budget are separate Argo CD Applications that sync
+// together, and Argo CD cannot order resources across Applications: on the
+// first fresh bring-up the Nexus pod was admitted 15 s before
+// adhar-local-nexus-memory existed and ran at its cloud size (2026-12-08). The
+// Nexus package holds its Deployment behind a Sync hook that waits for that
+// policy — but only where the local budget is installed, and it must never
+// fail the sync or hold production.
+func TestNexusWaitsForItsLocalBudget(t *testing.T) {
+	policy := localBudgetMutatingPolicy(t, "security/kyverno/local-budget/nexus-memory.yaml")
+	policyName := toString(dig(policy, "metadata", "name"))
+
+	var job, deploy map[string]any
+	for _, f := range []string{"local-budget-gate.yaml", "install.yaml"} {
+		for _, d := range yamlDocs(t, filepath.Join(stackPackagesDir(t), "application", "nexus", "manifests", f)) {
+			switch {
+			case d["kind"] == "Job" && dig(d, "metadata", "name") == "nexus-local-budget-gate":
+				job = d
+			case d["kind"] == "Deployment" && dig(d, "metadata", "name") == "nexus":
+				deploy = d
+			}
+		}
+	}
+	if job == nil || deploy == nil {
+		t.Fatal("application/nexus must ship the nexus-local-budget-gate Job and the nexus Deployment")
+	}
+	ann := func(o map[string]any, k string) string {
+		return toString(dig(o, "metadata", "annotations", k))
+	}
+	if ann(job, "argocd.argoproj.io/hook") != "Sync" {
+		t.Errorf("the gate is a %q hook; only a Sync hook runs before the Deployment's wave", ann(job, "argocd.argoproj.io/hook"))
+	}
+	jw, _ := strconv.Atoi(ann(job, "argocd.argoproj.io/sync-wave"))
+	dw, _ := strconv.Atoi(ann(deploy, "argocd.argoproj.io/sync-wave"))
+	if jw >= dw {
+		t.Errorf("gate wave %d is not before the Deployment's wave %d; Nexus would be admitted before the policy", jw, dw)
+	}
+	script := ""
+	if c := anySlice(dig(job, "spec", "template", "spec", "containers")); len(c) == 1 {
+		cm, _ := c[0].(map[string]any)
+		for _, e := range anySlice(cm["env"]) {
+			em, _ := e.(map[string]any)
+			script += " " + toString(em["name"]) + "=" + toString(em["value"])
+		}
+		for _, a := range anySlice(cm["args"]) {
+			script += "\n" + toString(a)
+		}
+	}
+	for _, want := range []string{"POLICY=" + policyName, "BUDGET_APP=adhar-local-budget", `get applications.argoproj.io "${BUDGET_APP}"`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the gate script lacks %q: it must wait for %s, and only where the local budget is installed", want, policyName)
+		}
+	}
+	if regexp.MustCompile(`(?m)^\s*exit [1-9]`).MatchString(script) || strings.Contains(script, "set -e") {
+		t.Error("the gate can fail the sync; a Kyverno that never readies must start Nexus at full size, not hold it")
+	}
+}

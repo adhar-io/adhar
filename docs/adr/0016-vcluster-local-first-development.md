@@ -29,3 +29,7 @@ Developers and tenant teams need Kubernetes clusters that are cheap, fast, and d
 - ⚠️ Shared-kernel/shared-node reality: vclusters are **not** a hard security boundary against hostile tenants — hostile-tenant isolation needs separate node pools (Kamaji) or separate clusters; vclusters are an *operational* isolation tool
 - ⚠️ Synced-resource edges exist (host-visible pod names are rewritten, some controllers assume they own the real cluster); packages certified "runs in vcluster" must be tested there, not assumed
 - ⚠️ Each vcluster is another etcd-like datastore (SQLite/embedded by default) that day-2 rules apply to — ephemeral vclusters should be rebuilt, not backed up; durable ones must declare a datastore and backup story (ADR-0021)
+
+## Status note (2026-12-08)
+
+The Composition wiring the Status line defers has landed. `platform/controlplane/configuration/compositions/cluster/vcluster.yaml` answers `Cluster{provider: VCLUSTER}` in a team's own namespace, and the DataPlane controller (ADR-0023) creates `mode: vcluster` data planes with the same chart and values (`platform/controllers/dataplane/infra.go`). The `vcluster` package is enabled in the production profile and off in the local one. Kamaji is still `core/Kamaji`, wired and disabled.

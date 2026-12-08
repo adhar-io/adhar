@@ -10,8 +10,10 @@ cluster is [PRODUCTION_ACCESS.md](PRODUCTION_ACCESS.md); per-cloud setup is
 [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md); when something breaks, go straight to
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
-> ⚠️ Adhar is in active development (v0.1.x). Phases 1 and 2 are live-verified
-> on DigitalOcean (see [PROVIDER_GUIDE §2](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where));
+> ⚠️ Adhar is in active development (v0.1.x). The single-cluster and
+> multi-cluster paths are live-verified on DigitalOcean, and compute mode on GCP;
+> AWS, Azure and Civo have had live bring-ups that did not cover every path (see
+> [PROVIDER_GUIDE §2](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where));
 > validate each control in your own environment, and see the
 > [Roadmap](ROADMAP.md) for implemented vs planned.
 
@@ -53,7 +55,7 @@ workload profile landed 5/5 Healthy on it, and teardown left no paid resources.
 | Component | Recommended production shape | What Adhar gives you today |
 | --- | --- | --- |
 | Control plane | Managed control plane (rely on the provider SLA), or multiple masters once supported | Compute-mode (kubeadm) clusters run **1 control-plane node**; the providers reject more (multi-master needs a load balancer + stacked etcd and is not implemented yet) |
-| Platform node pool | 3× 4 vCPU / 16 GB across ≥ 2 zones, autoscaling enabled | Worker count and size come from your config; node autoscaling is available |
+| Platform node pool | 3× 4 vCPU / 16 GB across ≥ 2 zones, autoscaling enabled | Worker count and size come from your config (default 2 workers of 8 vCPU); node autoscaling is available. Keep the control plane at ≥ 4 vCPU — a 2-vCPU master collapses under the platform's ~600 CRDs |
 | ArgoCD | ≥ 2 replicas for server/repo-server; HA Redis | HA mode: application controller ×2, server and repo-server autoscaled 2–5, redis-ha ×3 + haproxy ×3, PDBs |
 | Gitea | ≥ 2 replicas; external PostgreSQL via CNPG | HA mode: Gitea stays at **1 replica** behind a PDB; its database is the CNPG cluster `gitea-db` with 2 instances |
 | Gateway (Cilium Envoy) | ≥ 2 replicas behind the cloud LB; PodDisruptionBudget | Not changed by HA mode |
@@ -79,18 +81,26 @@ The package catalogue is **100+ packages** (some ship more than one
 ApplicationSet variant). The production profile enables most of them; the local
 profile is a curated subset. Run `adhar stack list` for the live numbers on
 your build. Every package installs
-into **`adhar-system`**; the single exception is `buildpack` (kpack), which
-keeps `kpack-system`
-([ADR-0011](adr/0011-shared-platform-namespace.md); the reason is in
-[TROUBLESHOOTING §6.4](TROUBLESHOOTING.md#64-kpack-webhook-secret-webhook-certs-not-found)).
+into **`adhar-system`**, `buildpack` (kpack) included since 2026-09-19
+([ADR-0011](adr/0011-shared-platform-namespace.md)). kpack and the sigstore
+policy-controller (`security/cosign`) both write `Secret/webhook-certs`, so they
+cannot share that namespace: `cosign` is disabled in both profiles and image
+signatures are enforced by the Kyverno ImageValidatingPolicy
+`verify-supply-chain-images` instead
+([TROUBLESHOOTING §6.4](TROUBLESHOOTING.md#64-kpack-webhook-secret-webhook-certs-not-found)).
 Kargo project namespaces (`adhar-environments`), data-plane vclusters
 (`dp-<name>`) and application environments get their own namespaces.
 
-The full profile creates roughly **55–60 PersistentVolumes and ~300 pods**. On
-most clouds the binding constraint is *not* CPU — it is per-node volume
-attachment limits. On DigitalOcean that is **7 block volumes per droplet**, so
-the full catalogue needs **≥ 10 workers regardless of droplet size**
-([TROUBLESHOOTING §5.1](TROUBLESHOOTING.md#51-exceed-max-volume-count--the-digitalocean-7-volume-wall)).
+The full profile asks for roughly **90 PersistentVolumeClaims and ~300 pods**.
+With block storage as the default class the binding constraint was per-node
+volume *attachment* limits rather than CPU (7 per DigitalOcean droplet, 8 on an
+Azure `Standard_E4bds_v5`), which is why the default StorageClass on
+self-managed clouds is now node-local `adhar-local`: no attach limit, and the
+cluster is sized by CPU and memory again. The cost is that a node-local volume
+does not survive its node — durability comes from CNPG replication and backups,
+and the stores that must outlive a node name `adhar-block`
+([PROVIDER_GUIDE, storage](PROVIDER_GUIDE.md#storage-node-local-by-default);
+[TROUBLESHOOTING §5.1](TROUBLESHOOTING.md#51-exceed-max-volume-count--the-digitalocean-7-volume-wall)).
 
 ### Workload clusters (T3)
 
@@ -133,7 +143,9 @@ environment's `nodeCount`; autoscaling turns that into a range.
 
 ```yaml
 environments:
-  production:
+  prod:
+    type: production
+    template: defaults
     provider: digitalocean
     autoscaling:
       enabled: true
@@ -144,16 +156,18 @@ environments:
 **Production posture, in short:**
 
 - Set `maxWorkers` as a deliberate **spend ceiling** — it is the only limit the
-  autoscaler will not cross, and on DigitalOcean the catalogue needs ≥ 10.
+  autoscaler will not cross — and size the cloud's vCPU quota for it: the
+  preflight checks the cluster at `maxWorkers`, not at its starting size.
 - Set `minWorkers` to your HA floor so an idle night cannot drop you below the
   replica counts in [§2](#2-sizing-and-ha).
-- Scale-up triggers on pods unschedulable *for capacity* — including
-  `exceed max volume count`, which is what you will actually hit first on
-  DigitalOcean.
-- **Two guards refuse a scale-down**, both observed live: a recent move in
-  either direction (one node per `scaleDownDelay` window, so the cluster
-  settles), and a node hosting a pod with a **ReadWriteOnce** volume — that
-  volume is attached to that machine and cannot follow the pod.
+- Scale-up triggers on CPU **or** memory utilisation at or above
+  `scaleUpUtilizationThreshold` (90% by default), before anything is Pending,
+  and as a backstop on pods unschedulable *for capacity*.
+- **Three guards refuse a scale-down**: a recent move in either direction (one
+  node per `scaleDownDelay` window, so the cluster settles), a node hosting a pod
+  with a **ReadWriteOnce** volume — that volume is attached to that machine and
+  cannot follow the pod — and a node holding any node-local (`adhar-local`)
+  PersistentVolume, which is the node's own disk.
 - Alert on `.status.autoscaling.lastReason` sitting at
   `… but maxWorkers=N reached`: that is the platform telling you it wanted
   capacity it is not allowed to buy.
@@ -172,7 +186,7 @@ adhar cluster scale <cluster> --workers 10 --node-group workers -p digitalocean 
 ### Identity and access
 
 - [ ] Keycloak as OIDC provider for ArgoCD, Gitea, Grafana, Console; humans never use local admin accounts after bootstrap
-- [ ] Rotate the bootstrap credentials (`gitea_admin`, ArgoCD `admin`) as soon as SSO login is verified — enable the `credential-rotation` package (on by default in the production set). It rotates both to random values and stores break-glass copies in the secrets backend at `secret/adhar/bootstrap-credentials`. Delete the `bootstrap-credentials-rotated` marker Secret to rotate again
+- [ ] Rotate the bootstrap credentials (`gitea_admin`, ArgoCD `admin`) as soon as SSO login is verified — the `adhar-credential-rotation` package (on by default in the production set) does it. It rotates both to random values and stores break-glass copies in the secrets backend at `secret/adhar/bootstrap-credentials`. Delete the `bootstrap-credentials-rotated` marker Secret to rotate again
 - [ ] Kubernetes API via OIDC group claims; RBAC per team namespace; no cluster-admin for humans in daily work
 - [ ] ArgoCD RBAC actually maps your Keycloak groups — verify by logging in as a non-admin and confirming the application list is not empty
 - [ ] Cloud credentials to Crossplane via workload identity (IRSA / Workload Identity / Managed Identity) — never long-lived keys in Secrets
@@ -180,7 +194,7 @@ adhar cluster scale <cluster> --workers 10 --node-group workers -p digitalocean 
 ### Secrets
 
 - [ ] **OpenBao is the production secrets backend** (`security/openbao`) — the MPL-2.0, Linux Foundation fork of Vault, enabled in the production profile. The `vault` package is wired as the alternative and ships **disabled**; exactly one backend may be enabled ([CONFLICTS.md](../platform/stack/packages/CONFLICTS.md))
-- [ ] Nothing downstream changes with the switch: the External Secrets `ClusterSecretStore` keeps the name **`vault`**, uses the `vault:` provider, and a compatibility `Service/vault` in `adhar-system` selects the OpenBao pods, so consumers that address `vault.adhar-system.svc.cluster.local:8200` by DNS (the Console's Secrets page, the credential-rotation Job) work untouched
+- [ ] Nothing downstream changes with the switch: the External Secrets `ClusterSecretStore` keeps the name **`vault`**, uses the `vault:` provider, and a compatibility `Service/vault` in `adhar-system` selects the OpenBao pods, so consumers that address `vault.adhar-system.svc.cluster.local:8200` by DNS (the Console's Secrets page, the adhar-credential-rotation Job) work untouched
 - [ ] Harden with auto-unseal via cloud KMS (`seal "awskms"` / `"azurekeyvault"` / `"gcpckms"` in the package `values.yaml`) so no unseal material stays adhar-controlplane — the shipped bootstrap Job otherwise keeps the unseal key and root token in the `openbao-keys` Secret
 - [ ] No secrets in Git, ever — enforce with Gitea push hooks / secret scanning
 - [ ] etcd encryption at rest enabled (managed offerings: verify the provider default)
@@ -194,9 +208,9 @@ adhar cluster scale <cluster> --workers 10 --node-group workers -p digitalocean 
 
 ### Workloads and supply chain
 
-- [ ] Kyverno policies in `Enforce`: Pod Security **restricted** baseline, no `:latest`, resource requests required, disallow privileged/hostPath
+- [ ] Kyverno policies in `Enforce`: Pod Security **restricted** baseline, no `:latest`, resource requests required, disallow privileged/hostPath. Kyverno 1.20 runs only the CEL policy types (`ValidatingPolicy`, `ImageValidatingPolicy`, …): a legacy `ClusterPolicy` is accepted by the API server and then enforces nothing
 - [ ] Harbor as the only allowed registry (Kyverno image allowlist); Trivy scan gates on severity; Cosign signature verification for platform and app images
-- [ ] The three supply-chain policies ship as `security/supply-chain-policies`, split into `manifests/audit` (enabled) and `manifests/enforce` (disabled). **Audit mode can only tell you what it would have done.** Before switching to Enforce, prove the machinery works on *this* cluster with `hack/verify-supply-chain.sh` — it signs a throwaway image with a throwaway key exactly as the Tekton `cosign-sign` Task does, applies a scratch-namespace Enforce policy with `failurePolicy: Fail`, and asserts unsigned → denied / signed → admitted, then cleans up
+- [ ] The supply-chain policies ship as `security/adhar-supply-chain-policies`, split into `manifests/audit` and `manifests/enforce`; the production profile enables both (`adhar-supply-chain-policies` and `adhar-supply-chain-policies-enforce`). **Audit mode can only tell you what it would have done.** Before relying on Enforce on a new cluster, prove the machinery works there with `hack/verify-supply-chain.sh` — it signs a throwaway image with a throwaway key exactly as the Tekton `cosign-sign` Task does, applies a scratch-namespace Enforce `ImageValidatingPolicy` with `failurePolicy: Fail`, and asserts unsigned → denied / signed → admitted, then cleans up
 - [ ] Velero backup namespaces/PVs labeled and included ([§8](#8-backup-and-disaster-recovery))
 
 ## 6. The edge: DNS, TLS, load balancing
@@ -205,7 +219,11 @@ On cloud and on-prem providers the platform Gateway deploys in its production
 variant automatically: a LoadBalancer Service (instead of Kind's pinned
 NodePorts), an HTTPS listener carrying the platform wildcard hostname, and
 certificate management delegated to cert-manager via the
-`cert-manager.io/cluster-issuer` annotation.
+`cert-manager.io/cluster-issuer` annotation. Where no cloud load balancer exists
+— Civo in compute mode and the `custom` bring-your-own-hosts provider — the
+Gateway runs in Cilium's **host-network mode** instead: Envoy binds :80/:443 on
+every node and external-dns publishes the nodes' public addresses
+([CIVO_PROVIDER §4.1](CIVO_PROVIDER.md#41-the-edge-in-compute-mode-host-network-gateway)).
 
 Set the base domain once and every service URL derives from it — there is no
 hardcoded host or port anywhere in the foundation or the stack:
@@ -222,7 +240,7 @@ globalSettings:
 | --- | --- | --- |
 | DNS | `external-dns` (enabled in production), `--domain-filter=<defaultHost>`, `--txt-owner-id=adhar-<defaultHost, dots as dashes>`, publishing a record per platform HTTPRoute hostname against the Gateway's LoadBalancer address | Delegate `<defaultHost>` to the provider; credentials are materialised into the `adhar-dns-provider` Secret and never enter Git |
 | TLS | cert-manager with `adhar-selfsigned` (default, no configuration), `adhar-letsencrypt-staging`, `adhar-letsencrypt-prod` (HTTP-01 through `adhar-gateway`) and `adhar-letsencrypt-dns` (DNS-01, rendered with the provider's solver) | The platform **wildcard** needs DNS-01 — HTTP-01 cannot issue wildcards. With a DNS-01-capable provider the wildcard `*.<defaultHost>` is issued into the `adhar-cert` Secret the HTTPS listener already references |
-| Ingress | Cilium Gateway API, one cloud LoadBalancer on 80/443 | — |
+| Ingress | Cilium Gateway API, one cloud LoadBalancer on 80/443 (host-network on every node where there is none) | — |
 
 The mechanics, the day-2 re-render path, and the port-forward fallback while DNS
 propagates are in [PRODUCTION_ACCESS §4](PRODUCTION_ACCESS.md#4-dns-and-tls-are-automatic).
@@ -376,7 +394,11 @@ Three independent streams.
 4. `adhar upgrade` — converges the foundation to the release's embedded
    manifests (SSA-idempotent; unchanged components are no-ops), shows the stack
    diff, and on confirmation force-pushes the stack and requests an ArgoCD
-   refresh (`--yes` for CI, `--skip-foundation` to touch only the stack)
+   refresh (`--yes` for CI, `--skip-foundation` to touch only the stack). The
+   stack pushed is the one built into the binary unless `--stack-dir` (or
+   `$ADHAR_STACK_DIR`) names another — and a push carries that WHOLE tree, so
+   with a working copy read `git status -- platform/stack/` first: the ApplicationSet
+   prunes, and a half-finished change there can delete live resources
 5. Watch ArgoCD until all apps are `Healthy/Synced` (`adhar get status`).
    Expect a ~10-minute OutOfSync storm first — that is the monorepo behaving
    normally ([TROUBLESHOOTING §3.2](TROUBLESHOOTING.md#32-every-application-goes-outofsync-after-a-push-expected)).

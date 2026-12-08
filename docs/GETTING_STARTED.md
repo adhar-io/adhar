@@ -23,7 +23,7 @@ This is the fast path. [User Guide](USER_GUIDE.md) is the task reference for eve
 | --- | --- | --- |
 | **Docker** | v20.10+ | Runs the Kind node. Give it at least 8 GB of RAM |
 | **kubectl** | v1.24+ | Not required to bootstrap — Adhar drives the cluster — but you will want it |
-| **RAM** | 8 GB minimum, 16 GB comfortable | The curated local profile runs a small core of the catalogue (`adhar stack list` shows which) |
+| **RAM** | 8 GB minimum, 16 GB comfortable | The curated local profile runs 20 of the catalogue's 115 entries (`adhar stack list` shows which) |
 | **Disk** | 20 GB+ free | Container images and volumes |
 | **CPU** | 4+ cores | |
 
@@ -56,10 +56,10 @@ Progress streams to your terminal. When the success banner appears the platform 
 
 What just happened, in order:
 
-1. A Kind node was created with the default CNI and kube-proxy disabled, host ports `8443`/`8080` mapped to the Gateway.
+1. A Kind node was created with the default CNI and kube-proxy disabled, host ports `8443`/`8080` mapped to the Gateway, and a local pull-through image cache started so the next `adhar up` pulls its images from disk.
 2. The foundation was installed from manifests **embedded in the binary** (no network fetch): Gateway API CRDs → Cilium → the Cilium Gateway → ArgoCD → Gitea → Crossplane.
-3. Three Git repositories were created in the adhar-controlplane Gitea under the `adhar` org and seeded from the platform stack: **`packages`** (every package's rendered manifests), **`environments`** (per-environment package sets) and **`templates`** (service scaffolding templates).
-4. An ArgoCD ApplicationSet wiring the whole catalogue (**100+ packages**) was applied. Locally only the curated local profile is enabled — a single node cannot run the full catalogue. ArgoCD synced them from Gitea.
+3. Two Git repositories were created in the adhar-controlplane Gitea under the `adhar` org and seeded from the platform stack built into the binary: **`packages`** (every package's rendered manifests) and **`environments`** (per-environment package sets). A third, **`adhar-templates`** (the golden-path templates), is a pull mirror of [github.com/adhar-io/adhar-templates](https://github.com/adhar-io/adhar-templates).
+4. An ArgoCD ApplicationSet wiring the whole catalogue (**105 packages, 115 entries**) was applied. Locally only the curated local profile is enabled — the delivery chain (Tekton, buildpacks, Harbor, Nexus, Kargo), identity, data basics and monitoring; a single node cannot run the full catalogue. ArgoCD synced them from Gitea.
 
 Variants worth knowing:
 
@@ -82,14 +82,12 @@ Every service is a subdomain of `adhar.localtest.me`, which resolves to `127.0.0
 | ArgoCD | `https://argocd.adhar.localtest.me:8443` | Every deployed package, as an Application |
 | Gitea | `https://gitea.adhar.localtest.me:8443` | The platform's source of truth |
 | Keycloak | `https://keycloak.adhar.localtest.me:8443` | Identity for every other service |
-| Grafana | `https://grafana.adhar.localtest.me:8443` | Metrics, logs (Loki), traces (Tempo) |
-| Headlamp | `https://headlamp.adhar.localtest.me:8443` | Kubernetes UI |
-| Hubble | `https://hubble.adhar.localtest.me:8443` | Live network flows |
+| Grafana | `https://grafana.adhar.localtest.me:8443` | Metrics and dashboards |
 | Harbor | `https://harbor.adhar.localtest.me:8443` | Container registry |
+| Nexus | `https://nexus.adhar.localtest.me:8443` | Language artifact repository |
 | Tekton | `https://tekton.adhar.localtest.me:8443` | CI pipeline runs |
-| LibreDB Studio | `https://libredb.adhar.localtest.me:8443` | Browser SQL IDE over the platform's databases |
+| Kargo | `https://kargo.adhar.localtest.me:8443` | Promotions between environments |
 | RustFS | `https://rustfs.adhar.localtest.me:8443` | Object storage |
-| Policy Reporter | `https://policy-reporter.adhar.localtest.me:8443` | Kyverno policy results |
 
 The full list for your platform is whatever ships an `HTTPRoute`: `kubectl get httproute -A`.
 
@@ -101,7 +99,7 @@ adhar get secrets -p argocd       # just ArgoCD (user: admin)
 adhar get secrets -p keycloak     # admin + first user
 ```
 
-`-p` accepts `argocd`, `gitea`, `keycloak`, `adhar-console`, `vault`, `postgres`, `redis`, `harbor`, `rustfs`. Gitea's day-0 default is `gitea_admin` / `r8sA8CPHD9!bt6d` — rotate it before anyone else can reach the platform.
+`-p` accepts `argocd`, `gitea`, `keycloak`, `adhar-console`, `openbao`, `vault`, `postgres`, `redis`, `harbor`, `rustfs`. Gitea's day-0 default is `gitea_admin` / `r8sA8CPHD9!bt6d` — rotate it before anyone else can reach the platform.
 
 Check health at any time:
 
@@ -117,14 +115,15 @@ Kind's own namespaces are left out, because they hold nothing you deployed:
 
 ## 5. Deploy your first service
 
-The quickest real deployment uses a template from the Gitea `templates` repo:
+The quickest real deployment uses a golden-path template from the Gitea `adhar-templates` repo:
 
 ```bash
-adhar application deploy hello --template microservice --namespace hello
+adhar application templates                         # what this platform offers
+adhar application deploy hello --template go-web-service --wait
 adhar application status hello
 ```
 
-That fetched `microservice.yaml` from `adhar/templates`, substituted the name and namespace, and created a `Application` — the platform's own application API. Crossplane expanded it into an ArgoCD Application, which deployed the manifests. Run `adhar application deploy` with a bad template name to list what is available.
+That rendered the template's skeleton into a new Gitea repository `hello`, built it through the supply chain and deployed it through Argo CD into the `dev` environment. `adhar application templates <id>` shows one template's parameters (pass them with `--param key=value`).
 
 Already have a repo? Point ArgoCD straight at it:
 
@@ -133,34 +132,38 @@ adhar application deploy my-app \
   --repo https://github.com/org/repo \
   --path manifests/ \
   --dest-namespace my-team \
+  --project default \
   --wait
 ```
 
-Or build from source through the platform's signed supply chain (buildpacks → Trivy → Cosign → Harbor → deploy):
+(`--project default` because the default Argo CD project `adhar` admits only the `adhar`, `dev`, `test` and `prod` namespaces.)
+
+Or build from source through the platform's signed supply chain (buildpacks → Harbor → Trivy → Cosign → deploy):
 
 ```bash
 adhar push my-app --git-url https://github.com/org/repo --wait
 ```
 
-The richer paths — the four Console golden paths (`microservice`, `frontend`, `data-pipeline`, `ml`) and per-pull-request preview environments — are in [User Guide §4](USER_GUIDE.md#4-deploy-an-application) and [§5](USER_GUIDE.md#5-preview-a-pull-request).
+The richer paths — the Console's golden paths (Spring Boot, Go, Node.js, Python and Quarkus services, SPAs, functions, batch jobs, Temporal workers) and per-pull-request preview environments — are in [User Guide §4](USER_GUIDE.md#4-deploy-an-application) and [§5](USER_GUIDE.md#5-preview-a-pull-request).
 
 ## 6. Turn on another capability
 
-Most wired entries are off locally (`adhar stack list` shows which). Turning one on is a platform change, and platform changes are edits to the Adhar stack followed by `adhar upgrade`:
+Most wired entries are off locally (`adhar stack list` shows which). Turning one on is a platform change, and platform changes are edits to the Adhar stack followed by `adhar upgrade`. The stack is built into the `adhar` binary and read-only, so export an editable copy first:
 
 ```bash
-# In your adhar checkout — flip enabled: "false" -> "true" for the package,
-# in BOTH files (a parity test enforces that they match):
-#   platform/stack/adhar-appset-local.yaml
-#   platform/stack/environments/local/config.yaml
-
-adhar upgrade --diff-only     # see exactly what would change
-adhar upgrade                 # converge, re-apply the ApplicationSet, re-push the stack
+adhar stack export ./my-stack                 # once: an editable copy of the built-in stack
+export ADHAR_STACK_DIR=$PWD/my-stack          # (or pass --stack-dir to each command)
+adhar stack enable libredb-studio             # flips the package in the ApplicationSet AND the
+                                              # environment config, checking the invariants
+adhar upgrade --diff-only                     # see exactly what would change
+adhar upgrade                                 # converge, re-push the stack, sync
 ```
+
+The Console's Marketplace does the same toggle as one commit to the packages repo.
 
 ArgoCD picks the new Application up and deploys it; when it reports `Healthy` it is live at `https://<name>.adhar.localtest.me:8443` if it ships an HTTPRoute.
 
-> A single Kind node cannot run the whole catalogue. Check `kubectl top nodes` before enabling anything heavy, and read the mutual-exclusion notes in `platform/stack/packages/CONFLICTS.md` — a few packages (`vault`/`openbao`, `vllm-cpu`/`vllm-gpu`) must not both be on.
+> A single Kind node cannot run the whole catalogue. Check `kubectl top nodes` before enabling anything heavy, and read the mutual-exclusion notes in `platform/stack/packages/CONFLICTS.md` — a few packages (`vault`/`openbao`, `vllm-cpu`/`vllm-gpu`) must not both be on — `adhar stack conflicts` lists them.
 
 Full details, including changing a package's values and adding your own: [Customization Guide](CUSTOMIZATION.md).
 
@@ -169,11 +172,12 @@ Full details, including changing a package's values and adding your own: [Custom
 The same binary and the same package stack target AWS, Azure, GCP, DigitalOcean and Civo — by default as a self-managed cluster on the cloud's own VMs (`clusterMode: compute`), or on the cloud's managed Kubernetes (EKS, AKS, GKE, DOKS, Civo k3s) with `clusterMode: managed` — or any conformant cluster you already run (`clusterMode: provided`). Declare a config file and pass it with `-f`:
 
 ```bash
-adhar up -f adhar-config.yaml --env production
+adhar config create            # writes an annotated ./config.yaml (or start from examples/<provider>-config.yaml)
+adhar up -f config.yaml --env prod
 adhar get status
 ```
 
-Cloud runs use the production profile (most of the catalogue enabled; `adhar stack list` for the live count), install the controller manager adhar-controlplane for continuous reconciliation, render the foundation in HA mode, and put the Gateway behind a real LoadBalancer with cert-manager-issued TLS.
+Cloud runs use the production profile (84 of the 115 entries enabled, AI and workflows included; `adhar stack list` for the live count), install the controller manager adhar-controlplane for continuous reconciliation, render the foundation in HA mode, and put the Gateway behind a real LoadBalancer with cert-manager-issued TLS.
 
 Credentials, regions, node pools and per-cloud caveats: [Provider Guide](PROVIDER_GUIDE.md). Before real workloads: [Production Guide](PRODUCTION.md).
 

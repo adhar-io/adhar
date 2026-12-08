@@ -62,9 +62,10 @@ When `adhar up` finishes bootstrapping a production cluster it **automatically**
    **`adhar-<cluster>`** for any other name), and makes it the **current**
    context.
 
-The cluster is named **`adhar`** unless you pass `--name <cluster>` (a
-multi-environment run suffixes the environment: `adhar-<env>`), so by default
-the file is `~/.adhar/clusters/adhar/kubeconfig` and the context is `adhar`.
+The cluster is named **`adhar`** unless you pass `--name <cluster>` (a run that
+builds several clusters — more than one `isolation: cluster` environment —
+suffixes the environment: `adhar-<env>`), so by default the file is
+`~/.adhar/clusters/adhar/kubeconfig` and the context is `adhar`.
 
 So on the machine that ran `adhar up`, both `kubectl` and the `adhar` CLI
 already point at the new cluster:
@@ -82,7 +83,11 @@ export KUBECONFIG=~/.adhar/clusters/adhar/kubeconfig   # cluster is `adhar` unle
 ```
 
 Re-running `adhar up` for the same cluster **replaces** its context
-entries rather than duplicating them.
+entries rather than duplicating them. A cluster of the same name behind a
+DIFFERENT API server (the same name on another cloud) does not overwrite the
+old one: the previous entry is kept as context `<name>@<old server host>`, and
+the previous kubeconfig file is preserved as `kubeconfig.<old server host>` beside
+the new one.
 
 ## 3. Getting credentials
 
@@ -111,7 +116,8 @@ into it.
 ### Rotating the bootstrap credentials
 
 The day-0 `gitea_admin` and ArgoCD `admin` passwords are well-known bootstrap
-values. In production enable the `credential-rotation` package: it rotates both
+values. In production the `adhar-credential-rotation` package (on in the
+production profile) rotates both
 to strong random values, keeps `adhar get secrets` truthful, and writes
 break-glass copies to the platform secrets backend at
 `secret/adhar/bootstrap-credentials`.
@@ -158,7 +164,7 @@ seeded.
 | **Credentials** | The CLI materialises the provider's credentials (from the `providers.<name>` block or its usual environment variables) into the `adhar-dns-provider` Secret in `adhar-system`. They never enter Git |
 | **external-dns** | Runs with `--provider=<dnsProvider> --domain-filter=<defaultHost> --txt-owner-id=adhar-<defaultHost, dots as dashes>` and publishes a record for every platform HTTPRoute hostname pointing at the Cilium Gateway's LoadBalancer IP. Without a DNS provider it stays inert (`inmemory`) |
 | **cert-manager** | Issues the wildcard `*.<defaultHost>` from Let's Encrypt through the DNS-01 `adhar-letsencrypt-dns` ClusterIssuer, requested by the Gateway's `cert-manager.io/cluster-issuer` annotation and stored in the `adhar-cert` Secret the HTTPS listener already references. Without a DNS-01-capable provider the Gateway keeps `adhar-selfsigned` (browser warning, same as local) |
-| **Ingress** | Cilium Gateway API fronts everything through a single cloud LoadBalancer (ports 80/443) |
+| **Ingress** | Cilium Gateway API fronts everything through a single cloud LoadBalancer (ports 80/443). Where there is no cloud load balancer (Civo compute mode, `custom` hosts) Envoy binds 80/443 on every node instead, and external-dns publishes the nodes' public addresses |
 
 ```yaml
 globalSettings:
@@ -180,15 +186,17 @@ For a clean cluster use
 `adhar up -f config.yaml --env <name> --recreate` — it deletes that
 environment's cluster first, on every provider.
 
-> `adhar up -f config.yaml` provisions **every** environment in the file.
-> Always pass `--env <name>`.
+> `adhar up -f config.yaml` without `--env` takes **every** environment in the
+> file — the `isolation: namespace` ones (the default) as namespaces on ONE
+> shared cluster, each `isolation: cluster` one as a cluster of its own. Pass
+> `--env <name>` to act on one.
 
 While DNS propagates or before a certificate is issued, reach any service
 directly through the cluster:
 
 ```bash
 kubectl port-forward -n adhar-system svc/argo-cd-argocd-server 8443:443   # https://localhost:8443
-kubectl port-forward -n adhar-system svc/adhar-console        3000:3000   # http://localhost:3000
+kubectl port-forward -n adhar-system svc/console              3000:80     # http://localhost:3000
 ```
 
 ## 5. Checklist after `adhar up`
@@ -198,7 +206,7 @@ kubectl config current-context                      # adhar (or adhar-<cluster> 
 adhar get status                                    # platform conditions + per-package health
 adhar get secrets -p argocd                         # credentials
 adhar cluster list --file config.yaml               # --file is REQUIRED (see below)
-kubectl get gateway -n adhar-system                 # LoadBalancer IP (ADDRESS)
+kubectl get gateway -n adhar-system                 # LoadBalancer IP (ADDRESS; node IPs on a host-network Gateway)
 dig +short console.<defaultHost>                    # should resolve to that IP
 curl -sI https://console.<defaultHost> | head -1    # HTTP/2 200
 
@@ -214,8 +222,8 @@ and both look like a broken cluster
 > **`adhar cluster list` requires `--file <config>`.** Without it, it loads the
 > default config, queries no provider and reports "No clusters found" — which
 > reads like your clusters are gone. `adhar cluster scale`, `cluster upgrade`
-> and `cluster delete` take the same config file; note that on
-> `cluster delete`, `-f` means `--force`, so spell out `--file` there.
+> and `cluster delete` take the same config file (`-f` is `--file` on all of
+> them; `cluster delete --force` has no short form).
 
 ---
 

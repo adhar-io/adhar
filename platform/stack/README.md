@@ -36,10 +36,6 @@ Main configuration file containing:
 - Repository authentication secrets
 - Service discovery ConfigMap
 
-### `update-argocd-endpoints.sh`
-Utility script for updating endpoints when services change:
-```bash
-./platform/stack/update-argocd-endpoints.sh
 ```
 
 ## 🚀 Usage

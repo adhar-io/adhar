@@ -1,6 +1,6 @@
 # ADR-0009: Secrets — External Secrets Operator as sync plane, Vault as source of truth, never Git
 
-**Status**: Accepted · **Date**: 2026-07
+**Status**: Accepted · Amended 2026-12-08 (OpenBao replaces Vault as the production store) · **Date**: 2026-07
 
 ## Context
 
@@ -21,4 +21,8 @@ A GitOps platform has a structural tension: Git is the only write path (ADR-0001
 - ✅ Store-agnostic: swapping Vault for a cloud secret manager is a `SecretStore` change, not an application change
 - ✅ Rotation and audit centralize in one system with an API
 - ⚠️ ESO + store become part of the platform's critical path for *new* pods that mount secrets (running pods are unaffected) — both need HA in production
-- ⚠️ Kubernetes Secrets remain the last hop: RBAC on Secret objects and etcd encryption are mandatory hardening, not optional (see [Production Guide §3](../PRODUCTION.md#3-security-hardening-checklist))
+- ⚠️ Kubernetes Secrets remain the last hop: RBAC on Secret objects and etcd encryption are mandatory hardening, not optional (see [Production Guide §5](../PRODUCTION.md#5-security-hardening))
+
+## Amendment (2026-12-08): OpenBao is the production backend
+
+Production uses **OpenBao** (`security/openbao`) as the source-of-truth store, not HashiCorp Vault. OpenBao is the open-source fork, wire-compatible with Vault's HTTP API. The `vault` package is still wired but disabled in every profile, and the two are mutually exclusive (`CONFLICTS.md`). The ESO `ClusterSecretStore` is **still named `vault`** and still uses ESO's `vault:` provider, now shipped by the openbao package (`manifests/openbao-clustersecretstore.yaml`). Consumers resolve it by name, so the name is treated as a platform API. The local profile enables neither backend. There, platform secrets are generated in-cluster (ESO generators, Keycloak's config job) and projected by kubernetes-provider stores: `keycloak` (the most used), `gitea` and `platform`. Each is restricted by namespace name, to `adhar-system` (`gitea` also serves `adhar-environments`). Tenant namespaces read only their own organisation's store (`tenant-<org>`, 2026-11-29). The decision itself is unchanged: values never live in Git, ESO is the sync plane, and the store is replaceable.

@@ -50,3 +50,14 @@ This **extends** ADR-0001 (it sharpens "management vs workload" into an enforced
 - ⚠️ **Migration** — existing T2 single-cluster installs must transition from dual-role to split roles (introduce a colocated vcluster data plane, move app packages onto it). This needs a documented, reversible migration path, not a flag day.
 
 See the full detailed design (goals/invariants, Go types, controller reconcile, manifests, placement, connectivity, migration, CLI, milestones, tests, file inventory) in [docs/design/0023-control-dataplane-separation.md](../design/0023-control-dataplane-separation.md).
+
+## Status note (2026-12-08)
+
+The scaffolding in the Status line is implemented, and part of the "Roadmap Phase 2" live validation is done. On DigitalOcean a `Cluster` XR provisioned a DOKS cluster, auto-registered it with Argo CD, and landed the thin workload profile 5/5 Healthy (ARCHITECTURE.md §8). `DataPlane` objects reached `Ready` there in `vcluster` and `adopt` mode (2026-09). For `composite` mode, the `Cluster` XR path is the DOKS run above; the DataPlane controller driving that path has not been verified, and neither has the Cluster Mesh join. Four names in the text have changed:
+
+- the secrets root is **OpenBao**, not Vault (ADR-0009 amendment);
+- the Iceberg catalog is RustFS S3 Tables (ADR-0020 amendment);
+- Karmada (`core/karmada`, `installMode: host`) replaced open-cluster-management as the fleet hub on 2026-09-20;
+- the migration command is `adhar upgrade split-planes`, `cmd/migrate/split_planes.go`, mounted under `adhar upgrade`.
+
+Tenant namespaces the ADR-0026 hierarchy creates carry `adhar.io/plane: workload`. Build namespaces carry `ci` and previews carry `preview`. `require-namespace-plane-label` admits all three alongside `control` and `data`.

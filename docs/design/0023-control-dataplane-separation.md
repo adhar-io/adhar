@@ -2,6 +2,16 @@
 
 Detailed design for [ADR-0023](../adr/0023-control-dataplane-separation.md). This is the single, authoritative design document: it specifies the goals/invariants, the actual Go types, CRD schema, controller reconcile logic, RBAC, manifests, placement, connectivity, migration, CLI wiring, milestones, risks, and tests down to file-and-function level. Status tracking lives in the [Roadmap](../ROADMAP.md) (Phase 2).
 
+> **As-built status (re-verified against v0.1.82, 2026-12-08).** The `DataPlane` API and its controller are
+> built: `vcluster` and `adopt` modes are live-verified on DigitalOcean, `composite` is built but untested
+> live. Karmada fleet registration (push mode), declarative Cilium Cluster Mesh peering, observability-hub
+> wiring, the fleet roll-up, `adhar get dataplanes`, `adhar fleet list|drift|upgrade` and
+> `adhar upgrade split-planes` exist, and the plane-isolation policy ships (Audit). NOT built: the
+> control/workload package split (§3–§4.1), environment placement bindings and Karmada placement policies
+> (§5), the default local vcluster data plane and `--single` (§7), `adhar dataplane check|logs|describe`
+> (§8–§9), controller metrics (§12), and most of the test plan (§10). Sections below are marked
+> **as built** or **🔜 not built**; §15 lists the drift.
+
 ## 0. Goals & invariants
 
 - **INV-1** Application workloads run only on data planes; the control plane runs only fleet/platform services.
@@ -44,6 +54,7 @@ const (
 	DataPlaneRegistered        = "Registered"
 	DataPlaneAgentsReady       = "AgentsReady"
 	DataPlaneMeshJoined        = "MeshJoined"
+	DataPlaneFleetJoined        = "FleetJoined" // Karmada membership (as built; not in the original design)
 	DataPlaneObservabilityWired = "ObservabilityWired"
 	DataPlaneReady             = "Ready" // aggregate
 )
@@ -55,6 +66,8 @@ const (
 	ReasonRegistering      = "Registering"
 	ReasonAgentsProgressing = "AgentsProgressing"
 	ReasonMeshConnecting   = "MeshConnecting"
+	ReasonFleetJoining     = "FleetJoining"
+	ReasonFleetNotInstalled = "FleetNotInstalled" // no Karmada in this profile — not a failure
 	ReasonReady            = "Ready"
 	ReasonError            = "ReconcileError"
 )
@@ -74,6 +87,9 @@ type DataPlaneInfrastructure struct {
 	Provider EnvironmentProvider `json:"provider,omitempty"` // for mode=composite
 	// +optional
 	Region string `json:"region,omitempty"`
+	// Version is the target Kubernetes version (passed to the Cluster XR; edited by `adhar fleet upgrade`).
+	// +optional
+	Version string `json:"version,omitempty"`
 	// +optional
 	NodePools []NodePoolSpec `json:"nodePools,omitempty"`
 	// CompositeRef links the Cluster XR the controller created (mode=composite).
@@ -131,6 +147,9 @@ type DataPlaneStatus struct {
 	KubernetesVersion string `json:"kubernetesVersion,omitempty"`
 	// +optional
 	ArgoCDCluster string `json:"argocdCluster,omitempty"`
+	// KarmadaCluster is the fleet member name, empty when no Karmada hub is installed.
+	// +optional
+	KarmadaCluster string `json:"karmadaCluster,omitempty"`
 	// +optional
 	Endpoint string `json:"endpoint,omitempty"`
 	// +optional
@@ -164,27 +183,28 @@ type DataPlaneList struct {
 func init() { SchemeBuilder.Register(&DataPlane{}, &DataPlaneList{}) }
 ```
 
-`make manifests generate` regenerates `config/crd/…dataplanes.yaml` and `zz_generated.deepcopy.go`. The CRD is embedded for bootstrap under `platform/controllers/adharplatform/resources/crds/` and installed by `EnsureCRDs` ([crd.go](../../platform/controllers/crd.go)) alongside the existing three.
+**As built.** `make manifests generate` regenerates the CRD and `zz_generated.deepcopy.go`. The CRD is embedded as `platform/controllers/resources/platform.adhar.io_dataplanes.yaml` and installed by `EnsureCRDs` ([crd.go](../../platform/controllers/crd.go)) alongside the other three.
 
-The aggregate roll-up on `AdharPlatform`:
+The aggregate roll-up on `AdharPlatform` (as built — the shape differs from the original sketch, which had `readyDataPlanes`/`placedApps`):
 
 ```go
-// AdharPlatformStatus gains:
+// api/v1alpha1/adharplatform_types.go — AdharPlatformStatus.Fleet *FleetStatus
 type FleetStatus struct {
-	DataPlanes    int `json:"dataPlanes,omitempty"`
-	ReadyDataPlanes int `json:"readyDataPlanes,omitempty"`
-	PlacedApps    int `json:"placedApps,omitempty"`
+	DataPlanes int          `json:"dataPlanes"`
+	Ready      int          `json:"ready"`
+	Planes     []FleetPlane `json:"planes,omitempty"` // name, mode, ready, apps, kubernetesVersion
 }
-// FleetStatus is recomputed by the AdharPlatform reconciler by listing DataPlanes.
+// Written by the DataPlane reconciler (rollUpFleet), not the AdharPlatform reconciler,
+// after every reconcile and finalize.
 ```
 
 ## 2. Controller (`platform/controllers/dataplane/`)
 
-Files: `controller.go` (reconcile), `infra.go` (composite/vcluster/adopt), `register.go` (ArgoCD), `agents.go` (profile appset), `mesh.go` (Cilium/SPIFFE), `observability.go` (hub wiring), `conditions.go` (helpers). Registered in `main.go`/`cmd/controller` next to the three existing controllers.
+Files (as built): `controller.go` (reconcile, finalize, fleet roll-up), `infra.go` (composite/vcluster/adopt), `register.go` (ArgoCD), `karmada.go` (fleet membership), `agents.go` (profile health), `mesh.go` + `mesh_peering.go` (Cilium Cluster Mesh), `observability.go` (hub wiring), `conditions.go`, `consts.go`. Registered in `platform/controllers/run.go` with the other controllers (AdharPlatform, GitRepository, CustomPackage, node autoscaler).
 
 ### 2.1 Reconcile as a phase pipeline
 
-State machine — each phase gates the next; a failed phase sets its condition `False` and requeues; a satisfied phase sets it `True` and proceeds. Mirrors the `AdharPlatformReconciler` requeue idiom (`defaultRequeueTime`, `errRequeueTime`).
+State machine — each phase gates the next; a failed phase sets its condition `False` and requeues; a satisfied phase sets it `True` and proceeds. Mirrors the `AdharPlatformReconciler` requeue idiom (`defaultRequeueTime` = 30s, `errRequeueTime` = 5s). **As built**, a phase 2b sits between `Registered` and `AgentsReady`: `ensureKarmadaRegistration` sets `FleetJoined` (True/`FleetNotInstalled` when no Karmada hub exists; False/`FleetJoining` while the hub has not confirmed the member) and never blocks the later phases.
 
 ```
                  +-----------+   ok   +------------+  ok  +-------------+
@@ -230,6 +250,10 @@ func (r *DataPlaneReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	dp.Status.ArgoCDCluster = argoName
 	r.setCond(dp, DataPlaneRegistered, metav1.ConditionTrue, ReasonReady, "registered")
 
+	// Phase 2b (as built) — Karmada fleet membership; additive, never blocking
+	fleetName, fleetReady, err := r.ensureKarmadaRegistration(ctx, dp)
+	// … sets FleetJoined, dp.Status.KarmadaCluster = fleetName
+
 	// Phase 3 — thin-agent profile healthy on the data plane
 	if ok, err := r.ensureAgents(ctx, dp); err != nil {
 		return r.fail(ctx, dp, DataPlaneAgentsReady, err)
@@ -258,53 +282,73 @@ func (r *DataPlaneReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	r.setCond(dp, DataPlaneReady, metav1.ConditionTrue, ReasonReady, "data plane ready")
 	dp.Status.ObservedGeneration = dp.Generation
 	if err := r.Status().Update(ctx, dp); err != nil { return ctrl.Result{}, err }
+	r.rollUpFleet(ctx) // AdharPlatform.status.fleet
 	return ctrl.Result{RequeueAfter: defaultRequeueTime}, nil
 }
 ```
 
-### 2.2 Phase implementations
+### 2.2 Phase implementations (as built)
 
 - **`ensureInfra`** — switch on `spec.infrastructure.mode`:
-  - `composite`: server-side apply a `Cluster` XR (see §2.3), set `status`/`spec.compositeRef`, poll its `Ready`; on ready, read the connection secret the composition publishes and build a `client.Client` to the data plane.
-  - `vcluster`: `helm`-render the vcluster chart into `adhar-system` (or a `dp-<name>` namespace) on the control plane; wait for the vcluster statefulset; fetch its kubeconfig secret.
-  - `adopt`: load `kubeconfigSecretRef`, build the client, verify `/healthz`.
-- **`ensureArgoRegistration`** — create/patch the ArgoCD cluster `Secret` (`argocd.argoproj.io/secret-type: cluster`) with the data-plane server/CA/token, and stamp `spec.placement.labels` as secret labels. Idempotent SSA with `FieldManager`.
-- **`ensureAgents`** — ensure the workload ApplicationSet (see §4) targets this cluster (label match) and query ArgoCD for the health of the profile's Applications on it; return `true` only when all are `Healthy`.
-- **`ensureMesh`** — run the Cilium clustermesh connect (`cilium clustermesh connect --context mgmt --destination-context <dp>`) via a Job on the control plane using the CLI image; register the SPIFFE trust-domain entry. Idempotent (checks `clustermesh status` first).
-- **`ensureObservability`** — apply the `observability-hub` ConfigMap into the data plane (Alloy reads it) with `hub` + ingest endpoints.
-- **`finalize`** — deregister ArgoCD cluster secret, delete the `Cluster`/vcluster (only for controller-created infra, never `adopt`), remove finalizer.
+  - `composite` (`ensureComposite`): server-side apply a `Cluster` XR (see §2.3) owned by the DataPlane, record `spec.infrastructure.compositeRef` once, and wait for the composition to publish `<dp>-kubeconfig` in `adhar-system`. A missing Cluster CRD is tolerated (envtest).
+  - `vcluster` (`ensureVCluster`): apply an Argo CD Application `dp-<name>-vcluster` (chart `vclusterChartVersion` 0.36.1, finalizer `resources-finalizer.argocd.argoproj.io`) that installs vcluster into namespace `dp-<name>` on the control plane, with metrics proxied from the host and ingress off; mirror vcluster's `vc-<name>` Secret into `adhar-system/<dp>-kubeconfig` and verify the API server answers. See [design 0016](0016-vcluster-local-first-development.md).
+  - `adopt` (`ensureAdopt`): load `kubeconfigSecretRef`, build the client, verify discovery.
+- **`ensureArgoRegistration`** — SSA the Argo CD cluster `Secret` (`argocd.argoproj.io/secret-type: cluster`) with server + config, labelled `adhar.io/dataplane`, `adhar.io/cluster` (what the workload ApplicationSet selects), `adhar.io/dataplane-mode`, plus `spec.placement.labels`.
+- **`ensureKarmadaRegistration`** — when a Karmada hub is installed (`fleetClient` returns nil otherwise), write the member credential Secret and a `cluster.karmada.io` `Cluster` in **Push** mode carrying the placement labels. Push, not pull: pull would give every data plane a credential to the fleet API. A kubeconfig without a bearer token is refused.
+- **`ensureAgents`** — ready when the Argo CD cluster secret exists and every Application targeting this cluster is `Healthy` (no targeted apps yet ⇒ ready). It does not create anything: the workload ApplicationSet (§4.2) places the profile by label.
+- **`ensureMesh`** — `ensureMeshPeering` writes each cluster's coordinates into the other's clustermesh Secrets declaratively (the cilium CLI cannot connect a manifest-installed Cilium); a Job `clustermesh-connect-<dp>` (image `quay.io/cilium/cilium-cli:v0.18.6`, distroless, steps as initContainers) then runs `cilium clustermesh status --wait` against both contexts, and `MeshJoined` is True only once it succeeds. No SPIFFE trust-domain registration (SPIRE is not shipped).
+- **`ensureObservability`** — SSA namespace `adhar-system` (labelled `adhar.io/plane: data`) and ConfigMap `observability-hub` onto the data plane with `HUB_MIMIR_URL`, `HUB_LOKI_URL`, `HUB_TEMPO_URL`, `HUB_CLUSTER_NAME`, `hub` (default `adhar-mgmt`) and `profile`.
+- **`finalize`** — in order: unlabel the Argo CD cluster secret so the workload ApplicationSet stops regenerating (`stopPlacingApps`), delete the plane's Applications and wait for them while Argo CD can still reach the cluster (`deletePlacedApps`), remove the mesh peering, deregister from Karmada (best effort), delete the Argo CD cluster secret, delete controller-created infra (never `adopt`), remove the finalizer, roll up the fleet.
 
-### 2.3 Cluster XR authored by the controller (mode=composite)
+### 2.3 Cluster XR authored by the controller (mode=composite) — as built (`clusterFor`)
 
 ```yaml
 apiVersion: platform.adhar.io/v1alpha1
 kind: Cluster
 metadata:
-  name: {{ .dp.Name }}
+  name: <dp>
   namespace: adhar-system
+  labels: { adhar.io/dataplane: <dp> }
   ownerReferences: [ <DataPlane> ]      # GC when the DataPlane is deleted
 spec:
-  provider: {{ .dp.Spec.Infrastructure.Provider }}
-  region:   {{ .dp.Spec.Infrastructure.Region }}
-  nodePools: {{ toYaml .dp.Spec.Infrastructure.NodePools }}
-  writeConnectionSecretToRef:
-    name: {{ .dp.Name }}-kubeconfig
-    namespace: adhar-system
+  crossplane:
+    compositionSelector:                 # Crossplane v2 reads spec.crossplane.*
+      matchLabels: { feature: cluster, provider: <compositionProvider(provider)> }
+  compositionSelector: { … same … }      # legacy copy for the XRD's required field
+  parameters:
+    provider: <xrdProvider(provider)>
+    region: <region>
+    version: <version>
+    controlPlane: { endpointAccess: Public }
+    nodePools: [ { name, instanceType, count, gpu? } ]   # default: one pool of 2 × defaultNodeSize(provider)
+    displayName: <dp>
+  writeConnectionSecretToRef: { name: <dp>-kubeconfig, namespace: adhar-system }
 ```
 
+The selected compositions are the managed ones in `compositions/cluster/` (`aws-eks`, `azure-aks`, `gcp-gke`, `digitalocean-doks`, `civo-k3s`, `kind-kubernetes`); there is no kubeadm-on-raw-compute composition (see [design 0022](0022-custom-clusters-no-managed-k8s.md)).
+
 ### 2.4 `SetupWithManager`
+
+**As built** — deliberately only core types:
 
 ```go
 func (r *DataPlaneReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.DataPlane{}).
-		Owns(&unstructured.Unstructured{ /* Cluster GVK */ }).
-		Watches(&argov1alpha1.Application{}, handler.EnqueueRequestsFromMapFunc(r.appToDataPlane)). // recount on app health changes
+		Owns(&corev1.Secret{}).
 		Complete(r)
 }
 ```
 
-## 3. Package `plane` label and split
+The designed `Owns(Cluster)` and `Watches(Application)` were removed: both CRDs arrive late in (or after) bootstrap, and a watch on a not-yet-registered kind blocks the manager's cache sync until `WaitForCacheSyncTimeout` kills it — which once left Argo CD empty on a fresh `adhar up`. Progress on infra and app health is picked up by the 30s requeue instead.
+
+## 3. Package `plane` label and split — 🔜 partly built
+
+> **As built:** the bootstrap controller labels `adhar-system` `adhar.io/plane: control`
+> (`controller.go`); the hierarchy compositions stamp `adhar.io/plane: workload` on what they emit; the
+> workload ApplicationSet's elements carry `plane` (`both`/`workload`); and in the platform ApplicationSets
+> only the 11 AI elements carry `plane: "control"`. Nothing reads the `plane` key (no template or generator
+> references `.plane`) and no parity test requires it. The design below is not implemented.
 
 Every package directory declares its plane via an annotation consumed by the appset generator and a Kyverno check:
 
@@ -313,9 +357,11 @@ Every package directory declares its plane via an annotation consumed by the app
 
 ## 4. ApplicationSets
 
-### 4.1 `platform/stack/adhar-appset-control.yaml`
+### 4.1 `platform/stack/adhar-appset-control.yaml` — 🔜 not built
 
-Targets the management cluster only, selects control-plane packages.
+The control plane is still served by the existing platform ApplicationSets (`adhar-appset-local.yaml` /
+`adhar-appset-production.yaml`), which deploy every enabled package to Argo CD's built-in `in-cluster`
+destination. The proposed split:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -326,7 +372,7 @@ spec:
   generators:
     - matrix:
         generators:
-          - clusters: { selector: { matchLabels: { "argocd.argoproj.io/secret-type": "local" } } }  # adhar-controlplane only
+          - clusters: { selector: { matchLabels: { "argocd.argoproj.io/secret-type": "local" } } }  # in-cluster only
           - list:
               elements:   # only plane in (control, both)
                 - { packageName: argo-cd,   plane: control, manifestPath: "core/argo-cd/manifests" }
@@ -337,13 +383,23 @@ spec:
   template: { … same source/syncPolicy shape as today … }
 ```
 
-### 4.2 `platform/stack/adhar-appset-workload.yaml` (extend the existing thin-agent appset)
+### 4.2 `platform/stack/adhar-appset-workload.yaml` — thin profile as built; app catalog 🔜
 
-Add the `plane in (workload, both)` app packages, gated by placement labels via the cluster generator selector (already present). The current file delivers metrics-server/kyverno/alloy; extend the `list` with the app catalog and let the **cluster selector** + Karmada decide which data plane receives which app.
+**As built:** ApplicationSet `adhar-workload-clusters` with two matrix generators over Argo CD clusters
+labelled `adhar.io/cluster` (the management cluster's `in-cluster` destination has no such label):
+non-vcluster planes get `metrics-server`, `kyverno`, `kyverno-policies`, `alloy` (`plane: both`) and
+`external-secrets` (`plane: workload`); vcluster planes (`adhar.io/dataplane-mode: vcluster`) get the same
+minus metrics-server, which vcluster proxies from the host. Apps are named `<cluster>-<package>`. The CLI
+seeds it with the other appsets. Profiles (`standard|edge|gpu|isolated`) are recorded in the
+`observability-hub` ConfigMap but do not yet change which agents are placed.
+
+**🔜** Add the `plane in (workload, both)` app packages, gated by placement labels via the cluster generator selector, and let the **cluster selector** + Karmada decide which data plane receives which app.
 
 ## 5. Placement — environments repo + Karmada
 
-### 5.1 Environment→plane binding (`environments/<env>/placement.yaml`)
+### 5.1 Environment→plane binding (`environments/<env>/placement.yaml`) — 🔜 not built
+
+`platform/stack/environments/{local,dev,test,prod}/` carry only `config.yaml`.
 
 ```yaml
 placement:
@@ -354,10 +410,12 @@ placement:
 
 ### 5.2 Karmada placement (packaged; one policy per environment)
 
+**As built:** Karmada (`core/karmada`, `installMode: host`) is enabled in production and off locally.
 Members are registered by the DataPlane controller (`ensureKarmadaRegistration`),
-which creates the `cluster.karmada.io` `Cluster` in pull mode and copies the
+which creates the `cluster.karmada.io` `Cluster` in **Push** mode (§2.2) and copies the
 plane's placement labels onto it — so the selector below reads the same labels
-the ArgoCD cluster secret carries.
+the ArgoCD cluster secret carries. **🔜** No `PropagationPolicy` ships yet: the
+package has only `manifests/install.yaml`, with no `placement/` directory.
 
 ```yaml
 apiVersion: policy.karmada.io/v1alpha1
@@ -384,36 +442,41 @@ what is declared under the karmada package's `placement/` directory.
 
 ## 6. Enforcement (`platform/stack/packages/security/adhar-policy-packs/manifests/plane-isolation.yaml`)
 
-Kyverno ClusterPolicy on the control plane — reject app workloads in app namespaces:
+**As built** — a Kyverno 1.20 CEL `ValidatingPolicy` (the legacy `ClusterPolicy` sketched originally enforces
+nothing on 1.20), proven by `policy-tests/plane-isolation`:
 
 ```yaml
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: control-plane-no-apps
-  annotations: { adhar.io/plane: control }
+  labels: { adhar.io/policy-pack: plane-isolation, adhar.io/plane: control }
 spec:
-  validationFailureAction: Audit   # -> Enforce after migration (M5)
-  background: true
-  rules:
-    - name: only-control-plane-workloads
-      match:
-        any:
-          - resources:
-              kinds: [Deployment, StatefulSet, DaemonSet, Rollout]
-      exclude:
-        any:
-          - resources:
-              namespaceSelector:
-                matchLabels: { "adhar.io/plane": "control" }
-      validate:
-        message: "This is the control plane; application workloads must target a data plane (ADR-0023)."
-        deny: {}
+  failurePolicy: Ignore              # a Kyverno outage never wedges the platform (ADR-0012)
+  validationActions: [Audit]         # -> [Deny] after migration (M5)
+  evaluation: { background: { enabled: true } }
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]             # any group's Deployment/…/Rollout, Volcano Job/CronJob included
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets, jobs, cronjobs, rollouts]
+    namespaceSelector:               # excludes adhar.io/plane=control + named system namespaces
+      matchExpressions: [ … ]
+  validations:
+    - expression: "false"
+      messageExpression: "… application workloads must target a data plane (ADR-0023) …"
 ```
 
-Control-plane namespaces (`adhar-system`, the hub, harbor) carry `adhar.io/plane: control`; anything else is denied. The vcluster syncer namespaces are labeled data-plane.
+`adhar-system` carries `adhar.io/plane: control` (stamped by the bootstrap controller); anything else is
+reported. **Note:** `adhar-policy-packs` is `enabled: "false"` in both the local and production profiles, so
+the policy is not deployed by default.
 
-## 7. Local data plane (T1) — vcluster
+## 7. Local data plane (T1) — vcluster — 🔜 not built
+
+`adhar up` does not create a data plane, and there is no `--single` flag: a local platform is still the
+collapsed dual-role cluster. The same result is reachable by hand — `adhar upgrade split-planes --execute`
+creates `DataPlane/local` (mode vcluster), and the `vcluster` package is off locally. The original plan:
 
 `adhar up` (local) after the foundation:
 
@@ -433,16 +496,27 @@ Control-plane namespaces (`adhar-system`, the hub, harbor) carry `adhar.io/plane
 | East-west | Cilium Cluster Mesh; `CiliumNetworkPolicy` gates cross-plane calls by SPIFFE identity |
 | Telemetry | Alloy `remote_write`/OTLP to Mimir/Loki/Tempo ingest `HTTPRoute`s, cluster label = DataPlane name |
 
-`adhar dataplane check <name>` runs one probe per row and prints a pass/fail table.
+**As built:** OIDC, secrets (ESO is in the thin profile; the production store is OpenBao, still named
+`vault`), telemetry (`observability-hub` ConfigMap) and east-west (Cluster Mesh) have their mechanisms;
+SPIFFE identities are not used (SPIRE does not ship), and a per-plane Harbor robot is not composed.
+**🔜** `adhar dataplane check <name>` (one probe per row, pass/fail table) is not built.
 
-## 9. CLI (`cmd/dataplane/`, `cmd/migrate/`)
+## 9. CLI (`cmd/get/dataplanes.go`, `cmd/fleet/`, `cmd/migrate/`)
 
-- `adhar get dataplanes` — table from `DataPlaneList` (Mode/Provider/Apps/Ready/Age via printcolumns).
-- `adhar dataplane check <name>` — connectivity contract probes (§8).
-- `adhar dataplane logs/describe <name>` — proxied through the control plane.
-- `adhar upgrade split-planes [--dry-run]` — drives §7 of the plan: create local/colocated vcluster data plane, re-home app packages by editing placement bindings in Git, wait for ArgoCD, flip Kyverno to Enforce. Each step is a Git commit; `--dry-run` prints the diff.
+- **As built:** `adhar get dataplanes [name]` (aliases `dataplane`, `dp`, `dps`) — table from `DataPlaneList`.
+- **As built:** `adhar fleet list|drift|upgrade` (alias `planes`) — acts across every DataPlane; `upgrade --to-version` rolls `spec.infrastructure.version` out in canary waves gated on Ready (`--canary`, `--batch-size`, `--selector`, `--rollback-on-failure`, `--dry-run`). The version reaches only `composite` planes (it is a `Cluster` XR parameter); the vcluster Application does not read it.
+- **As built:** `adhar upgrade split-planes [--execute] [--name local]` — mounted under `adhar upgrade` (`migrate.Migrations()` in `cmd/main.go`). Dry run by default: prints the five-step plan with each step's status; `--execute` performs only step 1 (create the `DataPlane`, mode vcluster). Steps 3 and 5 (placement bindings, Audit→Deny) are left to the operator as Git changes.
+- **🔜** `adhar dataplane check <name>` — connectivity contract probes (§8).
+- **🔜** `adhar dataplane logs/describe <name>` — proxied through the control plane.
 
 ## 10. Tests
+
+**As built:** `platform/controllers/dataplane/karmada_test.go` (registration skipped without Karmada,
+placement labels on the member, push mode, token-less kubeconfig refused, deregistration tolerates a missing
+fleet); `cmd/fleet/plan_test.go` (wave planning); `policy-tests/plane-isolation` (run by
+`make policy-test`); `status_ownership_test.go` / `event_filter_test.go` in the AdharPlatform controller
+cover the fleet roll-up's status writes. There is no envtest for the phase pipeline and no e2e. The rest of this section is
+the 🔜 plan.
 
 - **Unit**: `dataplane_types_test.go` (enum validation via envtest apply), deepcopy round-trip.
 - **envtest** (`platform/controllers/dataplane/controller_test.go`): fake Cluster (unstructured) + fake ArgoCD Application/Secret; assert condition progression InfraReady→…→Ready, finalizer teardown, app recount on Application health change.
@@ -454,41 +528,52 @@ Control-plane namespaces (`adhar-system`, the hub, harbor) carry `adhar.io/plane
 ## 11. File inventory
 
 ```
-api/v1alpha1/dataplane_types.go                         (new)
-api/v1alpha1/zz_generated.deepcopy.go                   (regen)
-platform/controllers/dataplane/{controller,infra,register,agents,mesh,observability,conditions}.go (new)
-platform/controllers/adharplatform/resources/crds/dataplanes.yaml (new, embedded)
-platform/controllers/crd.go                             (register DataPlane CRD)
-cmd/controller/main.go                                  (wire DataPlaneReconciler)
-cmd/dataplane/{get,check,describe}.go                   (new)
-cmd/migrate/split_planes.go                             (new)
-platform/stack/adhar-appset-control.yaml                (new)
-platform/stack/adhar-appset-workload.yaml               (extend)
-platform/stack/packages/**/ (add adhar.io/plane labels)  (edit)
-platform/stack/packages/security/adhar-policy-packs/manifests/plane-isolation.yaml (new)
-platform/stack/packages/core/karmada/manifests/placement/*.yaml      (new)
-platform/stack/environments/*/placement.yaml            (new)
-docs/PRODUCTION.md                                       (split-plane runbook)
-tests/e2e/bootstrap/bootstrap_test.go                   (T1 assertions)
+api/v1alpha1/dataplane_types.go                         (built)
+api/v1alpha1/adharplatform_types.go                     (built: FleetStatus / FleetPlane)
+platform/controllers/dataplane/{controller,infra,register,karmada,agents,mesh,mesh_peering,observability,conditions,consts}.go (built)
+platform/controllers/resources/platform.adhar.io_dataplanes.yaml (built, embedded)
+platform/controllers/crd.go                             (built: installs the DataPlane CRD)
+platform/controllers/run.go                             (built: wires DataPlaneReconciler)
+cmd/get/dataplanes.go                                   (built)
+cmd/fleet/{fleet,plan,upgrade}.go                       (built)
+cmd/migrate/{migrate,split_planes}.go                   (built; mounted under `adhar upgrade`)
+platform/stack/adhar-appset-workload.yaml               (built: thin profile only)
+platform/stack/packages/security/adhar-policy-packs/manifests/plane-isolation.yaml (built; package disabled)
+platform/stack/packages/core/karmada/                   (built: install only)
+cmd/dataplane/{check,describe}.go                       (🔜)
+platform/stack/adhar-appset-control.yaml                (🔜)
+platform/stack/packages/**/ (adhar.io/plane on every package)  (🔜 partial)
+platform/stack/packages/core/karmada/manifests/placement/*.yaml      (🔜)
+platform/stack/environments/*/placement.yaml            (🔜)
+docs/PRODUCTION.md                                       (exists; split-plane runbook 🔜)
+tests/e2e/bootstrap/bootstrap_test.go                   (T1 assertions 🔜)
 ```
 
 ## 12. Observability & failure modes
 
-- Controller exposes `dataplane_reconcile_duration_seconds`, `dataplane_phase{phase,result}`, `dataplane_apps_placed` — scraped by the hub.
-- Requeue matrix: infra 30s, agents 20s, mesh 30s, steady poll `defaultRequeueTime`; hard errors use `errRequeueTime` and set the phase condition `False` with the error message (mirrors `recordFailure`).
+- 🔜 Controller metrics `dataplane_reconcile_duration_seconds`, `dataplane_phase{phase,result}`, `dataplane_apps_placed` are not exported; the fleet is visible through `AdharPlatform.status.fleet`, `adhar get dataplanes` and `adhar fleet list`.
+- Requeue matrix (as built): infra 30s, agents 20s, mesh 30s, steady poll `defaultRequeueTime` (30s); hard errors use `errRequeueTime` (5s) and set the phase condition `False` with the error message (`conditions.go` `fail`).
 - Idempotency: every apply is SSA with `FieldManager="adhar"`; re-running a partially-failed reconcile adopts existing infra (compositeRef/argo secret checked before create).
 
 ## 13. Milestones
 
-- **M1 — API + controller skeleton**: `DataPlane` CRD, deepcopy, controller with `mode: adopt` (register an existing kubeconfig), `adhar get dataplanes`. No provisioning yet.
-- **M2 — Package split + placement**: `plane` labels, `adhar-appset-control.yaml`, extended workload appset, Karmada placement, parity tests. Control plane app-free in CI.
-- **M3 — Local vcluster data plane**: T1 provisions a vcluster data plane by default; e2e asserts app placement off the control plane.
-- **M4 — Composite + vcluster infra modes**: controller drives `Cluster`/vcluster; mesh + observability wiring automated; live T3 `DataPlane` reaches `Ready`.
-- **M5 — Migration + enforcement**: `adhar upgrade split-planes`, Kyverno Enforce, `adhar dataplane check`; docs + PRODUCTION runbook.
+- **M1 — API + controller skeleton**: ✅ `DataPlane` CRD, deepcopy, controller, `adhar get dataplanes`.
+- **M2 — Package split + placement**: 🔜 `plane` labels exist on some elements only; no `adhar-appset-control.yaml`, no Karmada placement, no parity tests. Karmada fleet registration (push) ✅.
+- **M3 — Local vcluster data plane**: 🔜 not created by `adhar up`; available via `adhar upgrade split-planes --execute`.
+- **M4 — Composite + vcluster infra modes**: ✅ vcluster + adopt live on DigitalOcean; composite built, not live-tested; mesh + observability wiring automated (Cluster Mesh live-verified separately).
+- **M5 — Migration + enforcement**: 🟡 `adhar upgrade split-planes` (dry run + step 1) and the Audit policy ship; Deny, `adhar dataplane check` and the runbook do not.
 
 ## 14. Risks
 
 - Cross-plane latency/availability for identity/secrets/registry — mitigate with the connectivity contract (§8) + `dataplane check` gating.
-- vcluster fidelity at T1 (some CRDs/host-networking differ) — keep the `adhar up --single` escape hatch; document known vcluster caveats.
+- vcluster fidelity at T1 (some CRDs/host-networking differ) — the dual-role default is the escape hatch today (there is no `--single` flag, because nothing creates a local data plane yet); document known vcluster caveats.
 - Placement mistakes stranding apps — parity tests + `--dry-run` migration + ArgoCD's own health gating.
 - Control plane becomes a hard dependency for provisioning/identity/secrets — reinforces the Phase 1 HA/DR requirement.
+
+## 15. Drift (design vs. as built, 2026-12-08)
+
+- **Built beyond the design:** Karmada fleet membership (phase 2b, `FleetJoined`, `status.karmadaCluster`) in **Push** mode — the design said pull; push keeps every credential on the control plane. `spec.infrastructure.version` and `adhar fleet` (canary-wave upgrades). Declarative Cluster Mesh peering plus a status-proof Job.
+- **Changed:** `FleetStatus` is `{dataPlanes, ready, planes[]}` and is written by the DataPlane reconciler. `SetupWithManager` watches only DataPlanes and owned Secrets (cache-sync death). vcluster is installed through an Argo CD Application, not a helm render. The plane-isolation policy is a CEL `ValidatingPolicy` and also matches Jobs/CronJobs of any API group. `split-planes` lives under `adhar upgrade`, defaults to dry run and automates only step 1.
+- **Not built:** the control/workload ApplicationSet split and `plane`-driven generation; environment `placement.yaml`; Karmada `PropagationPolicy`s; the default local vcluster plane and `--single`; `adhar dataplane check|logs|describe`; controller metrics; envtest/e2e coverage of the phase pipeline; agent profiles beyond a label; SPIFFE-scoped cross-plane auth.
+- **Inert by default:** `adhar-policy-packs` (which carries `control-plane-no-apps`) is disabled in both profiles, so the migration's final step has no deployed policy to flip.
+- **`fleet upgrade` vs vcluster:** the version edit reaches `composite` planes only; vcluster and adopted planes ignore it.

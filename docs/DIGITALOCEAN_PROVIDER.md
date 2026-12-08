@@ -11,7 +11,7 @@ workers** and autoscaled to **9**. Timings are from that run.
 | Provisioning model | kubeadm on plain Ubuntu droplets (DOKS is opt-in, `clusterMode: managed`; an existing cluster is `clusterMode: provided`) |
 | Kubernetes | v1.37.0 (see [version precedence](#kubernetes-version)) |
 | Verified result | 76/76 enabled applications Healthy; Phase 1 and Phase 2 roadmap items live-verified |
-| Cost shape | 1 × control plane + 3–10 × `s-8vcpu-16gb`, 1 load balancer, ~55 block volumes |
+| Cost shape | Verified run: 1 × control plane + 3–9 × `s-8vcpu-16gb`, 1 load balancer, ~55 block volumes. Today's defaults: an `m-4vcpu-32gb` control plane + 2 × `g-8vcpu-32gb` workers to start, 1 load balancer, and node-local volumes (`adhar-local`) instead of block volumes |
 
 **Contents** — [Quick start](#quick-start) · [0 Prerequisites](#0-prerequisites) ·
 [1 Configuration](#1-configuration-configyaml) · [DOKS mode](#managed-kubernetes-doks-instead-of-droplets) ·
@@ -62,8 +62,10 @@ else has a working default.
 ./adhar up -f config.yaml --env dev             # ~13 min to a usable platform
 ```
 
-`--env` is not optional in practice: without it, **every** environment in the
-file is provisioned.
+`--env dev` builds one cluster for that environment. Without `--env`, **every**
+environment in the file is brought up: the ones with `isolation: namespace` (the
+default, and what the example uses) become namespaces on ONE shared cluster, and
+each `isolation: cluster` environment gets a cluster of its own.
 
 **6 — Verify.**
 
@@ -145,14 +147,16 @@ dig +noall +comment CAA example.com     # → status: NOERROR, NOT SERVFAIL
 Full model and the per-provider capability table:
 [Provider guide §7](PROVIDER_GUIDE.md#7-dns-delegate-the-platform-host-before-adhar-up).
 
-**Local tooling.** `adhar` built from this repository (`make build`), `kubectl`,
-and the repository checkout — the GitOps stack is seeded from `platform/stack`.
+**Local tooling.** `adhar` (a release binary, or `make build` in this
+repository) and `kubectl`. The platform stack seeded into Gitea is built into the
+binary, so no checkout is needed; `--stack-dir` on `adhar upgrade` (or
+`$ADHAR_STACK_DIR`) points at a stack directory of your own instead.
 
 **Account limits that actually bite.**
 
 | Limit | Value | Consequence |
 |---|---|---|
-| Block volumes attached per droplet | **7** | This *was* the real capacity ceiling: with block storage as the default class the ~90 PersistentVolumeClaims the profile makes needed **≥ 10 workers** whatever their size, and StatefulSet pods sat Pending on `node(s) exceed max volume count` long before CPU or memory ran out. The default StorageClass is now node-local (`adhar-local`), which has no attach limit, so the 7-volume budget only applies to volumes that explicitly ask for `do-block-storage`. The autoscaler still treats the message as a scale-up trigger. |
+| Block volumes attached per droplet | **7** | This *was* the real capacity ceiling: with block storage as the default class the ~90 PersistentVolumeClaims the profile makes needed **≥ 10 workers** whatever their size, and StatefulSet pods sat Pending on `node(s) exceed max volume count` long before CPU or memory ran out. The default StorageClass is now node-local (`adhar-local`), which has no attach limit, so the 7-volume budget only applies to volumes that explicitly ask for a block class (`adhar-block`, or the driver's own `do-block-storage`). The autoscaler still treats the message as a scale-up trigger. |
 | Droplet limit | account-specific | Must cover control plane + workers + any other cluster. A create failing with `422` usually means this; ask DigitalOcean to raise it. |
 | Volumes per region | account-specific | ~55–60 per full platform. |
 
@@ -160,8 +164,8 @@ A curated subset of the catalogue is comfortable on 3–4 workers.
 
 ## 1. Configuration (`config.yaml`)
 
-The complete file used for the verified run. Every field is explained below it;
-nothing here is optional-but-undocumented.
+The file used for the verified run, with today's key names. Every field is
+explained below it; nothing here is optional-but-undocumented.
 
 ```yaml
 globalSettings:
@@ -178,24 +182,22 @@ providers:
     type: digitalocean
     region: blr1
     primary: true                       # the cloud whose Crossplane provider gets installed
-    useEnvironment: true                # token from DIGITALOCEAN_ACCESS_TOKEN
-    # clusterMode: managed              # opt-in DOKS instead of kubeadm on droplets
+    useEnvironment: true                # token from DIGITALOCEAN_TOKEN, else DIGITALOCEAN_ACCESS_TOKEN
+    clusterMode: compute                # the default; `managed` = DOKS instead of kubeadm on droplets
     config:
       reuse_existing_vpc: true          # reuse a VPC with the same CIDR instead of creating one
       vpc_cidr: 10.3.0.0/16             # must not overlap another cluster you intend to mesh with
-      droplet_size: s-8vcpu-16gb        # default size for nodes this provider creates
-      image: ubuntu-24-04-x64
+      controlPlaneMachineType: s-8vcpu-16gb  # today's default is m-4vcpu-32gb
+      workerMachineType: s-8vcpu-16gb        # today's default is g-8vcpu-32gb
+      image: ubuntu-24-04-x64           # default ubuntu-22-04-x64
       tags: [adhar, adhar-mgmt]         # applied to every droplet, on top of the per-cluster tag
 
-# Both keys below are REQUIRED by config validation, and neither installs
-# anything on this path: the foundation ships as embedded manifests, so the
-# chart coordinates are recorded, printed by --dry-run, and otherwise inert.
-# `clusterConfig: []` and an empty `coreServices` are rejected outright.
+# Config validation requires at least one template with a non-empty
+# `coreServices`, and the chart coordinates install nothing on this path: the
+# foundation ships as embedded manifests, so they are recorded, printed by
+# --dry-run, and otherwise inert. A template's clusterConfig may be empty.
 environmentTemplates:
   nonprod-defaults:
-    clusterConfig:
-      - key: autoScale
-        value: "true"
     coreServices:
       cilium:
         chart:
@@ -208,9 +210,9 @@ environments:
     type: non-production
     provider: digitalocean
     template: nonprod-defaults
-    clusterConfig:
+    clusterConfig:                                # required, and must not be empty
       - { key: name,      value: adhar-mgmt }     # Cilium cluster-mesh name only; the cluster is `adhar` unless --name
-      - { key: nodeSize,  value: s-8vcpu-16gb }   # overrides provider droplet_size for this env
+      - { key: nodeSize,  value: s-8vcpu-16gb }   # overrides workerMachineType for this env
       - { key: nodeCount, value: "3" }            # workers at creation; the autoscaler grows it
       # - { key: kubeVersion,  value: v1.37.0 }   # pin the Kubernetes version for this environment
       # - { key: podCIDR,      value: 10.244.0.0/16 }   # must differ per cluster if you mesh them
@@ -221,6 +223,7 @@ environments:
       maxWorkers: 10
       # everything below is optional; these are the defaults
       nodeGroup: workers
+      scaleUpUtilizationThreshold: "90%"
       scaleDownUtilizationThreshold: "50%"
       scaleDownDelay: 10m
       scaleUpCooldown: 3m
@@ -233,14 +236,17 @@ environments:
 | `globalSettings.defaultHost` | The DNS zone. Every hostname is `<app>.<defaultHost>`; the wildcard certificate covers `*.<defaultHost>`. |
 | `globalSettings.enableHAMode` | Selects the HA manifest variants: ArgoCD application-controller ×2 + redis-ha ×3 + HPAs/PDBs, CNPG clusters at 2 instances, Crossplane HA. |
 | `globalSettings.email` | ACME registration address for Let's Encrypt. |
+| `providers.digitalocean.config.controlPlaneMachineType` / `workerMachineType` | Droplet sizes for the control plane and the workers (defaults `m-4vcpu-32gb` and `g-8vcpu-32gb`). The older single `droplet_size` key is still read. |
 | `providers.digitalocean.primary` | Only the primary cloud's Crossplane provider packages are installed. Each extra upjet family registers hundreds of CRDs (AWS+Azure+GCP ≈ 3 000) and pushed a single control plane into API-server timeouts. |
 | `providers.digitalocean.config.reuse_existing_vpc` | Reuse a VPC whose CIDR matches instead of creating a new one. **Required if you intend to mesh two clusters** (see §4.5). |
 | `providers.digitalocean.config.vpc_cidr` | The VPC range. Clusters that will be meshed must share a VPC; clusters that will not should not overlap. |
-| `clusterConfig.nodeCount` | Workers at **creation**. Re-running `adhar up` adopts existing droplets by name, so keep it equal to the live count when autoscaling is off; with autoscaling on it is only the starting point. |
+| `clusterConfig.nodeSize` (or `machineType`) | Worker size for this environment; wins over `workerMachineType`. |
+| `clusterConfig.nodeCount` | Workers at **creation** (default 2). Re-running `adhar up` adopts existing droplets by name, so keep it equal to the live count when autoscaling is off; with autoscaling on it is only the starting point. |
 | `clusterConfig.kubeVersion` (or `version`) | Pins Kubernetes for this environment. See [version precedence](#kubernetes-version). |
 | `clusterConfig.podCIDR` | Pod network for this cluster. Two clusters in a Cilium mesh **must not overlap**. |
 | `clusterConfig.clusterMeshId` | Cilium cluster ID (1–255), unique per meshed cluster. Paired with the cluster name it forms the mesh identity. |
-| `autoscaling.*` | See [§4.1](#41-autoscaling). `minWorkers`/`maxWorkers` bound the range; the three timing knobs have sane defaults. |
+| `isolation` | `namespace` (default): the environment is a namespace on the one shared platform cluster. `cluster`: it gets a cluster and platform of its own. |
+| `autoscaling.*` | See [§4.1](#41-autoscaling). `minWorkers`/`maxWorkers` bound the range; the thresholds and timing knobs have sane defaults. |
 
 ### Managed Kubernetes (DOKS) instead of droplets
 
@@ -257,10 +263,10 @@ providers:
     clusterMode: managed         # DOKS instead of kubeadm on droplets
 ```
 
-`config.cluster_mode: doks` is the equivalent lower-level spelling; accepted
-values are `compute` (the default, also `droplets` / `self-managed`) and `doks`
-(also `managed`). Anything else is rejected by name rather than silently
-ignored.
+`config.cluster_mode` is read as the same setting and takes the same three
+values — `compute` (the default), `managed`, `provided`. The old spellings
+(`doks`, and any other per-cloud name) are rejected by name rather than silently
+mapped.
 
 **Everything above the cluster is identical.** The same foundation, the same
 GitOps stack, the same packages. What changes is who owns the control plane.
@@ -269,8 +275,8 @@ GitOps stack, the same packages. What changes is who owns the control plane.
 |---|---|---|
 | Control plane | A droplet you pay for and manage | Managed by DigitalOcean, free |
 | Kubernetes version | `globals.DefaultKubernetesVersion`, or your pin | Resolved to a DOKS **version slug** (e.g. `1.33.1-do.3`) |
-| Node scaling | Adhar's node autoscaler adds and drains droplets | DOKS node pools |
-| Upgrades | `adhar upgrade` plus your own kubeadm plan | DigitalOcean's upgrade channel |
+| Node scaling | Adhar's node autoscaler adds and drains droplets; `adhar cluster scale` by hand | DOKS node pools, resized by `adhar cluster scale` (the node autoscaler grows compute mode only) |
+| Kubernetes upgrades | `adhar cluster upgrade` (kubeadm: control plane, then workers) | `adhar cluster upgrade`, through the DOKS API |
 | SSH access to nodes | Yes, Adhar holds the key | No |
 | Token scope needed | droplets, VPC, firewall, LB, volumes, SSH keys, DNS | **plus Kubernetes** |
 
@@ -290,7 +296,7 @@ service implied by the provider (added for AWS/Azure/GCP on 2026-09-17; the
 `useManagedK8s` boolean it replaced was removed on 2026-10-07 and is now
 rejected with an explicit error rather than ignored). `clusterMode: provided`
 is the third option: the cluster already exists and Adhar only installs onto
-it — see [PROVIDER_GUIDE §2.2](PROVIDER_GUIDE.md).
+it — see [Provider guide: `provided`](PROVIDER_GUIDE.md#provided--install-onto-a-cluster-you-already-have).
 
 > The verified run used the **default droplet path**. DOKS mode is exercised by
 > the `Cluster` workload-cluster flow ([§4.4](#44-workload-clusters-doks-through-crossplane)),
@@ -311,8 +317,9 @@ scaled cluster can never skew.
 
 ### Gotchas
 
-- `adhar up -f config.yaml` provisions **every** environment in the file —
-  always pass `--env <name>`. Keep only real environments in the file; a sample
+- `adhar up -f config.yaml` without `--env` brings up **every** environment in
+  the file — namespace environments share one cluster, each `isolation: cluster`
+  environment builds its own. Keep only real environments in the file; a sample
   `staging` block with GCP sizing once created an orphan master droplet before
   failing with `422 invalid size`.
 - `adhar cluster list` and `adhar cluster delete` need `--file <config>`, or
@@ -378,68 +385,41 @@ have an existing admin add you, or federate your IdP
 `https://console.platform.adhar.io`. Every other UI (`argocd.`, `gitea.`,
 `grafana.`, `harbor.`, `nexus.`, …`.platform.adhar.io`) uses the same SSO.
 
-### kubectl with your platform identity (opt-in)
+### kubectl with your platform identity
 
-`adhar auth login` always works against Keycloak, but for the **API server** to
-accept that token the cluster has to be told to trust the realm. That is off by
-default, because switching it on means Keycloak group membership grants
-Kubernetes authority — anyone in `platform-admin` becomes `cluster-admin`. Opt in
-per environment:
-
-Once `adhar get status` shows Keycloak Healthy, add the flags to the control
-plane. They are inserted idempotently into the static pod manifest, and the
-kubelet restarts the apiserver:
-
-```bash
-KEY=~/.adhar/clusters/<env>/id_ed25519
-M=/etc/kubernetes/manifests/kube-apiserver.yaml
-ISSUER=https://keycloak.<your-domain>/realms/adhar
-
-ssh -i "$KEY" root@<control-plane-ip> "
-  for f in \
-    oidc-issuer-url=$ISSUER \
-    oidc-client-id=kubernetes \
-    oidc-username-claim=preferred_username \
-    oidc-username-prefix=oidc: \
-    oidc-groups-claim=groups \
-    oidc-groups-prefix=oidc: ; do
-      n=\${f%%=*}
-      grep -q -- \"--\$n=\" $M || sed -i \"s|    - kube-apiserver|    - kube-apiserver\\n    - --\$f|\" $M
-  done
-  grep -- --oidc $M"
-```
-
-Confirm the issuer is reachable **from the node** first — a hanging endpoint is
-what breaks the apiserver:
+`adhar auth login` always works against Keycloak; for the **API server** to accept
+that token it has to trust the realm, and that means Keycloak group membership
+grants Kubernetes authority — anyone in `platform-admin` becomes
+`cluster-admin`. On a compute-mode cluster `adhar up` sets this up itself, as its
+last step, once Keycloak is serving: the control plane is created pointing at a
+structured authentication file (`/etc/kubernetes/authn/adhar.yaml`), and the
+step writes the realm into it — audiences `kubernetes` (for `adhar auth` tokens)
+and `headlamp` (the token Headlamp forwards), `preferred_username` and `groups`
+claims, both with the `oidc:` prefix. The API server reloads that file without a
+restart. If Keycloak was not ready in time, `adhar up` says so; finish it later
+(it is safe to repeat):
 
 ```bash
-ssh -i "$KEY" root@<control-plane-ip> \
-  "curl -s -o /dev/null -w '%{http_code}\n' $ISSUER/.well-known/openid-configuration"
+adhar cluster oidc adhar -f config.yaml     # the cluster name: `adhar` unless --name was passed
 ```
 
-To undo, delete the lines and the apiserver returns:
-`sed -i '/--oidc-/d' /etc/kubernetes/manifests/kube-apiserver.yaml`.
+Do **not** add the legacy `--oidc-*` flags to the kube-apiserver manifest by
+hand: they conflict with the authentication file, and the command above refuses
+to touch a control plane that carries them.
 
 > **This is a DAY-2 step, not an `adhar up` option — and `oidcAuth: "true"` in
 > `clusterConfig` is rejected for that reason.** Setting `--oidc-issuer-url` while
 > `kubeadm init` runs points the kube-apiserver at a Keycloak that does not exist
 > yet. On a real build the apiserver then never started (0 containers,
 > `https://127.0.0.1:6443/livez` unreachable) and provisioning died at
-> `kubeadm token create`; deleting the `--oidc-*` lines from
-> `/etc/kubernetes/manifests/kube-apiserver.yaml` brought it back in seconds.
-> Kind survives the same flags only because its issuer resolves to `127.0.0.1`
-> and refuses instantly, whereas a cloud hostname left in DNS from a deleted
-> cluster makes discovery hang. Apply the flags once Keycloak is serving.
+> `kubeadm token create`. Kind survives the same flags only because its issuer
+> resolves to `127.0.0.1` and refuses instantly, whereas a cloud hostname left in
+> DNS from a deleted cluster makes discovery hang.
 
-Applying them adds `--oidc-issuer-url`, `--oidc-client-id=kubernetes`,
-`--oidc-username-claim=preferred_username`, `--oidc-groups-claim=groups` and the
-`oidc:` username/group prefixes to the kube-apiserver, which is what makes the
-ClusterRoleBindings the `keycloak` package ships take effect.
-
-The client id is `kubernetes`, not `adhar-cli`: a token from `adhar auth` carries
-`azp: adhar-cli` (who asked for it) but `aud: [kubernetes, account]`, and the API
-server matches the **audience**. Setting `adhar-cli` there rejects every token
-with a bare `Unauthorized`.
+The trust is what makes the ClusterRoleBindings the `keycloak` package ships
+take effect. The API server matches the token's **audience**: a token from
+`adhar auth` carries `azp: adhar-cli` (who asked for it) but
+`aud: [kubernetes, account]`, which is why `kubernetes` is the audience to trust.
 
 | Keycloak group | Kubernetes role |
 |---|---|
@@ -453,24 +433,28 @@ adhar auth login you@example.com --issuer https://keycloak.platform.adhar.io/rea
 kubectl --token "$(adhar auth token)" auth can-i '*' '*'      # yes, for platform-admin
 ```
 
-Two caveats worth knowing. A **managed** control plane (DOKS, EKS, AKS, GKE) does
-not take apiserver flags this way — configure the cloud's own OIDC settings with
+Two caveats worth knowing. A **managed** control plane (DOKS, EKS, AKS, GKE) is
+not configured this way — configure the cloud's own OIDC settings with
 the same claims and prefixes. And the `oidc:` prefixes are not cosmetic: without
 them an OIDC identity could collide with a built-in `system:` user or group,
 which is why the shipped bindings expect them.
 
 ## Agentic platform (Adhar AI)
 
-Adhar AI is **opt-in** and needs two things: the packages enabled, and one LLM
-key. Enabling the packages without the key is a valid state — the seven MCP tool
-servers and the agent runtime come up and report themselves unkeyed.
+Adhar AI needs two things: the packages enabled, and one LLM key. Enabling the
+packages without the key is a valid state — the eight MCP tool servers and the
+agent runtime come up and report themselves unkeyed.
 
 ### 1. Enable the packages
 
 `ai/adhar-ai` is the agent layer; `ai/agentgateway` is the governed data plane
 that serves its LLM and MCP endpoints. **Enable them together** — adhar-ai has no
-LLM path of its own. In your environment's package list (and the matching
-`adhar-appset-<env>.yaml`):
+LLM path of its own. Both are already on in the production profile
+(`adhar-appset-production.yaml`) and off in the local one. To turn them on
+elsewhere, `adhar stack enable adhar-ai agentgateway` edits the profile's
+ApplicationSet and environment config (the stack built into the binary is
+read-only, so first `adhar stack export <dir>` and point `ADHAR_STACK_DIR` at it),
+then `adhar upgrade` pushes it. The entries it sets:
 
 ```yaml
   - name: "adhar-ai"
@@ -528,8 +512,8 @@ curl -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
 | model name matches | goes to |
 |---|---|
 | `claude-*`, `anthropic/*` | hosted Anthropic (`API_KEY`) |
-| `gpt-*`, `o1-*`, `openai/*` | hosted OpenAI (`OPENAI_API_KEY`) |
-| `local/*`, `vllm/*` | the adhar-controlplane `vllm` package, if enabled |
+| `gpt-*`, `o1-*`…`o9-*`, `chatgpt-*`, `openai/*` | hosted OpenAI (`OPENAI_API_KEY`) |
+| `local/*`, `vllm/*` | the adhar-controlplane `llm-d` router in front of vLLM, if enabled |
 
 The agent itself answers on `https://agent.<your-domain>`, and the federated MCP
 endpoint for external agents (Claude Code, IDEs) is `https://mcp.<your-domain>`.
@@ -568,7 +552,7 @@ spec:
 ```
 
 Also mind the model id: only names matching the OpenAI route regex
-(`gpt-*`, `o1-*`, `openai/*`) reach that backend, so on OpenRouter use ids like
+(`gpt-*`, `o1-*`…, `chatgpt-*`, `openai/*`) reach that backend, so on OpenRouter use ids like
 `openai/gpt-4o-mini` rather than `anthropic/claude-3.5-sonnet` — the latter
 matches the Anthropic route and would be sent to Anthropic with the wrong key.
 
@@ -600,8 +584,8 @@ EOF
 kubectl -n adhar-restore-drill get project.kargo.akuity.io               # restored
 
 # environment promotion (Kargo)
-git -C environments commit -am "bump" && git push                        # anything under development/
-kubectl -n adhar-environments get freight,promotion                     # staging auto-promotes; production waits
+git -C environments commit -am "bump" && git push                        # anything under dev/
+kubectl -n adhar-environments get freight,promotion                     # dev and test auto-promote; prod waits
 
 # data plane (vcluster on the control plane) + thin profile
 kubectl apply -f - <<'EOF'
@@ -631,7 +615,7 @@ secrets -p <app>` prints the credentials:
 |----------|-------------------------------------------------------------|-------------------------------------|
 | Coder    | **Keycloak OIDC natively** ("Sign in with Keycloak"); break-glass owner `adhar-admin` | `adhar get secrets -p coder` |
 | Kargo    | Keycloak OIDC natively (UI + CLI)                           | your Keycloak user                  |
-| Plane    | **Keycloak via Gitea** ("Continue with Gitea" → platform Gitea → its Keycloak auth source); CE v1.4.1 has no generic OIDC provider at all, so this is the federation path it does support. Instance admin (email + password) set up automatically as the break-glass account | `adhar get secrets -p plane` |
+| Plane    | **Keycloak OIDC** ("Continue with Keycloak", the only button — the password form is off), added by the platform's own Plane build (`ghcr.io/adhar-io/plane-*`); the local `plane-admin@adhar.local` account is the break-glass instance admin for `/god-mode/` only | `adhar get secrets -p plane` (break-glass) |
 | Airbyte  | Airbyte's own login (`global.auth.enabled`); OIDC is Enterprise-only | `adhar get secrets -p airbyte` |
 | Metabase | Metabase's own login (setup wizard completed automatically; SSO is paid) | `adhar get secrets -p metabase` |
 | Penpot   | **Keycloak OIDC natively** ("Sign in with OpenID"); password login kept | your Keycloak user            |
@@ -641,12 +625,11 @@ secrets -p <app>` prints the credentials:
 
 Every other UI is fronted by oauth2-proxy and needs nothing but your Keycloak
 user. OIDC inside Airbyte and Metabase is a commercial feature of those
-products; the Keycloak front is what enforces platform SSO there. Plane CE
-v1.4.1 ships no OIDC or SAML provider either (`grep -ril oidc /code` in
-`plane-backend:v1.4.1` returns nothing; the only providers in the image are
-email, magic-link, Gitea, GitHub, GitLab and Google), so the platform wires its
-**Gitea** provider to the adhar-controlplane Gitea, whose own sign-in is the Keycloak
-auth source — a Keycloak login inside Plane without a paid edition.
+products; the Keycloak front is what enforces platform SSO there. Plane CE ships
+no OIDC provider at all, so the platform runs its own build of Plane
+(`ghcr.io/adhar-io/plane-{backend,frontend,space,admin,live}`) that adds one; it
+replaced an earlier detour through Gitea's sign-in. Details:
+`platform/stack/packages/application/plane/README.md`.
 
 **Plane showing "No authentication methods available"** is the sign-in screen
 failing to read `GET /api/instances/`. Check that payload through the gateway
@@ -663,16 +646,6 @@ and exits non-zero rather than reporting success, so read its logs
 loads but sign-in POSTs fail, check `plane-app-vars.CORS_ALLOWED_ORIGINS`:
 Plane derives `CSRF_TRUSTED_ORIGINS` from it, and the chart renders it from
 `ingress.appHost` even when the Ingress is disabled.
-
-**Plane's "Continue with Gitea" ending at `error_code=5123`
-(`GITEA_OAUTH_PROVIDER_ERROR`)** means the client secret Plane stores no longer
-matches Gitea's. Gitea regenerates an OAuth2 application's secret on every
-`PATCH /api/v1/user/applications/oauth2/{id}`, and only ever discloses it at
-creation. `plane-instance-setup` probes the stored secret on each run (a token
-exchange with a bogus code: `"invalid client secret"` vs `"client is not
-authorized"`) and re-creates the application when it has gone stale, so a
-re-sync repairs it — `kubectl -n adhar-system logs job/plane-instance-setup`
-says which branch it took.
 
 **ArgoCD "Invalid redirect URL" on Keycloak login** meant ArgoCD's own
 external URL was wrong: the HA install variant shipped
@@ -707,13 +680,14 @@ Do not keep a wildcard record in the platform zone.
 ## 4. Day-2
 
 ```bash
-adhar cluster scale dev --workers 10 -p digitalocean -f config.yaml   # join / drain
+adhar cluster scale adhar --workers 10 -p digitalocean -f config.yaml   # join / drain
+adhar cluster upgrade adhar --version 1.37.2 -p digitalocean -f config.yaml   # Kubernetes, kubeadm
 adhar upgrade --yes                        # re-render foundation + push changed stack
 adhar upgrade --diff-only                  # preview what would be pushed
 adhar up -f config.yaml --env dev --recreate --force   # delete + fresh cluster
 ```
 
-`credential-rotation` (enabled in production) rotates the Gitea admin
+`adhar-credential-rotation` (enabled in production) rotates the Gitea admin
 password; the platform reads it from the `gitea-credential` Secret everywhere
 (`adhar get secrets` shows the current one).
 
@@ -732,7 +706,8 @@ version (`ghcr.io/adhar-io/adhar:<version>`; development builds track
 `:latest`) and keeps reconciling the platform with *that* release's manifests
 — to exercise unreleased foundation/controller code on a cloud cluster, park
 it (`kubectl -n adhar-system scale deploy adhar-controller-manager --replicas=0`)
-and run `adhar controller --platform-name <env>` from the checkout, or push a
+and run `adhar controller --kubeconfig ~/.adhar/clusters/adhar/kubeconfig` from
+the checkout (the `AdharPlatform` is named `adhar`), or push a
 dev image to the platform Harbor and point the Deployment at it.
 
 **Crossplane cloud providers.** Only the platform's own cloud gets its
@@ -768,21 +743,23 @@ environments:
       maxWorkers: 10
       # Everything below is optional; these are the defaults.
       nodeGroup: workers
+      scaleUpUtilizationThreshold: "90%"
       scaleDownUtilizationThreshold: "50%"
       scaleDownDelay: 10m
       scaleUpCooldown: 3m
 ```
 
-**Scale up** — one droplet at a time, when a pod is `Pending` with
+**Scale up** has two triggers. First, utilisation: requested CPU **or** memory
+at or above `scaleUpUtilizationThreshold` (`"90%"` by default) adds a worker
+before anything is Pending. Second, the backstop: a pod `Pending` with
 `PodScheduled=False/Unschedulable` *and* the scheduler blamed capacity
-("Insufficient cpu/memory/pods", "Too many pods", or **"exceed max volume
-count"**). That last one is the constraint that actually binds on DigitalOcean:
-a droplet accepts only **7 attached block-storage volumes**, so a full
-catalogue exhausts attachment slots long before CPU or memory — on a 3-worker
-cluster the first thing to go Pending is every StatefulSet with a PVC. A fresh
-droplet brings seven more slots, so it is a real capacity signal, unlike a
-zone-pinned volume ("volume node affinity conflict"), which another identical
-droplet would not fix and which is therefore ignored.
+("Insufficient cpu/memory/pods", "Too many pods", or "exceed max volume
+count"). That last one was the constraint that bound the verified run: a droplet
+accepts only **7 attached block-storage volumes**, and with block storage as
+the default class a full catalogue exhausted attachment slots long before CPU or
+memory. The default class is node-local (`adhar-local`) now, so it only fires
+for volumes that ask for a block class (`adhar-block` / `do-block-storage`). A zone-pinned volume ("volume node
+affinity conflict") is ignored: another identical droplet would not fix it.
 
 A new worker joins with the taint `node.adhar.io/csi-not-ready=:NoSchedule`
 (kubelet `--register-with-taints`, set by the same join path) and the
@@ -838,14 +815,16 @@ picked (DaemonSet pods do not count as load), cordoned and drained through the
 eviction API so PodDisruptionBudgets are honoured (5-minute timeout), then the
 droplet is deleted and the Node object removed. A node is skipped when it
 hosts a pod with a ReadWriteOnce volume (the block-storage volume is attached
-to that droplet) or a pod no controller would recreate. Never below
+to that droplet) or a pod no controller would recreate, and a node that holds
+any node-local (`adhar-local`) PersistentVolume is never a candidate at all,
+wherever its pod currently is — that volume is the droplet's own disk. Never below
 `minWorkers`, and never while a node was added or removed inside the last
 `scaleDownDelay`.
 
 Watch it:
 
 ```bash
-kubectl -n adhar-system get adharplatform dev -o jsonpath='{.status.autoscaling}' | jq
+kubectl -n adhar-system get adharplatform adhar -o jsonpath='{.status.autoscaling}' | jq
 kubectl -n adhar-system get events --field-selector reason=ScalingUp,reason=ScalingDown
 ```
 
@@ -872,14 +851,15 @@ new count (keep it inside `min`/`max`, or the autoscaler will pull it back).
 ### 4.2 One namespace for the platform
 
 Every platform package installs into `adhar-system` — including the former
-hold-outs (Kubeflow Pipelines, cosign), whose charts and
-kustomize bases are re-rendered for it at generation time. The only namespaces
-the platform creates elsewhere are Kargo `Project` namespaces
-(`adhar-environments`; Kargo requires one per Project), data-plane vclusters
-(`dp-<name>`), and `kpack-system` for buildpack: kpack and cosign both hardcode
-`Secret/webhook-certs` in their binaries, and two knative webhooks cannot share
-one Secret. Application environments you create get their own
-namespaces; platform components never do (ADR-0011).
+hold-outs (Kubeflow Pipelines, and buildpack/kpack since 2026-09-19), whose
+charts and kustomize bases are re-rendered for it at generation time. The only
+namespaces the platform creates elsewhere are Kargo `Project` namespaces
+(`adhar-environments`; Kargo requires one per Project) and data-plane vclusters
+(`dp-<name>`). kpack and cosign both hardcode `Secret/webhook-certs` in their
+binaries and so cannot share a namespace, which is why `cosign` is disabled in
+both profiles and image signatures are enforced by Kyverno instead. Application
+environments you create get their own namespaces; platform components never do
+(ADR-0011).
 
 ### 4.3 Observability of the platform itself
 
@@ -911,10 +891,10 @@ spec:
   crossplane:
     compositionRef: {name: cluster-digitalocean-doks}
   parameters:
-    provider: DigitalOcean
+    provider: DIGITALOCEAN_DOKS
     region: blr1
     version: "1.36.3-do.4"          # a slug DO currently offers — they expire
-    nodePools: [{name: default, size: s-2vcpu-4gb, count: 2}]
+    nodePools: [{name: default, instanceType: s-2vcpu-4gb, count: 2}]
 EOF
 
 kubectl -n adhar-scratch get cluster wl-blr1 -w
@@ -987,7 +967,7 @@ purpose earlier and volumes of a cluster adhar never saw deleted (still recorded
 as running on this machine, but no longer listed by DigitalOcean, whose cluster
 listing answers without an error when its droplet half failed): those need a
 confirmation typed at a terminal. Omitting `--env` tears down
-**every** environment in the file. `adhar cluster delete dev --force -f
+**every** environment in the file. `adhar cluster delete adhar --force -f
 config.yaml` still deletes the cluster's volumes together with the droplets,
 without listing them.
 
@@ -1000,8 +980,8 @@ reference run uses `do-config.yaml` beside the repo.
 # 0. Token. A scoped token is fine — see §0 for why `doctl account get` lies.
 export DIGITALOCEAN_ACCESS_TOKEN="dop_v1_…"     # DIGITALOCEAN_TOKEN also accepted
 
-# 1. Provision. --env is NOT optional: without it EVERY environment in the file
-#    is provisioned. ~13 min to a usable platform.
+# 1. Provision. Without --env EVERY environment in the file is brought up
+#    (namespace environments on one shared cluster). ~13 min to a usable platform.
 ./adhar up -f ../do-config.yaml --env dev --dry-run    # resolves config, creates nothing
 ./adhar up -f ../do-config.yaml --env dev
 
@@ -1015,12 +995,15 @@ kubectl get nodes
 kubectl -n adhar-system get applications.argoproj.io
 ```
 
-**The cluster is named after the environment.** It is `dev`, not the
-`clusterConfig.name` value — `adhar cluster list/scale/delete` all want `dev`.
+**The cluster is named `adhar`** (or whatever `--name` says), not after the
+`clusterConfig.name` value, which is only the Cilium mesh name —
+`adhar cluster list/scale/delete` all want `adhar`. Only a run that builds
+several clusters at once (more than one `isolation: cluster` environment)
+suffixes the environment: `adhar-<env>`, or `<name>-<env>` with `--name`.
 Passing the `clusterConfig.name` gives `cluster "…" not found in any configured
 provider`, which reads like a credentials problem and is not one.
 
-Two day-2 steps are **not** part of `adhar up`, by design:
+Two day-2 steps may still be needed after `adhar up`:
 
 ```bash
 # Agentic features (Adhar AI). Without a key the AI packages come up unkeyed and
@@ -1032,22 +1015,25 @@ ADHAR_AI_LLM_PROVIDER=openrouter hack/seed-adhar-ai-llm.sh
 # answers every `local/*` model name.
 ADHAR_AI_LLM_PROVIDER=local hack/seed-adhar-ai-llm.sh
 
-# kubectl as your platform identity (apiserver OIDC). MUST be applied after
-# Keycloak is serving — `oidcAuth: "true"` at creation time is REJECTED, because
-# pointing --oidc-issuer-url at a Keycloak that does not exist yet stops the
-# apiserver starting at all. See §"kubectl with your platform identity".
+# kubectl as your platform identity (apiserver OIDC). `adhar up` does this as
+# its last step once Keycloak is serving; if it reported Keycloak not ready yet:
+adhar cluster oidc adhar -f ../do-config.yaml
+# `oidcAuth: "true"` at creation time is REJECTED, because pointing the apiserver
+# at a Keycloak that does not exist yet stops it starting at all.
+# See §"kubectl with your platform identity".
 ```
 
 **Check `autoscaling.maxWorkers` before you provision.** The reference config
-ships a deliberately small default — `minWorkers: 2`, `maxWorkers: 4`,
-`nodeCount: 2` — so an idle platform costs little. The trade-off is
-DigitalOcean's ceiling of **7 block-storage attachments per droplet**: 4 workers
-hold 28, and the full catalogue (every stateful package on) needs roughly 40, so
-a full-profile cluster left at 4 leaves StatefulSet databases Pending with
-`exceed max volume count`. Raise `maxWorkers` (10 was the verified full-profile
-value) before provisioning everything, or enable packages selectively.
+(`examples/digitalocean-config.yaml`) ships a deliberately small range —
+`minWorkers: 2`, `maxWorkers: 4`, `nodeCount: 2` (3 for `prod`) — so an idle
+platform costs little, and the autoscaler stops at `maxWorkers` whatever is
+Pending. The 7-attachments-per-droplet wall that set the verified run's size
+(it needed ≥ 10 workers) no longer applies, because the default StorageClass is
+node-local; size `maxWorkers` for CPU and memory instead, or enable packages
+selectively.
 
-**`-f` means `--file` on every command that takes one.** Passing `--file` is what
+**`-f` means `--file` on every command that takes one** (on `adhar cluster
+delete` too; `--force` there has no short form). Passing `--file` is what
 makes `adhar down` look at the cloud at all: with no configuration file it only
 ever inspects the local Kind cluster, so on a cloud environment it would delete
 nothing.
@@ -1123,23 +1109,15 @@ someone else, so the browser shows a stranger's certificate.
 - Loki stores chunks in RustFS (`loki` bucket) with raised ingestion limits
   (32 MB/s, 64 MB burst, 8 MB per stream); the chart default of 4 MB/s dropped
   lines from the busier namespaces ("ingestion rate limit exceeded").
-- PostHog runs `posthog/posthog:latest`, which tracks PostHog master; its
-  ClickHouse migrations need the ClickHouse release master runs (26.6.x — the
-  chart default 23.9 stops after three migrations), Kafka *named collections*
-  (`msk_cluster`, `warpstream_*`, pointed at the platform Kafka) and a
-  `named_collection_control` grant for the chart's `admin` user, plus every
-  named cluster the migrations address declared in `remote_servers`. All of it
-  lives in `application/posthog/values.yaml`; `bin/migrate` runs the ClickHouse
-  step in the background, so its error is only visible by running
+- PostHog ran `posthog/posthog:latest` on the verified run, which tracks PostHog
+  master; its ClickHouse migrations need the ClickHouse release master runs, Kafka
+  *named collections* pointed at the platform Kafka and a
+  `named_collection_control` grant, all of which live in
+  `application/posthog/values.yaml`. The image is now pinned by digest (the
+  build verified on 2026-10-04) rather than `:latest`, so a pod restart can no
+  longer take a different build. `bin/migrate` runs the ClickHouse step in the
+  background, so its error is only visible by running
   `python manage.py migrate_clickhouse` by hand in a copy of the migrate Job.
-  Set `DEPLOYMENT=hobby` (values `env`) so `bin/migrate` skips the
-  PostHog-Cloud-only `setup_tasks_oauth`/Temporal steps. Two things were still
-  open when the verification cluster was torn down: the chart's
-  `posthog-plugins` Deployment starts `./bin/plugin-server`, which no longer
-  exists in `posthog/posthog:latest` (the plugin server needs its own
-  command/image), and `posthog-web` was OOM-killed (exit 137) without a
-  memory request — give it 2 GiB. Pinning the app image to a release instead
-  of `:latest` would make all of this reproducible.
 - The console image polls the API with HTTP/2 and logs
   `upstream error … GOAWAY` when the API server closes idle connections; the
   UI recovers on the next poll. Fix belongs to the console image (retry on
@@ -1155,11 +1133,11 @@ someone else, so the browser shows a stranger's certificate.
 
 | Resource | Name / shape | Notes |
 |---|---|---|
-| Droplets | `adhar-<cluster>-master-<n>`, `adhar-<cluster>-workers-<n>` (`<cluster>` is `adhar` unless `--name` is passed) | Ubuntu 24.04, size from `nodeSize`/`droplet_size`. Tagged `adhar`, the provider `tags`, a per-cluster tag `adhar-cluster-<cluster>` and a role tag. |
+| Droplets | `<cluster>-cp-<n>`, `<cluster>-workers-<n>` (`<cluster>` is `adhar` unless `--name` is passed); a cluster built before simple names keeps `adhar-<cluster>-master-<n>` / `adhar-<cluster>-workers-<n>` | The `image` setting (default Ubuntu 22.04, `ubuntu-22-04-x64`; the example config sets 24.04), sizes from `controlPlaneMachineType` / `workerMachineType` / `nodeSize`. Tagged `adhar`, the provider `tags`, a per-cluster tag `adhar-cluster-<cluster>` and a role tag (`adhar-role-master` / `adhar-role-worker`). |
 | VPC | `adhar-<cluster>-vpc`, or an existing one when `reuse_existing_vpc: true` | CIDR from `vpc_cidr`. Meshed clusters must share it. |
 | Firewall | `adhar-<cluster>-fw` | Opens the Kubernetes API, node ports and — for a mesh — VXLAN 8472/udp across the VPC CIDR. |
 | Load balancer | one, created by the DO cloud-controller-manager for the Cilium Gateway Service | Ports 80/443. Its IP is what every DNS record points at. |
-| Block volumes | `pvc-<uuid>`, tagged `adhar-cluster-<cluster>` | ~55 for the full profile. **7 per droplet maximum.** |
+| Block volumes | `pvc-<uuid>`, tagged `adhar-cluster-id:<install id>` (the CSI driver's `--do-tag`; clusters from before install ids used `adhar-cluster-<cluster>`) | Only claims that ask for a block class (`adhar-block` / `do-block-storage`) — the default class is node-local `adhar-local`. The verified run, with block storage as the default, made ~55. **7 per droplet maximum.** |
 | SSH key | `adhar-<cluster>` | Private half at `~/.adhar/clusters/<cluster>/id_ed25519`; also mirrored into the cluster as `adhar-cluster-ssh` so the node autoscaler can `kubeadm join` new workers. |
 | DNS records | one `A` per platform hostname, plus ACME `TXT` during issuance | Written by external-dns with `--txt-owner-id=adhar-<defaultHost, dots as dashes>`, policy `upsert-only`. |
 

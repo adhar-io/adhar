@@ -5,7 +5,7 @@ metadata:
     Golden path: a production-quality Go HTTP microservice with health/ready
     endpoints, graceful shutdown, a distroless multi-stage Dockerfile,
     hardened Kubernetes manifests (probes, resources, securityContext),
-    Gateway API routing, and the paved-road CI stub (ADR-0018).
+    Gateway API routing, and the paved-road CI stub.
   name: microservice
   title: Golden Path - Go Microservice
 spec:
