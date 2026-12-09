@@ -136,7 +136,7 @@ func TestTheStackApplyInstallsTheApplicationSetSource(t *testing.T) {
 	if !strings.Contains(s, `filepath.Join(r.StackDir, "adhar-appset-source.yaml")`) {
 		t.Error("applyPlatformStack no longer applies adhar-appset-source.yaml; Marketplace commits would never reach the cluster")
 	}
-	if !strings.Contains(s, "kept, err := InjectMergedPlatformAppSet(stagedSrc, r.StackDir, provider, head, fallbackBase, AIAppSetToggles(r.Config))") {
+	if !strings.Contains(s, "kept, err := InjectMergedPlatformAppSet(stagedSrc, r.StackDir, provider, head, fallbackBase, r.PlatformAppSetToggles(ctx))") {
 		t.Error("seeding no longer commits the ApplicationSet, merged with Gitea's copy, into the packages repo")
 	}
 }

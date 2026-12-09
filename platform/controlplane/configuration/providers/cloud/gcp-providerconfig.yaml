@@ -7,8 +7,9 @@ kind: ClusterProviderConfig
 metadata:
   name: default
 spec:
-  # projectID is required by the GCP provider; the platform injects the active
-  # project at credential-discovery time. Leave empty to source from the secret.
+  # projectID is REQUIRED by the GCP provider (it does not fall back to the
+  # key's project_id). The controller fills it from the project_id of the
+  # gcp-credentials key when it applies this file (withGCPProject, crossplane.go).
   projectID: ""
   credentials:
     source: Secret

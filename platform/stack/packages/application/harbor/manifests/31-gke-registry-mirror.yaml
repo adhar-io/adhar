@@ -1,0 +1,95 @@
+# Let a GKE node pull what the platform builds into Harbor.
+#
+# 30-node-registry-trust.yaml teaches containerd through certs.d, which works
+# on every node the platform builds itself (Kind, and kubeadm cloud-init sets
+# `config_path`). A GKE node is not ours: its containerd (2.4 on COS) keeps
+# the legacy CRI `registry.mirrors` table and NO `config_path`, so certs.d is
+# never read, and an image tagged
+# harbor-core.adhar-system.svc.cluster.local/library/<app> failed with
+# `no such host` — no platform-built image had ever run on GKE (preview
+# environments, 2026-12-09).
+#
+# What GKE's config DOES read is `imports = ['/etc/containerd/conf.d/*.toml']`,
+# and containerd deep-merges an import (verified on a GKE node: the docker.io
+# mirror, CNI bin_dirs and runc options all survived). containerd 2.x has no
+# per-registry TLS in that legacy form, so the internal CA cannot be attached;
+# instead the mirror is Harbor's PUBLIC name, whose certificate the node
+# already trusts. Image references stay as they are; the pull credentials the
+# kubelet sends carry no server address, so containerd sends them to the
+# mirror too and private projects keep working.
+#
+# The drop-in is written once and containerd restarted ONLY when its content
+# changes (running containers are not touched by a containerd restart). /etc
+# on COS is a tmpfs, so a reboot drops the file; this pod starts again and
+# puts it back. Scheduled only on GKE nodes: anywhere else certs.d already
+# works, and nothing else should get a privileged host-PID pod.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: harbor-gke-registry-mirror
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: harbor-gke-registry-mirror
+    app.kubernetes.io/part-of: harbor
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: harbor-gke-registry-mirror}
+  updateStrategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 1}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: harbor-gke-registry-mirror}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: cloud.google.com/gke-nodepool, operator: Exists}
+      hostPID: true
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: system-node-critical
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: mirror
+          image: docker.io/library/busybox:1.37
+          env:
+            - {name: REGISTRY_HOST, value: harbor-core.adhar-system.svc.cluster.local}
+            # Rewritten to harbor.<domain> (and its port, if not 443) when the
+            # stack is seeded.
+            - {name: PUBLIC_ENDPOINT, value: "https://harbor.adhar.localtest.me:8443"}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              CFG=/host/etc/containerd/config.toml
+              DROPIN=/host/etc/containerd/conf.d/adhar-harbor.toml
+              while true; do
+                if grep -Eq "^[[:space:]]*config_path[[:space:]]*=[[:space:]]*['\"][^'\"]+" "$CFG"; then
+                  echo "$(date -u +%FT%TZ) containerd reads certs.d on this node; 30-node-registry-trust covers it"
+                elif ! grep -q "/etc/containerd/conf.d/\*.toml" "$CFG"; then
+                  echo "$(date -u +%FT%TZ) containerd imports no conf.d drop-ins here; cannot add the Harbor mirror"
+                else
+                  WANT=$(printf 'version = 2\n[plugins."io.containerd.grpc.v1.cri".registry.mirrors."%s"]\n  endpoint = ["%s"]\n' "$REGISTRY_HOST" "$PUBLIC_ENDPOINT")
+                  if [ "$(cat "$DROPIN" 2>/dev/null)" != "$WANT" ]; then
+                    mkdir -p "$(dirname "$DROPIN")" && printf '%s\n' "$WANT" > "$DROPIN.tmp" && mv "$DROPIN.tmp" "$DROPIN"
+                    if nsenter -t 1 -m -u -i -n -p -- systemctl restart containerd; then
+                      echo "$(date -u +%FT%TZ) containerd now mirrors $REGISTRY_HOST to $PUBLIC_ENDPOINT"
+                    else
+                      echo "$(date -u +%FT%TZ) restarting containerd failed; retrying"; rm -f "$DROPIN"
+                    fi
+                  fi
+                fi
+                sleep 300
+              done
+          volumeMounts:
+            - {name: containerd, mountPath: /host/etc/containerd}
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 32Mi}
+          securityContext:
+            privileged: true
+      volumes:
+        - name: containerd
+          hostPath: {path: /etc/containerd, type: Directory}

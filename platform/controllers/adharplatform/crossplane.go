@@ -3,10 +3,13 @@ package adharplatform
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"adhar-io/adhar/platform/controlplane"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -346,6 +350,9 @@ func (r *AdharPlatformReconciler) applyCloudProviders(ctx context.Context, fsys 
 		}
 		return fmt.Errorf("reading %s: %w", pc, err)
 	}
+	if family == "gcp" {
+		data = r.withGCPProject(ctx, data)
+	}
 	if err := r.applyManifestStrict(ctx, data, resource, "ProviderConfig:"+family); err != nil {
 		return fmt.Errorf("applying %s ProviderConfig (provider CRDs may not be registered yet): %w", family, err)
 	}
@@ -392,4 +399,46 @@ func allXRDsEstablished(items []unstructured.Unstructured) bool {
 		}
 	}
 	return true
+}
+
+// gcpCredentialsSecret is where the CLI stores the service-account key the
+// GCP provider family authenticates with (gcp-providerconfig.yaml references it).
+const gcpCredentialsSecret = "gcp-credentials"
+
+// withGCPProject fills the GCP ClusterProviderConfig's projectID from the
+// project the service-account key belongs to. The provider REQUIRES it — it
+// does not fall back to the key's project_id — and every GCP managed resource
+// otherwise fails to observe with "project: required field is not set", so a
+// DataPlane in composite mode never got a cluster (GKE, 2026-12-09). A missing
+// or unreadable key leaves the manifest as shipped and says why.
+func (r *AdharPlatformReconciler) withGCPProject(ctx context.Context, data []byte) []byte {
+	logger := log.FromContext(ctx)
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: globals.AdharSystemNamespace, Name: gcpCredentialsSecret}, secret); err != nil {
+		logger.Info("GCP ProviderConfig applied without a project: credentials Secret unreadable", "secret", gcpCredentialsSecret, "error", err.Error())
+		return data
+	}
+	project := gcpProjectOf(secret.Data["credentials"])
+	if project == "" {
+		logger.Info("GCP ProviderConfig applied without a project: the credentials carry no project_id", "secret", gcpCredentialsSecret)
+		return data
+	}
+	return setGCPProject(data, project)
+}
+
+// gcpProjectOf returns the project_id of a service-account key, or "".
+func gcpProjectOf(key []byte) string {
+	var k struct {
+		ProjectID string `json:"project_id"`
+	}
+	if json.Unmarshal(key, &k) != nil {
+		return ""
+	}
+	return k.ProjectID
+}
+
+// setGCPProject replaces the ProviderConfig's `projectID:` value.
+func setGCPProject(data []byte, project string) []byte {
+	re := regexp.MustCompile(`(?m)^(\s*projectID:)\s*.*$`)
+	return re.ReplaceAll(data, []byte("${1} "+strconv.Quote(project)))
 }

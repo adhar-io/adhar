@@ -18,6 +18,7 @@ package dataplane
 
 import (
 	"context"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -57,7 +58,7 @@ func (r *DataPlaneReconciler) ensureAgents(ctx context.Context, dp *v1alpha1.Dat
 	healthy := 0
 	for i := range apps.Items {
 		app := &apps.Items[i]
-		if !applicationTargetsCluster(app, dp.Status.ArgoCDCluster) && !applicationTargetsCluster(app, dp.Name) {
+		if !applicationTargetsCluster(app, dp.Status.ArgoCDCluster, registeredServer(secret)) && !applicationTargetsCluster(app, dp.Name, "") {
 			continue
 		}
 		targeted++
@@ -82,13 +83,25 @@ func applicationDestination(u *unstructured.Unstructured) (server, name, namespa
 }
 
 // applicationTargetsCluster reports whether an Application is destined for the
-// given ArgoCD cluster (by name or server URL).
-func applicationTargetsCluster(u *unstructured.Unstructured, cluster string) bool {
-	if cluster == "" {
-		return false
+// given ArgoCD cluster, by its name or by the server URL it is registered
+// under. The workload ApplicationSet targets planes by SERVER (`{{ .server }}`
+// from the cluster generator) and sets no destination name, so matching on the
+// name alone found no app on any plane: AgentsReady passed with nothing
+// checked while a plane's agents were Degraded, and the fleet showed 0 apps.
+func applicationTargetsCluster(u *unstructured.Unstructured, cluster, server string) bool {
+	destServer, name, _ := applicationDestination(u)
+	if cluster != "" && (name == cluster || destServer == cluster) {
+		return true
 	}
-	server, name, _ := applicationDestination(u)
-	return name == cluster || server == cluster
+	return server != "" && strings.TrimSuffix(destServer, "/") == strings.TrimSuffix(server, "/")
+}
+
+// registeredServer is the server URL of an ArgoCD cluster Secret.
+func registeredServer(secret *corev1.Secret) string {
+	if secret == nil {
+		return ""
+	}
+	return string(secret.Data["server"])
 }
 
 // applicationHealthy reports whether an Application's health status is Healthy.

@@ -175,9 +175,11 @@ spec:
                   {{ $k }}: {{ quote $v }}
                 {{- end }}
                 {{- end }}
+              # A namespaced (.m) MR writes its connection Secret into its OWN
+              # namespace (the XR's); the ref takes a name only, and a namespace
+              # here fails strict decoding, so the XR composes nothing.
               writeConnectionSecretToRef:
                 name: {{ quote $secretName }}
-                namespace: {{ quote $secretNamespace }}
               providerConfigRef:
                 name: {{ quote $providerConfig }}
                 kind: ClusterProviderConfig
@@ -281,13 +283,17 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource -}}
+            {{- /* A DataPlane registers the cluster itself, with a token of its own
+                   on the plane; a second registration for the same server and
+                   adhar.io/cluster would make every workload app twice. */ -}}
+            {{- $dataPlane := dig "metadata" "labels" "adhar.io/dataplane" "" $xr -}}
             {{- $observed := default (dict) .observed.resources -}}
             {{- $cluster := dig "eks-cluster" "resource" (dict) $observed -}}
             {{- $at := dig "status" "atProvider" (dict) $cluster -}}
             {{- $endpoint := dig "endpoint" "" $at -}}
             {{- $caList := dig "certificateAuthority" (list) $at -}}
             {{- $extName := dig "metadata" "annotations" "crossplane.io/external-name" $xr.metadata.name $cluster -}}
-            {{- if and $endpoint $caList }}
+            {{- if and $endpoint $caList (not $dataPlane) }}
             {{- $caData := dig "data" "" (index $caList 0) }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -320,3 +326,9 @@ spec:
                 name: kubernetes-provider
                 kind: ClusterProviderConfig
             {{- end }}
+
+    # Without this step Crossplane marks no composed resource ready, and the
+    # XR stays Ready=False for ever however healthy everything it composed is.
+    - step: automatically-detect-ready-composed-resources
+      functionRef:
+        name: function-auto-ready

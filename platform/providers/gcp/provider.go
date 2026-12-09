@@ -20,6 +20,7 @@ import (
 	"cloud.google.com/go/compute/apiv1/computepb"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
+	"google.golang.org/api/cloudresourcemanager/v1"
 	"google.golang.org/api/container/v1"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
@@ -347,6 +348,10 @@ type Provider struct {
 
 	// containerService drives the managed (GKE) mode.
 	containerService *container.Service
+
+	// testPermissions answers projects.testIamPermissions (preflight.go); nil
+	// = cannot be asked, and the preflight says so instead of passing.
+	testPermissions func(ctx context.Context, permissions []string) ([]string, error)
 
 	// volumeAPI, when set, replaces the disk and instance clients for the
 	// volume step (volumes.go). Tests set it.
@@ -681,6 +686,20 @@ func NewProvider(config *Config) (*Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create GKE client: %w", err)
 	}
+	// A client that cannot be built only costs the preflight its permission
+	// check; it never stops the provider.
+	var testPermissions func(context.Context, []string) ([]string, error)
+	if crm, crmErr := cloudresourcemanager.NewService(ctx, opts...); crmErr == nil {
+		projectID := config.ProjectID
+		testPermissions = func(ctx context.Context, perms []string) ([]string, error) {
+			resp, err := crm.Projects.TestIamPermissions(projectID,
+				&cloudresourcemanager.TestIamPermissionsRequest{Permissions: perms}).Context(ctx).Do()
+			if err != nil {
+				return nil, err
+			}
+			return resp.Permissions, nil
+		}
+	}
 
 	snapshotClient, err := compute.NewSnapshotsRESTClient(ctx, opts...)
 	if err != nil {
@@ -710,6 +729,7 @@ func NewProvider(config *Config) (*Provider, error) {
 		imageClient:            imageClient,
 		instanceClient:         instanceClient,
 		containerService:       containerService,
+		testPermissions:        testPermissions,
 		snapshotClient:         snapshotClient,
 		clusters:               make(map[string]*ClusterInfrastructure),
 		resourceTrackers:       make(map[string]*ResourceTracker),

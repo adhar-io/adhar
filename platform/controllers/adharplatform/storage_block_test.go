@@ -276,7 +276,8 @@ func TestAdharBlockResolvesOnEveryKindOfCluster(t *testing.T) {
 }
 
 // Through the reconciler: the alias appears where no integration made the
-// class (Civo compute and managed, a managed GKE, a provided cluster, Kind),
+// class (Civo compute and managed, a provided cluster, Kind; a managed GKE
+// gets a pd-standard class of its own, TestGKEBlockStorageStaysOffTheSSDQuota),
 // copies the default class, and never takes the name on a self-managed cloud.
 func TestTheBlockClassAliasFollowsTheClusterSpec(t *testing.T) {
 	ctx := context.Background()
@@ -287,7 +288,6 @@ func TestTheBlockClassAliasFollowsTheClusterSpec(t *testing.T) {
 	}{
 		{"civo", "civo", "compute", true},
 		{"civo", "civo", "managed", true},
-		{"gke", "gcp", "managed", true},
 		{"aws", "aws", "provided", true},
 		{"kind", "kind", "", true},
 		{"gke", "gcp", "compute", false},

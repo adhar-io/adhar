@@ -62,7 +62,11 @@ expanded.
 
 ### 1.3 IAM roles
 
-Grant all four. The last one is the one that is easy to miss and the one whose
+Grant all four, and `roles/container.admin` as well for `clusterMode: managed`
+(GKE). The preflight asks GCP which of the permissions the chosen mode's create
+uses the account holds (`projects.testIamPermissions`) and refuses before
+anything is created, naming each missing permission and the role that grants
+it. The last of the four is the one that is easy to miss and the one whose
 absence is hardest to read, because the resulting error blames the API rather
 than the role:
 
@@ -83,6 +87,7 @@ done
 | `roles/compute.admin` | Instances, disks, networks, subnets, firewall rules, addresses, forwarding rules, health checks, backend services |
 | `roles/dns.admin` | external-dns writes one record per app; cert-manager writes the ACME TXT records |
 | `roles/iam.serviceAccountUser` | Needed when the nodes themselves run as a service account |
+| `roles/container.admin` | **`clusterMode: managed` only.** Creates, upgrades and deletes the GKE cluster, and — through GKE's IAM authorizer — lets `adhar up` install the platform's CRDs and cluster-wide RBAC inside it. `roles/container.clusterAdmin` is not enough: it manages clusters but cannot write inside them |
 | `roles/serviceusage.serviceUsageAdmin` | Lets the account enable and read the APIs below. Without it, `gcloud services enable` fails with `PERMISSION_DENIED: serviceusage.services.enable` while `gcloud services list` fails with `AUTH_PERMISSION_DENIED` — both of which read like the API is off rather than the role being absent |
 
 **How to tell the two apart.** The distinction matters because the remedy is

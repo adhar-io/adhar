@@ -752,3 +752,30 @@ func TestCommunityNeo4jShipsNoMetricsSettings(t *testing.T) {
 			`crash-loops, so the metrics parameter must be gated on an Enterprise image`)
 	}
 }
+
+// A single-instance CNPG cluster's primary PDB (minAvailable 1) can never be
+// met, so it blocked every voluntary drain: the first GKE node-pool update
+// waited GKE's hour per node on it. One instance has nothing for a PDB to
+// protect; HA clusters keep CNPG's. Verified with `crossplane render` for
+// replicas 0 (enablePDB: false) and 1 (absent).
+func TestASingleInstanceDatabaseDoesNotBlockNodeDrains(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(controlPlaneDir(t), "compositions/database/local-cnpg.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := withoutComments(string(b))
+	i := strings.Index(s, "{{- if eq $instances 1 }}")
+	if i < 0 {
+		t.Fatal("compositions/database/local-cnpg.yaml no longer special-cases a single instance")
+	}
+	end := strings.Index(s[i:], "{{- end }}")
+	if end < 0 || !strings.Contains(s[i:i+end], "enablePDB: false") {
+		t.Error("a single-instance cluster keeps CNPG's primary PDB, which no drain can satisfy")
+	}
+	if strings.Count(s, "enablePDB:") != 1 {
+		t.Error("enablePDB is set outside the single-instance branch; HA clusters must keep their PDB")
+	}
+	if !strings.Contains(s, "$instances := add 1 (int (dig \"replicas\" 0 $p))") {
+		t.Error("$instances is no longer 1 + replicas; the single-instance test no longer means one instance")
+	}
+}

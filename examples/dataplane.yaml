@@ -6,7 +6,11 @@
 #   vcluster  — the controller creates a virtual cluster on this platform's own
 #               nodes. Cheapest; shares the host's kernel and nodes.
 #   composite — the controller creates a Cluster XR, so Crossplane
-#               builds a real cloud cluster (see cluster.yaml).
+#               builds a real cloud cluster (see cluster.yaml). The cloud's
+#               kubeconfig is used once, to create the controller's own
+#               ServiceAccount on the plane (`<name>-access`); GKE's carries
+#               no credential, so the controller adds a Google token from the
+#               `gcp-credentials` Secret. EKS is not supported yet.
 #   adopt     — the cluster already exists; point at a kubeconfig Secret. This
 #               is the data-plane equivalent of `clusterMode: provided`.
 #

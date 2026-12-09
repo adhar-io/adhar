@@ -1,6 +1,6 @@
 # ADR-0010: Observability — OpenTelemetry collection, Grafana LGTM storage, hub-and-spoke at scale
 
-**Status**: Accepted (hub topology lands in Roadmap Phase 2) · **Date**: 2026-07
+**Status**: Accepted (hub topology lands in Roadmap Phase 2); tenancy amended by [ADR-0031](0031-observability-tenancy.md) · **Date**: 2026-07
 
 ## Context
 
@@ -27,3 +27,5 @@ Standardize on **OpenTelemetry as the collection contract and the Grafana stack 
 ## Status note (2026-12-08)
 
 The stack is as decided, with two drifts from the text. First, the local profile now enables only `metrics-server` and `kube-prometheus` from this family. Hubble UI and Headlamp are off locally (Headlamp since 2026-11-22), and Loki, Tempo, Mimir, Alloy, OnCall and OpenCost are on in production. Beyla and Pixie are opt-in in every profile. Second, the hub-and-spoke topology is wired. `adhar-appset-workload.yaml` gives registered workload clusters `metrics-server`, `kyverno` and `alloy`, and Alloy reads its hub endpoints from the `observability-hub` ConfigMap. The DataPlane controller (ADR-0023) wires a data plane's telemetry to the hub. Tenant-scoped observability is designed in design 0030.
+
+**Amended by [ADR-0031](0031-observability-tenancy.md) (2026-12-09):** the stack and topology above stand, but the single-tenant model does not. Mimir, Loki and Tempo hold one tenant per organisation, decided from the namespace's labels; only platform staff read across tenants, by federation; Grafana's main org is staff-only and each organisation gets a Grafana org of its own ([design 0030](../design/0030-observability-tenancy.md)).

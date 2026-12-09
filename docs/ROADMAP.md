@@ -16,7 +16,7 @@ package enablement in `adhar stack list`.
 - Workflows: game days (G1+) and the Temporal console and schedules (T2+).
 - Keep local startup predictable while preserving production parity.
 
-## Phase 0 — Local Excellence (v0.1.x)
+## Phase 0 — Local Excellence
 
 | Item | Status | Evidence |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ package enablement in `adhar stack list`.
 | Azure (kubeadm on VMs) | ✅&nbsp;live | Full profile on kubeadm VMs, autoscaling (scale-up, orphaned-VM join); needs a 4+ vCPU control plane — a 2-vCPU one collapsed under the full profile ([AZURE_PROVIDER.md](AZURE_PROVIDER.md)) |
 | AWS (kubeadm on EC2) | ✅&nbsp;live | Full profile on kubeadm EC2, AI gateway and agents live (2026-10-09) ([AWS_PROVIDER.md](AWS_PROVIDER.md)) |
 | Civo | 🟡&nbsp;partial | Managed k3s lost its API server in the GitOps phase; fixes and the host-network edge not yet live-verified ([CIVO_PROVIDER.md](CIVO_PROVIDER.md)) |
-| Managed Kubernetes (`clusterMode: managed`: EKS / AKS / GKE / DOKS / k3s) | 🟡&nbsp;partial | Built and unit-tested; DOKS live only through a `Cluster` XR |
+| Managed Kubernetes (`clusterMode: managed`: EKS / AKS / GKE / DOKS / k3s) | 🟡&nbsp;partial | Built and unit-tested; DOKS live only through a `Cluster` XR. GKE live (2026-12-09): brought up, torn down with `adhar down` (cluster, firewall rules, subnet, VPC and all 71 claim disks deleted; nothing left in the project) and recreated from scratch in 59 min (`adhar up` exit 0, 83/84 apps Synced + Healthy, every URL on a trusted certificate, SSO through Keycloak). GKE's containerd ignores `certs.d`, so the harbor package's `harbor-gke-registry-mirror` DaemonSet mirrors the in-cluster Harbor to its public endpoint on every GKE node; platform-built images pull with no manual step. Known gap: `adhar down` leaves the platform's DNS records pointing at the released load-balancer address until the next `adhar up` takes them over. AKS / EKS / DOKS / k3s managed mode not yet live |
 | Install onto an existing cluster (`clusterMode: provided`) | 🟡&nbsp;partial | Built and unit-tested (`platform/providers/provided.go`, `examples/provided-config.yaml`); no live run recorded |
 | Bring your own hosts (`custom`) | 🟡&nbsp;partial | Render-verified ([CUSTOM_PROVIDER.md](CUSTOM_PROVIDER.md)) |
 | Identity, SSO, edge TLS | ✅&nbsp;live | Keycloak SSO across apps; cert-manager + external-dns; per-app oauth2-proxy sessions |
@@ -52,10 +52,10 @@ package enablement in `adhar stack list`.
 | --- | --- | --- |
 | Control-plane / data-plane separation | ✅&nbsp;live | [ADR-0023](adr/0023-control-dataplane-separation.md); `adhar upgrade split-planes` |
 | DataPlane API — `vcluster` and `adopt` modes | ✅&nbsp;live | `platform/controllers/dataplane` runs in the management cluster, so it is the same on every provider; `adhar get dataplanes` |
-| DataPlane API — `composite` mode | 🟡&nbsp;partial | Built, untested live |
+| DataPlane API — `composite` mode | ✅&nbsp;live | GKE, 2026-12-09: a `DataPlane` (`mode: composite`, `provider: gcp`) composed a GKE cluster in another region, reached it with a Google token, created its own ServiceAccount there (`<dp>-access`), registered it with Argo CD, joined the Karmada fleet and placed the thin profile (4/4 Synced + Healthy; GKE keeps its own metrics-server). Deleting the DataPlane retired the apps, left the fleet and deleted the GKE cluster. Repeated end to end on the recreated platform (create → Ready in 20 min, delete → GKE cluster gone in 9 min). Not yet: an EKS plane, whose kubeconfig authenticates with the `aws` exec plugin the controller does not have |
 | Workload clusters from a `Cluster` XR | ✅&nbsp;live | DOKS provisioned, auto-registered with ArgoCD, thin profile 5/5 Healthy |
 | Cilium Cluster Mesh | ✅&nbsp;live | `adhar-mgmt` ↔ `adhar-test` on DigitalOcean |
-| Multi-cluster control plane | 🟡&nbsp;partial | `core/karmada` on in production (replaced open-cluster-management); fleet ops via `adhar fleet` |
+| Multi-cluster control plane | ✅&nbsp;live | `core/karmada` on in production (replaced open-cluster-management). GKE, 2026-12-09: the composite plane joined in Push mode (`Ready`), a `ClusterPropagationPolicy` placed a Deployment on it and Karmada reported it back `applied` + `Healthy`; deleting the policy withdrew it; `adhar fleet list` and `adhar fleet drift` showed the plane and its version skew to the hub. Repeated on the recreated platform |
 | Shared observability hub | ✅&nbsp;live | Data planes run collectors; the control plane hosts Mimir / Loki / Tempo |
 
 ## Phase 3 — Developer Experience & Ecosystem
@@ -67,7 +67,7 @@ package enablement in `adhar stack list`.
 | Scaffolding from CLI and Console (same renderer) | ✅&nbsp;live | `adhar application templates` / `deploy --template` |
 | Paved-road CI with signing | ✅&nbsp;live | `application/adhar-supply-chain` (`app-ci`: build → scans → sign → attest → verify → writeback) |
 | Progressive delivery and promotion | ✅&nbsp;live | `kargo`, `argo-rollout`; `adhar release create` |
-| Preview environments | 🟡&nbsp;partial | `application/adhar-preview-environments` on in production; no recorded live run |
+| Preview environments | ✅&nbsp;live | `application/adhar-preview-environments` on in production. GKE, 2026-12-09, on a freshly recreated platform and with no manual step: a `preview`-labelled PR was built, scanned and signed by `app-ci`; the ApplicationSet created `preview-demo-pr-<n>` with its quota and limits; the Application retried while the image was unsigned and synced once signing finished; the node pulled the image from Harbor; and `https://preview-demo-pr-<n>.<domain>` served the PR's build. Closing the PR deleted the Application, the namespace and the route within about a minute. The run found that a bounded sync retry (5, about 9.5 min) ran out before a slow build signed its image and left the preview empty for good; previews now retry without limit, capped at one attempt every 3 minutes |
 | Scorecards | ✅&nbsp;live | `application/adhar-scorecards`, fed by k6 and Litmus |
 | Cloud development environments | ✅&nbsp;live | `application/coder` on in production |
 | Inner loop | ✅&nbsp;live | `adhar dev`, `adhar push` |
@@ -99,7 +99,7 @@ package enablement in `adhar stack list`.
 | Per-organisation credentials | ✅&nbsp;live | Gitea bot, Harbor robot, RustFS user, RabbitMQ vhost, Kafka user and Dapr state store per organisation |
 | Tenant route isolation | ✅&nbsp;live | `adhar-tenant-route-hostnames` ValidatingPolicy (production) |
 | Open sign-up with invitations | ✅&nbsp;live | [ONBOARDING.md](ONBOARDING.md) |
-| Observability tenancy | 🟡&nbsp;partial | One tenant per organisation across Mimir / Loki / Tempo ([design 0030](design/0030-observability-tenancy.md)) |
+| Observability tenancy | ✅&nbsp;live | One tenant per organisation across Mimir / Loki / Tempo; verified at the reader on GKE (2026-12-09) with `hack/verify-observability-tenancy.sh`, 28/28 checks against a second organisation ([ADR-0031](adr/0031-observability-tenancy.md), [design 0030](design/0030-observability-tenancy.md)) |
 | Secrets backend | ✅&nbsp;live | `security/openbao` in production (MPL-2.0 Vault fork) + External Secrets |
 | Policy | ✅&nbsp;live | Kyverno 1.20 CEL policy types only; audit + enforce supply-chain packs on in production |
 | Runtime security and scanning | ✅&nbsp;live | `falco`, `tetragon`, `trivy` on in production |
@@ -117,7 +117,7 @@ Derived from the open items recorded in the provider guide, the ADRs and the des
 4. **Game days** G1–G3 (`GameDay` XRD, step library, `adhar gameday`) and the G0 platform half.
 5. **Temporal** T2 (console read routes and runs), T3 (designer), T4 kit, T5 schedules, T6.
 6. **Argo Workflows** W3–W5 (GitOps publishing, schedules / triggers pages, events relay) and user docs (`docs/WORKFLOWS.md`).
-7. **DataPlane `composite` mode** live run.
+7. **DataPlane `composite` mode on EKS**: bootstrap the plane identity with AWS credentials (the provider kubeconfig carries only an `aws` exec plugin).
 
 ## Cross-cutting commitments
 

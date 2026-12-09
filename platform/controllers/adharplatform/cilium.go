@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,12 @@ func (r *AdharPlatformReconciler) ReconcileCilium(ctx context.Context, req ctrl.
 	// A Cilium THIS PLATFORM DID NOT INSTALL is the cluster's own, in every
 	// mode, and installing ours on top of it does not produce two Ciliums — it
 	// produces none. See the note above foreignCilium for what that cost.
+	// Before any platform pod: a cluster that limits the critical priority
+	// classes (GKE) refuses Cilium's pods without it (cilium_gke.go).
+	if err := r.reconcileCriticalPodsQuota(ctx, resource); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	mode := r.clusterModeFromSpec(ctx)
 	existing, err := r.foreignCilium(ctx)
 	if err != nil {
@@ -77,6 +84,23 @@ func (r *AdharPlatformReconciler) ReconcileCilium(ctx context.Context, req ctrl.
 	// the manifest's copies are the management cluster's and must never be
 	// applied over them.
 	manifestBytes = stripHubbleCertSecrets(manifestBytes)
+
+	// GKE's containerd finds CNI plugins only in /home/kubernetes/bin
+	// (cilium_gke.go). Refuse rather than apply a Cilium whose plugin no pod
+	// sandbox could find.
+	if dir := r.clusterCNIBinDir(ctx, resource); dir != "" {
+		patched, ok := withCiliumCNIBinDir(manifestBytes, dir)
+		if !ok {
+			return ctrl.Result{}, fmt.Errorf("this cluster's CNI plugins live in %s, but the embedded Cilium manifest no longer carries the cni-path hostPath and BIN_PATH anchors to move them there", dir)
+		}
+		// The same clusters start pods before Cilium; move every one of them
+		// onto it, not only kube-dns.
+		if patched, ok = withCiliumRestartingEveryUnmanagedPod(patched); !ok {
+			return ctrl.Result{}, fmt.Errorf("the embedded Cilium manifest no longer carries the unmanaged-pod-watcher-interval anchor; pods started before Cilium would stay on the cloud's network")
+		}
+		logger.Info("Cilium CNI binaries installed where this cluster's containerd looks for them", "dir", dir)
+		manifestBytes = patched
+	}
 
 	// A cluster with no cloud load balancer reaches the platform edge on the
 	// nodes themselves. Reported either way: "the platform's URLs do not answer"
@@ -311,14 +335,8 @@ func (r *AdharPlatformReconciler) rewriteCiliumAPIEndpoint(ctx context.Context, 
 		logger.Error(err, "cannot parse API host for Cilium", "host", cfg.Host)
 		return manifest
 	}
-	host, port := u.Hostname(), u.Port()
-	if port == "" {
-		port = "6443"
-	}
-
-	manifest = bytes.ReplaceAll(manifest,
-		[]byte(`value: "adhar-control-plane"`),
-		[]byte(`value: "`+host+`"`))
+	host, port := u.Hostname(), apiServerPort(u)
+	manifest = withCiliumAPIEndpoint(manifest, host, port)
 
 	// Multi-NIC cloud VMs defeat Cilium's device auto-detection (it derives
 	// the direct routing device from the node InternalIP, which external
@@ -333,6 +351,35 @@ func (r *AdharPlatformReconciler) rewriteCiliumAPIEndpoint(ctx context.Context, 
 	}
 	logger.Info("Rewrote Cilium API endpoint for cloud cluster", "host", host, "port", port)
 	return manifest
+}
+
+// apiServerPort is the port of the API server URL, defaulting by scheme: a
+// kubeadm cluster's kubeconfig names :6443, while the managed services (GKE,
+// EKS, AKS) publish a bare https://<endpoint>, which is 443.
+func apiServerPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if u.Scheme == "http" {
+		return "80"
+	}
+	return "443"
+}
+
+// ciliumAPIPortEnv is KUBERNETES_SERVICE_PORT as the generated manifest
+// carries it, on every Cilium workload, for the Kind control plane's :6443.
+var ciliumAPIPortEnv = regexp.MustCompile(`(- name: KUBERNETES_SERVICE_PORT\n\s+value: )"6443"`)
+
+// withCiliumAPIEndpoint points every Cilium workload at host:port. Both halves
+// matter: until 2026-12-09 only the host was rewritten, which is enough on a
+// kubeadm cluster (:6443 either way) and wrong on every managed one — the
+// agents would dial <endpoint>:6443, which GKE, EKS and AKS do not serve, and
+// the cluster would get no CNI. Guard: TestCiliumDialsTheManagedAPIServerPort.
+func withCiliumAPIEndpoint(manifest []byte, host, port string) []byte {
+	manifest = bytes.ReplaceAll(manifest,
+		[]byte(`value: "adhar-control-plane"`),
+		[]byte(`value: "`+host+`"`))
+	return ciliumAPIPortEnv.ReplaceAll(manifest, []byte(`${1}"`+port+`"`))
 }
 
 // cloudPrivateNIC maps providers to the VM interface carrying the private

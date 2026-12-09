@@ -124,9 +124,10 @@ spec:
                 kind: ClusterProviderConfig
               {{- end }}
               {{- if $secretName }}
+              # Namespaced (.m) MR: the connection Secret lands in its own
+              # namespace; a namespace in the ref is an unknown field.
               writeConnectionSecretToRef:
                 name: {{ quote $secretName }}
-                namespace: {{ quote $secretNamespace }}
               {{- end }}
             {{- range $index, $appset := $appsets }}
             ---
@@ -173,3 +174,9 @@ spec:
               projectSynced: {{ $projectHealthy }}
               managedApplicationSets: {{ len $appsets }}
               message: {{ quote $joinedMessages }}
+
+    # Without this step Crossplane marks no composed resource ready, and the
+    # XR stays Ready=False for ever however healthy everything it composed is.
+    - step: automatically-detect-ready-composed-resources
+      functionRef:
+        name: function-auto-ready

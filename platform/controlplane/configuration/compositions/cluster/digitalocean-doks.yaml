@@ -250,6 +250,10 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource -}}
+            {{- /* A DataPlane registers the cluster itself, with a token of its own
+                   on the plane; a second registration for the same server and
+                   adhar.io/cluster would make every workload app twice. */ -}}
+            {{- $dataPlane := dig "metadata" "labels" "adhar.io/dataplane" "" $xr -}}
             {{- $name := $xr.metadata.name -}}
             {{- $ns := $xr.metadata.namespace -}}
             {{- $params := dig "spec" "parameters" (dict) $xr -}}
@@ -319,7 +323,7 @@ spec:
                 name: kubernetes-provider
                 kind: ClusterProviderConfig
             {{- end }}
-            {{- if $server }}
+            {{- if and $server (not $dataPlane) }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object

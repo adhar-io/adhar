@@ -904,7 +904,10 @@ kubectl -n adhar-system get applications -l adhar.io/cluster=wl-blr1
 
 The registration Secret carries `argocd.argoproj.io/secret-type: cluster` plus
 `adhar.io/cluster`, `adhar.io/dataplane` and `adhar.io/dataplane-mode: composite`,
-which is what `adhar-appset-workload.yaml` selects on.
+which is what `adhar-appset-workload.yaml` selects on. A `Cluster` that a
+`DataPlane` created (`mode: composite`) is NOT registered by its composition:
+the DataPlane controller registers it as `dp-<name>-cluster` with a token of
+its own on the plane, and one registration per server is all Argo CD can use.
 
 Three things that will bite you:
 

@@ -610,7 +610,7 @@ func pollPlatformStages(ctx context.Context, c client.Client, name string, track
 			// show REAL per-stage time we additionally require the component's
 			// Deployment to be Ready before advancing (the flag guards ordering;
 			// the Deployment readiness times the stage).
-			if st.Gateway.Available {
+			if st.Gateway.Available && ciliumReady(ctx, c) {
 				tracker.Done(idx.gateway())
 				tracker.Activate(idx.argocd())
 			}
@@ -655,6 +655,31 @@ func deployReady(ctx context.Context, c client.Client, name string) bool {
 		return false
 	}
 	return d.Status.ReadyReplicas > 0 && d.Status.AvailableReplicas > 0
+}
+
+// ciliumReady reports whether a Cilium agent DaemonSet — the platform's, or a
+// cluster's own in any namespace — runs a Ready agent on every node it is
+// scheduled to. The "Cilium & Gateway" stage needs it because
+// Status.Gateway.Available is set when the Gateway is APPLIED: on the first GKE
+// run the stage ticked after 4m with ZERO Cilium pods (GKE had refused every
+// one of them for want of a critical-pods quota) and the checklist carried on
+// as though the cluster had a network. A DaemonSet with nothing scheduled yet
+// is not ready either: that is exactly the failure that hid.
+func ciliumReady(ctx context.Context, c client.Client) bool {
+	var list appsv1.DaemonSetList
+	if err := c.List(ctx, &list, client.MatchingLabels{"k8s-app": "cilium"}); err != nil {
+		return false
+	}
+	for _, ds := range list.Items {
+		if ds.Name != "cilium" {
+			continue
+		}
+		s := ds.Status
+		if s.DesiredNumberScheduled > 0 && s.NumberReady == s.DesiredNumberScheduled {
+			return true
+		}
+	}
+	return false
 }
 
 // isShutdownError returns true for errors that are expected during graceful shutdown

@@ -223,6 +223,35 @@ spec:
       [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
         n.startsWith('harbor-node-registry-trust'))
 ---
+# GKE only: writes a containerd conf.d mirror for Harbor and restarts containerd
+# (host PID for the restart, /etc/containerd host path, privileged).
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: platform-agent-harbor-gke-registry-mirror
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: adhar-kyverno-policies
+spec:
+  policyRefs:
+  - name: disallow-host-namespaces
+    kind: ValidatingPolicy
+  - name: disallow-host-path
+    kind: ValidatingPolicy
+  - name: disallow-privileged-containers
+    kind: ValidatingPolicy
+  matchConditions:
+  - name: kind
+    expression: >-
+      object.kind in ['Pod', 'DaemonSet', 'Deployment', 'ReplicaSet', 'StatefulSet']
+  - name: namespace
+    expression: >-
+      object.metadata.?namespace.orValue('') in ['adhar-system']
+  - name: name
+    expression: >-
+      [object.metadata.?name.orValue('') != '' ? object.metadata.name : object.metadata.?generateName.orValue('')].exists(n,
+        n.startsWith('harbor-gke-registry-mirror'))
+---
 # Host-network proxy that lets the kube-apiserver reach Keycloak's discovery on every control-plane node.
 apiVersion: policies.kyverno.io/v1
 kind: PolicyException

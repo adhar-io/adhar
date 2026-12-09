@@ -88,5 +88,6 @@ Decisions with lasting consequences are [ADRs](adr/README.md); each has a matchi
 | [0028](adr/0028-batch-scheduler.md) | Volcano is the batch scheduler; Armada is not adopted | [design 0025](design/0025-batch-platform.md) |
 | [0029](adr/0029-temporal-alongside-argo-workflows.md) | Temporal runs durable workflows alongside Argo Workflows | [design 0029](design/0029-temporal-durable-workflows.md) |
 | [0030](adr/0030-argo-workflows-orchestration-engine.md) | Argo Workflows is the orchestration engine; game days are plans compiled to WorkflowTemplates | [design 0026](design/0026-workflows-and-gamedays.md) |
+| [0031](adr/0031-observability-tenancy.md) | One observability tenant per organisation in Mimir, Loki and Tempo; amends ADR-0010 | [design 0030](design/0030-observability-tenancy.md) |
 
-Two design documents have no ADR: [CLI command landscape](design/cli-command-landscape.md) — the developer- and operator-facing command surface, modelled on CloudFoundry — and [Observability tenancy](design/0030-observability-tenancy.md) — per-organisation telemetry isolation, whose decision is still to be recorded. Design numbers 0025–0030 do not match their ADR numbers; the table above pairs them.
+One design document has no ADR: [CLI command landscape](design/cli-command-landscape.md) — the developer- and operator-facing command surface, modelled on CloudFoundry. Design numbers 0025–0030 do not match their ADR numbers; the table above pairs them.

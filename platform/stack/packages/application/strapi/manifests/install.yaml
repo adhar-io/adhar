@@ -267,6 +267,14 @@ spec:
               if [ ! -f "$APP/package.json" ]; then
                 echo "==> no project on the volume; scaffolding Strapi"
                 cd /srv
+                # npx installs create-strapi under $npm_config_cache/_npx, on the
+                # /tmp emptyDir, which SURVIVES container restarts. A scaffold
+                # killed mid-install (a node drain, GKE 2026-12-09) leaves that
+                # package without its bin link, and npx then reuses it: every
+                # restart failed with `create-strapi: not found` (exit 127), 17
+                # times, until the pod was replaced. Nothing is scaffolded yet, so
+                # nothing there is worth keeping.
+                rm -rf "${npm_config_cache:-/tmp/npm-cache}/_npx"
                 # --dbclient postgres matters even though every value below is
                 # overridden by the environment at runtime: it is what makes
                 # create-strapi install the `pg` driver. Scaffolding with sqlite

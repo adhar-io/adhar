@@ -1,0 +1,149 @@
+package gcp
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+
+	provider "adhar-io/adhar/platform/providers"
+	"adhar-io/adhar/platform/types"
+)
+
+// Preflight proves this project lets the configured service account build the
+// cluster, before anything is created.
+//
+// GCP used the generic probe until 2026-12-09: one `instances.list`, which
+// passes for any account with a compute role. The first `clusterMode: managed`
+// run then passed preflight with a service account that held no GKE role,
+// created the VPC and subnet, and failed on `container.clusters.get` — leaving
+// both behind. GCP answers the real question directly:
+// projects.testIamPermissions returns which of a list of permissions the
+// caller holds, without creating or changing anything, so this asks for every
+// permission the chosen mode's create path uses.
+func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []provider.Check {
+	if err := p.ValidatePermissions(ctx); err != nil {
+		return []provider.Check{{
+			Name:   "credentials and API access",
+			Status: provider.CheckFail,
+			Detail: err.Error(),
+			Fix:    provider.ExplainAccessError(err),
+		}}
+	}
+	checks := []provider.Check{{Name: "credentials and API access", Status: provider.CheckPass,
+		Detail: "the Compute Engine API answered for project " + p.config.ProjectID}}
+	checks = append(checks, p.permissionCheck(ctx))
+	if c, ok := p.volumeCheck(ctx, spec); ok {
+		checks = append(checks, c)
+	}
+	return checks
+}
+
+// gcpPermission is one permission the create path uses and the predefined role
+// that grants it, for the remedy.
+type gcpPermission struct{ name, role string }
+
+// computePermissions are what both modes do with Compute Engine: the VPC
+// network and subnet come from the same helpers in either mode.
+var computePermissions = []gcpPermission{
+	{"compute.networks.create", "roles/compute.networkAdmin"},
+	{"compute.networks.get", "roles/compute.networkAdmin"},
+	{"compute.subnetworks.create", "roles/compute.networkAdmin"},
+	{"compute.subnetworks.get", "roles/compute.networkAdmin"},
+	{"compute.firewalls.create", "roles/compute.securityAdmin"},
+}
+
+// kubeadmPermissions are compute mode's: the instances and their disks. The
+// nodes run as a service account, which the caller must be allowed to attach.
+var kubeadmPermissions = []gcpPermission{
+	{"compute.instances.create", "roles/compute.instanceAdmin.v1"},
+	{"compute.instances.delete", "roles/compute.instanceAdmin.v1"},
+	{"compute.disks.create", "roles/compute.instanceAdmin.v1"},
+	{"iam.serviceAccounts.actAs", "roles/iam.serviceAccountUser"},
+}
+
+// gkePermissions are managed mode's. The cluster and its operations need
+// container.clusters.*; installing the platform INTO the cluster goes through
+// GKE's IAM authorizer, which admits the CRDs and cluster-wide RBAC the
+// platform applies only for a role that grants them (Kubernetes Engine Admin
+// does; Cluster Admin manages clusters but cannot write inside them). The node
+// pools run as the Compute Engine default service account, hence actAs.
+var gkePermissions = []gcpPermission{
+	{"container.clusters.create", "roles/container.admin"},
+	{"container.clusters.get", "roles/container.admin"},
+	{"container.clusters.update", "roles/container.admin"},
+	{"container.clusters.delete", "roles/container.admin"},
+	{"container.operations.get", "roles/container.admin"},
+	{"container.customResourceDefinitions.create", "roles/container.admin"},
+	{"container.clusterRoleBindings.create", "roles/container.admin"},
+	{"iam.serviceAccounts.actAs", "roles/iam.serviceAccountUser"},
+}
+
+// requiredPermissions is what the create path of a mode uses.
+func requiredPermissions(managed bool) []gcpPermission {
+	out := append([]gcpPermission(nil), computePermissions...)
+	if managed {
+		return append(out, gkePermissions...)
+	}
+	return append(out, kubeadmPermissions...)
+}
+
+func (p *Provider) permissionCheck(ctx context.Context) provider.Check {
+	const name = "IAM permissions for the create"
+	mode := "compute (kubeadm on Compute Engine)"
+	managed := p.isManagedMode()
+	if managed {
+		mode = "managed (GKE)"
+	}
+	if p.testPermissions == nil {
+		return provider.Check{Name: name, Status: provider.CheckWarn,
+			Detail: "the Resource Manager API client could not be built, so the service account's permissions are unverified"}
+	}
+	want := requiredPermissions(managed)
+	names := make([]string, 0, len(want))
+	for _, w := range want {
+		names = append(names, w.name)
+	}
+	held, err := p.testPermissions(ctx, names)
+	if err != nil {
+		return provider.Check{Name: name, Status: provider.CheckWarn,
+			Detail: "could not ask projects.testIamPermissions: " + err.Error(),
+			Fix:    "enable cloudresourcemanager.googleapis.com on " + p.config.ProjectID + " so the preflight can check permissions"}
+	}
+	return judgePermissions(p.config.ProjectID, mode, want, held)
+}
+
+// judgePermissions turns testIamPermissions' answer into the check: every
+// missing permission named, and the roles that grant them.
+func judgePermissions(project, mode string, want []gcpPermission, held []string) provider.Check {
+	const name = "IAM permissions for the create"
+	has := map[string]bool{}
+	for _, h := range held {
+		has[h] = true
+	}
+	var missing []string
+	roles := map[string]bool{}
+	for _, w := range want {
+		if !has[w.name] {
+			missing = append(missing, w.name)
+			roles[w.role] = true
+		}
+	}
+	if len(missing) == 0 {
+		return provider.Check{Name: name, Status: provider.CheckPass,
+			Detail: fmt.Sprintf("the service account holds the %d permissions a %s create uses", len(want), mode)}
+	}
+	grant := make([]string, 0, len(roles))
+	for r := range roles {
+		grant = append(grant, r)
+	}
+	sort.Strings(grant)
+	var fix strings.Builder
+	fmt.Fprintf(&fix, "Grant the service account %s on project %s, as a project owner, e.g.:", strings.Join(grant, " and "), project)
+	for _, r := range grant {
+		fmt.Fprintf(&fix, "\n    gcloud projects add-iam-policy-binding %s --member serviceAccount:<service-account-email> --role %s", project, r)
+	}
+	return provider.Check{Name: name, Status: provider.CheckFail,
+		Detail: fmt.Sprintf("a %s create needs %d permission(s) the service account does not hold: %s", mode, len(missing), strings.Join(missing, ", ")),
+		Fix:    fix.String()}
+}

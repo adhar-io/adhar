@@ -102,6 +102,10 @@ func (p *Provider) waitGKEOperation(ctx context.Context, op *container.Operation
 	}
 }
 
+// ciliumAgentNotReadyTaint is the taint the Cilium operator lifts from a node
+// once its agent is ready (cilium-config `agent-not-ready-taint-key`).
+const ciliumAgentNotReadyTaint = "node.cilium.io/agent-not-ready"
+
 // gkeTaintEffect maps a Kubernetes taint effect onto GKE's spelling.
 func gkeTaintEffect(effect string) string {
 	switch strings.ToLower(strings.ReplaceAll(effect, "_", "")) {
@@ -130,7 +134,10 @@ func (p *Provider) gkeNodePool(ng *types.NodeGroupSpec) *container.NodePool {
 		InitialNodeCount: int64(replicas),
 		Config: &container.NodeConfig{
 			MachineType: machine,
-			DiskSizeGb:  disk,
+			// A pd-standard disk `auto` chose is sized for throughput (bootDiskGB):
+			// the first GKE run's 100 GB pd-standard workers pulled a 277 MB image
+			// in six minutes and held the whole GitOps sync at 12/85 apps.
+			DiskSizeGb:  p.config.bootDiskGB(p.config.workerDiskType(), disk),
 			DiskType:    p.config.workerDiskType(),
 			OauthScopes: []string{gkeCloudPlatformScope},
 			Labels:      ng.Labels,
@@ -149,6 +156,14 @@ func (p *Provider) gkeNodePool(ng *types.NodeGroupSpec) *container.NodePool {
 	if acc := gkeAccelerator(machine, ng.GPUs); acc != nil {
 		pool.Config.Accelerators = []*container.AcceleratorConfig{acc}
 	}
+	// Every GKE node registers with GKE's own CNI ready, so without this the
+	// scheduler fills it with pods on GKE's network before the platform's
+	// Cilium exists. Cilium's GKE install starts each node tainted until its
+	// agent is ready; the Cilium operator removes the taint then (its
+	// `remove-cilium-node-taints`), on the first nodes and on every node a
+	// scale-up adds later. Guard: TestGKENodesWaitForCilium.
+	pool.Config.Taints = append(pool.Config.Taints, &container.NodeTaint{
+		Key: ciliumAgentNotReadyTaint, Value: "true", Effect: "NO_EXECUTE"})
 	for _, t := range ng.Taints {
 		pool.Config.Taints = append(pool.Config.Taints, &container.NodeTaint{Key: t.Key, Value: t.Value, Effect: gkeTaintEffect(t.Effect)})
 	}
@@ -184,6 +199,37 @@ func gkeResourceLabels(name, installID string, tags map[string]string) map[strin
 	return labels
 }
 
+// gkeLegacyDatapath is GKE's kube-proxy datapath, as opposed to Dataplane V2
+// (ADVANCED_DATAPATH), which is Google's own Cilium.
+const gkeLegacyDatapath = "LEGACY_DATAPATH"
+
+// gkeCluster is the GKE cluster the platform asks for.
+//
+// The datapath is stated, never left to GKE's default: the platform installs
+// its own Cilium (the Gateway is a Cilium Gateway, and kube-proxy replacement
+// is the data path everywhere else), so the cluster must come up WITHOUT
+// Dataplane V2. Dataplane V2 runs Google's Cilium as the `anetd` DaemonSet,
+// which the controller's foreign-Cilium check does not recognise by name, and
+// a second Cilium on top of a first leaves the cluster with none (see
+// cilium_foreign.go). Guard: TestGKEClustersAskForTheLegacyDatapath.
+func gkeCluster(name, network, subnet string, pools []*container.NodePool, labels map[string]string, version string) *container.Cluster {
+	cluster := &container.Cluster{
+		Name:               name,
+		Network:            network,
+		Subnetwork:         subnet,
+		NodePools:          pools,
+		ResourceLabels:     labels,
+		IpAllocationPolicy: &container.IPAllocationPolicy{UseIpAliases: true},
+		NetworkConfig:      &container.NetworkConfig{DatapathProvider: gkeLegacyDatapath},
+	}
+	if v := provider.ManagedVersion(version); v != "" {
+		cluster.InitialClusterVersion = v
+	} else {
+		cluster.ReleaseChannel = &container.ReleaseChannel{Channel: "REGULAR"}
+	}
+	return cluster
+}
+
 // createManagedCluster provisions the network, subnet and the GKE cluster with
 // one node pool per spec node group.
 func (p *Provider) createManagedCluster(ctx context.Context, spec *types.ClusterSpec) (*types.Cluster, error) {
@@ -212,6 +258,26 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 		return nil, fmt.Errorf("failed to create subnet: %w", err)
 	}
 
+	// Record the network BEFORE asking GKE for the cluster. The first managed
+	// run (2026-12-09) created both, then failed on the cluster for a missing
+	// IAM role, and the tracker — written only after the cluster existed — had
+	// never heard of them, so `adhar down` had nothing to delete. Guard:
+	// TestTheGKENetworkIsTrackedBeforeTheClusterIsRequested.
+	p.resourceTrackers[clusterID] = &ResourceTracker{
+		ClusterName: name,
+		ProjectID:   p.config.ProjectID,
+		Region:      p.config.Region,
+		Zone:        p.config.Zone,
+		Mode:        clusterModeGKE,
+		Networks:    []string{networkName},
+		Subnets:     []string{subnetName},
+		CreatedAt:   time.Now(),
+		UpdatedAt:   time.Now(),
+	}
+	if err := p.saveState(); err != nil {
+		log.Printf("Warning: failed to save state: %v", err)
+	}
+
 	groups := spec.NodeGroups
 	if len(groups) == 0 {
 		groups = []types.NodeGroupSpec{{Name: gkeDefaultNodePoolName, Replicas: gkeDefaultNodeCount}}
@@ -220,20 +286,8 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 	for i := range groups {
 		pools = append(pools, p.gkeNodePool(&groups[i]))
 	}
-	labels := gkeResourceLabels(name, spec.ClusterInstallID, spec.Tags)
-	cluster := &container.Cluster{
-		Name:               name,
-		Network:            networkName,
-		Subnetwork:         subnetName,
-		NodePools:          pools,
-		ResourceLabels:     labels,
-		IpAllocationPolicy: &container.IPAllocationPolicy{UseIpAliases: true},
-	}
-	if v := provider.ManagedVersion(spec.Version); v != "" {
-		cluster.InitialClusterVersion = v
-	} else {
-		cluster.ReleaseChannel = &container.ReleaseChannel{Channel: "REGULAR"}
-	}
+	cluster := gkeCluster(name, networkName, subnetName, pools,
+		gkeResourceLabels(name, spec.ClusterInstallID, spec.Tags), spec.Version)
 
 	existing, err := p.containerService.Projects.Locations.Clusters.Get(p.gkeClusterName(clusterID)).Context(ctx).Do()
 	switch {
@@ -256,17 +310,7 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 		return nil, fmt.Errorf("describing GKE cluster %s: %w", name, err)
 	}
 
-	p.resourceTrackers[clusterID] = &ResourceTracker{
-		ClusterName: name,
-		ProjectID:   p.config.ProjectID,
-		Region:      p.config.Region,
-		Zone:        p.config.Zone,
-		Mode:        clusterModeGKE,
-		Networks:    []string{networkName},
-		Subnets:     []string{subnetName},
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
-	}
+	p.resourceTrackers[clusterID].UpdatedAt = time.Now()
 	if err := p.saveState(); err != nil {
 		log.Printf("Warning: failed to save state: %v", err)
 	}
@@ -322,9 +366,9 @@ func (p *Provider) gkeToCluster(clusterID string, c *container.Cluster) *types.C
 }
 
 // managedKubeconfig renders the GKE kubeconfig: the CA and endpoint from the
-// API, credentials through `gke-gcloud-auth-plugin` (installed with the
-// gcloud SDK; it must be on PATH wherever the kubeconfig is used, including on
-// the machine running `adhar up`).
+// API, credentials through `gke-gcloud-auth-plugin` when gcloud's plugin is
+// installed, else through this adhar binary (`adhar cluster gke-token`,
+// exec_credential.go), so a machine with only a service-account key can use it.
 func (p *Provider) managedKubeconfig(ctx context.Context, clusterID string) (string, error) {
 	c, err := p.containerService.Projects.Locations.Clusters.Get(p.gkeClusterName(clusterID)).Context(ctx).Do()
 	if err != nil {
@@ -339,7 +383,8 @@ func (p *Provider) managedKubeconfig(ctx context.Context, clusterID string) (str
 			env["GOOGLE_APPLICATION_CREDENTIALS"] = expanded
 		}
 	}
-	return provider.ExecKubeconfig(c.Name, "https://"+c.Endpoint, c.MasterAuth.ClusterCaCertificate, "gke-gcloud-auth-plugin", nil, env, true), nil
+	command, args := defaultGKECredentialPlugin()
+	return provider.ExecKubeconfig(c.Name, "https://"+c.Endpoint, c.MasterAuth.ClusterCaCertificate, command, args, env, true), nil
 }
 
 // deleteManagedControlPlane deletes the GKE cluster and the firewall rules

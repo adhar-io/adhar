@@ -569,7 +569,7 @@ func (r *AdharPlatformReconciler) applyPlatformStack(ctx context.Context, req ct
 	// The same configuration-decided flags the packages repo copy carries, so
 	// the first ApplicationSet does not deploy adhar-models on a platform
 	// configured without models while Argo CD has yet to sync the repo copy.
-	appSetBytes = withAppSetToggles(appSetBytes, AIAppSetToggles(r.Config))
+	appSetBytes = withAppSetToggles(appSetBytes, r.PlatformAppSetToggles(ctx))
 
 	// Created here only when it does not exist yet, so Argo CD has something
 	// to deploy before it has synced adhar-platform-applicationset. Once it
@@ -1290,6 +1290,7 @@ func (r *AdharPlatformReconciler) stageStack(ctx context.Context, srcDir string)
 		BuildCustomizationSpec: r.Config,
 		txtOwnerID:             domain.ResolveTXTOwnerID(r.Config),
 		platformImage:          r.resolvePlatformImage(ctx),
+		harborCoreClusterIP:    r.harborCoreClusterIP(ctx),
 	})
 }
 
@@ -1316,6 +1317,9 @@ type stackTemplateData struct {
 	v1alpha1.BuildCustomizationSpec
 	txtOwnerID    string
 	platformImage string
+	// harborCoreClusterIP replaces the pinned harbor-core address where the
+	// cluster's Service range does not hold it (harbor_clusterip.go).
+	harborCoreClusterIP string
 }
 
 func (d stackTemplateData) TXTOwnerID() string { return d.txtOwnerID }
@@ -1364,7 +1368,7 @@ func stageStackWith(srcDir string, data stackTemplateData) (string, func(), erro
 			}
 			dst = strings.TrimSuffix(dst, stackTemplateSuffix)
 		}
-		s := string(b)
+		s := withHarborCoreClusterIP(rel, string(b), data.harborCoreClusterIP)
 		if rewriteHost {
 			rewrite := func(in string) string {
 				// host:8443 (URL host:port) first, then any bare host reference.
@@ -1408,7 +1412,7 @@ func (r *AdharPlatformReconciler) populateGiteaRepo(ctx context.Context, podName
 	defer cleanupStage()
 	if repoName == globals.GitOpsRepoPackages {
 		head, fallbackBase := r.giteaPlatformAppSet(ctx, podName)
-		kept, err := InjectMergedPlatformAppSet(stagedSrc, r.StackDir, provider, head, fallbackBase, AIAppSetToggles(r.Config))
+		kept, err := InjectMergedPlatformAppSet(stagedSrc, r.StackDir, provider, head, fallbackBase, r.PlatformAppSetToggles(ctx))
 		if err != nil {
 			return err
 		}

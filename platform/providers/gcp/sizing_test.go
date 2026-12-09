@@ -139,7 +139,17 @@ func TestGCPShippedConfigsBuildTheSameMachines(t *testing.T) {
 				// small enough that they fit pd-balanced inside a 500 GB
 				// SSD_TOTAL_GB (disk_auto.go), now that RustFS, Harbor's registry
 				// and Loki are block volumes rather than node-local.
-				want := []interface{}{cpSize, "e2-highmem-8", workers, int32(100), int32(50), disk, "asia-southeast1-a", "10.20.0.0/16", "ubuntu-2404-lts-amd64"}
+				// The operator's file moved to GKE on 2026-12-09 (clusterMode:
+				// managed) with n2 workers, because the project's E2_CPUS quota
+				// (24) holds three e2-highmem-8; its dev cluster starts at four.
+				workerSize := "e2-highmem-8"
+				if file == "config.gcp.yaml" {
+					workerSize = "n2-standard-8"
+					if env == "dev" {
+						workers = 4
+					}
+				}
+				want := []interface{}{cpSize, workerSize, workers, int32(100), int32(50), disk, "asia-southeast1-a", "10.20.0.0/16", "ubuntu-2404-lts-amd64"}
 				for i := range want {
 					if got[i] != want[i] {
 						t.Errorf("resolved %v, built %v before", got, want)

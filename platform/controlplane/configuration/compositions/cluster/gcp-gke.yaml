@@ -52,8 +52,19 @@ spec:
             spec:
               forProvider:
                 location: {{ quote $params.region }}
-                initialClusterVersion: {{ quote $params.version }}
+                # provider-gcp-container v2 (namespaced .m API) names the version
+                # minMasterVersion and turned every single-item block into an
+                # object (releaseChannel, nodeConfig, autoscaling, masterAuth);
+                # the v1 spellings are rejected by strict decoding, so the XR
+                # composed NOTHING until 2026-12-09 (DataPlane composite, GKE).
+                minMasterVersion: {{ quote $params.version }}
                 removeDefaultNodePool: {{ $removeDefault }}
+                # GKE builds the default pool before removing it, and refuses a
+                # cluster whose initial node count is zero.
+                initialNodeCount: 1
+                # The Terraform provider defaults this to true, which makes the
+                # delete the platform issues fail and leaves a billing cluster.
+                deletionProtection: false
                 {{- if (get $gcp "projectId") }}
                 project: {{ quote (get $gcp "projectId") }}
                 {{- end }}
@@ -66,18 +77,21 @@ spec:
                 subnetwork: {{ quote (index $network.subnetIds 0) }}
                 {{- end }}
                 releaseChannel:
-                  - channel: {{ quote $releaseChannel }}
+                  channel: {{ quote $releaseChannel }}
                 {{- if $loggingService }}
                 loggingService: {{ quote $loggingService }}
                 {{- end }}
                 {{- if $monitoringService }}
                 monitoringService: {{ quote $monitoringService }}
                 {{- end }}
-                {{- if $network.clusterIPv4CIDR }}
-                clusterIpv4Cidr: {{ quote $network.clusterIPv4CIDR }}
-                {{- end }}
-                {{- if $network.serviceCidrBlock }}
-                servicesIpv4Cidr: {{ quote $network.serviceCidrBlock }}
+                {{- if or $network.clusterIPv4CIDR $network.serviceCidrBlock }}
+                ipAllocationPolicy:
+                  {{- if $network.clusterIPv4CIDR }}
+                  clusterIpv4CidrBlock: {{ quote $network.clusterIPv4CIDR }}
+                  {{- end }}
+                  {{- if $network.serviceCidrBlock }}
+                  servicesIpv4CidrBlock: {{ quote $network.serviceCidrBlock }}
+                  {{- end }}
                 {{- end }}
                 {{- if $tags }}
                 resourceLabels:
@@ -85,9 +99,10 @@ spec:
                   {{ $k }}: {{ quote $v }}
                 {{- end }}
                 {{- end }}
+              # A namespaced MR writes its connection Secret into its OWN
+              # namespace (the XR's); the ref takes a name only.
               writeConnectionSecretToRef:
                 name: {{ quote $secretName }}
-                namespace: {{ quote $secretNamespace }}
               providerConfigRef:
                 name: {{ quote $providerConfig }}
                 kind: ClusterProviderConfig
@@ -108,13 +123,15 @@ spec:
             spec:
               forProvider:
                 location: {{ quote $params.region }}
-                clusterRef:
-                  name: {{ quote $xr.metadata.name }}
+                # The composed Cluster is named <xr>-<suffix>, so a clusterRef by
+                # the XR's name never resolves; select the one this XR controls.
+                clusterSelector:
+                  matchControllerRef: true
                 initialNodeCount: {{ default 1 $pool.count }}
                 {{- if or $pool.minCount $pool.maxCount }}
                 autoscaling:
-                  - minNodeCount: {{ default (default 1 $pool.count) $pool.minCount }}
-                    maxNodeCount: {{ default (default 1 $pool.count) $pool.maxCount }}
+                  minNodeCount: {{ default (default 1 $pool.count) $pool.minCount }}
+                  maxNodeCount: {{ default (default 1 $pool.count) $pool.maxCount }}
                 {{- end }}
                 {{- if $pool.availabilityZones }}
                 nodeLocations:
@@ -126,36 +143,37 @@ spec:
                 version: {{ quote $pool.kubernetesVersion }}
                 {{- end }}
                 nodeConfig:
-                  - machineType: {{ quote $pool.instanceType }}
-                    {{- if $pool.storageSize }}
-                    {{- $disk := trimSuffix "Gi" $pool.storageSize -}}
-                    {{- if $disk }}
-                    diskSizeGb: {{ atoi $disk }}
-                    {{- end }}
-                    {{- end }}
-                    {{- if $pool.labels }}
-                    labels:
-                    {{- range $k, $v := $pool.labels }}
-                      {{ $k }}: {{ quote $v }}
-                    {{- end }}
-                    {{- end }}
-                    {{- if $pool.taints }}
-                    taints:
-                    {{- range $pool.taints }}
-                      - key: {{ quote .key }}
-                        {{- if .value }}
-                        value: {{ quote .value }}
-                        {{- end }}
-                        effect: {{ quote .effect }}
-                    {{- end }}
-                    {{- end }}
-                    {{- if (dig "addons" "enableClusterAutoscaler" false $params) }}
-                    oauthScopes:
-                      - https://www.googleapis.com/auth/cloud-platform
-                    {{- end }}
-                    {{- if $pool.spot }}
-                    preemptible: true
-                    {{- end }}
+                  machineType: {{ quote $pool.instanceType }}
+                  {{- if $pool.storageSize }}
+                  {{- $disk := trimSuffix "Gi" $pool.storageSize -}}
+                  {{- if $disk }}
+                  diskSizeGb: {{ atoi $disk }}
+                  {{- end }}
+                  {{- end }}
+                  {{- if $pool.labels }}
+                  labels:
+                  {{- range $k, $v := $pool.labels }}
+                    {{ $k }}: {{ quote $v }}
+                  {{- end }}
+                  {{- end }}
+                  {{- if $pool.taints }}
+                  taint:
+                  {{- range $pool.taints }}
+                    - key: {{ quote .key }}
+                      {{- if .value }}
+                      value: {{ quote .value }}
+                      {{- end }}
+                      {{- /* GKE spells effects NO_SCHEDULE / PREFER_NO_SCHEDULE / NO_EXECUTE */}}
+                      effect: {{ quote (get (dict "NoSchedule" "NO_SCHEDULE" "PreferNoSchedule" "PREFER_NO_SCHEDULE" "NoExecute" "NO_EXECUTE") .effect | default .effect) }}
+                  {{- end }}
+                  {{- end }}
+                  {{- if (dig "addons" "enableClusterAutoscaler" false $params) }}
+                  oauthScopes:
+                    - https://www.googleapis.com/auth/cloud-platform
+                  {{- end }}
+                  {{- if $pool.spot }}
+                  preemptible: true
+                  {{- end }}
               providerConfigRef:
                 name: {{ quote $providerConfig }}
                 kind: ClusterProviderConfig
@@ -177,13 +195,18 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource -}}
+            {{- /* A DataPlane registers the cluster itself, with a token of its own
+                   on the plane; a second registration for the same server and
+                   adhar.io/cluster would make every workload app twice. */ -}}
+            {{- $dataPlane := dig "metadata" "labels" "adhar.io/dataplane" "" $xr -}}
             {{- $observed := default (dict) .observed.resources -}}
             {{- $cluster := dig "gke-cluster" "resource" (dict) $observed -}}
             {{- $at := dig "status" "atProvider" (dict) $cluster -}}
             {{- $endpoint := dig "endpoint" "" $at -}}
-            {{- $authList := dig "masterAuth" (list) $at -}}
-            {{- if and $endpoint $authList }}
-            {{- $caData := dig "clusterCaCertificate" "" (index $authList 0) }}
+            {{- /* masterAuth is an object in provider-gcp-container v2 (a
+                   one-item list before); index 0 of it failed the render. */ -}}
+            {{- $caData := dig "masterAuth" "clusterCaCertificate" "" $at -}}
+            {{- if and $endpoint $caData (not $dataPlane) }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -215,3 +238,9 @@ spec:
                 name: kubernetes-provider
                 kind: ClusterProviderConfig
             {{- end }}
+
+    # Without this step Crossplane marks no composed resource ready, and the
+    # XR stays Ready=False for ever however healthy everything it composed is.
+    - step: automatically-detect-ready-composed-resources
+      functionRef:
+        name: function-auto-ready

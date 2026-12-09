@@ -387,7 +387,9 @@ spec:
                   (dict "Effect" "Allow" "Action" (list "s3:ListBucket") "Resource" (list "arn:aws:s3:::adhar-backups") "Condition" (dict "StringLike" (dict "s3:prefix" (list (printf "%s/*" $name) $name))))
                   (dict "Effect" "Allow" "Action" (list "s3:GetObject" "s3:PutObject" "s3:DeleteObject" "s3:AbortMultipartUpload" "s3:ListMultipartUploadParts") "Resource" (list (printf "arn:aws:s3:::adhar-backups/%s/*" $name)))) -}}
             {{- $done := gt (int (default 0 (get $obsJob "succeeded"))) 0 -}}
-            {{- $failedRuns := int (default 0 (get $obsJob "failed")) }}
+            {{- $failedRuns := int (default 0 (get $obsJob "failed")) -}}
+            {{- $gaveUp := false -}}
+            {{- range $c := default (list) (get $obsJob "conditions") }}{{ if and (eq (get $c "type") "Failed") (eq (get $c "status") "True") }}{{ $gaveUp = true }}{{ end }}{{ end }}
             ---
             # The setup Job's identity: it may create Secrets in adhar-system and
             # read or change only its own organisation's credential Secret.
@@ -468,7 +470,11 @@ spec:
                     namespace: adhar-system
                     labels: { adhar.io/organisation: {{ $name | quote }} }
                   spec:
-                    backoffLimit: 20
+                    # OnFailure: every container restart counts against this. These Jobs
+                    # wait for Gitea/Harbor/RustFS/RabbitMQ; at the 6-minute restart cap
+                    # 20 lasted ~1.6 h and a Harbor outage outlasted it on GKE (2026-12-09),
+                    # leaving a hash-named Job that never runs again. 1000 is ~4 days.
+                    backoffLimit: 1000
                     template:
                       metadata:
                         labels: { adhar.io/organisation: {{ $name | quote }} }
@@ -1163,6 +1169,10 @@ spec:
                 status: "True"
                 reason: Provisioned
                 message: {{ printf "Gitea organisation %s%s, Harbor project %s, object-store user %s and the delivery credentials in Secret adhar-system/%s (served by store tenant-%s) are ready" $name (ternary " with its delivery team" "" $gitea) $name $s3User $delivery $name | quote }}
+                {{- else if $gaveUp }}
+                status: "False"
+                reason: GaveUp
+                message: {{ printf "setup Job adhar-system/%s used up its retries and will not run again; read its log, then delete it (kubectl -n adhar-system delete job %s) and it is recreated" $job $job | quote }}
                 {{- else if gt $failedRuns 0 }}
                 status: "False"
                 reason: Retrying

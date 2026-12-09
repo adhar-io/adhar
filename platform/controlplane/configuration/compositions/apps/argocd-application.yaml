@@ -211,9 +211,10 @@ spec:
                 kind: ClusterProviderConfig
               {{- end }}
               {{- if $secretName }}
+              # Namespaced (.m) MR: the connection Secret lands in its own
+              # namespace; a namespace in the ref is an unknown field.
               writeConnectionSecretToRef:
                 name: {{ quote $secretName }}
-                namespace: {{ quote $secretNamespace }}
               {{- end }}
             ---
             # Publish the observed ArgoCD Application state on the XR status.

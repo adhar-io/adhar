@@ -70,6 +70,9 @@ func (r *DataPlaneReconciler) ensureArgoRegistration(ctx context.Context, dp *v1
 		// metrics API and must not run its own metrics-server).
 		dataPlaneModeLabelKey: string(dp.Spec.Infrastructure.Mode),
 	}
+	if planeServesMetricsAPI(dp) {
+		labels[metricsAPILabelKey] = "provided"
+	}
 	for k, v := range dp.Spec.Placement.Labels {
 		labels[k] = v
 	}
@@ -158,7 +161,9 @@ func (r *DataPlaneReconciler) argoClusterConfigFromSecret(ctx context.Context, n
 }
 
 // resolveKubeconfigRef returns the name/namespace of the kubeconfig secret for a
-// data plane — the referenced secret for adopt, else the controller-published
+// data plane — the referenced secret for adopt, the controller's own identity
+// `<dp>-access` for composite (the provider's kubeconfig may carry no usable
+// credential; see plane_identity.go), else the controller-published
 // `<dp>-kubeconfig` in the control-plane namespace.
 func (r *DataPlaneReconciler) resolveKubeconfigRef(dp *v1alpha1.DataPlane) (string, string) {
 	if dp.Spec.Infrastructure.Mode == v1alpha1.InfraModeAdopt && dp.Spec.Infrastructure.KubeconfigSecretRef != nil {
@@ -169,10 +174,31 @@ func (r *DataPlaneReconciler) resolveKubeconfigRef(dp *v1alpha1.DataPlane) (stri
 		}
 		return ref.Name, ns
 	}
+	if dp.Spec.Infrastructure.Mode == v1alpha1.InfraModeComposite {
+		return planeAccessSecretName(dp), controlPlaneNamespace
+	}
 	return dp.Name + "-kubeconfig", controlPlaneNamespace
 }
 
 // argoClusterSecretName is the deterministic name of the ArgoCD cluster secret.
 func argoClusterSecretName(dp *v1alpha1.DataPlane) string {
 	return "dp-" + dp.Name + "-cluster"
+}
+
+// planeServesMetricsAPI reports whether something beneath the platform already
+// serves metrics.k8s.io on the plane: a vcluster proxies its host's, and GKE,
+// AKS and k3s run a metrics-server of their own that the cloud's addon manager
+// keeps. A second one there fights it for the APIService and its RBAC. An
+// adopted cluster cannot be told apart from here; its placement labels say so.
+func planeServesMetricsAPI(dp *v1alpha1.DataPlane) bool {
+	switch dp.Spec.Infrastructure.Mode {
+	case v1alpha1.InfraModeVCluster:
+		return true
+	case v1alpha1.InfraModeComposite:
+		switch compositionProvider(dp.Spec.Infrastructure.Provider) {
+		case "gcp", "azure", "civo":
+			return true
+		}
+	}
+	return false
 }

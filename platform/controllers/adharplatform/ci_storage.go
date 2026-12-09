@@ -167,13 +167,14 @@ func (r *AdharPlatformReconciler) storageClassInUse(ctx context.Context, name st
 // would hold the name with the wrong provisioner — parameters are immutable,
 // so the real one could not replace it.
 func (r *AdharPlatformReconciler) reconcileBlockStorageClass(ctx context.Context, platform *v1alpha1.AdharPlatform) error {
-	providerName, mode := string(platform.Spec.Provider), ""
+	providerName, mode, installID := string(platform.Spec.Provider), "", ""
 	cm := &corev1.ConfigMap{}
 	if err := r.Get(ctx, client.ObjectKey{Name: globals.ClusterSpecConfigMapName, Namespace: globals.AdharSystemNamespace}, cm); err == nil {
 		if p := cm.Data["provider"]; p != "" {
 			providerName = p
 		}
 		mode = cm.Data[globals.ClusterSpecClusterModeKey]
+		installID = cm.Data[globals.ClusterSpecInstallIDKey]
 	}
 	if blockClassFromCloudIntegration(providerName, mode) {
 		return nil
@@ -185,6 +186,11 @@ func (r *AdharPlatformReconciler) reconcileBlockStorageClass(ctx context.Context
 	}
 	if !k8serrors.IsNotFound(err) {
 		return fmt.Errorf("reading StorageClass %s: %w", globals.BlockStorageClass, err)
+	}
+	// GKE: a pd-standard class of its own, not an alias of the pd-balanced
+	// default (gke_storage.go).
+	if sc := managedBlockStorageClass(providerName, mode, installID); sc != nil {
+		return r.Create(ctx, sc)
 	}
 	source, err := r.ciStorageSource(ctx)
 	if err != nil || source == nil {

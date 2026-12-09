@@ -25,5 +25,9 @@ const (
 	// dataPlaneModeLabelKey carries spec.infrastructure.mode on the ArgoCD
 	// cluster secret so ApplicationSets can vary the profile per mode.
 	dataPlaneModeLabelKey = "adhar.io/dataplane-mode"
-	keyName               = "name"
+	// metricsAPILabelKey marks a plane on which something beneath the platform
+	// already serves metrics.k8s.io; the workload ApplicationSet installs no
+	// metrics-server there.
+	metricsAPILabelKey = "adhar.io/metrics-api"
+	keyName            = "name"
 )

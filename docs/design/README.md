@@ -32,9 +32,9 @@ Each doc verifies its cited paths/symbols against the tree and closes with a **d
 | 0025 | [Batch platform (Spring Batch, adhar-kit, `BatchJob`, Volcano)](0025-batch-platform.md)¹ | [ADR-0028](../adr/0028-batch-scheduler.md) |
 | 0026 | [Workflows and game days (Argo Workflows)](0026-workflows-and-gamedays.md) 🟡¹ | [ADR-0030](../adr/0030-argo-workflows-orchestration-engine.md) |
 | 0029 | [Temporal durable workflows](0029-temporal-durable-workflows.md) 🟡 | [ADR-0029](../adr/0029-temporal-alongside-argo-workflows.md) |
-| 0030 | [Observability tenancy](0030-observability-tenancy.md) | — (to be recorded as ADR-0031) |
+| 0030 | [Observability tenancy](0030-observability-tenancy.md)¹ | [ADR-0031](../adr/0031-observability-tenancy.md) |
 | — | [CLI command landscape](cli-command-landscape.md) 🟡 | — |
 
 Status as of 2026-12-08: 🟡 = partially built (each doc's header or phase table says which parts); 🔜 = forward-looking, not yet built. All others are as-built. Each doc's drift section records where the code and the design differ.
 
-¹ Numbered out of step with their ADRs (design 0025 ↔ ADR-0028, design 0026 ↔ ADR-0030). Batch: Phases 0–3 and the Phase 4 platform items are built and Volcano is on in production; live acceptance is still owed. User guide: [BATCH.md](../BATCH.md). Workflows: W0–W2 built, game days G1–G3 not started.
+¹ Numbered out of step with their ADRs (design 0025 ↔ ADR-0028, design 0026 ↔ ADR-0030, design 0030 ↔ ADR-0031). Batch: Phases 0–3 and the Phase 4 platform items are built and Volcano is on in production; live acceptance is still owed. User guide: [BATCH.md](../BATCH.md). Workflows: W0–W2 built, game days G1–G3 not started.

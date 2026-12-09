@@ -430,3 +430,9 @@ spec:
                         dashboardUrl: _dashboardUrl
                 }
             }]
+
+    # Without this step Crossplane marks no composed resource ready, and the
+    # XR stays Ready=False for ever however healthy everything it composed is.
+    - step: automatically-detect-ready-composed-resources
+      functionRef:
+        name: function-auto-ready

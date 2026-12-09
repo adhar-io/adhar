@@ -22,34 +22,23 @@ spec:
   goTemplateOptions:
     - missingkey=error
   generators:
+    # The agents EVERY data plane runs. Every ArgoCD-registered workload
+    # cluster (P2.1 registration secrets) carries adhar.io/cluster; the
+    # management cluster is not matched — its adhar-controlplane destination
+    # has no adhar.io/cluster label.
     - matrix:
         generators:
-          # Every ArgoCD-registered workload cluster (P2.1 registration
-          # secrets). The local/management cluster is not matched: its
-          # adhar-controlplane destination has no adhar.io/cluster label.
           - clusters:
               selector:
                 matchExpressions:
                   - key: adhar.io/cluster
                     operator: Exists
-                  # vcluster planes (label stamped by the DataPlane controller)
-                  # get metrics.k8s.io from vcluster's own host proxy; see the
-                  # second generator below.
-                  - key: adhar.io/dataplane-mode
-                    operator: NotIn
-                    values: ["vcluster"]
           - list:
               elements:
                 # Each element carries `plane` (control | workload | both) as the
                 # single source of truth for placement (ADR-0023 §3). The thin
                 # profile is exactly the `both` agents plus the ESO secrets agent:
                 # they run on every data plane AND on the control plane itself.
-                - packageName: "metrics-server"
-                  enabled: "true"
-                  plane: "both"
-                  namespace: "adhar-system"
-                  category: "observability"
-                  manifestPath: "observability/metrics-server/manifests"
                 - packageName: "kyverno"
                   enabled: "true"
                   plane: "both"
@@ -61,7 +50,7 @@ spec:
                   plane: "both"
                   namespace: "adhar-system"
                   category: "security"
-                  manifestPath: "security/kyverno-policies/manifests"
+                  manifestPath: "security/adhar-kyverno-policies/manifests"
                 # Telemetry shipper: collects on the workload cluster, ships
                 # to the management-cluster hub (roadmap P2.3; endpoints come
                 # from the alloy package's observability-hub ConfigMap).
@@ -87,64 +76,34 @@ spec:
             selector:
               matchLabels:
                 enabled: "true"
-    # vcluster data planes: identical thin profile without metrics-server
-    # (vcluster serves metrics.k8s.io itself via integrations.metricsServer).
+    # metrics-server only where nothing beneath the plane serves
+    # metrics.k8s.io already. A vcluster proxies its host's; GKE, AKS and k3s
+    # run their own, kept by the cloud's addon manager — on GKE the two fought
+    # over the APIService and RBAC for as long as both existed (2026-12-09).
+    # Both labels are stamped by the DataPlane controller; an adopted cluster
+    # that serves the API itself sets adhar.io/metrics-api: provided in its
+    # placement labels.
     - matrix:
         generators:
-          # Every ArgoCD-registered workload cluster (P2.1 registration
-          # secrets). The local/management cluster is not matched: its
-          # adhar-controlplane destination has no adhar.io/cluster label.
           - clusters:
               selector:
                 matchExpressions:
                   - key: adhar.io/cluster
                     operator: Exists
-                  # vcluster planes (label stamped by the DataPlane controller)
-                  # get metrics.k8s.io from vcluster's own host proxy; see the
-                  # second generator below.
                   - key: adhar.io/dataplane-mode
-                    operator: In
+                    operator: NotIn
                     values: ["vcluster"]
+                  - key: adhar.io/metrics-api
+                    operator: NotIn
+                    values: ["provided"]
           - list:
               elements:
-                # Each element carries `plane` (control | workload | both) as the
-                # single source of truth for placement (ADR-0023 §3). The thin
-                # profile is exactly the `both` agents plus the ESO secrets agent:
-                # they run on every data plane AND on the control plane itself.
-                - packageName: "kyverno"
-                  enabled: "true"
-                  plane: "both"
-                  namespace: "adhar-system"
-                  category: "security"
-                  manifestPath: "security/kyverno/manifests"
-                - packageName: "kyverno-policies"
-                  enabled: "true"
-                  plane: "both"
-                  namespace: "adhar-system"
-                  category: "security"
-                  manifestPath: "security/kyverno-policies/manifests"
-                # Telemetry shipper: collects on the workload cluster, ships
-                # to the management-cluster hub (roadmap P2.3; endpoints come
-                # from the alloy package's observability-hub ConfigMap).
-                - packageName: "alloy"
+                - packageName: "metrics-server"
                   enabled: "true"
                   plane: "both"
                   namespace: "adhar-system"
                   category: "observability"
-                  manifestPath: "observability/alloy/manifests"
-                # Secrets agent: an External Secrets Operator instance on the
-                # data plane, so workloads resolve secrets from the control-plane
-                # Vault via a ClusterSecretStore (ADR-0023 §8, ADR-0009). Completes
-                # the ProfileStandard bundle. The SPIRE agent (workload identity)
-                # ships bundled with Cilium and arrives with the Cluster Mesh work
-                # (roadmap P2.4), so it is intentionally not a separate element here.
-                - packageName: "external-secrets"
-                  enabled: "true"
-                  plane: "workload"
-                  namespace: "adhar-system"
-                  category: "security"
-                  manifestPath: "security/external-secrets/manifests"
-            # Sibling of `list`, not nested inside it — the enabled gate.
+                  manifestPath: "observability/metrics-server/manifests"
             selector:
               matchLabels:
                 enabled: "true"
@@ -170,7 +129,13 @@ spec:
           # the hub by Alloy), so a package's ServiceMonitor/PodMonitor/
           # PrometheusRule/dashboard ConfigMaps must not be part of the app —
           # an unknown kind makes ArgoCD reject the whole sync as invalid.
-          exclude: "{servicemonitor.yaml,servicemonitors.yaml,podmonitor.yaml,podmonitors.yaml,prometheusrule*.yaml,*dashboard*.yaml}"
+          #
+          # A directory source applies every file as an object, so a package's
+          # kustomization.yaml (kustomize base of the local overlay) must be left
+          # out too, or the sync fails on a `Kustomization` kind no cluster
+          # serves. The base lists every manifest beside it
+          # (TestPackageBasesListEveryManifest), so the same objects arrive.
+          exclude: "{kustomization.yaml,servicemonitor.yaml,servicemonitors.yaml,podmonitor.yaml,podmonitors.yaml,prometheusrule*.yaml,*dashboard*.yaml}"
       destination:
         server: "{{ .server }}"
         namespace: "{{ .namespace }}"

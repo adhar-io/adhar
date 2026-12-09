@@ -269,6 +269,9 @@ func (p *Provider) resolveAutoDiskType(ctx context.Context, spec *types.ClusterS
 		return
 	}
 	limits, usage, ok := p.readQuotas(ctx)
+	// A managed cluster's volumes are on SSD too (volume_quota.go): boot
+	// disks get only what they leave.
+	usage = withVolumeReservation(p.isManagedMode(), usage)
 	d := resolveAutoDiskTypes(spec, p.diskSizeGB(), p.controlPlaneDiskSizeGB(), limits, usage, ok, p.config.Region)
 	p.config.resolvedCPDiskType, p.config.resolvedWorkerDiskType = d.controlPlane, d.workers
 	p.config.resolvedPdStandardGB = d.pdStandardGB

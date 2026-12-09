@@ -10,6 +10,7 @@ resources:
   - 10-internal-tls-certs.yaml
   - 20-scanner-config.yaml
   - 30-node-registry-trust.yaml
+  - 31-gke-registry-mirror.yaml
   - httproute.yaml
   - install.yaml
   - oidc.yaml

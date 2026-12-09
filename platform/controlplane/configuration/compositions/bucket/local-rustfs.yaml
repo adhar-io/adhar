@@ -127,7 +127,11 @@ spec:
                     # Runs ONCE per declaration (no TTL), so it must outlast a store
                     # that is still starting: 6 gave up after ~6 minutes on a fresh
                     # cluster and left argo-artifacts unready for good (2026-11-29).
-                    backoffLimit: 20
+                    # OnFailure: every container restart counts against this. These Jobs
+                    # wait for Gitea/Harbor/RustFS/RabbitMQ; at the 6-minute restart cap
+                    # 20 lasted ~1.6 h and a Harbor outage outlasted it on GKE (2026-12-09),
+                    # leaving a hash-named Job that never runs again. 1000 is ~4 days.
+                    backoffLimit: 1000
                     template:
                       spec:
                         restartPolicy: OnFailure

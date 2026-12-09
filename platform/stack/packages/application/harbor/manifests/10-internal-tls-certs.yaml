@@ -131,10 +131,27 @@ spec:
                   local have
                   have=$(kubectl get secret "$sec" -n "$NS" -o jsonpath='{.data.ca\.crt}' \
                           | base64 -d 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null || true)
-                  if [ "$have" = "$CA_FP" ]; then
-                    echo "$sec already signed by the current CA — keeping"; return 0
+                  # …and only if it still names every address it is asked for.
+                  # The core certificate carries harbor-core's ClusterIP, which
+                  # moves with the cluster's Service range (GKE: 34.118.224.0/20,
+                  # not the 10.96.222.222 every first install pinned); a kept
+                  # certificate for the OLD address fails every node's pull.
+                  local cur covered=1 want
+                  cur=", $(kubectl get secret "$sec" -n "$NS" -o jsonpath='{.data.tls\.crt}' \
+                          | base64 -d 2>/dev/null | openssl x509 -noout -text 2>/dev/null \
+                          | grep -A1 'Subject Alternative Name' | tail -n1 | sed 's/^ *//' || true),"
+                  for want in $(echo "$sans" | tr ',' ' '); do
+                    case "$want" in IP:*) want="IP Address:${want#IP:}" ;; esac
+                    case "$cur" in *", $want,"*) ;; *) covered=0 ;; esac
+                  done
+                  if [ "$have" = "$CA_FP" ] && [ "$covered" = 1 ]; then
+                    echo "$sec already signed by the current CA for these names — keeping"; return 0
                   fi
-                  echo "$sec was signed by a different CA — replacing"
+                  if [ "$have" = "$CA_FP" ]; then
+                    echo "$sec does not name every requested address ($sans) — replacing"
+                  else
+                    echo "$sec was signed by a different CA — replacing"
+                  fi
                   kubectl delete secret "$sec" -n "$NS"
                 fi
                 printf 'subjectAltName=%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth,clientAuth\n' "$sans" > "$comp.ext"

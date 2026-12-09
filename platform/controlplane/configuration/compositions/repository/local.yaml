@@ -130,6 +130,8 @@ spec:
             {{- $obsJob := dig "resources" $res "resource" "status" "atProvider" "manifest" "status" (dict) .observed -}}
             {{- $done := gt (int (default 0 (get $obsJob "succeeded"))) 0 -}}
             {{- $failed := gt (int (default 0 (get $obsJob "failed"))) 0 -}}
+            {{- $gaveUp := false -}}
+            {{- range $c := default (list) (get $obsJob "conditions") }}{{ if and (eq (get $c "type") "Failed") (eq (get $c "status") "True") }}{{ $gaveUp = true }}{{ end }}{{ end -}}
             {{- $what := list -}}
             {{- if $gitOn }}{{ $what = append $what (printf "Gitea %s/%s" $org $repo) }}{{ end -}}
             {{- if $hookOn }}{{ $what = append $what (printf "app-ci webhook on %s" $org) }}{{ end -}}
@@ -168,7 +170,11 @@ spec:
                       {{ $k }}: {{ $v | quote }}
                       {{- end }}
                   spec:
-                    backoffLimit: 20
+                    # OnFailure: every container restart counts against this. These Jobs
+                    # wait for Gitea/Harbor/RustFS/RabbitMQ; at the 6-minute restart cap
+                    # 20 lasted ~1.6 h and a Harbor outage outlasted it on GKE (2026-12-09),
+                    # leaving a hash-named Job that never runs again. 1000 is ~4 days.
+                    backoffLimit: 1000
                     template:
                       metadata:
                         labels:
@@ -407,6 +413,10 @@ spec:
                 status: "True"
                 reason: Provisioned
                 message: {{ quote (printf "present: %s" (join "; " $what)) }}
+                {{- else if $gaveUp }}
+                status: "False"
+                reason: GaveUp
+                message: {{ quote (printf "Job adhar-system/%s used up its retries and will not run again; read its log, then delete it (kubectl -n adhar-system delete job %s) and it is recreated" $job $job) }}
                 {{- else if $failed }}
                 status: "False"
                 reason: Retrying

@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -106,6 +107,10 @@ func (r *DataPlaneReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 	// Phase 1 — infra: obtain a client to the data plane once reachable.
 	kube, ready, err := r.ensureInfra(ctx, dp)
+	if reason, waiting := asWaiting(err); waiting {
+		r.setCond(dp, v1alpha1.DataPlaneInfraReady, metav1.ConditionFalse, v1alpha1.ReasonProvisioning, "waiting for infra: "+reason)
+		return r.progress(ctx, dp, 30*time.Second)
+	}
 	if err != nil {
 		return r.fail(ctx, dp, v1alpha1.DataPlaneInfraReady, err)
 	}
@@ -172,7 +177,7 @@ func (r *DataPlaneReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	r.setCond(dp, v1alpha1.DataPlaneObservabilityWired, metav1.ConditionTrue, v1alpha1.ReasonReady, "")
 
 	// Aggregate.
-	dp.Status.AppCount = r.countPlacedApps(ctx, argoName)
+	dp.Status.AppCount = r.countPlacedApps(ctx, dp, argoName)
 	r.setCond(dp, v1alpha1.DataPlaneReady, metav1.ConditionTrue, v1alpha1.ReasonReady, "data plane ready")
 	dp.Status.ObservedGeneration = dp.Generation
 	if err := r.Status().Update(ctx, dp); err != nil {
@@ -290,9 +295,13 @@ func (r *DataPlaneReconciler) finalize(ctx context.Context, dp *v1alpha1.DataPla
 
 // countPlacedApps counts ArgoCD Applications whose destination targets the
 // given cluster. Tolerant of the Application CRD being absent (envtest).
-func (r *DataPlaneReconciler) countPlacedApps(ctx context.Context, argoName string) int {
+func (r *DataPlaneReconciler) countPlacedApps(ctx context.Context, dp *v1alpha1.DataPlane, argoName string) int {
 	if argoName == "" {
 		return 0
+	}
+	registration := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{Name: argoClusterSecretName(dp), Namespace: controlPlaneNamespace}, registration); err != nil {
+		registration = nil
 	}
 	apps := &unstructured.UnstructuredList{}
 	apps.SetGroupVersionKind(argoApplicationListGVK)
@@ -301,7 +310,7 @@ func (r *DataPlaneReconciler) countPlacedApps(ctx context.Context, argoName stri
 	}
 	count := 0
 	for i := range apps.Items {
-		if applicationTargetsCluster(&apps.Items[i], argoName) {
+		if applicationTargetsCluster(&apps.Items[i], argoName, registeredServer(registration)) {
 			count++
 		}
 	}

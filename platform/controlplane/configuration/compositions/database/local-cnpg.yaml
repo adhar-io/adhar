@@ -134,6 +134,17 @@ spec:
             spec:
               priorityClassName: {{ $priority | quote }}
               instances: {{ $instances }}
+              {{- if eq $instances 1 }}
+              # One instance: CNPG's primary PodDisruptionBudget (minAvailable 1)
+              # can never be met by a voluntary eviction, so it blocked every
+              # drain — a GKE node-pool update waited the hour GKE allows per
+              # node and then shut the database down anyway (2026-12-09), and
+              # a kubeadm upgrade or autoscaler drain times out on it. There is
+              # no second instance for a PDB to protect; CNPG recommends
+              # disabling it here. A node-local volume is still never stranded:
+              # the autoscaler does not retire a node holding one.
+              enablePDB: false
+              {{- end }}
               {{- if $image }}
               # ONLY when pinned explicitly. Deriving the image from engineVersion
               # (which defaults to "16") is how this composition would have

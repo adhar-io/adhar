@@ -33,6 +33,7 @@ Decisions with lasting consequences for the Adhar platform are recorded here in 
 | [0028](0028-batch-scheduler.md) | Volcano is the batch scheduler; Armada is not adopted ([design 0025](../design/0025-batch-platform.md)) | Accepted (2026-11-19) |
 | [0029](0029-temporal-alongside-argo-workflows.md) | Temporal runs durable workflows alongside Argo Workflows ([design 0029](../design/0029-temporal-durable-workflows.md)) | Accepted (2026-12-07) |
 | [0030](0030-argo-workflows-orchestration-engine.md) | Argo Workflows is the platform's orchestration engine; game days are plans compiled to WorkflowTemplates ([design 0026](../design/0026-workflows-and-gamedays.md)) | Accepted (engine) · Proposed (game days) |
+| [0031](0031-observability-tenancy.md) | One observability tenant per organisation in Mimir, Loki and Tempo; staff read across tenants by federation ([design 0030](../design/0030-observability-tenancy.md); amends ADR-0010) | Accepted (2026-12-09) · live-verified on GKE, 2026-12-09 |
 
 ## Proposing an ADR
 
@@ -40,4 +41,4 @@ Decisions with lasting consequences for the Adhar platform are recorded here in 
 2. Open a PR; discussion happens on the PR
 3. On merge with maintainer approval, set status to **Accepted** and add it to the table above
 
-ADR number 0018 is retired and not reused. The next free number is **0031** — [design 0030](../design/0030-observability-tenancy.md) (observability tenancy) is the open candidate, since it changes ADR-0010's single-tenant model.
+ADR number 0018 is retired and not reused. The next free number is **0032**.

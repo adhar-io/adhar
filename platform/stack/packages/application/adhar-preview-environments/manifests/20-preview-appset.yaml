@@ -159,8 +159,16 @@ spec:
           - CreateNamespace=true
           - ServerSideApply=true
           - SkipDryRunOnMissingResource=true
+        # The Application exists the moment the PR is labelled, but its image
+        # does not until app-ci has built AND signed it, so every first sync is
+        # refused by verify-supply-chain-images. A bounded retry spends itself
+        # inside a slow build (limit 5 = ~9.5 min; a fresh GKE build took 11),
+        # and auto-sync then never retries the same head SHA again: the preview
+        # stayed empty until someone pushed (GKE, 2026-12-09). Retry until the
+        # signed image exists; the backoff caps a broken preview at one attempt
+        # every 3 minutes, and closing the PR deletes the Application.
         retry:
-          limit: 5
+          limit: -1
           backoff:
             duration: 10s
             factor: 2

@@ -33,7 +33,8 @@ func TestGKENodePoolDefaultsAndAutoscaling(t *testing.T) {
 	if gpu.InitialNodeCount != 3 || gpu.Config.MachineType != "a2-highgpu-1g" || gpu.Config.Labels["gpu"] != "true" {
 		t.Errorf("unexpected gpu pool %+v", gpu.Config)
 	}
-	if len(gpu.Config.Taints) != 1 || gpu.Config.Taints[0].Effect != "NO_EXECUTE" {
+	// The Cilium agent-not-ready taint comes first on every pool; the group's own follow it.
+	if len(gpu.Config.Taints) != 2 || gpu.Config.Taints[1].Key != "gpu" || gpu.Config.Taints[1].Effect != "NO_EXECUTE" {
 		t.Errorf("unexpected taints %+v", gpu.Config.Taints)
 	}
 	if gpu.Autoscaling == nil || !gpu.Autoscaling.Enabled || gpu.Autoscaling.MinNodeCount != 2 || gpu.Autoscaling.MaxNodeCount != 9 {
@@ -96,5 +97,27 @@ func TestServiceAccountKeyJSONSources(t *testing.T) {
 	}
 	if key, err := (&Provider{config: &Config{UseApplicationDefault: true}}).serviceAccountKeyJSON(); err != nil || key != "" {
 		t.Errorf("ADC means no key: %q %v", key, err)
+	}
+}
+
+// `auto` sizes the pd-standard boot disks it falls back to for throughput; a
+// GKE pool must take that size like a kubeadm worker does, and keep the
+// configured one on pd-balanced or an explicit type.
+func TestGKEPoolsTakeThePdStandardThroughputSize(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cfg      Config
+		wantType string
+		wantGB   int64
+	}{
+		{"auto fell back to pd-standard", Config{DiskSize: 100, resolvedWorkerDiskType: diskPdStandard, resolvedPdStandardGB: pdStandardFloorGB}, diskPdStandard, pdStandardFloorGB},
+		{"auto chose pd-balanced", Config{DiskSize: 100, resolvedWorkerDiskType: diskPdBalanced, resolvedPdStandardGB: pdStandardFloorGB}, diskPdBalanced, 100},
+		{"explicit pd-standard", Config{DiskSize: 100, DiskType: diskPdStandard, resolvedPdStandardGB: pdStandardFloorGB}, diskPdStandard, 100},
+	} {
+		cfg := tc.cfg
+		pool := (&Provider{config: &cfg}).gkeNodePool(&types.NodeGroupSpec{Name: "workers"})
+		if pool.Config.DiskType != tc.wantType || pool.Config.DiskSizeGb != tc.wantGB {
+			t.Errorf("%s: pool disk %s %d GB, want %s %d GB", tc.name, pool.Config.DiskType, pool.Config.DiskSizeGb, tc.wantType, tc.wantGB)
+		}
 	}
 }

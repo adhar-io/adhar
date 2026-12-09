@@ -1,0 +1,1750 @@
+{
+  "group": "container.gcp.m.upbound.io",
+  "kind": "Cluster",
+  "crd": "clusters.container.gcp.m.upbound.io",
+  "version": "v1beta1",
+  "spec": {
+    "type": "object",
+    "properties": {
+      "forProvider": {
+        "properties": {
+          "addonsConfig": {
+            "properties": {
+              "cloudrunConfig": {
+                "properties": {
+                  "disabled": {
+                    "type": "boolean"
+                  },
+                  "loadBalancerType": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "configConnectorConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "dnsCacheConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "gcePersistentDiskCsiDriverConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "gcpFilestoreCsiDriverConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "gcsFuseCsiDriverConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "gkeBackupAgentConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "horizontalPodAutoscaling": {
+                "properties": {
+                  "disabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "httpLoadBalancing": {
+                "properties": {
+                  "disabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "networkPolicyConfig": {
+                "properties": {
+                  "disabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "parallelstoreCsiDriverConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "rayOperatorConfig": {
+                "items": {
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "rayClusterLoggingConfig": {
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "rayClusterMonitoringConfig": {
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "statefulHaConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "allowNetAdmin": {
+            "type": "boolean"
+          },
+          "anonymousAuthenticationConfig": {
+            "properties": {
+              "mode": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "authenticatorGroupsConfig": {
+            "properties": {
+              "securityGroup": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "binaryAuthorization": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "evaluationMode": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "clusterAutoscaling": {
+            "properties": {
+              "autoProvisioningDefaults": {
+                "properties": {
+                  "bootDiskKmsKey": {
+                    "type": "string"
+                  },
+                  "diskSize": {
+                    "type": "number"
+                  },
+                  "diskType": {
+                    "type": "string"
+                  },
+                  "imageType": {
+                    "type": "string"
+                  },
+                  "management": {
+                    "properties": {
+                      "autoRepair": {
+                        "type": "boolean"
+                      },
+                      "autoUpgrade": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "minCpuPlatform": {
+                    "type": "string"
+                  },
+                  "oauthScopes": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "serviceAccount": {
+                    "type": "string"
+                  },
+                  "shieldedInstanceConfig": {
+                    "properties": {
+                      "enableIntegrityMonitoring": {
+                        "type": "boolean"
+                      },
+                      "enableSecureBoot": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "upgradeSettings": {
+                    "properties": {
+                      "blueGreenSettings": {
+                        "properties": {
+                          "nodePoolSoakDuration": {
+                            "type": "string"
+                          },
+                          "standardRolloutPolicy": {
+                            "properties": {
+                              "batchNodeCount": {
+                                "type": "number"
+                              },
+                              "batchPercentage": {
+                                "type": "number"
+                              },
+                              "batchSoakDuration": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "maxSurge": {
+                        "type": "number"
+                      },
+                      "maxUnavailable": {
+                        "type": "number"
+                      },
+                      "strategy": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "autoProvisioningLocations": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "autoscalingProfile": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "resourceLimits": {
+                "items": {
+                  "properties": {
+                    "maximum": {
+                      "type": "number"
+                    },
+                    "minimum": {
+                      "type": "number"
+                    },
+                    "resourceType": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "clusterIpv4Cidr": {
+            "type": "string"
+          },
+          "confidentialNodes": {
+            "properties": {
+              "confidentialInstanceType": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "controlPlaneEndpointsConfig": {
+            "properties": {
+              "dnsEndpointConfig": {
+                "properties": {
+                  "allowExternalTraffic": {
+                    "type": "boolean"
+                  },
+                  "endpoint": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "ipEndpointsConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "costManagementConfig": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "databaseEncryption": {
+            "properties": {
+              "keyName": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "datapathProvider": {
+            "type": "string"
+          },
+          "defaultMaxPodsPerNode": {
+            "type": "number"
+          },
+          "defaultSnatStatus": {
+            "properties": {
+              "disabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "deletionProtection": {
+            "type": "boolean"
+          },
+          "disableL4LbFirewallReconciliation": {
+            "type": "boolean"
+          },
+          "dnsConfig": {
+            "properties": {
+              "additiveVpcScopeDnsDomain": {
+                "type": "string"
+              },
+              "clusterDns": {
+                "type": "string"
+              },
+              "clusterDnsDomain": {
+                "type": "string"
+              },
+              "clusterDnsScope": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "enableAutopilot": {
+            "type": "boolean"
+          },
+          "enableCiliumClusterwideNetworkPolicy": {
+            "type": "boolean"
+          },
+          "enableFqdnNetworkPolicy": {
+            "type": "boolean"
+          },
+          "enableIntranodeVisibility": {
+            "type": "boolean"
+          },
+          "enableK8SBetaApis": {
+            "properties": {
+              "enabledApis": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              }
+            },
+            "type": "object"
+          },
+          "enableKubernetesAlpha": {
+            "type": "boolean"
+          },
+          "enableL4IlbSubsetting": {
+            "type": "boolean"
+          },
+          "enableLegacyAbac": {
+            "type": "boolean"
+          },
+          "enableMultiNetworking": {
+            "type": "boolean"
+          },
+          "enableShieldedNodes": {
+            "type": "boolean"
+          },
+          "enableTpu": {
+            "type": "boolean"
+          },
+          "enterpriseConfig": {
+            "properties": {
+              "desiredTier": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "fleet": {
+            "properties": {
+              "project": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "gatewayApiConfig": {
+            "properties": {
+              "channel": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "gkeAutoUpgradeConfig": {
+            "properties": {
+              "patchMode": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "identityServiceConfig": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "inTransitEncryptionConfig": {
+            "type": "string"
+          },
+          "initialNodeCount": {
+            "type": "number"
+          },
+          "ipAllocationPolicy": {
+            "properties": {
+              "additionalPodRangesConfig": {
+                "properties": {
+                  "podRangeNames": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  }
+                },
+                "type": "object"
+              },
+              "clusterIpv4CidrBlock": {
+                "type": "string"
+              },
+              "clusterSecondaryRangeName": {
+                "type": "string"
+              },
+              "podCidrOverprovisionConfig": {
+                "properties": {
+                  "disabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "servicesIpv4CidrBlock": {
+                "type": "string"
+              },
+              "servicesSecondaryRangeName": {
+                "type": "string"
+              },
+              "stackType": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "location": {
+            "type": "string"
+          },
+          "loggingConfig": {
+            "properties": {
+              "enableComponents": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "loggingService": {
+            "type": "string"
+          },
+          "maintenancePolicy": {
+            "properties": {
+              "dailyMaintenanceWindow": {
+                "properties": {
+                  "startTime": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "maintenanceExclusion": {
+                "items": {
+                  "properties": {
+                    "endTime": {
+                      "type": "string"
+                    },
+                    "exclusionName": {
+                      "type": "string"
+                    },
+                    "exclusionOptions": {
+                      "properties": {
+                        "scope": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "startTime": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recurringWindow": {
+                "properties": {
+                  "endTime": {
+                    "type": "string"
+                  },
+                  "recurrence": {
+                    "type": "string"
+                  },
+                  "startTime": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "masterAuth": {
+            "properties": {
+              "clientCertificateConfig": {
+                "properties": {
+                  "issueClientCertificate": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "masterAuthorizedNetworksConfig": {
+            "properties": {
+              "cidrBlocks": {
+                "items": {
+                  "properties": {
+                    "cidrBlock": {
+                      "type": "string"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "gcpPublicCidrsAccessEnabled": {
+                "type": "boolean"
+              },
+              "privateEndpointEnforcementEnabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "meshCertificates": {
+            "properties": {
+              "enableCertificates": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "minMasterVersion": {
+            "type": "string"
+          },
+          "monitoringConfig": {
+            "properties": {
+              "advancedDatapathObservabilityConfig": {
+                "properties": {
+                  "enableMetrics": {
+                    "type": "boolean"
+                  },
+                  "enableRelay": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "enableComponents": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "managedPrometheus": {
+                "properties": {
+                  "autoMonitoringConfig": {
+                    "properties": {
+                      "scope": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "monitoringService": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "networkPerformanceConfig": {
+            "properties": {
+              "totalEgressBandwidthTier": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "networkPolicy": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "provider": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "networkRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "networkSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "networkingMode": {
+            "type": "string"
+          },
+          "nodeConfig": {
+            "properties": {
+              "advancedMachineFeatures": {
+                "properties": {
+                  "enableNestedVirtualization": {
+                    "type": "boolean"
+                  },
+                  "performanceMonitoringUnit": {
+                    "type": "string"
+                  },
+                  "threadsPerCore": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              },
+              "bootDiskKmsKey": {
+                "type": "string"
+              },
+              "confidentialNodes": {
+                "properties": {
+                  "confidentialInstanceType": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "containerdConfig": {
+                "properties": {
+                  "privateRegistryAccessConfig": {
+                    "properties": {
+                      "certificateAuthorityDomainConfig": {
+                        "items": {
+                          "properties": {
+                            "fqdns": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "gcpSecretManagerCertificateConfig": {
+                              "properties": {
+                                "secretUri": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "diskSizeGb": {
+                "type": "number"
+              },
+              "diskType": {
+                "type": "string"
+              },
+              "enableConfidentialStorage": {
+                "type": "boolean"
+              },
+              "ephemeralStorageLocalSsdConfig": {
+                "properties": {
+                  "dataCacheCount": {
+                    "type": "number"
+                  },
+                  "localSsdCount": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              },
+              "fastSocket": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "flexStart": {
+                "type": "boolean"
+              },
+              "gcfsConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "guestAccelerator": {
+                "items": {
+                  "properties": {
+                    "count": {
+                      "type": "number"
+                    },
+                    "gpuDriverInstallationConfig": {
+                      "properties": {
+                        "gpuDriverVersion": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "gpuPartitionSize": {
+                      "type": "string"
+                    },
+                    "gpuSharingConfig": {
+                      "properties": {
+                        "gpuSharingStrategy": {
+                          "type": "string"
+                        },
+                        "maxSharedClientsPerGpu": {
+                          "type": "number"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "gvnic": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "hostMaintenancePolicy": {
+                "properties": {
+                  "maintenanceInterval": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "imageType": {
+                "type": "string"
+              },
+              "kubeletConfig": {
+                "properties": {
+                  "allowedUnsafeSysctls": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "containerLogMaxFiles": {
+                    "type": "number"
+                  },
+                  "containerLogMaxSize": {
+                    "type": "string"
+                  },
+                  "cpuCfsQuota": {
+                    "type": "boolean"
+                  },
+                  "cpuCfsQuotaPeriod": {
+                    "type": "string"
+                  },
+                  "cpuManagerPolicy": {
+                    "type": "string"
+                  },
+                  "imageGcHighThresholdPercent": {
+                    "type": "number"
+                  },
+                  "imageGcLowThresholdPercent": {
+                    "type": "number"
+                  },
+                  "imageMaximumGcAge": {
+                    "type": "string"
+                  },
+                  "imageMinimumGcAge": {
+                    "type": "string"
+                  },
+                  "insecureKubeletReadonlyPortEnabled": {
+                    "type": "string"
+                  },
+                  "podPidsLimit": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              },
+              "labels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object",
+                "x-kubernetes-map-type": "granular"
+              },
+              "linuxNodeConfig": {
+                "properties": {
+                  "cgroupMode": {
+                    "type": "string"
+                  },
+                  "hugepagesConfig": {
+                    "properties": {
+                      "hugepageSize1G": {
+                        "type": "number"
+                      },
+                      "hugepageSize2M": {
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "sysctls": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object",
+                    "x-kubernetes-map-type": "granular"
+                  }
+                },
+                "type": "object"
+              },
+              "localNvmeSsdBlockConfig": {
+                "properties": {
+                  "localSsdCount": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              },
+              "localSsdCount": {
+                "type": "number"
+              },
+              "localSsdEncryptionMode": {
+                "type": "string"
+              },
+              "loggingVariant": {
+                "type": "string"
+              },
+              "machineType": {
+                "type": "string"
+              },
+              "maxRunDuration": {
+                "type": "string"
+              },
+              "metadata": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object",
+                "x-kubernetes-map-type": "granular"
+              },
+              "minCpuPlatform": {
+                "type": "string"
+              },
+              "nodeGroup": {
+                "type": "string"
+              },
+              "oauthScopes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              },
+              "preemptible": {
+                "type": "boolean"
+              },
+              "reservationAffinity": {
+                "properties": {
+                  "consumeReservationType": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "values": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  }
+                },
+                "type": "object"
+              },
+              "resourceLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object",
+                "x-kubernetes-map-type": "granular"
+              },
+              "resourceManagerTags": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object",
+                "x-kubernetes-map-type": "granular"
+              },
+              "secondaryBootDisks": {
+                "items": {
+                  "properties": {
+                    "diskImage": {
+                      "type": "string"
+                    },
+                    "mode": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "serviceAccount": {
+                "type": "string"
+              },
+              "serviceAccountRef": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "serviceAccountSelector": {
+                "properties": {
+                  "matchControllerRef": {
+                    "type": "boolean"
+                  },
+                  "matchLabels": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "shieldedInstanceConfig": {
+                "properties": {
+                  "enableIntegrityMonitoring": {
+                    "type": "boolean"
+                  },
+                  "enableSecureBoot": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "soleTenantConfig": {
+                "properties": {
+                  "nodeAffinity": {
+                    "items": {
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "operator": {
+                          "type": "string"
+                        },
+                        "values": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              },
+              "spot": {
+                "type": "boolean"
+              },
+              "storagePools": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "tags": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "taint": {
+                "items": {
+                  "properties": {
+                    "effect": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "windowsNodeConfig": {
+                "properties": {
+                  "osversion": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "workloadMetadataConfig": {
+                "properties": {
+                  "mode": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "nodeLocations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-kubernetes-list-type": "set"
+          },
+          "nodePoolAutoConfig": {
+            "properties": {
+              "linuxNodeConfig": {
+                "properties": {
+                  "cgroupMode": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "networkTags": {
+                "properties": {
+                  "tags": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              },
+              "nodeKubeletConfig": {
+                "properties": {
+                  "insecureKubeletReadonlyPortEnabled": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "resourceManagerTags": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object",
+                "x-kubernetes-map-type": "granular"
+              }
+            },
+            "type": "object"
+          },
+          "nodePoolDefaults": {
+            "properties": {
+              "nodeConfigDefaults": {
+                "properties": {
+                  "containerdConfig": {
+                    "properties": {
+                      "privateRegistryAccessConfig": {
+                        "properties": {
+                          "certificateAuthorityDomainConfig": {
+                            "items": {
+                              "properties": {
+                                "fqdns": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
+                                },
+                                "gcpSecretManagerCertificateConfig": {
+                                  "properties": {
+                                    "secretUri": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "gcfsConfig": {
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "insecureKubeletReadonlyPortEnabled": {
+                    "type": "string"
+                  },
+                  "loggingVariant": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "nodeVersion": {
+            "type": "string"
+          },
+          "notificationConfig": {
+            "properties": {
+              "pubsub": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "filter": {
+                    "properties": {
+                      "eventType": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "topic": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "podAutoscaling": {
+            "properties": {
+              "hpaProfile": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "privateClusterConfig": {
+            "properties": {
+              "enablePrivateEndpoint": {
+                "type": "boolean"
+              },
+              "enablePrivateNodes": {
+                "type": "boolean"
+              },
+              "masterGlobalAccessConfig": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "masterIpv4CidrBlock": {
+                "type": "string"
+              },
+              "privateEndpointSubnetwork": {
+                "type": "string"
+              },
+              "privateEndpointSubnetworkRef": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "privateEndpointSubnetworkSelector": {
+                "properties": {
+                  "matchControllerRef": {
+                    "type": "boolean"
+                  },
+                  "matchLabels": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "privateIpv6GoogleAccess": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "releaseChannel": {
+            "properties": {
+              "channel": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "removeDefaultNodePool": {
+            "type": "boolean"
+          },
+          "resourceLabels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          },
+          "resourceUsageExportConfig": {
+            "properties": {
+              "bigqueryDestination": {
+                "properties": {
+                  "datasetId": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "enableNetworkEgressMetering": {
+                "type": "boolean"
+              },
+              "enableResourceConsumptionMetering": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "secretManagerConfig": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "securityPostureConfig": {
+            "properties": {
+              "mode": {
+                "type": "string"
+              },
+              "vulnerabilityMode": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "serviceExternalIpsConfig": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "subnetwork": {
+            "type": "string"
+          },
+          "subnetworkRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "subnetworkSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "userManagedKeysConfig": {
+            "properties": {
+              "aggregationCa": {
+                "type": "string"
+              },
+              "clusterCa": {
+                "type": "string"
+              },
+              "controlPlaneDiskEncryptionKey": {
+                "type": "string"
+              },
+              "etcdApiCa": {
+                "type": "string"
+              },
+              "etcdPeerCa": {
+                "type": "string"
+              },
+              "gkeopsEtcdBackupEncryptionKey": {
+                "type": "string"
+              },
+              "serviceAccountSigningKeys": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              },
+              "serviceAccountVerificationKeys": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              }
+            },
+            "type": "object"
+          },
+          "verticalPodAutoscaling": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "workloadIdentityConfig": {
+            "properties": {
+              "workloadPool": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "location"
+        ],
+        "type": "object"
+      },
+      "writeConnectionSecretToRef": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "providerConfigRef": {
+        "default": {
+          "kind": "ClusterProviderConfig",
+          "name": "default"
+        },
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "managementPolicies": {
+        "default": [
+          "*"
+        ],
+        "items": {
+          "enum": [
+            "Observe",
+            "Create",
+            "Update",
+            "Delete",
+            "LateInitialize",
+            "*"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      }
+    }
+  }
+}

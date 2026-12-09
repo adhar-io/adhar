@@ -107,8 +107,16 @@ func (r *DataPlaneReconciler) ensureComposite(ctx context.Context, dp *v1alpha1.
 		}
 	}
 
-	// The composition publishes the connection secret named <dp>-kubeconfig.
-	return r.clientFromKubeconfigSecret(ctx, dp, dp.Name+"-kubeconfig", controlPlaneNamespace, false)
+	// The composition publishes the provider's kubeconfig as <dp>-kubeconfig;
+	// every later phase uses the controller's own identity on the plane,
+	// published as <dp>-access (see plane_identity.go).
+	if cl, ok, err := r.clientFromKubeconfigSecret(ctx, dp, planeAccessSecretName(dp), controlPlaneNamespace, false); err != nil || ok {
+		return cl, ok, err
+	}
+	if err := r.bootstrapPlaneIdentity(ctx, dp, dp.Name+"-kubeconfig"); err != nil {
+		return nil, false, err
+	}
+	return r.clientFromKubeconfigSecret(ctx, dp, planeAccessSecretName(dp), controlPlaneNamespace, false)
 }
 
 // ensureVCluster realises a mode=vcluster plane as a vcluster (loft.sh) control

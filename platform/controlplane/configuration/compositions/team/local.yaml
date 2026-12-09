@@ -143,7 +143,9 @@ spec:
             {{- $gjob := printf "%s-%s" (printf "team-%s-%s-gitea" $org $name | trunc 53 | trimSuffix "-") $ghash -}}
             {{- $gObs := dig $gres "resource" "status" "atProvider" "manifest" "status" (dict) $observed -}}
             {{- $gDone := gt (int (default 0 (get $gObs "succeeded"))) 0 -}}
-            {{- $gFailed := gt (int (default 0 (get $gObs "failed"))) 0 }}
+            {{- $gFailed := gt (int (default 0 (get $gObs "failed"))) 0 -}}
+            {{- $gGaveUp := false -}}
+            {{- range $c := default (list) (get $gObs "conditions") }}{{ if and (eq (get $c "type") "Failed") (eq (get $c "status") "True") }}{{ $gGaveUp = true }}{{ end }}{{ end }}
             ---
             # Gitea team in the organisation (idempotent: 409/422 = already there).
             # Units are the repository features the team may use; `includes_all_
@@ -178,7 +180,11 @@ spec:
                   spec:
                     # Runs once per declaration, so it must outlast an organisation
                     # that is still being set up (its Gitea org comes first).
-                    backoffLimit: 20
+                    # OnFailure: every container restart counts against this. These Jobs
+                    # wait for Gitea/Harbor/RustFS/RabbitMQ; at the 6-minute restart cap
+                    # 20 lasted ~1.6 h and a Harbor outage outlasted it on GKE (2026-12-09),
+                    # leaving a hash-named Job that never runs again. 1000 is ~4 days.
+                    backoffLimit: 1000
                     template:
                       spec:
                         restartPolicy: OnFailure
@@ -467,6 +473,10 @@ spec:
                 status: "True"
                 reason: Created
                 message: {{ printf "Gitea team %s/%s exists; members of Keycloak group %s reach it on their next Gitea sign-in" $org $name $group | quote }}
+                {{- else if $gGaveUp }}
+                status: "False"
+                reason: GaveUp
+                message: {{ printf "Job adhar-system/%s used up its retries and will not run again; read its log, then delete it (kubectl -n adhar-system delete job %s) and it is recreated" $gjob $gjob | quote }}
                 {{- else if $gFailed }}
                 status: "False"
                 reason: Retrying
