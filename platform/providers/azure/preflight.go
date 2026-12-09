@@ -26,6 +26,21 @@ var requiredNamespaces = []string{
 	"Microsoft.Storage",
 }
 
+// requiredNamespacesFor adds what the cluster mode needs on top. An AKS cluster
+// is a Microsoft.ContainerService resource, and a subscription that has never
+// run one has that provider unregistered: the SDK then tries to register it
+// with the platform's own credential, which may not hold
+// `Microsoft.ContainerService/register/action`, and the create dies with a 403
+// AuthorizationFailed that names neither AKS nor the remedy (subscription
+// b8e6d308, 2026-12-09 — the first `clusterMode: managed` run on Azure).
+func requiredNamespacesFor(managed bool) []string {
+	out := append([]string(nil), requiredNamespaces...)
+	if managed {
+		out = append(out, "Microsoft.ContainerService")
+	}
+	return out
+}
+
 // Preflight proves this subscription can build the cluster before anything exists.
 //
 // The checks are ordered by how early they would otherwise bite, and each one
@@ -147,7 +162,7 @@ func (p *Provider) preflightNamespaces(ctx context.Context) []provider.Check {
 		return nil
 	}
 	var out []provider.Check
-	for _, ns := range requiredNamespaces {
+	for _, ns := range requiredNamespacesFor(p.isManagedMode()) {
 		resp, err := p.providersClient.Get(ctx, ns, nil)
 		if err != nil {
 			out = append(out, provider.Check{

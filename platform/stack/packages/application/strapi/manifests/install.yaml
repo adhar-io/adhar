@@ -411,6 +411,40 @@ spec:
                 rm -f /srv/.admin-built
               fi
 
+              # ── 1d. Hold every Strapi package at STRAPI_VERSION ──
+              # (2026-12-09) Strapi's plugins (content-manager, upload, i18n, …)
+              # declare `@strapi/admin` as a `^5` PEER range, while
+              # @strapi/strapi depends on its own version exactly. So a fresh
+              # install hoists the NEWEST admin beside the pinned framework —
+              # 5.66.0 next to 5.57.0 on the first AKS run — and the admin build
+              # fails on a module only the newer design system has:
+              #
+              #   Could not load .../@strapi/strapi/node_modules/@strapi/
+              #   design-system/next (imported by @strapi/admin/.../NavMenus.mjs)
+              #
+              # Every fresh Strapi broke the day upstream published 5.66.0. The
+              # monorepo packages move in lockstep, so they are pinned together.
+              # (@strapi/core is not listed: it is an exact dependency of
+              # @strapi/strapi, and step 1c removes any override of it.)
+              pinned=""
+              for pkg in admin content-manager content-releases content-type-builder \
+                         email i18n review-workflows upload; do
+                if [ "$(npm pkg get "overrides.@strapi/$pkg" 2>/dev/null | tr -d '"')" != "$STRAPI_VERSION" ]; then
+                  npm pkg set "overrides.@strapi/$pkg=$STRAPI_VERSION"
+                  pinned=1
+                fi
+              done
+              if [ -n "$pinned" ]; then
+                # From scratch: npm applies new overrides badly over an existing
+                # lockfile — on the AKS volume it removed 858 packages and left
+                # @strapi/admin without @radix-ui/react-tooltip. node_modules and
+                # the lockfile are derived; content lives in Postgres and uploads.
+                echo "==> holding the Strapi packages at $STRAPI_VERSION (clean reinstall)"
+                rm -rf node_modules package-lock.json
+                npm install --no-fund --no-audit --include=optional
+                rm -f /srv/.admin-built
+              fi
+
               # ── 2. Teach the project about its public origin ──
               # Rewritten every start so a changed platform domain takes effect,
               # and so an operator who edits it knows it is managed.

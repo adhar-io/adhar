@@ -63,6 +63,15 @@ func TestACompositePlaneIsReachedThroughTheControllersOwnIdentity(t *testing.T) 
 	if name, ns := r.resolveKubeconfigRef(compositePlane("gcp")); name != "gke-jkt-access" || ns != controlPlaneNamespace {
 		t.Errorf("a composite plane resolves to %s/%s, want %s/gke-jkt-access", ns, name, controlPlaneNamespace)
 	}
+	// A vcluster's kubeconfig is a client certificate, which Karmada's push
+	// mode cannot use: it joined Argo CD and never the fleet (AKS, 2026-12-10).
+	vc := testDataPlane()
+	vc.Name = "vc-aks"
+	vc.Spec.Infrastructure.Mode = v1alpha1.InfraModeVCluster
+	vc.Spec.Infrastructure.KubeconfigSecretRef = nil
+	if name, _ := r.resolveKubeconfigRef(vc); name != "vc-aks-access" {
+		t.Errorf("a vcluster plane resolves to %s, want vc-aks-access", name)
+	}
 	adopt := testDataPlane()
 	adopt.Spec.Infrastructure.KubeconfigSecretRef = &v1alpha1.NamedRef{Name: "theirs"}
 	if name, _ := r.resolveKubeconfigRef(adopt); name != "theirs" {

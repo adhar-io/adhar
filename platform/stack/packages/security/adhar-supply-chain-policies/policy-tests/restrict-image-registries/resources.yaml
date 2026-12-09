@@ -80,3 +80,13 @@ spec:
           restartPolicy: Never
           containers: [{ name: app, image: "busybox:1.36" }]
           initContainers: [{ name: prep, image: "registry.example.com/team/init:1.0.0" }]
+---
+# A vcluster data plane's Kyverno hook, synced onto the host in dp-<name>.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: job-plane-kyverno, namespace: dp-vc-aks }
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers: [{ name: check, image: "reg.kyverno.io/kyverno/kyverno-cli:v1.20.0" }]

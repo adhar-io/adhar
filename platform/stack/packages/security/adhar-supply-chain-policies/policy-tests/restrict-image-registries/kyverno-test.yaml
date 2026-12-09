@@ -17,13 +17,13 @@ results:
   - { policy: restrict-image-registries, isValidatingPolicy: true, kind: Pod, resources: [foreign, lookalike, harbor-other-port, foreign-init], result: fail }
   - { policy: restrict-image-registries, isValidatingPolicy: true, kind: Pod, resources: [foreign-in-platform, foreign-in-labelled], result: skip }
   - { policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [deployment-foreign], result: fail }
-  - { policy: restrict-image-registries, isValidatingPolicy: true, kind: Job, resources: [job-allowed], result: pass }
+  - { policy: restrict-image-registries, isValidatingPolicy: true, kind: Job, resources: [job-allowed, job-plane-kyverno], result: pass }
   - { policy: restrict-image-registries, isValidatingPolicy: true, kind: CronJob, resources: [cronjob-foreign-init], result: fail }
   - { policy: restrict-image-registries-enforce, isValidatingPolicy: true, kind: Pod, resources: [allowed], result: pass }
   - { policy: restrict-image-registries-enforce, isValidatingPolicy: true, kind: Pod, resources: [foreign, lookalike, harbor-other-port, foreign-init], result: fail }
   - { policy: restrict-image-registries-enforce, isValidatingPolicy: true, kind: Pod, resources: [foreign-in-platform, foreign-in-labelled], result: skip }
   - { policy: restrict-image-registries-enforce, isValidatingPolicy: true, kind: Deployment, resources: [deployment-foreign], result: fail }
-  - { policy: restrict-image-registries-enforce, isValidatingPolicy: true, kind: Job, resources: [job-allowed], result: pass }
+  - { policy: restrict-image-registries-enforce, isValidatingPolicy: true, kind: Job, resources: [job-allowed, job-plane-kyverno], result: pass }
   - { policy: restrict-image-registries-enforce, isValidatingPolicy: true, kind: CronJob, resources: [cronjob-foreign-init], result: fail }
   # UPDATE of an object that already violated (the CLI's old object is the new one): the
   # Audit stage still reports it; the Enforce stage lets it through, as the legacy

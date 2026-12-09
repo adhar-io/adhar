@@ -46,10 +46,21 @@ import (
 const defaultStorageClassAnnotation = "storageclass.kubernetes.io/is-default-class"
 
 // managedNeedsNodeLocalStorage reports whether this managed cluster's cloud
-// volumes are quota'd tightly enough that node-local storage must be the
-// default. Today: Civo.
+// volumes are limited tightly enough that node-local storage must be the
+// default. Civo: an account quota of 40 volumes. AKS and EKS: the per-VM
+// attach limit — 16 data disks on the Ebdsv5 workers (64 slots on a four-node
+// AKS cluster, 2026-12-09) and on EKS a Nitro budget SHARED with the network
+// interfaces Cilium's ENI IPAM attaches — against ~90 claims, exactly the wall
+// the self-managed clouds hit. GKE keeps its pd class: 128 attachments a node.
 func managedNeedsNodeLocalStorage(providerName, clusterMode string) bool {
-	return providerName == civoProviderName && clusterMode == "managed"
+	if mode, err := provider.NormalizeClusterMode(clusterMode); err != nil || mode != provider.ClusterModeManaged {
+		return false
+	}
+	switch provider.CanonicalProviderName(providerName) {
+	case civoProviderName, string(v1alpha1.ProviderAzure), string(v1alpha1.ProviderAWS):
+		return true
+	}
+	return false
 }
 
 func (r *AdharPlatformReconciler) reconcileManagedNodeLocalStorage(ctx context.Context, resource *v1alpha1.AdharPlatform) error {

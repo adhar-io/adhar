@@ -135,7 +135,18 @@ func renderCompositionSteps(t *testing.T, req map[string]any, parts ...string) [
 		if s.FunctionRef.Name != "function-go-templating" {
 			continue
 		}
-		tpl, err := template.New(s.Step).Funcs(sprig.TxtFuncMap()).Parse(s.Input.Inline.Template)
+		funcs := sprig.TxtFuncMap()
+		// function-go-templating's own additions that the compositions use.
+		funcs["fromYaml"] = func(s string) map[string]any {
+			out := map[string]any{}
+			_ = yaml.Unmarshal([]byte(s), &out)
+			return out
+		}
+		funcs["toYaml"] = func(v any) string {
+			b, _ := yaml.Marshal(v)
+			return strings.TrimSuffix(string(b), "\n")
+		}
+		tpl, err := template.New(s.Step).Funcs(funcs).Parse(s.Input.Inline.Template)
 		if err != nil {
 			t.Fatalf("%s step %s does not parse: %v", strings.Join(parts, "/"), s.Step, err)
 		}

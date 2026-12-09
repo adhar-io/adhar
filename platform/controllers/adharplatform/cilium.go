@@ -102,6 +102,27 @@ func (r *AdharPlatformReconciler) ReconcileCilium(ctx context.Context, req ctrl.
 		manifestBytes = patched
 	}
 
+	// AKS (BYO CNI) gives nodes no podCIDR, so `ipam: kubernetes` would leave
+	// every node NotReady (cilium_aks.go). Refuse rather than apply it.
+	// EKS: the same missing podCIDR, and a control plane that cannot route to
+	// an overlay, so pods take VPC addresses from ENIs (cilium_eks.go).
+	switch r.clusterCiliumIPAM(ctx, resource) {
+	case "cluster-pool":
+		patched, ok := withCiliumClusterPoolIPAM(manifestBytes, aksPodCIDR, aksPodCIDRMaskSize)
+		if !ok {
+			return ctrl.Result{}, fmt.Errorf("this cluster's nodes carry no podCIDR, but the embedded Cilium manifest no longer carries the `ipam: \"kubernetes\"` anchor to switch it to cluster-pool")
+		}
+		logger.Info("Cilium IPAM is cluster-pool: this cluster's nodes carry no podCIDR", "cidr", aksPodCIDR)
+		manifestBytes = patched
+	case "eni":
+		patched, ok := withCiliumENIIPAM(manifestBytes)
+		if !ok {
+			return ctrl.Result{}, fmt.Errorf("this cluster needs Cilium's ENI IPAM, but the embedded Cilium manifest no longer carries every anchor (routing-mode, ipam, operator image and command) to switch it")
+		}
+		logger.Info("Cilium IPAM is eni: pods take VPC addresses, so the EKS control plane can reach them")
+		manifestBytes = patched
+	}
+
 	// A cluster with no cloud load balancer reaches the platform edge on the
 	// nodes themselves. Reported either way: "the platform's URLs do not answer"
 	// and "the Gateway is on the host network" are the same symptom from the

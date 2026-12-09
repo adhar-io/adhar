@@ -1,0 +1,97 @@
+{
+  "group": "azure.m.upbound.io",
+  "kind": "ResourceGroup",
+  "crd": "resourcegroups.azure.m.upbound.io",
+  "version": "v1beta1",
+  "spec": {
+    "properties": {
+      "forProvider": {
+        "properties": {
+          "location": {
+            "type": "string"
+          },
+          "managedBy": {
+            "type": "string"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          }
+        },
+        "type": "object"
+      },
+      "initProvider": {
+        "properties": {
+          "location": {
+            "type": "string"
+          },
+          "managedBy": {
+            "type": "string"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          }
+        },
+        "type": "object"
+      },
+      "managementPolicies": {
+        "default": [
+          "*"
+        ],
+        "items": {
+          "enum": [
+            "Observe",
+            "Create",
+            "Update",
+            "Delete",
+            "LateInitialize",
+            "*"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "providerConfigRef": {
+        "default": {
+          "kind": "ClusterProviderConfig",
+          "name": "default"
+        },
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "writeConnectionSecretToRef": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "forProvider"
+    ],
+    "type": "object"
+  }
+}

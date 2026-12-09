@@ -677,6 +677,12 @@ data:
       end
     end
     return hs
+  resource.customizations.ignoreDifferences.admissionregistration.k8s.io_MutatingWebhookConfiguration: |
+    managedFieldsManagers:
+    - admissionsenforcer
+  resource.customizations.ignoreDifferences.admissionregistration.k8s.io_ValidatingWebhookConfiguration: |
+    managedFieldsManagers:
+    - admissionsenforcer
   resource.customizations.ignoreResourceUpdates.ConfigMap: |
     jqPathExpressions:
       # Ignore the cluster-autoscaler status

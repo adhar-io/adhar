@@ -7,6 +7,11 @@
 # `docker.io` instead of failing every prefix comparison — which is what the
 # earlier string-prefix form did, and why it could never have been enforced.
 #
+# `reg.kyverno.io` is where Kyverno 1.20 publishes its images. A data plane
+# installs Kyverno, and a vcluster plane runs its pods on THIS cluster in
+# `dp-<name>`, which is not a platform namespace: without the entry the plane
+# never gets its policy engine (AKS, 2026-12-10).
+#
 # Tighten this list before moving to Enforce: `docker.io`, `ghcr.io` and
 # `quay.io` are broad enough that the rule verifies very little. The intended
 # end state is Harbor (including its proxy-cache projects) plus `cgr.dev`.
@@ -73,7 +78,8 @@ spec:
           "quay.io",
           "docker.io",
           "index.docker.io",
-          "public.ecr.aws"
+          "public.ecr.aws",
+          "reg.kyverno.io"
         ]
   validations:
     - expression: >-

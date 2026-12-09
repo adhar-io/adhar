@@ -304,6 +304,20 @@ configs:
     #           name: some-cluster
     #           server: https://some-cluster
 
+    # AKS's Admissions Enforcer rewrites the namespaceSelector of EVERY
+    # admission webhook (control-plane NotIn [true], kubernetes.azure.com/
+    # managedby NotIn [aks]) as field manager `admissionsenforcer`. Without
+    # this, cert-manager, Kargo, KEDA, Tekton Triggers and Volcano stayed
+    # OutOfSync for ever on AKS, and self-heal re-applied Git's selector only
+    # for the enforcer to put its own back (2026-12-09). The manager exists
+    # only on AKS, so nothing changes anywhere else.
+    resource.customizations.ignoreDifferences.admissionregistration.k8s.io_MutatingWebhookConfiguration: |
+      managedFieldsManagers:
+      - admissionsenforcer
+    resource.customizations.ignoreDifferences.admissionregistration.k8s.io_ValidatingWebhookConfiguration: |
+      managedFieldsManagers:
+      - admissionsenforcer
+
     # ACTIVATES every `resource.customizations.ignoreResourceUpdates.*` rule in
     # this file. Those rules exist to stop the application controller
     # reprocessing an app every time a watched object's STATUS churns, which on

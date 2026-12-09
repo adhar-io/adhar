@@ -406,6 +406,15 @@ const (
 	defaultVPCCIDR           = "10.0.0.0/16"
 	defaultPublicSubnetCIDR  = "10.0.1.0/24"
 	defaultPrivateSubnetCIDR = "10.0.2.0/24"
+
+	// On EKS every POD takes an address from the node subnet too (Cilium ENI
+	// IPAM, platform/controllers/adharplatform/cilium_eks.go): ~300 platform
+	// pods plus each node's pre-allocation and ENI primaries. A /24 holds 251.
+	defaultManagedPublicSubnetCIDR  = "10.0.0.0/20"
+	defaultManagedPrivateSubnetCIDR = "10.0.16.0/20"
+	// minManagedSubnetAddresses is the smallest node subnet the preflight
+	// accepts for EKS: a /22.
+	minManagedSubnetAddresses = 1019
 )
 
 // vpcCIDR is the cluster VPC's CIDR.
@@ -422,6 +431,11 @@ func (c *Config) subnetCIDRs() (public, private string) {
 	public, private = defaultPublicSubnetCIDR, defaultPrivateSubnetCIDR
 	if c == nil {
 		return
+	}
+	if provider.ClusterModeIsManaged(c.ClusterMode) {
+		// EKS runs Cilium's ENI IPAM: every pod takes an address from the
+		// node subnet (managedSubnetCIDRs).
+		public, private = defaultManagedPublicSubnetCIDR, defaultManagedPrivateSubnetCIDR
 	}
 	if len(c.VPCConfig.SubnetCIDRs) > 0 && c.VPCConfig.SubnetCIDRs[0] != "" {
 		public = c.VPCConfig.SubnetCIDRs[0]

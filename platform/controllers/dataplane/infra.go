@@ -110,10 +110,28 @@ func (r *DataPlaneReconciler) ensureComposite(ctx context.Context, dp *v1alpha1.
 	// The composition publishes the provider's kubeconfig as <dp>-kubeconfig;
 	// every later phase uses the controller's own identity on the plane,
 	// published as <dp>-access (see plane_identity.go).
+	cl, ok, err := r.clientThroughPlaneIdentity(ctx, dp, dp.Name+"-kubeconfig")
+	// A cloud refusing the composed resources is the likeliest reason the
+	// kubeconfig never comes; say so rather than "not published yet".
+	if reason, waiting := asWaiting(err); waiting {
+		if failing := r.composedFailures(ctx, dp.Name); failing != "" {
+			return nil, false, waitingf("%s; the cloud is refusing: %s", reason, failing)
+		}
+	}
+	return cl, ok, err
+}
+
+// clientThroughPlaneIdentity returns a client on the plane as the controller's
+// own identity (`<dp>-access`, a ServiceAccount token), bootstrapping it from
+// providerSecret the first time. Every plane the platform builds goes through
+// it: Karmada's push mode needs a bearer token, and both a composite plane's
+// provider kubeconfig and a vcluster's (a client certificate) lack one, so
+// without this neither could ever join the fleet (vcluster on AKS, 2026-12-10).
+func (r *DataPlaneReconciler) clientThroughPlaneIdentity(ctx context.Context, dp *v1alpha1.DataPlane, providerSecret string) (client.Client, bool, error) {
 	if cl, ok, err := r.clientFromKubeconfigSecret(ctx, dp, planeAccessSecretName(dp), controlPlaneNamespace, false); err != nil || ok {
 		return cl, ok, err
 	}
-	if err := r.bootstrapPlaneIdentity(ctx, dp, dp.Name+"-kubeconfig"); err != nil {
+	if err := r.bootstrapPlaneIdentity(ctx, dp, providerSecret); err != nil {
 		return nil, false, err
 	}
 	return r.clientFromKubeconfigSecret(ctx, dp, planeAccessSecretName(dp), controlPlaneNamespace, false)
@@ -175,7 +193,7 @@ func (r *DataPlaneReconciler) ensureVCluster(ctx context.Context, dp *v1alpha1.D
 		return nil, false, fmt.Errorf("publishing %s-kubeconfig: %w", dp.Name, err)
 	}
 
-	return r.clientFromKubeconfigSecret(ctx, dp, dp.Name+"-kubeconfig", controlPlaneNamespace, false)
+	return r.clientThroughPlaneIdentity(ctx, dp, dp.Name+"-kubeconfig")
 }
 
 // clientFromKubeconfigSecret loads a kubeconfig secret and builds a

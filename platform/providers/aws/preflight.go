@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -164,6 +165,9 @@ func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []pro
 		})
 	}
 
+	if c, ok := managedSubnetCheck(p.config); ok {
+		checks = append(checks, c)
+	}
 	checks = append(checks, p.preflightQuota(ctx, spec))
 	if c, ok := p.preflightInstanceType(ctx, spec); ok {
 		checks = append(checks, c)
@@ -401,4 +405,31 @@ func vcpusForInstanceType(t string) int {
 		}
 	}
 	return 2
+}
+
+// managedSubnetCheck refuses an EKS node subnet too small for the platform's
+// pods: under Cilium's ENI IPAM each pod is a VPC address in that subnet, and
+// a subnet that runs out leaves pods Pending on "no more IPs available" — a
+// stall that reads like a capacity problem halfway through the install.
+func managedSubnetCheck(c *Config) (provider.Check, bool) {
+	if c == nil || !provider.ClusterModeIsManaged(c.ClusterMode) {
+		return provider.Check{}, false
+	}
+	public, _ := c.subnetCIDRs()
+	_, n, err := net.ParseCIDR(public)
+	if err != nil {
+		return provider.Check{Name: "EKS pod addresses", Status: provider.CheckFail,
+			Detail: fmt.Sprintf("node subnet %q is not a CIDR", public),
+			Fix:    "Set providers.<aws>.vpcConfig.subnetCidrs[0] to a CIDR such as " + defaultManagedPublicSubnetCIDR + "."}, true
+	}
+	ones, bits := n.Mask.Size()
+	usable := (1 << (bits - ones)) - 5 // AWS reserves five per subnet
+	if usable < minManagedSubnetAddresses {
+		return provider.Check{Name: "EKS pod addresses", Status: provider.CheckFail,
+			Detail: fmt.Sprintf("node subnet %s holds %d addresses; on EKS every pod takes one (Cilium ENI IPAM), and the platform runs ~300 pods plus each node's pre-allocation", public, usable),
+			Fix: fmt.Sprintf("Use a /22 or larger for providers.<aws>.vpcConfig.subnetCidrs[0], e.g. %s and %s (or remove subnetCidrs to take those defaults).",
+				defaultManagedPublicSubnetCIDR, defaultManagedPrivateSubnetCIDR)}, true
+	}
+	return provider.Check{Name: "EKS pod addresses", Status: provider.CheckPass,
+		Detail: fmt.Sprintf("node subnet %s holds %d pod and node addresses", public, usable)}, true
 }

@@ -64,6 +64,10 @@ func (r *DataPlaneReconciler) fail(ctx context.Context, dp *v1alpha1.DataPlane, 
 // progress persists the current (in-flight) conditions and requeues after the
 // supplied delay so the phase can be re-evaluated.
 func (r *DataPlaneReconciler) progress(ctx context.Context, dp *v1alpha1.DataPlane, after time.Duration) (ctrl.Result, error) {
+	r.setReadyFromPhases(dp)
+	if dp.Status.ArgoCDCluster != "" {
+		dp.Status.AppCount = r.countPlacedApps(ctx, dp, dp.Status.ArgoCDCluster)
+	}
 	if err := r.Status().Update(ctx, dp); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -77,4 +81,28 @@ func condFrom(enabled bool) metav1.ConditionStatus {
 		return metav1.ConditionTrue
 	}
 	return metav1.ConditionFalse
+}
+
+// setReadyFromPhases states why a plane that is still converging is not Ready,
+// in the words of the first phase it is waiting on. Only fail() and the final
+// aggregate wrote Ready, so a plane past a failure kept that failure's message:
+// vc-aks read "has no bearer token" for as long as its agents converged, ten
+// minutes after it had joined the fleet with one (AKS, 2026-12-10).
+func (r *DataPlaneReconciler) setReadyFromPhases(dp *v1alpha1.DataPlane) {
+	phases := []string{v1alpha1.DataPlaneInfraReady, v1alpha1.DataPlaneRegistered, v1alpha1.DataPlaneAgentsReady}
+	if dp.Spec.Mesh.Enabled {
+		phases = append(phases, v1alpha1.DataPlaneMeshJoined)
+	}
+	phases = append(phases, v1alpha1.DataPlaneObservabilityWired)
+	for _, p := range phases {
+		c := meta.FindStatusCondition(dp.Status.Conditions, p)
+		switch {
+		case c == nil:
+			r.setCond(dp, v1alpha1.DataPlaneReady, metav1.ConditionFalse, v1alpha1.ReasonProvisioning, p+" not yet evaluated")
+			return
+		case c.Status != metav1.ConditionTrue:
+			r.setCond(dp, v1alpha1.DataPlaneReady, metav1.ConditionFalse, c.Reason, p+": "+c.Message)
+			return
+		}
+	}
 }

@@ -59,3 +59,29 @@ func TestManagedCivoGetsNodeLocalStorageAsTheDefault(t *testing.T) {
 		t.Fatal("a managed cluster on another cloud had its default StorageClass demoted")
 	}
 }
+
+// AKS and EKS hit the per-VM attach limit with the platform's ~90 claims (16
+// disks on an Ebdsv5 worker; EKS's Nitro budget shared with Cilium's ENIs), so
+// they take node-local storage as Civo does. GKE (128 a node), DOKS and every
+// non-managed mode keep what they had.
+func TestManagedAKSAndEKSGetNodeLocalStorage(t *testing.T) {
+	for _, c := range []struct {
+		provider, mode string
+		want           bool
+	}{
+		{"civo", "managed", true},
+		{"azure", "managed", true},
+		{"aws", "managed", true},
+		{"gcp", "managed", false},
+		{"gke", "managed", false},
+		{"digitalocean", "managed", false},
+		{"azure", "compute", false},
+		{"aws", "compute", false},
+		{"aws", "provided", false},
+		{"azure", "", false},
+	} {
+		if got := managedNeedsNodeLocalStorage(c.provider, c.mode); got != c.want {
+			t.Errorf("managedNeedsNodeLocalStorage(%q, %q) = %v, want %v", c.provider, c.mode, got, c.want)
+		}
+	}
+}

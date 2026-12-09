@@ -268,21 +268,7 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 	case err == nil:
 		log.Printf("EKS cluster %s already exists (%s); reusing", name, existing.Status)
 	case isEKSNotFound(err):
-		in := &eks.CreateClusterInput{
-			Name:    aws.String(name),
-			RoleArn: aws.String(clusterRole),
-			ResourcesVpcConfig: &ekstypes.VpcConfigRequest{
-				SubnetIds:             []string{publicSubnet, privateSubnet},
-				SecurityGroupIds:      []string{sgID},
-				EndpointPublicAccess:  aws.Bool(true),
-				EndpointPrivateAccess: aws.Bool(true),
-			},
-			AccessConfig: &ekstypes.CreateAccessConfigRequest{AuthenticationMode: ekstypes.AuthenticationModeApiAndConfigMap},
-			Tags:         map[string]string{"Cluster": name, "ManagedBy": "adhar"},
-		}
-		if v := provider.ManagedVersion(spec.Version); v != "" {
-			in.Version = aws.String(v)
-		}
+		in := eksCreateClusterInput(name, clusterRole, []string{publicSubnet, privateSubnet}, sgID, provider.ManagedVersion(spec.Version))
 		if _, err := p.eksClient.CreateCluster(ctx, in); err != nil {
 			return nil, fmt.Errorf("creating EKS cluster %s: %w", name, err)
 		}
@@ -305,6 +291,12 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 		}
 	}
 
+	// Cluster DNS, which the bootstrap no longer installs (see
+	// BootstrapSelfManagedAddons above). Its pods start once Cilium does.
+	if err := createEKSCoreDNSAddon(ctx, p.eksClient, name); err != nil {
+		return nil, fmt.Errorf("installing the CoreDNS add-on on %s: %w", name, err)
+	}
+
 	// The EBS CSI driver as an EKS addon: the node role carries
 	// AmazonEBSCSIDriverPolicy, so no IRSA wiring is needed for it to work.
 	// Configured with the cluster's install id as an extra volume tag, exactly
@@ -320,6 +312,32 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 	cluster.Tags = spec.Tags
 	log.Printf("● EKS cluster %s is ACTIVE at %s\n", name, cluster.Endpoint)
 	return cluster, nil
+}
+
+// eksCreateClusterInput is the EKS control plane the platform asks for.
+func eksCreateClusterInput(name, roleARN string, subnets []string, securityGroup, version string) *eks.CreateClusterInput {
+	in := &eks.CreateClusterInput{
+		Name:    aws.String(name),
+		RoleArn: aws.String(roleARN),
+		ResourcesVpcConfig: &ekstypes.VpcConfigRequest{
+			SubnetIds:             subnets,
+			SecurityGroupIds:      []string{securityGroup},
+			EndpointPublicAccess:  aws.Bool(true),
+			EndpointPrivateAccess: aws.Bool(true),
+		},
+		AccessConfig: &ekstypes.CreateAccessConfigRequest{AuthenticationMode: ekstypes.AuthenticationModeApiAndConfigMap},
+		// No aws-node, kube-proxy or CoreDNS from EKS: Cilium is the CNI AND
+		// replaces kube-proxy (ENI IPAM, platform/controllers/adharplatform/
+		// cilium_eks.go). Left on, the VPC CNI would hand every pod an address
+		// before Cilium existed and the two would fight over the nodes' ENIs.
+		// CoreDNS comes back as a managed add-on (createEKSCoreDNSAddon).
+		BootstrapSelfManagedAddons: aws.Bool(false),
+		Tags:                       map[string]string{"Cluster": name, "ManagedBy": "adhar"},
+	}
+	if version != "" {
+		in.Version = aws.String(version)
+	}
+	return in
 }
 
 // eksAddonAPI is the one EKS call createEBSCSIAddon makes; *eks.Client
@@ -357,6 +375,22 @@ func createEBSCSIAddon(ctx context.Context, api eksAddonAPI, clusterName, instal
 	var inUse *ekstypes.ResourceInUseException
 	if errors.As(err, &inUse) {
 		return nil // already installed
+	}
+	return err
+}
+
+// createEKSCoreDNSAddon installs CoreDNS as an EKS add-on. A cluster created
+// with BootstrapSelfManagedAddons=false has no cluster DNS at all, and nothing
+// in the platform installs it: without this every Service name fails to
+// resolve. Already installed is success.
+func createEKSCoreDNSAddon(ctx context.Context, api eksAddonAPI, clusterName string) error {
+	_, err := api.CreateAddon(ctx, &eks.CreateAddonInput{
+		ClusterName: aws.String(clusterName), AddonName: aws.String("coredns"),
+		ResolveConflicts: ekstypes.ResolveConflictsOverwrite,
+	})
+	var inUse *ekstypes.ResourceInUseException
+	if errors.As(err, &inUse) {
+		return nil
 	}
 	return err
 }
@@ -406,12 +440,26 @@ func (p *Provider) ensureEKSNodegroup(ctx context.Context, clusterName, nodeRole
 	for _, t := range ng.Taints {
 		in.Taints = append(in.Taints, ekstypes.Taint{Key: aws.String(t.Key), Value: aws.String(t.Value), Effect: eksTaintEffect(t.Effect)})
 	}
+	in.DiskSize = aws.Int32(eksNodegroupDiskSize(p.config.DiskSizeGB))
 	eksModelPoolNodegroup(in, ng, instanceType)
 	if _, err := p.eksClient.CreateNodegroup(ctx, in); err != nil {
 		return fmt.Errorf("creating EKS node group %s: %w", ng.Name, err)
 	}
 	log.Printf("◌ Waiting for node group %s (%d × %s)...\n", ng.Name, replicas, instanceType)
 	return p.waitEKSNodegroup(ctx, clusterName, ng.Name, ekstypes.NodegroupStatusActive, eksCreateTimeout)
+}
+
+// eksNodegroupDiskSize is a managed node's root volume: the provider's
+// diskSizeGb, as the compute path's rootBlockDevice uses it, else the same
+// default. Left unset EKS gives a node 20 GiB, and that disk holds the ~40 GB
+// image cache AND every node-local volume (managed_storage.go): the nodes would
+// be under disk pressure before the platform finished installing. A models-pool
+// group's own disk still wins (eksModelPoolNodegroup runs after).
+func eksNodegroupDiskSize(configured int32) int32 {
+	if configured > 0 {
+		return configured
+	}
+	return defaultRootVolumeSizeGB
 }
 
 // eksTaintEffect maps a Kubernetes taint effect onto EKS's spelling.

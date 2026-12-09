@@ -174,7 +174,9 @@ func (r *DataPlaneReconciler) resolveKubeconfigRef(dp *v1alpha1.DataPlane) (stri
 		}
 		return ref.Name, ns
 	}
-	if dp.Spec.Infrastructure.Mode == v1alpha1.InfraModeComposite {
+	// Planes the platform builds are reached as its own identity on them
+	// (clientThroughPlaneIdentity); an adopted cluster with the operator's.
+	if dp.Spec.Infrastructure.Mode == v1alpha1.InfraModeComposite || dp.Spec.Infrastructure.Mode == v1alpha1.InfraModeVCluster {
 		return planeAccessSecretName(dp), controlPlaneNamespace
 	}
 	return dp.Name + "-kubeconfig", controlPlaneNamespace

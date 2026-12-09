@@ -41,156 +41,174 @@ spec:
             {{- $firstPool := index $params.nodePools 0 -}}
             {{- /* function-go-templating exposes sprig's generic map, which has no
                    Helm-only `required`; `fail` is the supported equivalent. */ -}}
+            {{- /* (2026-12-09) This step used to emit ManagedCluster/AgentPool with
+                   single-item LISTS for every block. provider-azure-containerservice
+                   v2 has neither kind: its kinds are KubernetesCluster and
+                   KubernetesClusterNodePool, and every block is an OBJECT. So no
+                   Azure Cluster XR — composite DataPlanes included — ever composed
+                   anything. Field names follow the v1beta1 .m CRDs. */ -}}
             {{- $rg := get $azure "resourceGroupName" -}}
-            {{- if not $rg }}{{ fail "providerSettings.azure.resourceGroupName must be supplied" }}{{ end -}}
-            {{- $dns := get $azure "dnsPrefix" -}}
-            {{- if not $dns }}{{ fail "providerSettings.azure.dnsPrefix must be supplied" }}{{ end -}}
+            {{- $composeRG := not $rg -}}
+            {{- /* A DataPlane carries no providerSettings, and a resource group must
+                   exist before AKS can be created in it: compose one, named for the
+                   XR, when none is given. */ -}}
+            {{- $rgName := default (printf "%s-rg" $xr.metadata.name) $rg -}}
+            {{- $dns := default $xr.metadata.name (get $azure "dnsPrefix") -}}
             {{- $aksversion := default $params.version (get $azure "kubernetesVersion") -}}
             {{- $identityType := default "SystemAssigned" (get $identity "type") -}}
             {{- $userAssigned := default (list) (coalesce (get $identity "userAssignedIdentityIDs") (get $azure "userAssignedIdentityIDs")) -}}
             {{- $authorized := default (list) (get $azure "authorizedIPRanges") -}}
-            {{- $hasAuthorized := gt (len $authorized) 0 -}}
             {{- $enableAzurePolicy := default false (get $azure "enableAzurePolicy") -}}
-            {{- $enableOmsAgent := default false (get $azure "enableOmsAgent") -}}
-            {{- $logAnalyticsWorkspaceId := default "" (get $azure "logAnalyticsWorkspaceId") -}}
+            {{- $addonProfiles := default (dict) (get $azure "addonProfiles") -}}
+            {{- $omsAddon := default (dict) (get $addonProfiles "omsAgent") -}}
+            {{- $enableOmsAgent := or (default false (get $azure "enableOmsAgent")) (default false (get $omsAddon "enabled")) -}}
+            {{- $logAnalyticsWorkspaceId := default (get (default (dict) (get $omsAddon "config")) "logAnalyticsWorkspaceResourceID") (get $azure "logAnalyticsWorkspaceId") -}}
             {{- $enableAzureRBAC := default false (get $azure "enableAzureRBAC") -}}
             {{- $aadProfile := default (dict) (get $azure "aadProfile") -}}
-            {{- $addonProfiles := default (dict) (get $azure "addonProfiles") -}}
             {{- $autoScalerProfile := default (dict) (get $azure "autoScalerProfile") -}}
+            {{- if $composeRG }}
             ---
-            apiVersion: containerservice.azure.m.upbound.io/v1beta1
-            kind: ManagedCluster
+            apiVersion: azure.m.upbound.io/v1beta1
+            kind: ResourceGroup
             metadata:
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: aks-cluster
+                gotemplating.fn.crossplane.io/composition-resource-name: aks-resource-group
+                crossplane.io/external-name: {{ quote $rgName }}
               labels:
                 feature: cluster
                 provider: azure
             spec:
               forProvider:
                 location: {{ quote $params.region }}
+                {{- if $tags }}
+                tags:
+                {{- range $k, $v := $tags }}
+                  {{ $k }}: {{ quote $v }}
+                {{- end }}
+                {{- end }}
+              providerConfigRef:
+                name: {{ quote $providerConfig }}
+                kind: ClusterProviderConfig
+              {{- if $orphan }}
+              managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
+              {{- end }}
+            {{- end }}
+            ---
+            apiVersion: containerservice.azure.m.upbound.io/v1beta1
+            kind: KubernetesCluster
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: aks-cluster
+                crossplane.io/external-name: {{ quote $xr.metadata.name }}
+              labels:
+                feature: cluster
+                provider: azure
+            spec:
+              forProvider:
+                location: {{ quote $params.region }}
+                {{- if $composeRG }}
+                resourceGroupNameSelector:
+                  matchControllerRef: true
+                {{- else }}
                 resourceGroupName: {{ quote $rg }}
+                {{- end }}
                 dnsPrefix: {{ quote $dns }}
+                {{- if $aksversion }}
                 kubernetesVersion: {{ quote $aksversion }}
+                {{- end }}
                 defaultNodePool:
-                  - name: {{ quote (default "systempool" $firstPool.name) }}
-                    vmSize: {{ quote $firstPool.instanceType }}
-                    nodeCount: {{ default 1 $firstPool.count }}
-                    {{- if $firstPool.osDiskSizeGb }}
-                    osDiskSizeGb: {{ $firstPool.osDiskSizeGb }}
-                    {{- end }}
-                    {{- if $firstPool.availabilityZones }}
-                    availabilityZones:
-                    {{- range $firstPool.availabilityZones }}
-                      - {{ quote . }}
-                    {{- end }}
-                    {{- end }}
-                    {{- if $firstPool.mode }}
-                    mode: {{ quote $firstPool.mode }}
-                    {{- else }}
-                    mode: System
-                    {{- end }}
-                identity:
-                  - type: {{ quote $identityType }}
-                    {{- if $userAssigned }}
-                    userAssignedIdentityIds:
-                    {{- range $userAssigned }}
-                      - {{ quote . }}
-                    {{- end }}
-                    {{- end }}
+                  name: {{ quote (default "system" $firstPool.name) }}
+                  vmSize: {{ quote $firstPool.instanceType }}
+                  nodeCount: {{ default 1 $firstPool.count }}
+                  {{- if $firstPool.osDiskSizeGb }}
+                  osDiskSizeGb: {{ $firstPool.osDiskSizeGb }}
+                  {{- end }}
+                  {{- if $firstPool.availabilityZones }}
+                  zones:
+                  {{- range $firstPool.availabilityZones }}
+                    - {{ quote . }}
+                  {{- end }}
+                  {{- end }}
                 {{- if $identity.servicePrincipalClientID }}
-                servicePrincipalProfile:
-                  - clientId: {{ quote $identity.servicePrincipalClientID }}
-                    {{- if $identity.servicePrincipalSecretRef }}
-                    secretSecretRef:
-                      name: {{ quote (get $identity.servicePrincipalSecretRef "name") }}
-                      namespace: {{ quote (default "adhar-system" (get $identity.servicePrincipalSecretRef "namespace")) }}
-                    {{- end }}
+                servicePrincipal:
+                  clientId: {{ quote $identity.servicePrincipalClientID }}
+                  clientSecretSecretRef:
+                    name: {{ quote (get (default (dict) $identity.servicePrincipalSecretRef) "name") }}
+                    key: {{ quote (default "clientSecret" (get (default (dict) $identity.servicePrincipalSecretRef) "key")) }}
+                {{- else }}
+                identity:
+                  type: {{ quote $identityType }}
+                  {{- if $userAssigned }}
+                  identityIds:
+                  {{- range $userAssigned }}
+                    - {{ quote . }}
+                  {{- end }}
+                  {{- end }}
                 {{- end }}
-                {{- if or $network.cniPlugin (get $azure "networkPlugin") $network.serviceCidrBlock $network.podCidrBlock (get $azure "networkPolicy") (get $azure "outboundType") (get $azure "loadBalancerSku") (get $network "dnsServiceIP") (get $network "dockerBridgeCidr") }}
+                {{- if or $network.cniPlugin (get $azure "networkPlugin") $network.serviceCidrBlock $network.podCidrBlock (get $azure "networkPolicy") (get $azure "outboundType") (get $azure "loadBalancerSku") (get $network "dnsServiceIP") }}
                 networkProfile:
-                  - networkPlugin: {{ quote (default (default "azure" (get $network "cniPlugin")) (get $azure "networkPlugin")) }}
-                    {{- if (get $azure "networkPolicy") }}
-                    networkPolicy: {{ quote (get $azure "networkPolicy") }}
-                    {{- end }}
-                    {{- if $network.podCidrBlock }}
-                    podCidr: {{ quote $network.podCidrBlock }}
-                    {{- end }}
-                    {{- if $network.serviceCidrBlock }}
-                    serviceCidr: {{ quote $network.serviceCidrBlock }}
-                    {{- end }}
-                    {{- if (get $network "dnsServiceIP") }}
-                    dnsServiceIP: {{ quote (get $network "dnsServiceIP") }}
-                    {{- end }}
-                    {{- if (get $network "dockerBridgeCidr") }}
-                    dockerBridgeCidr: {{ quote (get $network "dockerBridgeCidr") }}
-                    {{- end }}
-                    {{- if (get $azure "outboundType") }}
-                    outboundType: {{ quote (get $azure "outboundType") }}
-                    {{- end }}
-                    {{- if (get $azure "loadBalancerSku") }}
-                    loadBalancerSku: {{ quote (get $azure "loadBalancerSku") }}
-                    {{- end }}
+                  networkPlugin: {{ quote (default (default "azure" (get $network "cniPlugin")) (get $azure "networkPlugin")) }}
+                  {{- if (get $azure "networkPolicy") }}
+                  networkPolicy: {{ quote (get $azure "networkPolicy") }}
+                  {{- end }}
+                  {{- if $network.podCidrBlock }}
+                  podCidr: {{ quote $network.podCidrBlock }}
+                  {{- end }}
+                  {{- if $network.serviceCidrBlock }}
+                  serviceCidr: {{ quote $network.serviceCidrBlock }}
+                  {{- end }}
+                  {{- if (get $network "dnsServiceIP") }}
+                  dnsServiceIp: {{ quote (get $network "dnsServiceIP") }}
+                  {{- end }}
+                  {{- if (get $azure "outboundType") }}
+                  outboundType: {{ quote (get $azure "outboundType") }}
+                  {{- end }}
+                  {{- if (get $azure "loadBalancerSku") }}
+                  loadBalancerSku: {{ quote (get $azure "loadBalancerSku") }}
+                  {{- end }}
                 {{- end }}
-                {{- if $hasAuthorized }}
+                {{- if $authorized }}
                 apiServerAccessProfile:
-                  - authorizedIpRanges:
-                    {{- range $authorized }}
-                      - {{ quote . }}
-                    {{- end }}
+                  authorizedIpRanges:
+                  {{- range $authorized }}
+                    - {{ quote . }}
+                  {{- end }}
                 {{- end }}
                 {{- if or $aadProfile $enableAzureRBAC }}
                 azureActiveDirectoryRoleBasedAccessControl:
-                  - managed: {{ default false (get $aadProfile "managed") }}
-                    {{- if $enableAzureRBAC }}
-                    azureRbacEnabled: true
-                    {{- else if (get $aadProfile "enableAzureRBAC") }}
-                    azureRbacEnabled: {{ get $aadProfile "enableAzureRBAC" }}
-                    {{- end }}
-                    {{- if (get $aadProfile "adminGroupObjectIDs") }}
-                    adminGroupObjectIds:
-                    {{- range (get $aadProfile "adminGroupObjectIDs") }}
-                      - {{ quote . }}
-                    {{- end }}
-                    {{- end }}
-                    {{- if (get $aadProfile "tenantId") }}
-                    tenantId: {{ quote (get $aadProfile "tenantId") }}
-                    {{- end }}
+                  azureRbacEnabled: {{ or $enableAzureRBAC (default false (get $aadProfile "enableAzureRBAC")) }}
+                  {{- if (get $aadProfile "adminGroupObjectIDs") }}
+                  adminGroupObjectIds:
+                  {{- range (get $aadProfile "adminGroupObjectIDs") }}
+                    - {{ quote . }}
+                  {{- end }}
+                  {{- end }}
+                  {{- if (get $aadProfile "tenantId") }}
+                  tenantId: {{ quote (get $aadProfile "tenantId") }}
+                  {{- end }}
                 {{- end }}
-                {{- if or $enableOmsAgent $enableAzurePolicy (get $addonProfiles "httpApplicationRouting") }}
-                addonProfile:
-                  {{- if or $enableOmsAgent (get (default (dict) (get $addonProfiles "omsAgent")) "enabled") }}
-                  - omsAgent:
-                      - enabled: true
-                        {{- if $logAnalyticsWorkspaceId }}
-                        logAnalyticsWorkspaceId: {{ quote $logAnalyticsWorkspaceId }}
-                        {{- else if (get (default (dict) (get (default (dict) (get $addonProfiles "omsAgent")) "config")) "logAnalyticsWorkspaceResourceID") }}
-                        logAnalyticsWorkspaceId: {{ quote (get (default (dict) (get (default (dict) (get $addonProfiles "omsAgent")) "config")) "logAnalyticsWorkspaceResourceID") }}
-                        {{- end }}
+                {{- if $enableOmsAgent }}
+                omsAgent:
+                  {{- if $logAnalyticsWorkspaceId }}
+                  logAnalyticsWorkspaceId: {{ quote $logAnalyticsWorkspaceId }}
                   {{- end }}
-                  {{- if or $enableAzurePolicy (get (default (dict) (get $addonProfiles "azurePolicy")) "enabled") }}
-                  - azurePolicy:
-                      - enabled: true
-                  {{- end }}
-                  {{- if (get (default (dict) (get $addonProfiles "httpApplicationRouting")) "enabled") }}
-                  - httpApplicationRouting:
-                      - enabled: true
-                  {{- end }}
+                {{- end }}
+                {{- if or $enableAzurePolicy (get (default (dict) (get $addonProfiles "azurePolicy")) "enabled") }}
+                azurePolicyEnabled: true
+                {{- end }}
+                {{- if (get (default (dict) (get $addonProfiles "httpApplicationRouting")) "enabled") }}
+                httpApplicationRoutingEnabled: true
                 {{- end }}
                 {{- if (gt (len $autoScalerProfile) 0) }}
                 autoScalerProfile:
-                  - {{- if (get $autoScalerProfile "scaleDownDelayAfterAdd") }}
-                    scaleDownDelayAfterAdd: {{ quote (get $autoScalerProfile "scaleDownDelayAfterAdd") }}
-                    {{- end }}
-                    {{- if (get $autoScalerProfile "scaleDownDelayAfterDelete") }}
-                    scaleDownDelayAfterDelete: {{ quote (get $autoScalerProfile "scaleDownDelayAfterDelete") }}
-                    {{- end }}
-                    {{- if (get $autoScalerProfile "scaleDownDelayAfterFailure") }}
-                    scaleDownDelayAfterFailure: {{ quote (get $autoScalerProfile "scaleDownDelayAfterFailure") }}
-                    {{- end }}
-                    {{- if (get $autoScalerProfile "scaleDownUnneededTime") }}
-                    scaleDownUnneededTime: {{ quote (get $autoScalerProfile "scaleDownUnneededTime") }}
-                    {{- end }}
+                  {{- range $k := list "scaleDownDelayAfterAdd" "scaleDownDelayAfterDelete" "scaleDownDelayAfterFailure" }}
+                  {{- if (get $autoScalerProfile $k) }}
+                  {{ $k }}: {{ quote (get $autoScalerProfile $k) }}
+                  {{- end }}
+                  {{- end }}
+                  {{- if (get $autoScalerProfile "scaleDownUnneededTime") }}
+                  scaleDownUnneeded: {{ quote (get $autoScalerProfile "scaleDownUnneededTime") }}
+                  {{- end }}
                 {{- end }}
                 {{- if $tags }}
                 tags:
@@ -213,31 +231,28 @@ spec:
             {{- if gt $index 0 }}
             ---
             apiVersion: containerservice.azure.m.upbound.io/v1beta1
-            kind: AgentPool
+            kind: KubernetesClusterNodePool
             metadata:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: aks-nodepool-{{ $index }}
+                # The pool's name in AKS: the external name, not a forProvider field.
+                crossplane.io/external-name: {{ quote $pool.name }}
               labels:
                 feature: cluster
                 provider: azure
                 cluster-name: {{ quote $xr.metadata.name }}
             spec:
               forProvider:
-                name: {{ quote $pool.name }}
                 kubernetesClusterIdSelector:
                   matchControllerRef: true
                 vmSize: {{ quote $pool.instanceType }}
                 nodeCount: {{ default 1 $pool.count }}
-                {{- if $pool.mode }}
-                mode: {{ quote $pool.mode }}
-                {{- else }}
-                mode: User
-                {{- end }}
+                mode: {{ quote (default "User" $pool.mode) }}
                 {{- if $pool.osDiskSizeGb }}
                 osDiskSizeGb: {{ $pool.osDiskSizeGb }}
                 {{- end }}
                 {{- if $pool.availabilityZones }}
-                availabilityZones:
+                zones:
                 {{- range $pool.availabilityZones }}
                   - {{ quote . }}
                 {{- end }}
@@ -255,7 +270,7 @@ spec:
                 {{- end }}
                 {{- end }}
                 {{- if $pool.publicIPNodePool }}
-                enableNodePublicIP: true
+                nodePublicIpEnabled: true
                 {{- end }}
               providerConfigRef:
                 name: {{ quote $providerConfig }}

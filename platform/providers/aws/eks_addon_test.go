@@ -54,3 +54,38 @@ func TestTheEBSAddonFallsBackWhenItsConfigurationIsRejected(t *testing.T) {
 		t.Fatalf("an unrelated failure was retried or swallowed: %v, %d calls", err, len(broken.calls))
 	}
 }
+
+// Cilium is the CNI and the kube-proxy on EKS, so the control plane must be
+// created WITHOUT aws-node and kube-proxy — and, since that flag drops CoreDNS
+// too, CoreDNS must come back as an add-on, or no Service name resolves.
+func TestEKSIsCreatedWithoutItsSelfManagedAddonsButWithCoreDNS(t *testing.T) {
+	in := eksCreateClusterInput("team", "arn:aws:iam::0:role/x", []string{"a", "b"}, "sg", "1.37")
+	if in.BootstrapSelfManagedAddons == nil || *in.BootstrapSelfManagedAddons {
+		t.Fatal("EKS would install aws-node and kube-proxy beside Cilium")
+	}
+	if aws.ToString(in.Version) != "1.37" || len(in.ResourcesVpcConfig.SubnetIds) != 2 {
+		t.Fatalf("input lost the version or subnets: %+v", in)
+	}
+
+	f := &fakeEKSAddons{}
+	if err := createEKSCoreDNSAddon(context.Background(), f, "team"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 1 || aws.ToString(f.calls[0].AddonName) != "coredns" || aws.ToString(f.calls[0].ClusterName) != "team" {
+		t.Fatalf("calls = %+v; want the coredns add-on", f.calls)
+	}
+	if err := createEKSCoreDNSAddon(context.Background(), &fakeEKSAddons{err: &ekstypes.ResourceInUseException{Message: aws.String("exists")}}, "team"); err != nil {
+		t.Fatalf("an installed CoreDNS add-on is not a failure: %v", err)
+	}
+}
+
+// A managed node's root volume holds the image cache and every node-local
+// volume; EKS's own 20 GiB default would put the nodes under disk pressure.
+func TestEKSNodegroupsTakeTheConfiguredRootDisk(t *testing.T) {
+	if got := eksNodegroupDiskSize(128); got != 128 {
+		t.Fatalf("configured 128 GiB, got %d", got)
+	}
+	if got := eksNodegroupDiskSize(0); got != defaultRootVolumeSizeGB || got < 100 {
+		t.Fatalf("unconfigured: got %d, want the compute default %d", got, defaultRootVolumeSizeGB)
+	}
+}
