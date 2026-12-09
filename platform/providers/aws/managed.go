@@ -238,6 +238,17 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 	name := spec.Name
 	log.Printf("▣ Creating managed EKS cluster '%s' in %s...\n", name, p.config.Region)
 
+	// IAM first: a refusal there must leave no network behind (the first live
+	// EKS run created its subnets and security group, then IAM said no).
+	clusterRoleName, nodeRoleName := eksRoleNames(name)
+	clusterRole, err := p.ensureIAMRole(ctx, clusterRoleName, "eks.amazonaws.com", eksClusterPolicies, name)
+	if err != nil {
+		return nil, err
+	}
+	nodeRole, err := p.ensureIAMRole(ctx, nodeRoleName, "ec2.amazonaws.com", eksNodePolicies, name)
+	if err != nil {
+		return nil, err
+	}
 	vpcID, err := p.createVPCForCluster(ctx, spec)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create VPC: %w", err)
@@ -249,15 +260,6 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 	sgID, err := p.createSecurityGroups(ctx, vpcID, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create security groups: %w", err)
-	}
-	clusterRoleName, nodeRoleName := eksRoleNames(name)
-	clusterRole, err := p.ensureIAMRole(ctx, clusterRoleName, "eks.amazonaws.com", eksClusterPolicies, name)
-	if err != nil {
-		return nil, err
-	}
-	nodeRole, err := p.ensureIAMRole(ctx, nodeRoleName, "ec2.amazonaws.com", eksNodePolicies, name)
-	if err != nil {
-		return nil, err
 	}
 	// IAM is eventually consistent: a role created a moment ago is not always
 	// assumable by EKS yet.

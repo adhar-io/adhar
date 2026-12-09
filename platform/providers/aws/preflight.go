@@ -2,6 +2,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/aws/aws-sdk-go-v2/service/servicequotas"
 
 	provider "adhar-io/adhar/platform/providers"
@@ -167,6 +170,13 @@ func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []pro
 
 	if c, ok := managedSubnetCheck(p.config); ok {
 		checks = append(checks, c)
+	}
+	if provider.ClusterModeIsManaged(p.config.ClusterMode) && p.iamClient != nil && spec != nil {
+		clusterRole, _ := eksRoleNames(spec.Name)
+		checks = append(checks, eksIAMCheck(clusterRole, func(name string) error {
+			_, err := p.iamClient.GetRole(ctx, &iam.GetRoleInput{RoleName: aws.String(name)})
+			return err
+		}))
 	}
 	checks = append(checks, p.preflightQuota(ctx, spec))
 	if c, ok := p.preflightInstanceType(ctx, spec); ok {
@@ -432,4 +442,33 @@ func managedSubnetCheck(c *Config) (provider.Check, bool) {
 	}
 	return provider.Check{Name: "EKS pod addresses", Status: provider.CheckPass,
 		Detail: fmt.Sprintf("node subnet %s holds %d pod and node addresses", public, usable)}, true
+}
+
+// eksIAMActions are what managed EKS asks of IAM: it creates a control-plane
+// role and a node role, and deletes both on `adhar down`.
+var eksIAMActions = []string{
+	"iam:GetRole", "iam:CreateRole", "iam:AttachRolePolicy", "iam:PassRole",
+	"iam:ListAttachedRolePolicies", "iam:DetachRolePolicy", "iam:DeleteRole",
+	"iam:TagRole", "iam:CreateServiceLinkedRole",
+}
+
+// eksIAMCheck asks IAM for the cluster role before anything is built. The EC2
+// checks passed for an identity with no IAM rights at all, and the first live
+// EKS run then failed four seconds into the create, after its subnets and
+// security group existed (2026-12-10). A role that does not exist yet is the
+// normal case and passes; only a refusal fails.
+func eksIAMCheck(roleName string, getRole func(name string) error) provider.Check {
+	err := getRole(roleName)
+	var nse *iamtypes.NoSuchEntityException
+	if err == nil || errors.As(err, &nse) {
+		return provider.Check{Name: "EKS IAM roles", Status: provider.CheckPass,
+			Detail: "IAM answers for " + roleName}
+	}
+	fix := "Allow " + strings.Join(eksIAMActions, ", ") + " on the adhar-* roles; docs/AWS_PROVIDER.md §1 has the full document."
+	if strings.Contains(err.Error(), "explicit deny in a service control policy") {
+		fix = "IAM is denied by an AWS Organizations SCP, which no IAM policy in this account can override; " +
+			"amend it from the organization's management account."
+	}
+	return provider.Check{Name: "EKS IAM roles", Status: provider.CheckFail,
+		Detail: "managed EKS creates IAM roles, and IAM refused " + roleName + ": " + err.Error(), Fix: fix}
 }

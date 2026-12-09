@@ -24,6 +24,7 @@ import (
 	"context"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,6 +47,9 @@ const (
 	// mirror the AdharPlatform reconciler's own (unexported) constants.
 	defaultRequeueTime = time.Second * 30
 	errRequeueTime     = time.Second * 5
+	// fleetLeavePatience bounds how long a deletion waits for an installed but
+	// unanswering fleet hub before it leaves the member behind.
+	fleetLeavePatience = 10 * time.Minute
 
 	// controlPlaneNamespace is where the control plane hosts ArgoCD cluster
 	// secrets, Cluster XRs, vcluster releases and kubeconfig secrets.
@@ -263,11 +267,14 @@ func (r *DataPlaneReconciler) finalize(ctx context.Context, dp *v1alpha1.DataPla
 	}
 
 	// Leave the Karmada fleet before the credential it was registered with goes
-	// away. Best-effort and never fatal: a DataPlane must stay deletable after
-	// the fleet hub itself has been uninstalled, which is exactly when the
-	// member object cannot be reached to tidy up.
-	if err := r.deleteKarmadaRegistration(ctx, dp); err != nil {
-		logger.Error(err, "deregistering the Karmada fleet member during finalize")
+	// away. A hub that has been uninstalled never holds a deletion (there is no
+	// fleet kubeconfig, so nothing is attempted); one that is installed but
+	// does not answer is retried for a while first, because a member left
+	// behind is inherited by the next plane of the same name with the old
+	// plane's connection: Karmada placed onto the recreated vc-aks and never
+	// read its status back (AKS, 2026-12-10).
+	if retry := r.leaveFleet(ctx, dp); retry {
+		return ctrl.Result{RequeueAfter: errRequeueTime}, nil
 	}
 
 	// Deregister ArgoCD cluster secret (best-effort; ignore if already gone).
@@ -345,10 +352,25 @@ func (r *DataPlaneReconciler) deletePlacedApps(ctx context.Context, dp *v1alpha1
 		}
 		return 0, err
 	}
+	// A plane whose cluster is deleted with it (vcluster, composite) has
+	// nothing for an app's PreDelete hooks to protect, and a hook can wait for
+	// ever: Kyverno's run as the admission controller's ServiceAccount, which
+	// does not exist when the install never finished, so deleting vc-aks hung on
+	// its Kyverno app (AKS, 2026-12-10). An adopted cluster outlives its plane;
+	// there the hooks still run.
+	skipHooks := dp.Spec.Infrastructure.Mode != v1alpha1.InfraModeAdopt
 	pending := 0
 	for i := range apps.Items {
 		app := &apps.Items[i]
 		pending++
+		if skipHooks {
+			if err := r.dropPreDeleteHooks(ctx, app); err != nil {
+				return pending, err
+			}
+		}
+		if err := r.terminateOperation(ctx, app); err != nil {
+			return pending, err
+		}
 		if !app.GetDeletionTimestamp().IsZero() {
 			continue
 		}
@@ -357,4 +379,59 @@ func (r *DataPlaneReconciler) deletePlacedApps(ctx context.Context, dp *v1alpha1
 		}
 	}
 	return pending, nil
+}
+
+// dropPreDeleteHooks removes Argo CD's PreDelete-hook finalizers from an
+// Application, leaving its resources finalizer: the app still deletes what it
+// placed, it no longer waits for hooks first.
+func (r *DataPlaneReconciler) dropPreDeleteHooks(ctx context.Context, app *unstructured.Unstructured) error {
+	kept := []string{}
+	for _, f := range app.GetFinalizers() {
+		if !strings.HasPrefix(f, "pre-delete-finalizer.argocd.argoproj.io") {
+			kept = append(kept, f)
+		}
+	}
+	if len(kept) == len(app.GetFinalizers()) {
+		return nil
+	}
+	patch := client.MergeFrom(app.DeepCopy())
+	app.SetFinalizers(kept)
+	if err := r.Patch(ctx, app, patch); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// terminateOperation ends a sync still in flight on an Application being
+// retired. Argo CD does not delete an app while its operation retries, and a
+// plane's agents retry without limit: vc-aks-kyverno-policies waited on Kyverno
+// CRDs that would never arrive and held the plane's deletion (AKS, 2026-12-10).
+func (r *DataPlaneReconciler) terminateOperation(ctx context.Context, app *unstructured.Unstructured) error {
+	if phase, _, _ := unstructured.NestedString(app.Object, "status", "operationState", "phase"); phase != "Running" {
+		return nil
+	}
+	patch := client.MergeFrom(app.DeepCopy())
+	if err := unstructured.SetNestedField(app.Object, "Terminating", "status", "operationState", "phase"); err != nil {
+		return err
+	}
+	if err := r.Patch(ctx, app, patch); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// leaveFleet deregisters the plane from Karmada and says whether finalize
+// should retry rather than go on without it.
+func (r *DataPlaneReconciler) leaveFleet(ctx context.Context, dp *v1alpha1.DataPlane) bool {
+	err := r.deleteKarmadaRegistration(ctx, dp)
+	if err == nil {
+		return false
+	}
+	logger := log.FromContext(ctx)
+	if dp.DeletionTimestamp != nil && time.Since(dp.DeletionTimestamp.Time) < fleetLeavePatience {
+		logger.Info("retrying the Karmada fleet deregistration", "error", err.Error())
+		return true
+	}
+	logger.Error(err, "leaving the Karmada fleet member behind; delete it from the hub before reusing the name")
+	return false
 }

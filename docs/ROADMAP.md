@@ -37,7 +37,7 @@ package enablement in `adhar stack list`.
 | Azure (kubeadm on VMs) | ✅&nbsp;live | Full profile on kubeadm VMs, autoscaling (scale-up, orphaned-VM join); needs a 4+ vCPU control plane — a 2-vCPU one collapsed under the full profile ([AZURE_PROVIDER.md](AZURE_PROVIDER.md)) |
 | AWS (kubeadm on EC2) | ✅&nbsp;live | Full profile on kubeadm EC2, AI gateway and agents live (2026-10-09) ([AWS_PROVIDER.md](AWS_PROVIDER.md)) |
 | Civo | 🟡&nbsp;partial | Managed k3s lost its API server in the GitOps phase; fixes and the host-network edge not yet live-verified ([CIVO_PROVIDER.md](CIVO_PROVIDER.md)) |
-| Managed Kubernetes (`clusterMode: managed`: EKS / AKS / GKE / DOKS / k3s) | 🟡&nbsp;partial | GKE live (2026-12-09): `adhar up`, `adhar down` and a full recreate, with platform-built images pulled through the Harbor mirror. DOKS live only through a `Cluster` XR; AKS, EKS and k3s not yet live. Gap: `adhar down` leaves DNS records until the next `adhar up` |
+| Managed Kubernetes (`clusterMode: managed`: EKS / AKS / GKE / DOKS / k3s) | 🟡&nbsp;partial | GKE live (2026-12-09): `adhar up`, `adhar down` and a full recreate, with platform-built images pulled through the Harbor mirror. AKS live (2026-12-10): `adhar up` to 84/84 apps, TLS, SSO, Harbor pulls, `adhar down` leaving no cluster, disk or IP. DOKS live only through a `Cluster` XR; EKS and k3s not yet live. Gap: `adhar down` leaves DNS records until the next `adhar up` |
 | Install onto an existing cluster (`clusterMode: provided`) | 🟡&nbsp;partial | Built and unit-tested (`platform/providers/provided.go`, `examples/provided-config.yaml`); no live run recorded |
 | Bring your own hosts (`custom`) | 🟡&nbsp;partial | Render-verified ([CUSTOM_PROVIDER.md](CUSTOM_PROVIDER.md)) |
 | Identity, SSO, edge TLS | ✅&nbsp;live | Keycloak SSO across apps; cert-manager + external-dns; per-app oauth2-proxy sessions |
@@ -52,10 +52,10 @@ package enablement in `adhar stack list`.
 | --- | --- | --- |
 | Control-plane / data-plane separation | ✅&nbsp;live | [ADR-0023](adr/0023-control-dataplane-separation.md); `adhar upgrade split-planes` |
 | DataPlane API — `vcluster` and `adopt` modes | ✅&nbsp;live | `platform/controllers/dataplane` runs in the management cluster, so it is the same on every provider; `adhar get dataplanes` |
-| DataPlane API — `composite` mode | ✅&nbsp;live | Live on GKE (2026-12-09): a composite `DataPlane` builds a GKE cluster, registers it with Argo CD and Karmada and places the workload profile; deleting it removes all of that. Not yet: EKS planes (the `aws` exec kubeconfig) |
+| DataPlane API — `composite` mode | ✅&nbsp;live | Live on GKE (2026-12-09) and AKS (2026-12-10): a composite `DataPlane` builds the cloud's cluster, registers it with Argo CD and Karmada and places the workload profile; deleting it removes all of that. On AKS the Crossplane identity must be able to create resource groups. Not yet: EKS planes (the `aws` exec kubeconfig) |
 | Workload clusters from a `Cluster` XR | ✅&nbsp;live | DOKS provisioned, auto-registered with ArgoCD, thin profile 5/5 Healthy |
 | Cilium Cluster Mesh | ✅&nbsp;live | `adhar-mgmt` ↔ `adhar-test` on DigitalOcean |
-| Multi-cluster control plane | ✅&nbsp;live | `core/karmada`, on in production. Live on GKE (2026-12-09): a composite plane joins the fleet, Karmada places and withdraws workloads on it, and `adhar fleet list` / `drift` report it |
+| Multi-cluster control plane | ✅&nbsp;live | `core/karmada`, on in production. Live on GKE (2026-12-09) and AKS (2026-12-10, composite + vcluster planes): a plane joins the fleet, Karmada places and withdraws workloads on it, and `adhar fleet list` / `drift` report it |
 | Shared observability hub | ✅&nbsp;live | Data planes run collectors; the control plane hosts Mimir / Loki / Tempo |
 
 ## Phase 3 — Developer Experience & Ecosystem
@@ -67,7 +67,7 @@ package enablement in `adhar stack list`.
 | Scaffolding from CLI and Console (same renderer) | ✅&nbsp;live | `adhar application templates` / `deploy --template` |
 | Paved-road CI with signing | ✅&nbsp;live | `application/adhar-supply-chain` (`app-ci`: build → scans → sign → attest → verify → writeback) |
 | Progressive delivery and promotion | ✅&nbsp;live | `kargo`, `argo-rollout`; `adhar release create` |
-| Preview environments | ✅&nbsp;live | `application/adhar-preview-environments`, on in production. Live on GKE (2026-12-09): a `preview`-labelled PR is built, signed and served at `<repo>-pr-<n>.<domain>` with no manual step; closing the PR removes it within a minute |
+| Preview environments | ✅&nbsp;live | `application/adhar-preview-environments`, on in production. Live on GKE (2026-12-09) and AKS (2026-12-10): a `preview`-labelled PR is built, signed and served at `<repo>-pr-<n>.<domain>` with no manual step; closing the PR removes it within a minute |
 | Scorecards | ✅&nbsp;live | `application/adhar-scorecards`, fed by k6 and Litmus |
 | Cloud development environments | ✅&nbsp;live | `application/coder` on in production |
 | Inner loop | ✅&nbsp;live | `adhar dev`, `adhar push` |
@@ -99,7 +99,7 @@ package enablement in `adhar stack list`.
 | Per-organisation credentials | ✅&nbsp;live | Gitea bot, Harbor robot, RustFS user, RabbitMQ vhost, Kafka user and Dapr state store per organisation |
 | Tenant route isolation | ✅&nbsp;live | `adhar-tenant-route-hostnames` ValidatingPolicy (production) |
 | Open sign-up with invitations | ✅&nbsp;live | [ONBOARDING.md](ONBOARDING.md) |
-| Observability tenancy | ✅&nbsp;live | One tenant per organisation across Mimir / Loki / Tempo; verified at the reader on GKE (2026-12-09) with `hack/verify-observability-tenancy.sh`, 28/28 checks against a second organisation ([ADR-0031](adr/0031-observability-tenancy.md), [design 0030](design/0030-observability-tenancy.md)) |
+| Observability tenancy | ✅&nbsp;live | One tenant per organisation across Mimir / Loki / Tempo; verified at the reader on GKE (2026-12-09) and AKS (2026-12-10) with `hack/verify-observability-tenancy.sh`, 28/28 checks against a second organisation ([ADR-0031](adr/0031-observability-tenancy.md), [design 0030](design/0030-observability-tenancy.md)) |
 | Secrets backend | ✅&nbsp;live | `security/openbao` in production (MPL-2.0 Vault fork) + External Secrets |
 | Policy | ✅&nbsp;live | Kyverno 1.20 CEL policy types only; audit + enforce supply-chain packs on in production |
 | Runtime security and scanning | ✅&nbsp;live | `falco`, `tetragon`, `trivy` on in production |
@@ -112,7 +112,7 @@ package enablement in `adhar stack list`.
 Derived from the open items recorded in the provider guide, the ADRs and the designs:
 
 1. **Live acceptance** of batch (design 0025 §15), Argo Workflows W0–W2, and Temporal on a cloud cluster (ADR-0029 Verification: replay corpus, scale to zero).
-2. **Providers**: an EKS / AKS / GKE run, the Civo managed-k3s fixes and host-network edge, and a `clusterMode: provided` run.
+2. **Providers**: an EKS run, the Civo managed-k3s fixes and host-network edge, and a `clusterMode: provided` run.
 3. **Multi-master control plane** for compute-mode clusters (load balancer + stacked etcd).
 4. **Game days** G1–G3 (`GameDay` XRD, step library, `adhar gameday`) and the G0 platform half.
 5. **Temporal** T2 (console read routes and runs), T3 (designer), T4 kit, T5 schedules, T6.

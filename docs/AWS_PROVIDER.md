@@ -391,7 +391,7 @@ Add these only for the modes you use:
 
 | Mode | Extra permissions |
 |---|---|
-| `clusterMode: managed` (EKS) | `eks:*` on the cluster and node groups, plus `iam:CreateRole`, `iam:GetRole`, `iam:DeleteRole`, `iam:AttachRolePolicy`, `iam:DetachRolePolicy`, `iam:ListAttachedRolePolicies`, `iam:PassRole` |
+| `clusterMode: managed` (EKS) | `eks:*` on the cluster and node groups, plus `iam:CreateRole`, `iam:GetRole`, `iam:DeleteRole`, `iam:AttachRolePolicy`, `iam:DetachRolePolicy`, `iam:ListAttachedRolePolicies`, `iam:PassRole`, `iam:TagRole` (the roles are tagged), and `iam:CreateServiceLinkedRole` for `eks.amazonaws.com` / `eks-nodegroup.amazonaws.com` in an account that has never run EKS. Preflight asks IAM before anything is built |
 | `roleArn` (assume-role) | `sts:AssumeRole` on that role |
 
 ## 2. Configuration
