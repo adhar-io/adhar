@@ -9,7 +9,7 @@
 
 <h1>Open Cloud-Native Foundation</h1>
 
-[![Adhar Version](https://img.shields.io/badge/version-0.1.83-blue?logo=data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNMTIgMkwzIDdWMTdMMTIgMjJMMjEgMTdWN0wxMiAyWiIgZmlsbD0id2hpdGUiLz48L3N2Zz4=)](https://github.com/adhar-io/adhar/releases)
+[![Adhar Version](https://img.shields.io/badge/version-0.1.84-blue?logo=data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNMTIgMkwzIDdWMTdMMTIgMjJMMjEgMTdWN0wxMiAyWiIgZmlsbD0id2hpdGUiLz48L3N2Zz4=)](https://github.com/adhar-io/adhar/releases)
 [![Kubernetes](https://img.shields.io/badge/kubernetes-1.37-blue?logo=kubernetes)](https://kubernetes.io)
 [![Go Version](https://img.shields.io/badge/go-1.26%2B-blue?logo=go)](https://golang.org)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green?logo=apache)](LICENSE)
