@@ -398,14 +398,18 @@ func TestTheObserversGaugesReachMimirThroughAlloysPodScrape(t *testing.T) {
 			declared = true
 		}
 	}
-	if !declared {
-		t.Errorf("the manager serves metrics on %s but declares no containerPort %s: Alloy's pod scrape builds a target per declared port", port, port)
-	}
-	if p, ok := ann["prometheus.io/port"]; ok && p != port {
-		t.Errorf("prometheus.io/port is %v but metrics are served on %s", p, port)
+	// Alloy's pod scrape retargets every discovered port to prometheus.io/port
+	// (annotated_scrape_test.go); without that annotation it scrapes each
+	// declared port, so the metrics port must then be declared.
+	if p, ok := ann["prometheus.io/port"]; ok {
+		if p != port {
+			t.Errorf("prometheus.io/port is %v but metrics are served on %s", p, port)
+		}
+	} else if !declared {
+		t.Errorf("the manager serves metrics on %s but neither declares containerPort %s nor annotates prometheus.io/port", port, port)
 	}
 	if p, ok := ann["prometheus.io/path"]; ok && p != "/metrics" {
-		t.Errorf("prometheus.io/path is %v; Alloy's pod scrape ignores it and reads /metrics", p)
+		t.Errorf("prometheus.io/path is %v; the manager serves /metrics", p)
 	}
 
 	cm := obsDocNamed(t, obsDocs(t, alloyInstall), "ConfigMap", "alloy")
@@ -425,8 +429,16 @@ func TestTheObserversGaugesReachMimirThroughAlloysPodScrape(t *testing.T) {
 			t.Errorf("config.alloy: %s: want %q in %q", what, c.want, c.in)
 		}
 	}
-	if strings.Contains(scrape, "metrics_path") || strings.Contains(relabel, "__metrics_path__") || strings.Contains(relabel, "__address__") {
-		t.Error("the pod scrape now rewrites the path or address: this guard's /metrics and declared-port checks no longer describe it, update them")
+	// The relabel honours the port and path annotations; the address and path
+	// rules themselves are evaluated in annotated_scrape_test.go.
+	for _, want := range []string{`__meta_kubernetes_pod_annotation_prometheus_io_port"] regex = "(.+?)(?::\\d+)?;(\\d+)" replacement = "$1:$2" target_label = "__address__"`,
+		`__meta_kubernetes_pod_annotation_prometheus_io_path"] regex = "(.+)" target_label = "__metrics_path__"`} {
+		if !strings.Contains(relabel, want) {
+			t.Errorf("config.alloy: the pod relabel no longer honours an annotation: want %q in %q", want, relabel)
+		}
+	}
+	if strings.Contains(scrape, "metrics_path") {
+		t.Error("the pod scrape pins metrics_path, overriding prometheus.io/path")
 	}
 	scrapeLabels := map[string]bool{"job": true, "instance": true, "cluster": true}
 	for _, m := range regexp.MustCompile(`target_label = "([A-Za-z_][A-Za-z0-9_]*)"`).FindAllStringSubmatch(relabel, -1) {

@@ -30,6 +30,10 @@ spec:
   eventBusName: default
   replicas: 1
   template:
+    # On a Kafka EventBus a Kafka EventSource elects its active replica with
+    # the Lease `eventsource-<name>`; as `default` it was refused every 2 s and
+    # never relayed an event (AWS, 2026-12-10). rbac.yaml grants that Lease.
+    serviceAccountName: adhar-platform-bus-eventsource
     container:
       resources:
         requests: {cpu: 10m, memory: 64Mi}

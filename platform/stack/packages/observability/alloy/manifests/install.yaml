@@ -49,9 +49,22 @@ data:
     \ every agent in the DaemonSet.\n\tclustering {\n\t\tenabled = true\n\t}\n}\n\n\
     discovery.relabel \"scrape_pods\" {\n\ttargets = discovery.kubernetes.pods.targets\n\
     \trule {\n\t\tsource_labels = [\"__meta_kubernetes_pod_annotation_prometheus_io_scrape\"\
-    ]\n\t\tregex         = \"true\"\n\t\taction        = \"keep\"\n\t}\n\trule {\n\
-    \t\tsource_labels = [\"__meta_kubernetes_namespace\"]\n\t\ttarget_label  = \"\
-    namespace\"\n\t}\n\trule {\n\t\tsource_labels = [\"__meta_kubernetes_pod_name\"\
+    ]\n\t\tregex         = \"true\"\n\t\taction        = \"keep\"\n\t}\n\t// Discovery\
+    \ yields one target per declared container port (webhook, gRPC,\n\t// health\u2026\
+    ) and one on :80 for a pod that declares none (the hostNetwork\n\t// Cilium agents).\
+    \ Scrape only what the pod ADVERTISES \u2014 its\n\t// prometheus.io/port, path\
+    \ and scheme \u2014 or 68% of this job's targets are\n\t// down for ever and the\
+    \ webhooks log a TLS error per scrape (2026-12-11).\n\t// The per-port targets\
+    \ collapse to one address and the scrape pool keeps one.\n\trule {\n\t\tsource_labels\
+    \ = [\"__address__\", \"__meta_kubernetes_pod_annotation_prometheus_io_port\"\
+    ]\n\t\tregex         = \"(.+?)(?::\\\\d+)?;(\\\\d+)\"\n\t\treplacement   = \"\
+    $1:$2\"\n\t\ttarget_label  = \"__address__\"\n\t}\n\trule {\n\t\tsource_labels\
+    \ = [\"__meta_kubernetes_pod_annotation_prometheus_io_path\"]\n\t\tregex     \
+    \    = \"(.+)\"\n\t\ttarget_label  = \"__metrics_path__\"\n\t}\n\trule {\n\t\t\
+    source_labels = [\"__meta_kubernetes_pod_annotation_prometheus_io_scheme\"]\n\t\
+    \tregex         = \"(https?)\"\n\t\ttarget_label  = \"__scheme__\"\n\t}\n\trule\
+    \ {\n\t\tsource_labels = [\"__meta_kubernetes_namespace\"]\n\t\ttarget_label \
+    \ = \"namespace\"\n\t}\n\trule {\n\t\tsource_labels = [\"__meta_kubernetes_pod_name\"\
     ]\n\t\ttarget_label  = \"pod\"\n\t}\n\t// The organisation that owns the series\
     \ (design 0030 D2/D3): the\n\t// NAMESPACE label, which only the control plane\
     \ writes, defaulting to\n\t// the platform organisation. The default is stamped\

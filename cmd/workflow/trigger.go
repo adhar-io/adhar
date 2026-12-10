@@ -250,8 +250,32 @@ project there. The event is the payload, so --param can read any of it:
 		if err != nil {
 			return err
 		}
+		if err := subscriptionHome(ctx(cmd), c, s.Namespace); err != nil {
+			return err
+		}
 		return createTrigger(cmd, c, s)
 	},
+}
+
+// subscriptionHome refuses a subscription the relay can never reach: it posts
+// every event about project P to P's HOME namespace (the CloudEvent's
+// `adharproject`), so a binding in an environment namespace such as P-dev is
+// created, listed and never fires (AWS, 2026-12-10). A namespace that cannot
+// be read is let through; argo-server and RBAC have the last word.
+func subscriptionHome(cx context.Context, c *clients, ns string) error {
+	if c == nil || c.cs == nil {
+		return nil
+	}
+	n, err := c.cs.CoreV1().Namespaces().Get(cx, ns, metav1.GetOptions{})
+	if err != nil {
+		return nil
+	}
+	env, project := n.Labels["adhar.io/environment"], n.Labels["adhar.io/project"]
+	if env == "" || project == "" || project == ns {
+		return nil
+	}
+	return fmt.Errorf("%s is the %s environment of project %s; the platform relay posts events about %s to its home namespace only,\n"+
+		"  so a subscription here would never fire: use -n %s", ns, env, project, project, project)
 }
 
 // gvrOfObject maps the objects a trigger is made of to their resources.

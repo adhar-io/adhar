@@ -508,6 +508,20 @@ func TestTemporalGateIsSticky(t *testing.T) {
 	if n := count(render("adhar-system", nil, observed)); n != 4 {
 		t.Errorf("descriptor removed after composition: %d TemporalNamespaces, want the same 4 (sticky)", n)
 	}
+	// The harness hands in whatever it is given; Crossplane only what was asked
+	// for. A Project outside adhar-system must ASK for the descriptor, or the
+	// condition below never renders on a cluster.
+	asked := false
+	for _, d := range render("acme", nil, nil) {
+		if d["kind"] == "ExtraResources" {
+			if _, ok := dig(d, "requirements", "temporalDescriptor").(map[string]any); ok {
+				asked = true
+			}
+		}
+	}
+	if !asked {
+		t.Error("a Project outside adhar-system does not ask for the Temporal descriptor, so it can never say why it has no Temporal namespaces")
+	}
 	docs := render("acme", map[string][]map[string]any{"temporalDescriptor": desc}, nil)
 	if n := count(docs); n != 0 {
 		t.Errorf("a Project outside adhar-system composed %d TemporalNamespaces; P6 would refuse them", n)

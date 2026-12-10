@@ -3,6 +3,7 @@ package adharplatform
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"sort"
@@ -351,6 +352,60 @@ func TestTheRelayIsOnOnlyWhereItsBusIs(t *testing.T) {
 	for _, e := range loadAppSetElements(t, "adhar-appset-production.yaml") {
 		if e.Name == "argo-workflows-triggers" && e.Enabled != "true" {
 			t.Error("the relay is off in production, where design 0026 §7.3 runs it")
+		}
+	}
+}
+
+// On a Kafka EventBus a Kafka EventSource elects its active replica with the
+// Lease `eventsource-<name>`. Running as `default` it was refused every two
+// seconds, never became leader and relayed nothing (AWS, 2026-12-10).
+func TestTheRelayEventSourceMayHoldItsLease(t *testing.T) {
+	es := onlyKind(t, triggersDocs(t, "eventsource.yaml"), "EventSource")
+	sa, _ := dig(es, "spec", "template", "serviceAccountName").(string)
+	if sa == "" || sa == "default" {
+		t.Fatalf("the EventSource runs as %q; it needs an identity that may hold its Lease", sa)
+	}
+	lease := "eventsource-" + dig(es, "metadata", "name").(string)
+	rbac := triggersDocs(t, "rbac.yaml")
+	can := map[string]bool{}
+	for _, rb := range rbac {
+		if rb["kind"] != "RoleBinding" || dig(rb, "metadata", "namespace") != "adhar-system" {
+			continue
+		}
+		bound := false
+		for _, s := range asList(rb["subjects"]) {
+			sm, _ := s.(map[string]any)
+			bound = bound || (sm["kind"] == "ServiceAccount" && sm["name"] == sa && sm["namespace"] == "adhar-system")
+		}
+		if !bound || dig(rb, "roleRef", "kind") != "Role" {
+			continue
+		}
+		for _, r := range rbac {
+			if r["kind"] != "Role" || dig(r, "metadata", "name") != dig(rb, "roleRef", "name") {
+				continue
+			}
+			for _, rule := range asList(r["rules"]) {
+				rm, _ := rule.(map[string]any)
+				if fmt.Sprint(toStrings(asList(rm["apiGroups"]))) != "[coordination.k8s.io]" || fmt.Sprint(toStrings(asList(rm["resources"]))) != "[leases]" {
+					continue
+				}
+				names := toStrings(asList(rm["resourceNames"]))
+				for _, v := range toStrings(asList(rm["verbs"])) {
+					if len(names) == 0 && v == "create" {
+						can["create"] = true
+					}
+					for _, n := range names {
+						if n == lease {
+							can[v] = true
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, v := range []string{"create", "get", "update"} {
+		if !can[v] {
+			t.Errorf("%s may not %s Lease %s in adhar-system", sa, v, lease)
 		}
 	}
 }

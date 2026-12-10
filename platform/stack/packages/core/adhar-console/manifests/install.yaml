@@ -949,6 +949,14 @@ spec:
         # carries no credential, only the definition being drafted.
         - name: TEMPORAL_LINT_URL
           value: http://adhar-interpreter-lint.adhar-system.svc.cluster.local
+        # The platform event bus (platform/events/CONTRACT.md), the same bridge
+        # the manager publishes to. Without it the console's publisher drops
+        # every event (no io.adhar.workflow.run.failed) and the durable-approval
+        # consumer never starts, so approvers are never notified (AWS,
+        # 2026-12-10). Where Kafka is off the consumer backs off to 5 minutes.
+        # Guard: TestTheConsolePublishesToTheManagersEventBridge.
+        - name: ADHAR_EVENTS_BRIDGE_URL
+          value: http://adhar-events-bridge-service.adhar-system.svc.cluster.local:8080
         - name: KYVERNO_URL
           value: https://kyverno-svc.adhar-system.svc.cluster.local:443
         - name: CROSSPLANE_URL

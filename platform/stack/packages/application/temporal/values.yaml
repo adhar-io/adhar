@@ -24,6 +24,12 @@ server:
   metrics:
     # The package ships its own ServiceMonitor with the namespace relabelling
     # (manifests/platform/metrics.yaml); the chart's would scrape without it.
+    # This global switch is NOT enough on its own: chart 1.8.0 defaults
+    # server.<component>.metrics.annotations.enabled to true for every
+    # component and `dig`s that first, so each component below repeats it.
+    # Left on, every pod advertises prometheus.io/scrape and Alloy's
+    # annotated-pods job scrapes it a second time, through the temporal-internal
+    # network policy that admits only Prometheus: 10 targets down for ever.
     annotations:
       enabled: false
     serviceMonitor:
@@ -212,6 +218,7 @@ server:
     system.visibilityAllowList:
       - value: true
   frontend:
+    metrics: { annotations: { enabled: false } }   # see server.metrics above
     readinessProbe: &rpcReadiness
       tcpSocket:
         port: rpc
@@ -246,6 +253,7 @@ server:
       - name: AWS_REGION
         value: us-east-1
   internal-frontend:
+    metrics: { annotations: { enabled: false } }   # see server.metrics above
     enabled: true
     readinessProbe: *rpcReadiness
     livenessProbe: *rpcLiveness
@@ -258,6 +266,7 @@ server:
     # the EC2 metadata endpoint and every search-attribute create fails.
     additionalEnv: *archiveEnv
   history:
+    metrics: { annotations: { enabled: false } }   # see server.metrics above
     readinessProbe: *rpcReadiness
     livenessProbe: *rpcLiveness
     resources:
@@ -265,12 +274,14 @@ server:
       limits: { memory: 1Gi }
     additionalEnv: *archiveEnv
   matching:
+    metrics: { annotations: { enabled: false } }   # see server.metrics above
     readinessProbe: *rpcReadiness
     livenessProbe: *rpcLiveness
     resources:
       requests: { cpu: 100m, memory: 256Mi }
       limits: { memory: 768Mi }
   worker:
+    metrics: { annotations: { enabled: false } }   # see server.metrics above
     # The chart gives the worker no probe at all (it serves no rpc port): probe
     # its membership port instead.
     readinessProbe:

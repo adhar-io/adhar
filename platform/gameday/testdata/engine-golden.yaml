@@ -21,7 +21,7 @@ metadata:
 spec:
   annotationCheck: "false"
   appinfo:
-    appkind: ""
+    appkind: deployment
     applabel: adhar.io/application=checkout
     appns: shop-test
   chaosServiceAccount: k8s-chaos-admin

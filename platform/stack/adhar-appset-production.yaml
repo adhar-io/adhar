@@ -855,6 +855,20 @@ spec:
   goTemplate: true
   goTemplateOptions:
     - missingkey=error
+  # Argo Workflows' CRDs make `spec` an atomic, schemaless map, so Argo CD owns
+  # it as the single field `.spec` while its server-side diff enumerates the
+  # fields inside it, finds none of them owned, and reverts every one to the
+  # live value before comparing: a changed ClusterWorkflowTemplate or
+  # WorkflowTemplate reads Synced and never deploys (AWS, 2026-12-10).
+  # IncludeMutationWebhook=true skips that revert. Only an Application-level
+  # option in Argo CD 3.6, so it is set on the elements that ship those kinds.
+  # Guard: TestArgoWorkflowsDefinitionsAreComparedInFull.
+  templatePatch: |
+    {{- if has .name (list "argo-workflows") }}
+    metadata:
+      annotations:
+        argocd.argoproj.io/compare-options: IncludeMutationWebhook=true
+    {{- end }}
   template:
     metadata:
       finalizers:

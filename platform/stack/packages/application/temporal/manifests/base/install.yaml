@@ -295,10 +295,6 @@ metadata:
     app.kubernetes.io/headless: 'true'
   annotations:
     service.alpha.kubernetes.io/tolerate-unready-endpoints: 'true'
-    prometheus.io/job: temporal-frontend
-    prometheus.io/scrape: 'true'
-    prometheus.io/scheme: http
-    prometheus.io/port: '9090'
 spec:
   type: ClusterIP
   clusterIP: None
@@ -340,10 +336,6 @@ metadata:
     app.kubernetes.io/headless: 'true'
   annotations:
     service.alpha.kubernetes.io/tolerate-unready-endpoints: 'true'
-    prometheus.io/job: temporal-internal-frontend
-    prometheus.io/scrape: 'true'
-    prometheus.io/scheme: http
-    prometheus.io/port: '9090'
 spec:
   type: ClusterIP
   clusterIP: None
@@ -385,10 +377,6 @@ metadata:
     app.kubernetes.io/headless: 'true'
   annotations:
     service.alpha.kubernetes.io/tolerate-unready-endpoints: 'true'
-    prometheus.io/job: temporal-matching
-    prometheus.io/scrape: 'true'
-    prometheus.io/scheme: http
-    prometheus.io/port: '9090'
 spec:
   type: ClusterIP
   clusterIP: None
@@ -430,10 +418,6 @@ metadata:
     app.kubernetes.io/headless: 'true'
   annotations:
     service.alpha.kubernetes.io/tolerate-unready-endpoints: 'true'
-    prometheus.io/job: temporal-history
-    prometheus.io/scrape: 'true'
-    prometheus.io/scheme: http
-    prometheus.io/port: '9090'
 spec:
   type: ClusterIP
   clusterIP: None
@@ -475,10 +459,6 @@ metadata:
     app.kubernetes.io/headless: 'true'
   annotations:
     service.alpha.kubernetes.io/tolerate-unready-endpoints: 'true'
-    prometheus.io/job: temporal-worker
-    prometheus.io/scrape: 'true'
-    prometheus.io/scheme: http
-    prometheus.io/port: '9090'
 spec:
   type: ClusterIP
   clusterIP: None
@@ -556,10 +536,6 @@ spec:
     metadata:
       annotations:
         checksum/config: bc576020dd3ac413ebfe8a01e99a4acd467f324793693a1d7c257e6c366cfcd4
-        prometheus.io/job: temporal-frontend
-        prometheus.io/scrape: 'true'
-        prometheus.io/scheme: http
-        prometheus.io/port: '9090'
       labels:
         app.kubernetes.io/component: frontend
         app.kubernetes.io/name: temporal
@@ -736,10 +712,6 @@ spec:
     metadata:
       annotations:
         checksum/config: bc576020dd3ac413ebfe8a01e99a4acd467f324793693a1d7c257e6c366cfcd4
-        prometheus.io/job: temporal-internal-frontend
-        prometheus.io/scrape: 'true'
-        prometheus.io/scheme: http
-        prometheus.io/port: '9090'
       labels:
         app.kubernetes.io/component: internal-frontend
         app.kubernetes.io/name: temporal
@@ -916,10 +888,6 @@ spec:
     metadata:
       annotations:
         checksum/config: bc576020dd3ac413ebfe8a01e99a4acd467f324793693a1d7c257e6c366cfcd4
-        prometheus.io/job: temporal-history
-        prometheus.io/scrape: 'true'
-        prometheus.io/scheme: http
-        prometheus.io/port: '9090'
       labels:
         app.kubernetes.io/component: history
         app.kubernetes.io/name: temporal
@@ -1093,10 +1061,6 @@ spec:
     metadata:
       annotations:
         checksum/config: bc576020dd3ac413ebfe8a01e99a4acd467f324793693a1d7c257e6c366cfcd4
-        prometheus.io/job: temporal-matching
-        prometheus.io/scrape: 'true'
-        prometheus.io/scheme: http
-        prometheus.io/port: '9090'
       labels:
         app.kubernetes.io/component: matching
         app.kubernetes.io/name: temporal
@@ -1258,10 +1222,6 @@ spec:
     metadata:
       annotations:
         checksum/config: bc576020dd3ac413ebfe8a01e99a4acd467f324793693a1d7c257e6c366cfcd4
-        prometheus.io/job: temporal-worker
-        prometheus.io/scrape: 'true'
-        prometheus.io/scheme: http
-        prometheus.io/port: '9090'
       labels:
         app.kubernetes.io/component: worker
         app.kubernetes.io/name: temporal

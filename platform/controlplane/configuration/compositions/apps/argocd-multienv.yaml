@@ -1157,6 +1157,8 @@ spec:
                     name: {{ quote $appName }}
                     namespace: adhar-system
                     annotations:
+                      # Argo Workflows definitions in this source are compared in full (adhar-appset-production.yaml says why).
+                      argocd.argoproj.io/compare-options: IncludeMutationWebhook=true
                       # Kargo refuses to update an Application that does not NAME
                       # the Stage allowed to touch it ("is not authorized"), so the
                       # promotion's last step failed after the commit was pushed

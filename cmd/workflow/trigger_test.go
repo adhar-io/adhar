@@ -254,3 +254,30 @@ func TestCronRunNowAndAStoppedSchedule(t *testing.T) {
 		t.Errorf("run-now ran %v", list.Items[0].Object["spec"])
 	}
 }
+
+// The relay posts events about project P to P's home namespace only, so a
+// subscription made in P-dev would be created and never fire (AWS,
+// 2026-12-10): the command refuses it and names the home.
+func TestSubscribeRefusesAnEnvironmentNamespace(t *testing.T) {
+	home := &corev1.Namespace{}
+	home.Name, home.Labels = "shop", map[string]string{"adhar.io/project": "shop", "adhar.io/tier": "dev"}
+	env := &corev1.Namespace{}
+	env.Name, env.Labels = "shop-dev", map[string]string{"adhar.io/project": "shop", "adhar.io/environment": "dev", "adhar.io/tier": "dev"}
+	h := newHarness(t, "alice", nil)
+	for _, n := range []*corev1.Namespace{home, env} {
+		if _, err := h.cs.CoreV1().Namespaces().Create(context.Background(), n, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"trigger", "subscribe", "x", "--event", "io.adhar.delivery.package.synced", "--template", "t", "-n"}
+	err := h.execute(t, append(args, "shop-dev")...)
+	if err == nil || !strings.Contains(err.Error(), "-n shop") {
+		t.Errorf("a subscription in shop-dev: %v; want a refusal naming -n shop", err)
+	}
+	if _, gerr := h.dc.Resource(workflows.WorkflowEventBindingGVR).Namespace("shop-dev").Get(context.Background(), "x", metav1.GetOptions{}); gerr == nil {
+		t.Error("the refused subscription was created anyway")
+	}
+	if err := h.execute(t, append(args, "shop")...); err != nil {
+		t.Errorf("a subscription in the project home: %v", err)
+	}
+}

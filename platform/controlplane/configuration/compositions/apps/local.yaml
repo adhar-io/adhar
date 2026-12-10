@@ -77,6 +77,9 @@ spec:
                   metadata:
                     name: {{ $name }}
                     namespace: adhar-system
+                    annotations:
+                      # Argo Workflows definitions in this source are compared in full (adhar-appset-production.yaml says why).
+                      argocd.argoproj.io/compare-options: IncludeMutationWebhook=true
                     labels:
                       platform.adhar.io/self-service: "true"
                       platform.adhar.io/application-type: {{ $type | quote }}

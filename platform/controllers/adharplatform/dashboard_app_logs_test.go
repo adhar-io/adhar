@@ -13,6 +13,7 @@ package adharplatform
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,7 +88,12 @@ func parseRelabelRules(t *testing.T, block string) []relabelRule {
 		for _, a := range ruleAttr.FindAllStringSubmatch(m[1], -1) {
 			var vals []string
 			for _, q := range quoted.FindAllStringSubmatch(a[2], -1) {
-				vals = append(vals, q[1])
+				// An Alloy string has Go's escapes: "(\\d+)" is the regex (\d+).
+				v, err := strconv.Unquote(`"` + q[1] + `"`)
+				if err != nil {
+					t.Fatalf("cannot read the Alloy string %q: %v", q[1], err)
+				}
+				vals = append(vals, v)
 			}
 			if len(vals) == 0 {
 				t.Fatalf("cannot parse rule attribute %q", a[0])
@@ -116,6 +122,24 @@ func parseRelabelRules(t *testing.T, block string) []relabelRule {
 // an empty result deletes the target) and drops the `__` labels, as
 // loki.source.kubernetes does when it builds a stream.
 func relabel(t *testing.T, rules []relabelRule, in map[string]string) map[string]string {
+	t.Helper()
+	lb := relabelFull(t, rules, in)
+	if lb == nil {
+		return nil
+	}
+	out := map[string]string{}
+	for k, v := range lb {
+		if !strings.HasPrefix(k, "__") {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// relabelFull is relabel without dropping the internal labels, for a test about
+// what a target is scraped AT (__address__, __metrics_path__, __scheme__). It
+// returns nil when a keep rule drops the target.
+func relabelFull(t *testing.T, rules []relabelRule, in map[string]string) map[string]string {
 	t.Helper()
 	lb := map[string]string{}
 	for k, v := range in {
@@ -148,13 +172,7 @@ func relabel(t *testing.T, rules []relabelRule, in map[string]string) map[string
 			t.Fatalf("relabel action %q not simulated", r.action)
 		}
 	}
-	out := map[string]string{}
-	for k, v := range lb {
-		if !strings.HasPrefix(k, "__") {
-			out[k] = v
-		}
-	}
-	return out
+	return lb
 }
 
 func TestAlloyTagsCustomApplicationLogsOnlyInWorkloadNamespaces(t *testing.T) {

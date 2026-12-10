@@ -41,10 +41,13 @@ func automationProjectRequest(argo bool, params map[string]any) map[string]any {
 	return req
 }
 
+// repoJob returns the project's repository Job, composed through an Object
+// (project_repo_job_test.go says why).
 func repoJob(docs []map[string]any) map[string]any {
 	for _, d := range docs {
-		if d["kind"] == "Job" && dig(d, "metadata", "name") == "shop-repo" {
-			return d
+		m, _ := dig(d, "spec", "forProvider", "manifest").(map[string]any)
+		if d["kind"] == "Object" && m != nil && m["kind"] == "Job" && strings.HasPrefix(fmt.Sprint(dig(m, "metadata", "name")), "project-repo-shop-") {
+			return m
 		}
 	}
 	return nil
@@ -114,7 +117,7 @@ func TestTheRepositoryJobSeedsTheAutomationHomeOnce(t *testing.T) {
 	docs := renderGoTemplate(t, automationProjectRequest(true, nil), "compositions", "project", "local.yaml")
 	job := repoJob(docs)
 	if job == nil {
-		t.Fatal("no shop-repo Job rendered")
+		t.Fatal("no project-repo-shop Job rendered")
 	}
 	c, _ := asSlice(dig(job, "spec", "template", "spec", "containers"))[0].(map[string]any)
 	script := fmt.Sprint(asSlice(c["args"])[0])

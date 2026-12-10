@@ -144,7 +144,15 @@ spec:
             {{- /* DurableWorkflows are listed only once their CRD exists: listing a kind the API
                    server does not serve fails the whole composition. */ -}}
             {{- $dwfCRD := gt (len (default (list) (getExtraResources . "durableWorkflowsCRD"))) 0 -}}
-            {{- $usage := gt (add (len (default (list) (getExtraResources . "durableWorkflows"))) (len (default (list) (getExtraResources . "durableWorkers")))) 0 -}}
+            {{- /* Only what lives in $ns. function-go-templating v0.12.1 passes a requirement's
+                   `namespace:` to Crossplane for matchName selectors only, so a matchLabels
+                   list comes back CLUSTER-WIDE: one DurableWorkflow in vt-pay-dev brought up
+                   the interpreter of every TemporalNamespace, the platform's included, and
+                   `interpreter: auto` keeps them (AWS, 2026-12-10). */ -}}
+            {{- $usage := false -}}
+            {{- range (concat (default (list) (getExtraResources . "durableWorkflows")) (default (list) (getExtraResources . "durableWorkers"))) -}}
+            {{-   if eq (dig "resource" "metadata" "namespace" "" .) $ns }}{{ $usage = true }}{{ end -}}
+            {{- end -}}
             {{- $had := hasKey $observed "interp-deployment" -}}
             {{- $drainJob := printf "tns-%s-drain" $h -}}
             {{- $drained := gt (int (default 0 (dig "interp-drain" "resource" "status" "atProvider" "manifest" "status" "succeeded" 0 $observed))) 0 -}}

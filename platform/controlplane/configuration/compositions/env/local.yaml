@@ -432,6 +432,34 @@ spec:
                       {{- range $k, $v := $wfLabels }}
                       {{ $k }}: {{ $v | quote }}
                       {{- end }}
+            ---
+            # Argo's agent pod (every `http:` step) mounts the executor's
+            # `<sa>.service-account-token` Secret, and since Kubernetes 1.24
+            # nothing creates one: without it the agent sits in Init forever
+            # (live on AWS, 2026-12-10).
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-sa-token
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: Secret
+                  type: kubernetes.io/service-account-token
+                  metadata:
+                    name: adhar-workflow.service-account-token
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                    annotations:
+                      kubernetes.io/service-account.name: adhar-workflow
             {{- /* Memoization (design 0026 W5). A step with
                    `memoize: {key: …, cache: {configMap: {name: adhar-workflow-memo}}}`
                    reuses an earlier result instead of running again. The controller

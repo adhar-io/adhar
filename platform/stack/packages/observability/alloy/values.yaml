@@ -113,6 +113,28 @@ alloy:
       		regex         = "true"
       		action        = "keep"
       	}
+      	// Discovery yields one target per declared container port (webhook, gRPC,
+      	// health…) and one on :80 for a pod that declares none (the hostNetwork
+      	// Cilium agents). Scrape only what the pod ADVERTISES — its
+      	// prometheus.io/port, path and scheme — or 68% of this job's targets are
+      	// down for ever and the webhooks log a TLS error per scrape (2026-12-11).
+      	// The per-port targets collapse to one address and the scrape pool keeps one.
+      	rule {
+      		source_labels = ["__address__", "__meta_kubernetes_pod_annotation_prometheus_io_port"]
+      		regex         = "(.+?)(?::\\d+)?;(\\d+)"
+      		replacement   = "$1:$2"
+      		target_label  = "__address__"
+      	}
+      	rule {
+      		source_labels = ["__meta_kubernetes_pod_annotation_prometheus_io_path"]
+      		regex         = "(.+)"
+      		target_label  = "__metrics_path__"
+      	}
+      	rule {
+      		source_labels = ["__meta_kubernetes_pod_annotation_prometheus_io_scheme"]
+      		regex         = "(https?)"
+      		target_label  = "__scheme__"
+      	}
       	rule {
       		source_labels = ["__meta_kubernetes_namespace"]
       		target_label  = "namespace"

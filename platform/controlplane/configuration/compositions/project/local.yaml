@@ -493,6 +493,31 @@ spec:
                       {{ $k }}: {{ $v | quote }}
                       {{- end }}
                       app.kubernetes.io/part-of: argo-workflows
+            ---
+            # The agent pod of an `http:` step mounts `<sa>.service-account-token`;
+            # since Kubernetes 1.24 nothing creates it (see env/local.yaml).
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-sa-token
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: Secret
+                  type: kubernetes.io/service-account-token
+                  metadata:
+                    name: adhar-workflow.service-account-token
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/part-of: argo-workflows
+                    annotations:
+                      kubernetes.io/service-account.name: adhar-workflow
             {{- range $wf := list (dict "res" "workflow-executor" "role" "adhar-workflow-executor") (dict "res" "workflow-view" "role" "view") (dict "res" "workflow-launcher" "role" "adhar-workflow-launcher") }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -760,14 +785,16 @@ spec:
                 apiVersion: platform.adhar.io/v1alpha1
                 kind: Application
                 matchLabels: {}
-              {{- if eq $xrns "adhar-system" }}
               # Whether Temporal is installed: its descriptor (the Temporal gate above).
+              # Asked for in EVERY namespace: a Project outside adhar-system composes
+              # no TemporalNamespace, but must still say so (TemporalReady=False,
+              # NotInAdharSystem), and without the descriptor it never knew to (AWS,
+              # 2026-12-10). A ConfigMap of addresses, nothing secret.
               temporalDescriptor:
                 apiVersion: v1
                 kind: ConfigMap
                 matchName: adhar-temporal
                 namespace: adhar-system
-              {{- end }}
               # Whether Argo Workflows runs here (the executor identity above).
               argoWorkflowsCRD:
                 apiVersion: apiextensions.k8s.io/v1
@@ -1875,74 +1902,97 @@ spec:
             {{- end }}
             {{- end }}
             {{- if $repo }}
+            {{- /* The project's Gitea repository, in the organisation (idempotent).
+                   A namespaced XR puts every resource it composes DIRECTLY in its own
+                   namespace, whatever metadata.namespace says, so a tenant Project
+                   (XR in `<org>`) got this Job in `<org>`, where gitea-credential does
+                   not exist: CreateContainerConfigError, no repository, the project's
+                   automation Application at "repository not found" (AWS, 2026-12-10).
+                   An Object puts it in adhar-system. Hash-named by its declaration,
+                   no TTL (a deleted Job would be re-created and re-run), and Ready
+                   only once it succeeded, as the Repository composition does. */ -}}
+            {{- $repoDecl := dict "org" $org "name" $name "team" $team "description" $desc -}}
+            {{- $repoHash := trunc 8 (sha256sum (toJson $repoDecl)) -}}
+            {{- $repoRes := printf "repo-job-%s" $repoHash -}}
+            {{- $repoJob := printf "%s-%s" (printf "project-repo-%s" $name | trunc 53 | trimSuffix "-") $repoHash -}}
+            {{- $repoObs := dig "resources" $repoRes "resource" "status" "atProvider" "manifest" "status" (dict) .observed -}}
+            {{- $repoDone := gt (int (default 0 (get $repoObs "succeeded"))) 0 }}
             ---
-            # The project's Gitea repository, in the organisation (idempotent).
-            apiVersion: batch/v1
-            kind: Job
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
             metadata:
-              name: {{ $name }}-repo
-              namespace: adhar-system
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: repo-job
-              labels:
-                {{- range $k, $v := $labels }}
-                {{ $k }}: {{ $v | quote }}
-                {{- end }}
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $repoRes }}
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $repoDone | quote }}
             spec:
-              backoffLimit: 4
-              ttlSecondsAfterFinished: 600
-              template:
-                spec:
-                  restartPolicy: OnFailure
-                  containers:
-                    - name: create-repo
-                      image: curlimages/curl:8.10.1
-                      env:
-                        - name: GITEA_USER
-                          valueFrom: { secretKeyRef: { name: gitea-credential, key: username } }
-                        - name: GITEA_PASSWORD
-                          valueFrom: { secretKeyRef: { name: gitea-credential, key: password } }
-                        # Payloads as environment variables, never spliced into the shell
-                        # string (an apostrophe in a description is an unterminated quote).
-                        - name: ORG_PAYLOAD
-                          value: {{ dict "username" $org "full_name" $org "visibility" "private" | toJson | quote }}
-                        - name: REPO_PAYLOAD
-                          value: {{ dict "name" $name "auto_init" true "default_branch" "main" "private" false "description" (printf "Adhar project %s (%s/%s)%s" $name $org $team (ternary (printf " — %s" $desc) "" (ne $desc ""))) | toJson | quote }}
-                        {{- /* The project's automation home (docs/design/0026 §4.5): the
-                               `<project>-automation` Argo CD Application below syncs
-                               automation/**.yaml into the home namespace, so the
-                               directory must exist before that Application first
-                               compares (a missing path is a ComparisonError, not an
-                               empty app). Seeded ONCE: only while automation/ is
-                               absent, so a team's own README is never overwritten. */}}
-                        - name: SEED_PAYLOAD
-                          value: {{ dict "branch" "main" "message" "Add the project's automation home (automation/README.md)" "content" (b64enc (printf "# Automation for project %s\n\nEverything under `automation/` that ends in `.yaml` is applied to the\nproject's home namespace `%s` by the Argo CD Application `%s-automation`.\nMerging to `main` IS deploying: there is no promotion for project automation.\n\n- `automation/workflows/` — Argo Workflows `WorkflowTemplate`, `CronWorkflow`\n  and `WorkflowEventBinding` objects. Publish them from the console's workflow\n  designer or with `adhar workflow template publish -f FILE --home project:%s`.\n- `automation/gamedays/` — `GameDay` plans (docs/GAMEDAYS.md).\n\nWorkflows here run as the ServiceAccount `adhar-workflow` in `%s`. Templates that\nbelong to one application and move through its environments live in that\napplication's repository under `deploy/base/workflows/` instead (docs/WORKFLOWS.md).\n\nThis file is not applied (only `*.yaml` is).\n" $name $name $name $name $name)) | toJson | quote }}
-                      command: ["/bin/sh", "-c"]
-                      args:
-                        - |
-                          set -e
-                          AUTH="-u $GITEA_USER:$GITEA_PASSWORD -H Content-Type:application/json"
-                          API="http://{{ $giteaHost }}/api/v1"
-                          ocode=$(curl -s -o /tmp/org -w "%{http_code}" $AUTH -X POST "$API/orgs" -d "$ORG_PAYLOAD")
-                          echo "org -> $ocode"; case "$ocode" in 201|422|409) : ;; *) echo "org create failed"; exit 1 ;; esac
-                          rcode=$(curl -s -o /tmp/repo -w "%{http_code}" $AUTH -X POST "$API/orgs/{{ $org }}/repos" -d "$REPO_PAYLOAD")
-                          echo "repo -> $rcode"; cat /tmp/repo 2>/dev/null || true; echo
-                          case "$rcode" in 201|409) echo "repository {{ $org }}/{{ $name }} ready" ;; *) echo "unexpected repo status $rcode"; exit 1 ;; esac
-                          acode=$(curl -s -o /dev/null -w "%{http_code}" $AUTH "$API/repos/{{ $org }}/{{ $name }}/contents/automation?ref=main")
-                          echo "automation/ -> $acode"
-                          case "$acode" in
-                            200) echo "automation/ already present"; exit 0 ;;
-                            404) : ;;
-                            *) echo "cannot read automation/ ($acode)"; exit 1 ;;
-                          esac
-                          scode=$(curl -s -o /tmp/seed -w "%{http_code}" $AUTH -X POST "$API/repos/{{ $org }}/{{ $name }}/contents/automation/README.md" -d "$SEED_PAYLOAD")
-                          echo "automation/README.md -> $scode"
-                          case "$scode" in 201|422) echo "automation home of {{ $org }}/{{ $name }} ready"; exit 0 ;; esac
-                          cat /tmp/seed 2>/dev/null || true; echo
-                          echo "unexpected seed status $scode"; exit 1
-                      resources:
-                        requests: { cpu: 10m, memory: 32Mi }
-                        limits: { memory: 64Mi }
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: batch/v1
+                  kind: Job
+                  metadata:
+                    name: {{ quote $repoJob }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  spec:
+                    # OnFailure restarts count against this (see repository/local.yaml).
+                    backoffLimit: 1000
+                    template:
+                      spec:
+                        restartPolicy: OnFailure
+                        enableServiceLinks: false
+                        containers:
+                          - name: create-repo
+                            image: curlimages/curl:8.10.1
+                            env:
+                              - name: GITEA_USER
+                                valueFrom: { secretKeyRef: { name: gitea-credential, key: username } }
+                              - name: GITEA_PASSWORD
+                                valueFrom: { secretKeyRef: { name: gitea-credential, key: password } }
+                              # Payloads as environment variables, never spliced into the shell
+                              # string (an apostrophe in a description is an unterminated quote).
+                              - name: ORG_PAYLOAD
+                                value: {{ dict "username" $org "full_name" $org "visibility" "private" | toJson | quote }}
+                              - name: REPO_PAYLOAD
+                                value: {{ dict "name" $name "auto_init" true "default_branch" "main" "private" false "description" (printf "Adhar project %s (%s/%s)%s" $name $org $team (ternary (printf " — %s" $desc) "" (ne $desc ""))) | toJson | quote }}
+                              {{- /* The project's automation home (docs/design/0026 §4.5): the
+                                     `<project>-automation` Argo CD Application below syncs
+                                     automation/**.yaml into the home namespace, so the
+                                     directory must exist before that Application first
+                                     compares (a missing path is a ComparisonError, not an
+                                     empty app). Seeded ONCE: only while automation/ is
+                                     absent, so a team's own README is never overwritten. */}}
+                              - name: SEED_PAYLOAD
+                                value: {{ dict "branch" "main" "message" "Add the project's automation home (automation/README.md)" "content" (b64enc (printf "# Automation for project %s\n\nEverything under `automation/` that ends in `.yaml` is applied to the\nproject's home namespace `%s` by the Argo CD Application `%s-automation`.\nMerging to `main` IS deploying: there is no promotion for project automation.\n\n- `automation/workflows/` — Argo Workflows `WorkflowTemplate`, `CronWorkflow`\n  and `WorkflowEventBinding` objects. Publish them from the console's workflow\n  designer or with `adhar workflow template publish -f FILE --home project:%s`.\n- `automation/gamedays/` — `GameDay` plans (docs/GAMEDAYS.md).\n\nWorkflows here run as the ServiceAccount `adhar-workflow` in `%s`. Templates that\nbelong to one application and move through its environments live in that\napplication's repository under `deploy/base/workflows/` instead (docs/WORKFLOWS.md).\n\nThis file is not applied (only `*.yaml` is).\n" $name $name $name $name $name)) | toJson | quote }}
+                            command: ["/bin/sh", "-c"]
+                            args:
+                              - |
+                                set -e
+                                AUTH="-u $GITEA_USER:$GITEA_PASSWORD -H Content-Type:application/json"
+                                API="http://{{ $giteaHost }}/api/v1"
+                                ocode=$(curl -s -o /tmp/org -w "%{http_code}" $AUTH -X POST "$API/orgs" -d "$ORG_PAYLOAD")
+                                echo "org -> $ocode"; case "$ocode" in 201|422|409) : ;; *) echo "org create failed"; exit 1 ;; esac
+                                rcode=$(curl -s -o /tmp/repo -w "%{http_code}" $AUTH -X POST "$API/orgs/{{ $org }}/repos" -d "$REPO_PAYLOAD")
+                                echo "repo -> $rcode"; cat /tmp/repo 2>/dev/null || true; echo
+                                case "$rcode" in 201|409) echo "repository {{ $org }}/{{ $name }} ready" ;; *) echo "unexpected repo status $rcode"; exit 1 ;; esac
+                                acode=$(curl -s -o /dev/null -w "%{http_code}" $AUTH "$API/repos/{{ $org }}/{{ $name }}/contents/automation?ref=main")
+                                echo "automation/ -> $acode"
+                                case "$acode" in
+                                  200) echo "automation/ already present"; exit 0 ;;
+                                  404) : ;;
+                                  *) echo "cannot read automation/ ($acode)"; exit 1 ;;
+                                esac
+                                scode=$(curl -s -o /tmp/seed -w "%{http_code}" $AUTH -X POST "$API/repos/{{ $org }}/{{ $name }}/contents/automation/README.md" -d "$SEED_PAYLOAD")
+                                echo "automation/README.md -> $scode"
+                                case "$scode" in 201|422) echo "automation home of {{ $org }}/{{ $name }} ready"; exit 0 ;; esac
+                                cat /tmp/seed 2>/dev/null || true; echo
+                                echo "unexpected seed status $scode"; exit 1
+                            resources:
+                              requests: { cpu: 10m, memory: 32Mi }
+                              limits: { memory: 64Mi }
             {{- if $argoInstalled }}
             ---
             # The project's automation home (docs/design/0026 §4.5, W3): what the
@@ -1968,6 +2018,9 @@ spec:
                   metadata:
                     name: {{ printf "%s-automation" $name | trunc 63 | trimSuffix "-" }}
                     namespace: adhar-system
+                    annotations:
+                      # Argo Workflows definitions in this source are compared in full (adhar-appset-production.yaml says why).
+                      argocd.argoproj.io/compare-options: IncludeMutationWebhook=true
                     labels:
                       {{- range $k, $v := $labels }}
                       {{ $k }}: {{ $v | quote }}

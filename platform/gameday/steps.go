@@ -277,6 +277,29 @@ func (rt *Runtime) observe(ctx context.Context, t Target) (TargetState, error) {
 	return st, nil
 }
 
+// targetKind resolves the Litmus appkind of a target from its live pods.
+func (rt *Runtime) targetKind(ctx context.Context, t Target) (string, error) {
+	pods, err := rt.Kube.CoreV1().Pods(t.Namespace).List(ctx, metav1.ListOptions{LabelSelector: t.Selector})
+	if err != nil {
+		return "", infra("listing the pods of %s in %s: %v", t.Selector, t.Namespace, err)
+	}
+	live := pods.Items[:0]
+	for _, p := range pods.Items {
+		if p.DeletionTimestamp == nil {
+			live = append(live, p)
+		}
+	}
+	if len(live) == 0 {
+		return "", infra("no pod in %s matches %s: nothing to fault", t.Namespace, t.Selector)
+	}
+	kind := AppKindOfPods(live)
+	if kind == "" {
+		return "", refused("the pods of %s in %s are not owned by one workload Litmus can fault (%s)",
+			t.Selector, t.Namespace, strings.Join(LitmusAppKinds, ", "))
+	}
+	return kind, nil
+}
+
 // ── preflight ────────────────────────────────────────────────────────────────
 
 // Preflight refuses (ExitRefused) unless every precondition of §8.4 holds.
@@ -530,8 +553,12 @@ func (rt *Runtime) Fault(ctx context.Context, stage, index int) error {
 			code = f.Probe.Status
 		}
 	}
+	kind, err := rt.targetKind(ctx, t)
+	if err != nil {
+		return err
+	}
 	engine, err := BuildEngine(EngineInput{Snapshot: s, Catalogue: cat, Stage: stage, Index: index, Run: rt.Run,
-		ProbeURL: probeURL, ProbeCode: code, Attended: s.Attended()})
+		ProbeURL: probeURL, ProbeCode: code, Attended: s.Attended(), AppKind: kind})
 	if err != nil {
 		return infra("%v", err)
 	}

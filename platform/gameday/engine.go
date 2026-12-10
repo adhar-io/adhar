@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -34,6 +35,45 @@ type EngineInput struct {
 	ProbeCode  int
 	Attended   bool
 	OwnerAppNS string
+	// AppKind is the owner kind of the target's pods as Litmus names it
+	// (AppKindOfPods). Litmus selects by label AND kind, and an empty kind
+	// makes it look for no workload at all: the engine then ends with no
+	// target, which reads as a broken cluster rather than a broken plan.
+	AppKind string
+}
+
+// LitmusAppKinds are the workload kinds Litmus can target by label.
+var LitmusAppKinds = []string{"deployment", "statefulset", "daemonset", "rollout"}
+
+// AppKindOfPods is the kind of workload that owns pods, as Litmus's appkind
+// names it, by the console's rules (chaos-kinds.ts appKindOfPods) so a launch
+// from either side aims at the same thing; "" when the pods disagree or none
+// is owned by a kind Litmus can target (a CNPG instance, a Job's pod).
+func AppKindOfPods(pods []corev1.Pod) string {
+	kinds := map[string]bool{}
+	for _, p := range pods {
+		owner := ""
+		if len(p.OwnerReferences) > 0 {
+			owner = p.OwnerReferences[0].Kind
+		}
+		switch {
+		case p.Labels["rollouts-pod-template-hash"] != "":
+			kinds["rollout"] = true
+		case owner == "StatefulSet":
+			kinds["statefulset"] = true
+		case owner == "DaemonSet":
+			kinds["daemonset"] = true
+		case owner == "ReplicaSet" || p.Labels["pod-template-hash"] != "":
+			kinds["deployment"] = true
+		}
+	}
+	if len(kinds) != 1 {
+		return ""
+	}
+	for k := range kinds {
+		return k
+	}
+	return ""
 }
 
 // EngineName is `<run>-s<stage>-<index>-<scenario>`, cut with a hash suffix
@@ -63,6 +103,10 @@ func BuildEngine(in EngineInput) (*unstructured.Unstructured, error) {
 	}
 	if t.Namespace == "" || t.Namespace == PlatformNamespace || strings.HasPrefix(t.Namespace, "kube-") {
 		return nil, fmt.Errorf("refusing to aim a fault at namespace %q", t.Namespace)
+	}
+	if !contains(LitmusAppKinds, in.AppKind) {
+		return nil, fmt.Errorf("target %s (%s) is not a workload Litmus can fault: its pods resolve to kind %q, want one of %s",
+			t.Selector, t.Namespace, in.AppKind, strings.Join(LitmusAppKinds, ", "))
 	}
 	env := map[string]string{}
 	for k, v := range sc.Env {
@@ -144,7 +188,7 @@ func BuildEngine(in EngineInput) (*unstructured.Unstructured, error) {
 			"annotationCheck":     "false",
 			"chaosServiceAccount": ChaosRunnerIdentity,
 			"jobCleanUpPolicy":    "retain",
-			"appinfo":             map[string]any{"appns": t.Namespace, "applabel": t.Selector, "appkind": ""},
+			"appinfo":             map[string]any{"appns": t.Namespace, "applabel": t.Selector, "appkind": in.AppKind},
 			"experiments":         []any{experiment},
 		},
 	}}

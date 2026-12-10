@@ -175,8 +175,12 @@ spec:
             {{- $serving := or (eq $replicas 0) (ge $readyReplicas $replicas) -}}
             {{- /* Where it runs, for `adhar ai models list` (status.node). */ -}}
             {{- $nodes := list -}}
+            {{- /* Pods in $ns only: function-go-templating v0.12.1 drops `namespace:` from a
+                   matchLabels requirement, so the list is cluster-wide. */ -}}
             {{- range (default (list) (getExtraResources $ "pods")) -}}
-            {{-   with dig "resource" "spec" "nodeName" "" . }}{{ $nodes = append $nodes . }}{{ end -}}
+            {{-   if eq (dig "resource" "metadata" "namespace" "" .) $ns -}}
+            {{-     with dig "resource" "spec" "nodeName" "" . }}{{ $nodes = append $nodes . }}{{ end -}}
+            {{-   end -}}
             {{- end -}}
             ---
             apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1

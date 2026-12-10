@@ -2,14 +2,22 @@ package gameday
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/yaml"
 )
 
@@ -74,7 +82,7 @@ func golden(t *testing.T, name string, got []byte) {
 func TestEngineMatchesTheGolden(t *testing.T) {
 	s := loadSnapshot(t)
 	e, err := BuildEngine(EngineInput{Snapshot: s, Catalogue: loadCatalogue(t), Stage: 0, Index: 0, Run: "gameday-checkout-dependency-failures-x7k2p",
-		ProbeURL: "http://checkout.shop-test.svc.cluster.local:8080/healthz", Attended: true})
+		ProbeURL: "http://checkout.shop-test.svc.cluster.local:8080/healthz", Attended: true, AppKind: "deployment"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +99,7 @@ func TestEngineIsOneTheGuardrailsAdmit(t *testing.T) {
 	cat := loadCatalogue(t)
 	for stage, st := range s.Parameters.Stages {
 		for i := range st.Faults {
-			e, err := BuildEngine(EngineInput{Snapshot: s, Catalogue: cat, Stage: stage, Index: i, Run: "r1", ProbeURL: "http://x/", Attended: true})
+			e, err := BuildEngine(EngineInput{Snapshot: s, Catalogue: cat, Stage: stage, Index: i, Run: "r1", ProbeURL: "http://x/", Attended: true, AppKind: "deployment"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,14 +144,14 @@ func TestEngineIsOneTheGuardrailsAdmit(t *testing.T) {
 	for i := range poisoned.Faults {
 		poisoned.Faults[i].Knobs = append(append([]Knob(nil), poisoned.Faults[i].Knobs...), Knob{Env: "TARGETS"})
 	}
-	if _, err := BuildEngine(EngineInput{Snapshot: &bad, Catalogue: &poisoned, Run: "r1"}); err == nil || !strings.Contains(err.Error(), "TARGETS") {
+	if _, err := BuildEngine(EngineInput{Snapshot: &bad, Catalogue: &poisoned, Run: "r1", AppKind: "deployment"}); err == nil || !strings.Contains(err.Error(), "TARGETS") {
 		t.Errorf("a reserved variable was accepted: %v", err)
 	}
 	// A target outside the snapshot's environment is refused.
 	foreign := *s
 	foreign.Targets = append([]Target(nil), s.Targets...)
 	foreign.Targets[0].Namespace = "other-shop-test"
-	if _, err := BuildEngine(EngineInput{Snapshot: &foreign, Catalogue: cat, Run: "r1"}); err == nil {
+	if _, err := BuildEngine(EngineInput{Snapshot: &foreign, Catalogue: cat, Run: "r1", AppKind: "deployment"}); err == nil {
 		t.Error("a target in another namespace was accepted")
 	}
 }
@@ -340,4 +348,117 @@ func asAnyList(v any) []any {
 func mustTime(s string) (t time.Time) {
 	t, _ = time.Parse(time.RFC3339, s)
 	return t
+}
+
+// Litmus selects a fault's pods by label AND owner kind; an engine with an
+// empty appkind finds nothing and ends without a target (live, 2026-12-11).
+func TestAppKindOfPodsNamesTheOwnerLitmusLooksFor(t *testing.T) {
+	pod := func(owner string, labels map[string]string) corev1.Pod {
+		p := corev1.Pod{}
+		p.Labels = labels
+		if owner != "" {
+			p.OwnerReferences = []metav1.OwnerReference{{Kind: owner}}
+		}
+		return p
+	}
+	rollout := pod("ReplicaSet", map[string]string{"rollouts-pod-template-hash": "abc", "pod-template-hash": "abc"})
+	deploy := pod("ReplicaSet", map[string]string{"pod-template-hash": "def"})
+	for name, c := range map[string]struct {
+		pods []corev1.Pod
+		want string
+	}{
+		"rollout":       {[]corev1.Pod{rollout, rollout}, "rollout"},
+		"deployment":    {[]corev1.Pod{deploy}, "deployment"},
+		"statefulset":   {[]corev1.Pod{pod("StatefulSet", nil)}, "statefulset"},
+		"daemonset":     {[]corev1.Pod{pod("DaemonSet", nil)}, "daemonset"},
+		"mixed owners":  {[]corev1.Pod{rollout, deploy}, ""},
+		"cnpg instance": {[]corev1.Pod{pod("Cluster", nil)}, ""},
+		"batch job":     {[]corev1.Pod{pod("Job", nil)}, ""},
+		"no owner":      {[]corev1.Pod{pod("", nil)}, ""},
+		"no pods":       {nil, ""},
+	} {
+		if got := AppKindOfPods(c.pods); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	s := loadSnapshot(t)
+	for _, kind := range []string{"", "job", "cluster"} {
+		if _, err := BuildEngine(EngineInput{Snapshot: s, Catalogue: loadCatalogue(t), Run: "r1", AppKind: kind}); err == nil {
+			t.Errorf("an engine with appkind %q was built", kind)
+		}
+	}
+	e, err := BuildEngine(EngineInput{Snapshot: s, Catalogue: loadCatalogue(t), Run: "r1", AppKind: "statefulset"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k, _, _ := unstructured.NestedString(e.Object, "spec", "appinfo", "appkind"); k != "statefulset" {
+		t.Errorf("appkind %q, want the resolved statefulset", k)
+	}
+}
+
+// The fault step resolves the kind from the target's LIVE pods: a terminating
+// pod of a replaced owner does not make the set "mixed", a target with no pod
+// is an infrastructure error, and one Litmus cannot fault is refused.
+func TestTheFaultStepResolvesTheKindFromLivePods(t *testing.T) {
+	sts := corev1.Pod{}
+	sts.Name, sts.Namespace, sts.Labels = "db-0", "shop-test", map[string]string{"app": "db"}
+	sts.OwnerReferences = []metav1.OwnerReference{{Kind: "StatefulSet"}}
+	gone := corev1.Pod{}
+	gone.Name, gone.Namespace, gone.Labels = "db-old", "shop-test", map[string]string{"app": "db", "pod-template-hash": "x"}
+	now := metav1.Now()
+	gone.DeletionTimestamp = &now
+	gone.Finalizers = []string{"keep"}
+	job := corev1.Pod{}
+	job.Name, job.Namespace, job.Labels = "run-1", "shop-test", map[string]string{"app": "batch"}
+	job.OwnerReferences = []metav1.OwnerReference{{Kind: "Job"}}
+	rt := &Runtime{Kube: kubefake.NewSimpleClientset(&sts, &gone, &job)}
+	ctx := context.Background()
+	if k, err := rt.targetKind(ctx, Target{Namespace: "shop-test", Selector: "app=db"}); err != nil || k != "statefulset" {
+		t.Errorf("db: %q %v, want statefulset", k, err)
+	}
+	var se *StepError
+	if _, err := rt.targetKind(ctx, Target{Namespace: "shop-test", Selector: "app=batch"}); !errors.As(err, &se) || se.Code != ExitRefused {
+		t.Errorf("a Job's pods: %v, want refused", err)
+	}
+	if _, err := rt.targetKind(ctx, Target{Namespace: "shop-test", Selector: "app=none"}); !errors.As(err, &se) || se.Code != ExitError {
+		t.Errorf("no pods: %v, want an infrastructure error", err)
+	}
+}
+
+// The fault step hands BuildEngine the kind it resolved, never a literal: a
+// fixed "deployment" fails every StatefulSet and Rollout target the same way
+// the empty kind failed all of them.
+func TestTheFaultStepPassesTheResolvedKind(t *testing.T) {
+	fs := token.NewFileSet()
+	f, err := parser.ParseFile(fs, "steps.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resolved string
+	var passed ast.Expr
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "Fault" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				if c, ok := n.Rhs[0].(*ast.CallExpr); ok {
+					if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "targetKind" {
+						resolved = n.Lhs[0].(*ast.Ident).Name
+					}
+				}
+			case *ast.KeyValueExpr:
+				if k, ok := n.Key.(*ast.Ident); ok && k.Name == "AppKind" {
+					passed = n.Value
+				}
+			}
+			return true
+		})
+	}
+	id, ok := passed.(*ast.Ident)
+	if resolved == "" || !ok || id.Name != resolved {
+		t.Errorf("Fault must pass AppKind from rt.targetKind (resolved %q, passed %#v)", resolved, passed)
+	}
 }

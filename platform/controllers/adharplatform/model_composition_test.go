@@ -100,10 +100,12 @@ func mdSelects(sel, obj map[string]any) bool {
 	if obj["apiVersion"] != sel["apiVersion"] || obj["kind"] != sel["kind"] {
 		return false
 	}
-	if ns, ok := sel["namespace"]; ok && dig(obj, "metadata", "namespace") != ns {
-		return false
-	}
+	// As function-go-templating v0.12.1 asks: `namespace:` reaches Crossplane
+	// for a matchName selector only; a matchLabels list is cluster-wide.
 	if n, ok := sel["matchName"]; ok {
+		if ns, ok := sel["namespace"]; ok && dig(obj, "metadata", "namespace") != ns {
+			return false
+		}
 		return dig(obj, "metadata", "name") == n
 	}
 	labels, _ := dig(obj, "metadata", "labels").(map[string]any)
@@ -867,4 +869,23 @@ func TestEveryLLMRouteCarriesTheGuardrails(t *testing.T) {
 		}
 	}
 	labelled("the composed", mdByResource(mdRender(t, mdXR(t, "qwen4"), mdCPU, nil))["route"])
+}
+
+// status.node lists the nodes of THIS model's pods. The pod requirement is a
+// label selector, which function-go-templating v0.12.1 sends without its
+// namespace, so a pod in another namespace carrying the same adhar.io/model
+// label must not count.
+func TestModelNodeComesFromItsOwnNamespace(t *testing.T) {
+	xr := mdXR(t, "fast")
+	ns, _ := dig(xr, "metadata", "namespace").(string)
+	name, _ := dig(xr, "metadata", "name").(string)
+	pod := func(namespace, node string) map[string]any {
+		return map[string]any{"apiVersion": "v1", "kind": "Pod",
+			"metadata": map[string]any{"name": "p-" + node, "namespace": namespace, "labels": map[string]any{"adhar.io/model": name, "app.kubernetes.io/component": "model-server"}},
+			"spec":     map[string]any{"nodeName": node}}
+	}
+	cluster := append(append([]map[string]any{}, mdCPU...), pod(ns, "models-0"), pod("someone-else", "workers-9"))
+	if got := mdStatus(t, mdRender(t, xr, cluster, nil))["node"]; got != "models-0" {
+		t.Errorf("status.node %v; want models-0 only", got)
+	}
 }
