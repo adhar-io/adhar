@@ -1,0 +1,22 @@
+# argocd-application-controller writes workflow definitions in test and prod (see policy #6's comment).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: definitions-gitops-only-argocd}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-definitions-gitops-only
+  kind: WorkflowTemplate
+  resources: [shop-test/ledger-check, shop-prod/ledger-check]
+  result: skip
+- policy: adhar-workflow-definitions-gitops-only
+  kind: CronWorkflow
+  resources: [shop-prod/nightly-ledger-check-rescheduled]
+  operation: UPDATE
+  result: skip
+- policy: adhar-workflow-definitions-gitops-only
+  kind: WorkflowEventBinding
+  resources: [shop-prod/on-gitea-push]
+  result: skip

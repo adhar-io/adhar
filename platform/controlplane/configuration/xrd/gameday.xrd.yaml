@@ -1,0 +1,298 @@
+---
+# GameDay — a team's game-day PLAN (docs/design/0026 §8.3, docs/GAMEDAYS.md).
+#
+# A plan is declared in the project's home namespace (the console's designer,
+# `adhar gameday plan apply`, or Git under automation/gamedays/). The default
+# composition (compositions/gameday/argo.yaml) validates it server-side against
+# the project's environments, the scenario catalogue
+# (ConfigMap adhar-system/adhar-gameday-catalogue) and the chaos settings
+# (adhar-system/adhar-chaos-settings), and — only when nothing blocks — renders
+# it into WorkflowTemplate `gameday-<plan>` built exclusively from the vetted
+# step library (ClusterWorkflowTemplate adhar-gameday-steps), plus a
+# CronWorkflow for an unattended, scheduled, non-production plan. Every run
+# carries an immutable snapshot of the plan, so editing a plan never changes a
+# run in flight. Starting a run is `adhar gameday run` or the console's Start.
+#
+# The TARGET namespace is never a parameter: `environment` names one of the
+# project's environments and the composition resolves its namespace from the
+# namespaces labelled with the project. A plan therefore cannot aim at another
+# project, and Kyverno's adhar-chaosengine-guardrails refuses the engine anyway
+# if one tried. `app`, `database` and `batchJob` are NAMES (DNS labels), never
+# selectors.
+#
+# Structural and strict: an unknown field is rejected, not silently ignored.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: gamedays.platform.adhar.io
+spec:
+  group: platform.adhar.io
+  scope: Namespaced
+  names:
+    kind: GameDay
+    plural: gamedays
+  defaultCompositionRef:
+    name: gameday-argo
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: Environment
+          type: string
+          jsonPath: .spec.parameters.environment
+        - name: Mode
+          type: string
+          jsonPath: .spec.parameters.mode
+        - name: Template
+          type: string
+          jsonPath: .status.template
+        - name: Est
+          type: string
+          jsonPath: .status.estimatedDuration
+        - name: Last
+          type: string
+          jsonPath: .status.lastRun.verdict
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [parameters]
+              properties:
+                parameters:
+                  type: object
+                  required: [environment, objective, stages]
+                  properties:
+                    displayName: {type: string, maxLength: 80}
+                    type:
+                      type: string
+                      enum: [train-teams, tune-observability, validate-past-outage, exploratory]
+                      default: exploratory
+                    objective: {type: string, maxLength: 500}
+                    environment:
+                      type: string
+                      description: One of the project's environments (dev, test or prod); its namespace is resolved from the project, never given.
+                      enum: [dev, test, prod]
+                    mode:
+                      type: string
+                      enum: [attended, unattended]
+                      default: attended
+                    dryRun:
+                      type: boolean
+                      description: A rehearsal — every step runs except the injection.
+                      default: false
+                    program:
+                      type: string
+                      description: The recurring program this plan belongs to (G3), e.g. "monthly-resilience"; groups plans for coverage and the calendar.
+                      pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+                    fromTemplate:
+                      type: string
+                      description: The plan template (adhar-gameday-catalogue planTemplates) this plan was created from, for provenance.
+                      pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+                    participants:
+                      type: array
+                      maxItems: 50
+                      items:
+                        type: object
+                        required: [role]
+                        properties:
+                          role: {type: string, enum: [owner, coordinator, scribe, observer, responder, approver]}
+                          user: {type: string, maxLength: 253}
+                          group: {type: string, maxLength: 253}
+                          briefed:
+                            type: boolean
+                            description: false = a responder not told the plan (train-teams).
+                            default: true
+                    comms:
+                      type: object
+                      properties:
+                        channels:
+                          type: array
+                          items: {type: string, enum: [inapp, email, chat]}
+                        announce:
+                          type: array
+                          items: {type: string, pattern: '^[0-9]+[mh]$'}
+                        silencePaging: {type: boolean, default: false}
+                    schedule:
+                      type: object
+                      properties:
+                        at: {type: string, format: date-time}
+                        window: {type: string, pattern: '^[0-9]+[mh]$'}
+                        cron:
+                          type: array
+                          maxItems: 4
+                          description: Unattended, non-production plans only; becomes CronWorkflow gameday-<plan>.
+                          items: {type: string, maxLength: 100}
+                        timezone: {type: string, maxLength: 64}
+                    steadyState:
+                      type: object
+                      properties:
+                        holdFor: {type: string, pattern: '^([0-9]+[smh])+$', default: 5m}
+                        slis:
+                          type: array
+                          maxItems: 10
+                          items:
+                            type: object
+                            required: [name, kind, objective]
+                            properties:
+                              name: {type: string, pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'}
+                              app: {type: string, pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'}
+                              kind: {type: string, enum: [http-availability, http-latency-p95, ready-replicas, promql]}
+                              query:
+                                type: string
+                                maxLength: 1000
+                                description: kind promql only; $NS is replaced by the environment namespace.
+                              objective: {type: string, pattern: '^(>=|<=|>|<)\s*[0-9.]+(ms|s|%)?$'}
+                    abortWhen:
+                      type: array
+                      maxItems: 10
+                      items:
+                        type: object
+                        properties:
+                          sli: {type: string}
+                          below: {type: number}
+                          above: {type: number}
+                          for: {type: string, pattern: '^([0-9]+[smh])+$'}
+                          alerts:
+                            type: object
+                            properties:
+                              severity: {type: string, enum: [critical, warning]}
+                          checkpointTimeout: {type: string, pattern: '^([0-9]+[smh])+$'}
+                          errorBudgetConsumed: {type: string, pattern: '^[0-9.]+%$'}
+                          deploy:
+                            type: boolean
+                            description: Abort if a target's image changes during the run.
+                    load:
+                      type: array
+                      maxItems: 3
+                      items:
+                        type: object
+                        required: [app, rate]
+                        properties:
+                          app: {type: string, pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'}
+                          via: {type: string, enum: [gateway, in-cluster], default: gateway}
+                          test:
+                            type: string
+                            description: A Performance Center test name, recorded in the report; G1 runs the generic constant-rate load against `path`.
+                          rate: {type: string, pattern: '^[0-9]+/s$'}
+                          path: {type: string, maxLength: 200, default: /}
+                    stages:
+                      type: array
+                      minItems: 1
+                      maxItems: 10
+                      items:
+                        type: object
+                        required: [name, faults]
+                        properties:
+                          name: {type: string, pattern: '^[a-z0-9-]{1,30}$'}
+                          checkpoint:
+                            type: object
+                            properties:
+                              question: {type: string, maxLength: 200}
+                              timeout: {type: string, pattern: '^([0-9]+[smh])+$', default: 15m}
+                          onHypothesisFailure:
+                            type: string
+                            description: What happens to the NEXT stage when a hypothesis of this one breaks.
+                            enum: [stop, ask, continue]
+                            default: ask
+                          faults:
+                            type: array
+                            minItems: 1
+                            maxItems: 5
+                            items:
+                              type: object
+                              required: [scenario, app]
+                              properties:
+                                scenario: {type: string, pattern: '^[a-z0-9-]{1,63}$'}
+                                app:
+                                  type: string
+                                  description: The application (adhar.io/application) the hypothesis is about, in the environment.
+                                  pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+                                database:
+                                  type: string
+                                  description: For a database-failover scenario, the Database (CNPG cluster) in the environment.
+                                  pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+                                batchJob:
+                                  type: string
+                                  description: For a batch scenario, the BatchJob (design 0025) whose run pods are targeted.
+                                  pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+                                mode: {type: string, enum: [one, percent, all], default: one}
+                                percent: {type: integer, minimum: 1, maximum: 100}
+                                duration:
+                                  type: string
+                                  description: At most 10m (the composition refuses longer).
+                                  pattern: '^([0-9]+[sm])+$'
+                                  default: 60s
+                                params:
+                                  type: object
+                                  description: Overrides of the scenario's knobs; only knobs the catalogue declares are accepted.
+                                  additionalProperties: {type: string, maxLength: 500}
+                                probe:
+                                  type: object
+                                  properties:
+                                    path: {type: string, maxLength: 200}
+                                    status: {type: integer, minimum: 100, maximum: 599}
+                                expect:
+                                  type: object
+                                  properties:
+                                    recoveryWithin: {type: string, pattern: '^([0-9]+[smh])+$'}
+                          expect:
+                            type: object
+                            properties:
+                              alerts:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    name: {type: string}
+                                    within: {type: string, pattern: '^([0-9]+[smh])+$'}
+                    recovery:
+                      type: object
+                      properties:
+                        between: {type: string, pattern: '^([0-9]+[smh])+$', default: 60s}
+                        steadyStateFor: {type: string, pattern: '^([0-9]+[smh])+$', default: 2m}
+                    runbooks:
+                      type: array
+                      items: {type: string, maxLength: 500}
+                    dashboards:
+                      type: array
+                      items: {type: string, maxLength: 500}
+                    actionItems:
+                      type: object
+                      properties:
+                        tracker: {type: string, enum: [gitea, plane], default: gitea}
+                        repo: {type: string, maxLength: 200}
+            status:
+              type: object
+              properties:
+                template: {type: string}
+                cronWorkflow: {type: string}
+                namespace:
+                  type: string
+                  description: The environment namespace the plan targets.
+                tier: {type: string}
+                targets:
+                  type: array
+                  items: {type: object, x-kubernetes-preserve-unknown-fields: true}
+                validation:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      level: {type: string}
+                      message: {type: string}
+                      path: {type: string}
+                estimatedDuration: {type: string}
+                estimatedSeconds: {type: integer}
+                productionApproved:
+                  type: object
+                  description: Set through the status writer by a platform approver (console approval queue), never by the plan's author.
+                  properties:
+                    by: {type: string}
+                    at: {type: string}
+                    generation: {type: integer}
+                lastRun: {type: object, x-kubernetes-preserve-unknown-fields: true}
+                ready: {type: boolean}
+                message: {type: string}

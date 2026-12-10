@@ -268,3 +268,8 @@ for d in docs:
 open(path, 'w').write('\n---\n'.join(kept))
 print(f"dropped {len(dropped)} duplicate document(s): {', '.join(dropped)}")
 PYEOF
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 5 "${INSTALL_YAML}"

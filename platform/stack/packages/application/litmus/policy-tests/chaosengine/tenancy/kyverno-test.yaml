@@ -1,0 +1,20 @@
+# G1 tenancy: a project's game-day account reaches only its own non-production
+# environments, and labels the engine with its project and application.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: chaosengine-tenancy}
+policies: [../../../manifests/policies.yaml]
+resources: [../tenancy-resources.yaml]
+context: ../tenancy-namespaces.yaml
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [own-test]
+  result: pass
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [own-prod, other-project, other-organisation, missing-namespace, platform-namespace, home-namespace, no-application, wrong-project-label]
+  result: fail

@@ -70,7 +70,12 @@ var cronListCmd = &cobra.Command{
 		t := helpers.NewTable(h...)
 		for _, r := range rows {
 			state := helpers.StateReady("Active")
-			if r.Suspended {
+			switch {
+			case r.Stopped:
+				// stopStrategy fired: the controller stops scheduling, and
+				// only a change to the definition (or its status) restarts it.
+				state = helpers.StateFailed("Stopped")
+			case r.Suspended:
 				state = helpers.StateDisabled("Suspended")
 			}
 			runs := fmt.Sprintf("%d active · %d ok · %d failed", r.Active, r.Succeeded, r.Failed)
@@ -86,6 +91,49 @@ var cronListCmd = &cobra.Command{
 		}
 		_, _ = fmt.Fprintln(stdout, t.Render())
 		return nil
+	},
+}
+
+var (
+	cronRunWait    bool
+	cronRunWatch   bool
+	cronRunTimeout time.Duration
+)
+
+var cronRunNowCmd = &cobra.Command{
+	Use:   "run-now <cron> [--wait|--watch]",
+	Short: "Start one run of a schedule now, with the schedule's own spec",
+	Long: `run-now starts a run from the schedule's workflowSpec, as you, exactly as
+` + "`adhar workflow submit --from cron/NAME`" + ` does. The schedule itself is not
+changed: its next slot, history limits and stopStrategy are untouched.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := checkOutput(); err != nil {
+			return err
+		}
+		c, err := connect(cmd)
+		if err != nil {
+			return err
+		}
+		ns, name := parseRef(args[0], c.namespaceOf())
+		src := workflows.Source{Kind: "cron", Name: name}
+		created, err := submit(ctx(cmd), c, ns, src, nil)
+		if err != nil {
+			return err
+		}
+		if !cronRunWait && !cronRunWatch {
+			if machineReadable() {
+				return printMachine(workflows.Summarize(created))
+			}
+			say("Started %s/%s from schedule %s", created.GetNamespace(), created.GetName(), name)
+			say("  adhar workflow watch %s/%s", created.GetNamespace(), created.GetName())
+			return nil
+		}
+		wf, err := follow(ctx(cmd), c, created.GetNamespace(), created.GetName(), cronRunWatch, cronRunTimeout)
+		if err != nil {
+			return err
+		}
+		return outcome(wf)
 	},
 }
 
@@ -105,7 +153,10 @@ var cronResumeCmd = &cobra.Command{
 
 func init() {
 	cronListCmd.Flags().BoolVarP(&cronAll, "all-namespaces", "A", false, "Schedules in every namespace you can read")
-	cronCmd.AddCommand(cronListCmd, cronSuspendCmd, cronResumeCmd)
+	cronRunNowCmd.Flags().BoolVar(&cronRunWait, "wait", false, "Wait for the run to end and exit with its outcome")
+	cronRunNowCmd.Flags().BoolVar(&cronRunWatch, "watch", false, "Follow the run live until it ends")
+	cronRunNowCmd.Flags().DurationVar(&cronRunTimeout, "timeout", 0, "With --wait/--watch: give up after this long")
+	cronCmd.AddCommand(cronListCmd, cronSuspendCmd, cronResumeCmd, cronRunNowCmd)
 }
 
 // CronRow is one schedule as listed.
@@ -120,6 +171,10 @@ type CronRow struct {
 	Failed        int64     `json:"failed"`
 	LastScheduled time.Time `json:"lastScheduled,omitempty"`
 	From          string    `json:"from,omitempty"`
+	// StopStrategy is spec.stopStrategy.expression; Stopped is true once it
+	// fired (status.phase Stopped, v3.6+), after which nothing is scheduled.
+	StopStrategy string `json:"stopStrategy,omitempty"`
+	Stopped      bool   `json:"stopped,omitempty"`
 }
 
 func listCrons(c context.Context, cl *clients, ns string) ([]CronRow, error) {
@@ -158,6 +213,10 @@ func cronRowOf(u *unstructured.Unstructured) CronRow {
 	r.Failed, _, _ = unstructured.NestedInt64(u.Object, "status", "failed")
 	if s, _, _ := unstructured.NestedString(u.Object, "status", "lastScheduledTime"); s != "" {
 		r.LastScheduled, _ = time.Parse(time.RFC3339, s)
+	}
+	r.StopStrategy, _, _ = unstructured.NestedString(u.Object, "spec", "stopStrategy", "expression")
+	if phase, _, _ := unstructured.NestedString(u.Object, "status", "phase"); phase == "Stopped" {
+		r.Stopped = true
 	}
 	if ref, ok, _ := unstructured.NestedMap(u.Object, "spec", "workflowSpec", "workflowTemplateRef"); ok {
 		name, _ := ref["name"].(string)
@@ -207,4 +266,36 @@ func setCronSuspended(c context.Context, cl *clients, ns, name string, suspend b
 		return CronRow{}, fmt.Errorf("updating schedule %s/%s: %w", ns, name, err)
 	}
 	return cronRowOf(out), nil
+}
+
+// CronDetail is one schedule as `cron get` shows it: the listed row, plus the
+// spec a reader needs to know what it will run (concurrency, history limits,
+// stopStrategy, the workflowSpec itself).
+type CronDetail struct {
+	CronRow
+	Spec map[string]interface{} `json:"spec"`
+}
+
+// runArgoCronGet is the Argo form of `adhar workflow cron get` (design 0026 §9):
+// one CronWorkflow, as yaml unless -o json. The verb itself is registered by the
+// Temporal lane (temporal_runs.go, Temporal-only today); wiring it through
+// wrapEngine with this as the Argo side makes it engine-aware.
+func runArgoCronGet(cmd *cobra.Command, args []string) error {
+	if err := checkOutput(); err != nil {
+		return err
+	}
+	c, err := connect(cmd)
+	if err != nil {
+		return err
+	}
+	ns, name := parseRef(args[0], c.namespaceOf())
+	u, err := c.dc.Resource(workflows.CronWorkflowGVR).Namespace(ns).Get(ctx(cmd), name, metav1.GetOptions{})
+	if err != nil {
+		return kubeErr(err, "schedule", ns, name)
+	}
+	spec, _, _ := unstructured.NestedMap(u.Object, "spec")
+	if outputFlag == "table" {
+		outputFlag = "yaml"
+	}
+	return printMachine(CronDetail{CronRow: cronRowOf(u), Spec: spec})
 }

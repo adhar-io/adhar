@@ -12,7 +12,7 @@ package enablement in `adhar stack list`.
 ## Current focus
 
 - Live acceptance of what is built but unproven on a cluster: batch, Argo Workflows,
-  Temporal beyond Kind, and the Civo and managed-Kubernetes rows still marked "built".
+  Temporal beyond Kind, and the Civo row still marked "built".
 - Workflows: game days (G1+) and the Temporal console and schedules (T2+).
 - Keep local startup predictable while preserving production parity.
 
@@ -37,7 +37,7 @@ package enablement in `adhar stack list`.
 | Azure (kubeadm on VMs) | ✅&nbsp;live | Full profile on kubeadm VMs, autoscaling (scale-up, orphaned-VM join); needs a 4+ vCPU control plane — a 2-vCPU one collapsed under the full profile ([AZURE_PROVIDER.md](AZURE_PROVIDER.md)) |
 | AWS (kubeadm on EC2) | ✅&nbsp;live | Full profile on kubeadm EC2, AI gateway and agents live (2026-10-09) ([AWS_PROVIDER.md](AWS_PROVIDER.md)) |
 | Civo | 🟡&nbsp;partial | Managed k3s lost its API server in the GitOps phase; fixes and the host-network edge not yet live-verified ([CIVO_PROVIDER.md](CIVO_PROVIDER.md)) |
-| Managed Kubernetes (`clusterMode: managed`: EKS / AKS / GKE / DOKS / k3s) | 🟡&nbsp;partial | GKE live (2026-12-09): `adhar up`, `adhar down` and a full recreate, with platform-built images pulled through the Harbor mirror. AKS live (2026-12-10): `adhar up` to 84/84 apps, TLS, SSO, Harbor pulls, `adhar down` leaving no cluster, disk or IP. DOKS live (2026-12-10): adopts DOKS's own Cilium, TLS, SSO, Harbor pulls; it needs DigitalOcean's HA control plane (the single one lost its leases four times in two hours), now the default (`config.controlPlaneHA: false` declines it). EKS and k3s not yet live. Gap: `adhar down` leaves DNS records until the next `adhar up` |
+| Managed Kubernetes (`clusterMode: managed`: EKS / AKS / GKE / DOKS) | ✅&nbsp;live | Live on GKE (2026-12-09), AKS, DOKS and EKS (2026-12-10): `adhar up` (AKS 84/84 and EKS 90/90 apps Synced/Healthy), trusted TLS, Keycloak SSO and Harbor pulls; `adhar down` removes the cluster, disks and IPs. DOKS needs DigitalOcean's HA control plane (now the default). On EKS, `adhar down` left the VPC behind; the fix is built but not yet live-verified. Civo k3s is tracked in the Civo row. Gap: `adhar down` leaves DNS records until the next `adhar up` |
 | Install onto an existing cluster (`clusterMode: provided`) | 🟡&nbsp;partial | Built and unit-tested (`platform/providers/provided.go`, `examples/provided-config.yaml`); no live run recorded |
 | Bring your own hosts (`custom`) | 🟡&nbsp;partial | Render-verified ([CUSTOM_PROVIDER.md](CUSTOM_PROVIDER.md)) |
 | Identity, SSO, edge TLS | ✅&nbsp;live | Keycloak SSO across apps; cert-manager + external-dns; per-app oauth2-proxy sessions |
@@ -85,10 +85,10 @@ package enablement in `adhar stack list`.
 | Self-hosted models | ✅&nbsp;live | `ai/adhar-models` — `Model` XRs on llama.cpp (CPU) / vLLM (GPU); `adhar ai models add` serves any open Hugging Face model |
 | Distributed / bare inference | 🟡&nbsp;partial | `ai/llm-d`, `ai/vllm` built, opt-in |
 | GPU and microVM isolation | 🟡&nbsp;partial | `infrastructure/gpu-operator`, `infrastructure/kata-containers` built, off until a GPU / bare-metal pool exists |
-| Batch | 🟡&nbsp;partial | `BatchJob` XR, `adhar batch`, Volcano on in production ([ADR-0028](adr/0028-batch-scheduler.md), [BATCH.md](BATCH.md)); live acceptance owed |
-| Orchestration — Argo Workflows | 🟡&nbsp;partial | W0–W2 built, on in production; W3–W5 not started ([design 0026](design/0026-workflows-and-gamedays.md)) |
-| Game days | 🟡&nbsp;partial | G0 half built (console); G1–G3 not started |
-| Durable workflows — Temporal | 🟡&nbsp;partial | T0–T1 built and accepted on Kind, on in production (opt-in locally); T2 partial; T3, T5, T6 not started; T4 platform + template built, kit not ([ADR-0029](adr/0029-temporal-alongside-argo-workflows.md), [design 0029](design/0029-temporal-durable-workflows.md)) |
+| Batch | 🟡&nbsp;partial | `BatchJob` XR, `adhar batch`, Volcano on in production ([ADR-0028](adr/0028-batch-scheduler.md), [BATCH.md](BATCH.md)). Live on EKS (2026-12-10): A1.4, A1.6, A1.8 (no scale-up), A1.10 (CI → Kargo dev/test/prod), A4.26, Volcano A2.1–A2.3, A2.5, A2.9. Open: A1.5 (template fix awaits its push), A2.4/A2.7, A2.6, A2.10, AQ.8 ([design 0025](design/0025-batch-platform.md)) |
+| Orchestration — Argo Workflows | 🟡&nbsp;partial | W0 live on EKS (2026-12-10; browser SSO check open); W1–W5 built, live checks after the controller and console release; W3's two-week Enforce soak waived ([design 0026](design/0026-workflows-and-gamedays.md)) |
+| Game days | 🟡&nbsp;partial | G0–G3 built (platform and console, [GAMEDAYS.md](GAMEDAYS.md)); live after the release; G3's month-long unattended program waived |
+| Durable workflows — Temporal | 🟡&nbsp;partial | T1 live on EKS (2026-12-10) except criteria 1–2 (two Keycloak users), 4 (fixed, needs the platform image) and 8; T3–T6 platform halves built; console T2 partial and T3-C not started ([ADR-0029](adr/0029-temporal-alongside-argo-workflows.md), [design 0029](design/0029-temporal-durable-workflows.md)) |
 | Event bus | ✅&nbsp;live | CloudEvents on Kafka via the Strimzi bridge; `adhar events` |
 
 ## Phase 5 — Enterprise Readiness & Scale
@@ -112,7 +112,7 @@ package enablement in `adhar stack list`.
 Derived from the open items recorded in the provider guide, the ADRs and the designs:
 
 1. **Live acceptance** of batch (design 0025 §15), Argo Workflows W0–W2, and Temporal on a cloud cluster (ADR-0029 Verification: replay corpus, scale to zero).
-2. **Providers**: an EKS run, the Civo managed-k3s fixes and host-network edge, and a `clusterMode: provided` run.
+2. **Providers**: the Civo managed-k3s fixes and host-network edge, and a `clusterMode: provided` run.
 3. **Multi-master control plane** for compute-mode clusters (load balancer + stacked etcd).
 4. **Game days** G1–G3 (`GameDay` XRD, step library, `adhar gameday`) and the G0 platform half.
 5. **Temporal** T2 (console read routes and runs), T3 (designer), T4 kit, T5 schedules, T6.

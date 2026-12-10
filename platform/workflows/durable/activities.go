@@ -10,6 +10,7 @@ package durable
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -37,6 +38,11 @@ type Activities struct {
 	PlatformImage string
 	// PollInterval is how often a step's Job is read (default 2s).
 	PollInterval time.Duration
+	// Schedules describes <ns>.adhar's schedules (default: over Canvas).
+	Schedules ScheduleAPI
+	// Events publishes run and approval events (default: events.NewFromEnv,
+	// set by NewWorker).
+	Events EventPublisher
 }
 
 func notFound(f string, a ...any) error {
@@ -76,16 +82,31 @@ func (a *Activities) Start(ctx context.Context, in RunInput) (*StartResult, erro
 		}
 		params, _, _ = unstructured.NestedStringMap(req.Object, "spec", "parameters")
 	case TriggerSchedule:
-		// Schedules arrive with T5, verified with DescribeSchedule (§7.5); until
-		// then nothing may start a run as a schedule.
-		return nil, temporal.NewNonRetryableApplicationError("schedule starts are not enabled on this release", ErrProvenanceUnverified, nil)
+		// §7.5: verified with DescribeSchedule and the interpreter's own
+		// credential, never from TemporalScheduledById (F-11). The definition
+		// is the current object; whether it still declares the schedule, and
+		// the parameters, come from it below.
+		if err := a.verifySchedule(ctx, in); err != nil {
+			return nil, a.refuseSchedule(in, temporal.NewNonRetryableApplicationError(err.Error(), ErrProvenanceUnverified, nil))
+		}
+		actor.Username = "schedule:" + in.ScheduleID
 	default:
 		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("trigger %q cannot start a run here", in.Trigger), ErrProvenanceUnverified, nil)
 	}
 
 	snap, err := a.snapshot(ctx, in.Ref.Name, wantHash, 0, map[string]bool{})
 	if err != nil {
+		if in.Trigger == TriggerSchedule {
+			return nil, a.refuseSchedule(in, err)
+		}
 		return nil, err
+	}
+	if in.Trigger == TriggerSchedule {
+		d, ok := declaredSchedule(snap, in.ScheduleID)
+		if !ok {
+			return nil, a.refuseSchedule(in, temporal.NewNonRetryableApplicationError(fmt.Sprintf("schedule %s is not declared by the current DurableWorkflow %s; the interpreter deletes it at its next reconcile", in.ScheduleID, in.Ref.Name), ErrProvenanceUnverified, nil))
+		}
+		params = d.Parameters
 	}
 	if b, _ := json.Marshal(snap); len(b) > MaxSnapshotBytes {
 		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("the definition and its references are %d bytes; the cap is %d", len(b), MaxSnapshotBytes), ErrInvalidDefinition, nil)
@@ -95,10 +116,25 @@ func (a *Activities) Start(ctx context.Context, in RunInput) (*StartResult, erro
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), ErrInvalidDefinition, nil)
 	}
 	prov := ProvenanceUser
-	if actor.IsServiceAccount() {
+	switch {
+	case in.Trigger == TriggerSchedule:
+		prov = ProvenanceSchedule
+	case actor.IsServiceAccount():
 		prov = ProvenanceServiceAccount
 	}
 	return &StartResult{Snapshot: snap, Parameters: resolved, Provenance: prov, Submitter: actor.Username, Groups: actor.Groups, RuleSet: RuleSet}, nil
+}
+
+// refuseSchedule counts a refused schedule firing for
+// DurableScheduleDefinitionChanged and returns the refusal.
+func (a *Activities) refuseSchedule(in RunInput, err error) error {
+	reason := "Error"
+	var ae *temporal.ApplicationError
+	if errors.As(err, &ae) {
+		reason = ae.Type()
+	}
+	scheduleStartsRefused.WithLabelValues(a.Namespace, in.ScheduleID, reason).Inc()
+	return err
 }
 
 // snapshot reads, hashes and validates a definition and, transitively, every
@@ -212,6 +248,7 @@ type CodeStep struct {
 // run (RejectDuplicate + no error when already started), and a cancelled one
 // requests the code run's cancellation.
 func (a *Activities) CodeWorkflow(ctx context.Context, s CodeStep) (*StepResult, error) {
+	defer trackRunning(a.Namespace)()
 	tq := s.TaskQueue
 	if tq == "" {
 		return nil, temporal.NewNonRetryableApplicationError("a code workflow step names its task queue", InvalidStep, nil)
@@ -231,11 +268,28 @@ func (a *Activities) CodeWorkflow(ctx context.Context, s CodeStep) (*StepResult,
 	resc := make(chan error, 1)
 	var out any
 	go func() { resc <- run.Get(ctx, &out) }()
+	// ended handles the activity's context ending, however the select noticed:
+	// run.Get returns the context's error too, and reading that as the code
+	// workflow failing would fail the step for good on a mere shutdown.
+	ended := func() (*StepResult, error) {
+		if workerStopping(ctx) {
+			// Shutting down: the code run carries on and the retried
+			// activity attaches to it (RejectDuplicate, no error if started).
+			return nil, ctx.Err()
+		}
+		cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = a.Code.CancelWorkflow(cctx, run.GetID(), run.GetRunID())
+		cancel()
+		return nil, ctx.Err()
+	}
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	for {
 		select {
 		case err := <-resc:
+			if ctx.Err() != nil {
+				return ended()
+			}
 			if err != nil {
 				return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("code workflow %s failed: %v", s.Type, err), StepFailed, nil)
 			}
@@ -244,11 +298,23 @@ func (a *Activities) CodeWorkflow(ctx context.Context, s CodeStep) (*StepResult,
 		case <-tick.C:
 			activity.RecordHeartbeat(ctx)
 		case <-ctx.Done():
-			cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			_ = a.Code.CancelWorkflow(cctx, run.GetID(), run.GetRunID())
-			cancel()
-			return nil, ctx.Err()
+			return ended()
 		}
+	}
+}
+
+// workerStopping reports whether an activity's context ended because this
+// interpreter is stopping (a deploy, an eviction, scale to zero) rather than
+// because Temporal cancelled the activity. The SDK closes the worker stop
+// channel before it cancels running activities, so the two can be told apart.
+// Treating a shutdown as a cancel deleted a running step's Job and ran the step
+// a second time on the next attempt (T1 live, EKS 2026-12-10).
+func workerStopping(ctx context.Context) bool {
+	select {
+	case <-activity.GetWorkerStopChannel(ctx):
+		return true
+	default:
+		return false
 	}
 }
 

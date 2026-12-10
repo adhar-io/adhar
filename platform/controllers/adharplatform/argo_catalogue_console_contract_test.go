@@ -26,9 +26,10 @@ import (
 )
 
 // catalogueNodeKinds is the adhar.io/node-kind vocabulary the palette knows
-// (§4.7 plus wait-healthy, which W2 added; drift 43).
+// (§4.7 plus wait-healthy, which W2 added; drift 43; durable-run, 0029 §7.10).
 var catalogueNodeKinds = map[string]bool{
 	"approval": true, "http-check": true, "wait-healthy": true, "k6": true, "gameday": true, "batch-job": true,
+	"durable-run": true,
 }
 
 // Every ClusterWorkflowTemplate the catalogue ships is a STEP LIBRARY: no

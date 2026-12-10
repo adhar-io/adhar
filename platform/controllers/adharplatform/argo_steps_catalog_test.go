@@ -69,6 +69,7 @@ var platformStepNodeKinds = map[string]string{
 	"http-check":   "http-check",
 	"wait-healthy": "wait-healthy",
 	"k6-load":      "k6",
+	"durable-run":  "durable-run", // docs/design/0029 §7.10 (T5-2)
 }
 
 func TestPlatformStepsAreInTheCatalogue(t *testing.T) {
@@ -81,8 +82,8 @@ func TestPlatformStepsAreInTheCatalogue(t *testing.T) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	if got, want := strings.Join(names, ","), "approval,http-check,k6-load,wait-healthy"; got != want {
-		t.Errorf("adhar-steps templates = %s, want %s (§5.7, W2)", got, want)
+	if got, want := strings.Join(names, ","), "approval,durable-run,http-check,k6-load,wait-healthy"; got != want {
+		t.Errorf("adhar-steps templates = %s, want %s (§5.7 W2, 0029 §7.10)", got, want)
 	}
 	for name, kind := range platformStepNodeKinds {
 		s := steps[name]
@@ -199,8 +200,8 @@ func TestPlatformStepPodsArePinnedSizedAndNonRoot(t *testing.T) {
 			t.Errorf("adhar-steps/%s mounts nothing writable at /tmp, and its root filesystem is read-only", name)
 		}
 	}
-	if pods != 2 {
-		t.Errorf("found %d pod-running steps, want 2 (wait-healthy, k6-load): approval and http-check start no pod of their own", pods)
+	if pods != 3 {
+		t.Errorf("found %d pod-running steps, want 3 (wait-healthy, k6-load, durable-run): approval and http-check start no pod of their own", pods)
 	}
 }
 
@@ -281,6 +282,49 @@ func TestPlatformStepsWaitHealthyRunsTheCLIContract(t *testing.T) {
 	}
 	if p := argoStr(dig(w, "retryStrategy", "retryPolicy")); w["retryStrategy"] != nil && p != "OnError" {
 		t.Errorf("wait-healthy retries on %q; only a lost pod may retry — a timeout is the answer", p)
+	}
+}
+
+// durable-run is `adhar workflow submit --engine temporal` on the platform
+// image, waiting for the run, in the workflow's own namespace (docs/design/0029
+// §7.10). It must NEVER retry: a retried step creates a second DurableRun, and
+// the durable run already retries its own steps. Parameters travel as one JSON
+// object because the image has no shell to expand a list into repeated -p.
+// TestSubmitAcceptsTheDurableRunStepsFlags (cmd/workflow) pins the CLI side.
+func TestPlatformStepsDurableRunRunsTheCLIContract(t *testing.T) {
+	_, steps, _ := platformSteps(t)
+	d := steps["durable-run"]
+	if d == nil {
+		t.Fatal("adhar-steps has no durable-run")
+	}
+	c, _ := d["container"].(map[string]any)
+	if c == nil {
+		t.Fatal("durable-run is not a container step")
+	}
+	if got := argoStr(c["image"]); got != platformStepsImage {
+		t.Errorf("durable-run runs %q; it must be {{ .PlatformImage }} (%q here), the release whose CLI knows --parameters-json", got, platformStepsImage)
+	}
+	if got := strings.Join(argoStrings(c["command"]), " "); got != "/adhar" {
+		t.Errorf("command = %q, want /adhar (the image has no shell)", got)
+	}
+	want := []string{"workflow", "submit", "--engine", "temporal", "--from", "durable/{{inputs.parameters.definition}}",
+		"--parameters-json={{inputs.parameters.parameters}}", "-n", "{{workflow.namespace}}", "--wait",
+		"--timeout={{inputs.parameters.timeout}}", "-o", "json"}
+	if got := argoStrings(c["args"]); strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("args = %q,\nwant %q", got, want)
+	}
+	if d["retryStrategy"] != nil {
+		t.Errorf("durable-run has a retryStrategy %v: a retried step starts a SECOND DurableRun", d["retryStrategy"])
+	}
+	if got := argoStr(dig(d, "metadata", "annotations", "adhar.io/node-kind")); got != "durable-run" {
+		t.Errorf("durable-run node kind = %q, want durable-run", got)
+	}
+	params := batchStepParams(d, "inputs", "parameters")
+	if p := params["parameters"]; p == nil || argoStr(p["default"]) != "{}" {
+		t.Errorf("durable-run's parameters input must default to {} (no parameters), got %v", p)
+	}
+	if params["definition"] == nil || params["definition"]["default"] != nil {
+		t.Errorf("durable-run's definition input must be required (no default), got %v", params["definition"])
 	}
 }
 

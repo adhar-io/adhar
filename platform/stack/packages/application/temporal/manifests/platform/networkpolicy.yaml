@@ -120,7 +120,8 @@ spec:
             - {port: "7235", protocol: TCP}
             - {port: "6939", protocol: TCP}
 ---
-# What the server pods may reach (§5.7): DNS, their database, Keycloak's JWKS,
+# What the server pods may reach (§5.7): DNS, their database, Keycloak's JWKS
+# (HTTPS 8443 only since T6-8 — the plain listener is not reachable from here),
 # the archive bucket, the trace collector, and each other. Nothing else — in
 # particular no tenant namespace and no kube-apiserver.
 apiVersion: cilium.io/v2
@@ -152,7 +153,7 @@ spec:
         - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app: keycloak}
       toPorts:
         - ports:
-            - {port: "8080", protocol: TCP}
+            - {port: "8443", protocol: TCP}
     - toEndpoints:
         - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: rustfs}
       toPorts:

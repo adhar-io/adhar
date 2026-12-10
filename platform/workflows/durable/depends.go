@@ -20,6 +20,7 @@ const (
 	NodeErrored   = "Errored"
 	NodeSkipped   = "Skipped" // `when` was false
 	NodeOmitted   = "Omitted" // its depends can never be satisfied
+	NodeRunning   = "Running" // continued as new: the next segment carries on
 )
 
 // TaskResult is what a depends expression reads of a settled task.

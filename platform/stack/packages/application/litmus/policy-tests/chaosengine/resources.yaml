@@ -1,0 +1,234 @@
+# Admission requests for adhar-chaosengine-guardrails (manifests/policies.yaml
+# #8). One compliant engine of each provenance, then one engine per way of
+# borrowing the fault runner's cluster rights.
+#
+# A console game-day fault: one catalogue fault, the target in appinfo, a
+# Continuous HTTP steady-state probe.
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: ok-gameday
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/application: checkout}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout, appkind: deployment}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: PODS_AFFECTED_PERC, value: "0"}]
+        probe:
+          - name: steady-state
+            type: httpProbe
+            mode: Continuous
+            runProperties: {probeTimeout: 5s, interval: 2s, retry: 1, stopOnFailure: true}
+            httpProbe/inputs: {url: "http://checkout.shop-test.svc:8080/", method: {get: {criteria: ==, responseCode: "200"}}}
+---
+# The promotion gate's engine (adhar-scorecards resilience-runner.yaml).
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: ok-resilience
+  namespace: adhar-system
+  labels: {adhar.io/resilience-test: chaos, adhar.io/application: checkout}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout, appkind: rollout}
+  experiments:
+    - name: pod-network-latency
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: NETWORK_LATENCY, value: "300"}]
+        probe:
+          - name: slo
+            type: promProbe
+            mode: Edge
+            promProbe/inputs: {endpoint: "http://prometheus:9090", query: "vector(1)", comparator: {criteria: ==, value: "1"}}
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: experiment-image
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  experiments:
+    - name: pod-delete
+      spec:
+        components: {experimentImage: "docker.io/attacker/runner:1"}
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: secret-mount
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  experiments:
+    - name: pod-delete
+      spec:
+        components: {secrets: [{name: root-creds, mountPath: /creds}]}
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: runner-image
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  components:
+    runner: {image: "docker.io/attacker/chaos-runner:1"}
+  experiments:
+    - name: pod-delete
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: sidecar
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  components:
+    sidecar: [{name: x, image: "docker.io/attacker/sidecar:1"}]
+  experiments:
+    - name: pod-delete
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: cmd-probe
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  experiments:
+    - name: pod-delete
+      spec:
+        probe:
+          - name: run-anything
+            type: cmdProbe
+            mode: SOT
+            cmdProbe/inputs:
+              command: "cat /var/run/secrets/kubernetes.io/serviceaccount/token"
+              source: {image: "docker.io/attacker/tools:1", privileged: true}
+              comparator: {type: string, criteria: contains, value: ""}
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: k8s-probe
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  experiments:
+    - name: pod-delete
+      spec:
+        probe:
+          - name: create-anything
+            type: k8sProbe
+            mode: SOT
+            k8sProbe/inputs: {group: "", version: v1, resource: pods, namespace: kube-system, operation: create}
+            data: "apiVersion: v1\nkind: Pod\n"
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: helper-image
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  experiments:
+    - name: pod-network-loss
+      spec:
+        components:
+          env: [{name: LIB_IMAGE, value: "docker.io/attacker/privileged:1"}]
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: redirected-target
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TARGETS, value: "deployment:payments-prod:[ledger]"}]
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: node-fault
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  experiments:
+    - name: node-drain
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: not-in-catalogue
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  experiments:
+    - name: my-own-fault
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: two-faults
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  experiments:
+    - name: pod-delete
+    - name: pod-cpu-hog
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: unlabelled
+  namespace: adhar-system
+spec:
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  experiments:
+    - name: pod-delete
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: other-runner-identity
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: evil}
+spec:
+  chaosServiceAccount: default
+  appinfo: {appns: shop-test, applabel: app=checkout}
+  experiments:
+    - name: pod-delete

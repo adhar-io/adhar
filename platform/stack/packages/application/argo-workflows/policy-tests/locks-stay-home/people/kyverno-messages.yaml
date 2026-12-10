@@ -1,0 +1,12 @@
+# Which validation refused each `fail` row (hack/policy-test.sh).
+adhar-workflow-locks-stay-home:
+  shop-dev/other-team-semaphore: WorkflowTemplate other-team-semaphore takes a semaphore or mutex in namespace payments-prod.
+  shop-dev/platform-mutex: WorkflowTemplate platform-mutex takes a semaphore or mutex in namespace adhar-system.
+  shop-dev/foreign-configmap: WorkflowTemplate foreign-configmap takes a semaphore or mutex in namespace payments-dev.
+  shop-dev/templated-namespace: "WorkflowTemplate templated-namespace takes a semaphore or mutex in namespace {{inputs.parameters.ns}}."
+  shop-dev/inline-foreign: WorkflowTemplate inline-foreign takes a semaphore or mutex in namespace payments-prod.
+  shop-dev/too-deep: WorkflowTemplate too-deep nests inline templates more than four levels deep
+  shop-dev/four-deep-foreign: WorkflowTemplate four-deep-foreign takes a semaphore or mutex in namespace payments-prod.
+  shop/gameday-checkout: WorkflowTemplate gameday-checkout takes a semaphore or mutex in namespace adhar-system.
+  shop-dev/nightly-foreign: CronWorkflow nightly-foreign takes a semaphore or mutex in namespace payments-dev.
+  sandbox/inline-run-foreign: Workflow inline-run-foreign takes a semaphore or mutex in namespace shop-dev.

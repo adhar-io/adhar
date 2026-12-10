@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"strings"
 	"sync"
 	"testing"
@@ -205,12 +206,63 @@ func TestParentProvenanceIsVerified(t *testing.T) {
 }
 
 func TestScheduleProvenanceIsVerified(t *testing.T) {
-	a := &Activities{}
-	_, err := a.Start(context.Background(), RunInput{Ref: DefinitionRef{Name: "wf"}, Trigger: TriggerSchedule, ScheduleID: "adhar-wf-nightly"})
-	var ae *temporal.ApplicationError
-	if !errors.As(err, &ae) || ae.Type() != ErrProvenanceUnverified {
-		t.Fatalf("a schedule start was not refused before DescribeSchedule verification exists: %v", err)
+	ctx := context.Background()
+	spec := jsonRoundTrip(map[string]any{"contract": 1, "entrypoint": "main",
+		"arguments": map[string]any{"parameters": []any{map[string]any{"name": "env", "value": "dev"}}},
+		"schedules": []any{map[string]any{"name": "nightly", "cron": []any{"0 2 * * *"}, "parameters": map[string]any{"env": "prod"}}},
+		"templates": []any{map[string]any{"name": "main", "suspend": map[string]any{"duration": "1s"}}}})
+	id := ScheduleID("wf", "nightly")
+	in := RunInput{Ref: DefinitionRef{Name: "wf"}, Trigger: TriggerSchedule, ScheduleID: id,
+		Parameters: map[string]string{"env": "forged"}}
+	genuine := DesiredSchedule{ID: id, Definition: "wf", Decl: ScheduleDecl{Name: "nightly"}}
+	opts, _ := genuine.Options()
+	start := func(api *fakeSchedules, s map[string]any, in RunInput) (*StartResult, error) {
+		a := &Activities{Namespace: "shop-dev", Dynamic: fakeDynamic(durableWorkflow("wf", s)), Schedules: api}
+		return a.Start(ctx, in)
 	}
+	refused := func(what string, err error) {
+		t.Helper()
+		var ae *temporal.ApplicationError
+		if !errors.As(err, &ae) || ae.Type() != ErrProvenanceUnverified {
+			t.Errorf("%s: not refused ProvenanceUnverified: %v", what, err)
+		}
+	}
+
+	// A start that names a schedule nobody created (TemporalScheduledById is
+	// client-settable, F-11) is refused.
+	_, err := start(newFakeSchedules(), spec, in)
+	refused("no such schedule", err)
+
+	// A schedule that starts another definition, or as another schedule.
+	other := DesiredSchedule{ID: id, Definition: "other", Decl: ScheduleDecl{Name: "nightly"}}
+	oo, _ := other.Options()
+	_, err = start(newFakeSchedules(oo), spec, in)
+	refused("a schedule starting another definition", err)
+
+	// The genuine schedule: provenance schedule, parameters from the CURRENT
+	// declaration, never from the firing's input.
+	res, err := start(newFakeSchedules(opts), spec, in)
+	if err != nil {
+		t.Fatalf("the genuine schedule was refused: %v", err)
+	}
+	if res.Provenance != ProvenanceSchedule || res.Submitter != "schedule:"+id || res.Parameters["env"] != "prod" {
+		t.Errorf("start result %+v", res)
+	}
+
+	// The definition no longer declares it: refused, and counted for
+	// DurableScheduleDefinitionChanged.
+	before := testutil.ToFloat64(scheduleStartsRefused.WithLabelValues("shop-dev", id, ErrProvenanceUnverified))
+	undeclared := jsonRoundTrip(spec)
+	delete(undeclared, "schedules")
+	_, err = start(newFakeSchedules(opts), undeclared, in)
+	refused("a schedule the definition no longer declares", err)
+	if after := testutil.ToFloat64(scheduleStartsRefused.WithLabelValues("shop-dev", id, ErrProvenanceUnverified)); after != before+1 {
+		t.Errorf("refusal not counted: %v → %v", before, after)
+	}
+
+	// An id outside the definition's prefix is refused before Temporal is asked.
+	_, err = start(newFakeSchedules(opts), spec, RunInput{Ref: DefinitionRef{Name: "wf"}, Trigger: TriggerSchedule, ScheduleID: "adhar-other-nightly"})
+	refused("an id of another definition", err)
 }
 
 // INV-T4: the workflow never takes a definition from its input; only the

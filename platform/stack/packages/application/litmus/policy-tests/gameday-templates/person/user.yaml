@@ -1,0 +1,7 @@
+# A project member with edit in the project's home namespace.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata: {name: person}
+userInfo:
+  username: oidc:alice
+  groups: [oidc:ws-team-acme.payments, system:authenticated]

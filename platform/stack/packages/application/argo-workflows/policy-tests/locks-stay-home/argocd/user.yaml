@@ -1,0 +1,11 @@
+# Argo CD syncing a team's Git: checked like a person.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: locks-stay-home-argocd
+userInfo:
+  username: system:serviceaccount:adhar-system:argocd-application-controller
+  groups:
+    - system:serviceaccounts
+    - system:serviceaccounts:adhar-system
+    - system:authenticated

@@ -687,6 +687,18 @@ func TestArgoSSOMapsNoGroupToClusterAdmin(t *testing.T) {
 	for _, d := range docs {
 		if d["kind"] == "Secret" && d["type"] == "kubernetes.io/service-account-token" {
 			sa := argoStr(dig(d, "metadata", "annotations", "kubernetes.io/service-account.name"))
+			// The two non-SSO exceptions, each holding a long-lived token
+			// because its reader can take a bearer only from a Secret:
+			//   - the W4 event relay's Sensor (an HTTP header; ESO has no
+			//     ServiceAccount token generator) — what that token may do is
+			//     pinned by TestTheRelayHoldsOnlyWhatItNeeds;
+			//   - the Prometheus scrape of argo-server's /metrics (W5), which in
+			//     client auth mode only needs a token that AUTHENTICATES — the
+			//     account holds no grant at all, pinned by
+			//     TestArgoServerMetricsIdentityHoldsNothing.
+			if sa == "adhar-workflow-relay" || sa == "argo-server-metrics" {
+				continue
+			}
 			if !ssoAccounts[sa] {
 				t.Errorf("Secret %v mints a long-lived token for %s, which is not an SSO account", dig(d, "metadata", "name"), sa)
 			}

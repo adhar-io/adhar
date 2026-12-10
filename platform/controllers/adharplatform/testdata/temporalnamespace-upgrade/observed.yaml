@@ -1,0 +1,147 @@
+# The interpreter Deployment the release 0.1.75 composed (rendered by `crossplane
+# render` from testdata/temporalnamespace), as Crossplane observes it when the
+# release 0.1.76 reconciles (temporal_interpreter_versioning_test.go).
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: interp-deployment
+  labels:
+    crossplane.io/composite: shop-temporal-dev
+  namespace: adhar-system
+  ownerReferences:
+  - apiVersion: platform.adhar.io/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: TemporalNamespace
+    name: shop-temporal-dev
+    uid: 7d2c0c1e-0000-4000-8000-00000000tn01
+  name: shop-temporal-dev-interp
+spec:
+  forProvider:
+    manifest:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        annotations:
+          adhar.io/temporal-build-id: adhar-0.1.75
+        labels:
+          adhar.io/organisation: acme
+          adhar.io/project: shop
+          adhar.io/team: web
+          adhar.io/temporal-build: cd394ab9
+          adhar.io/temporal-namespace: shop-dev
+          app.kubernetes.io/component: adhar-interpreter
+          app.kubernetes.io/name: adhar-interpreter
+          app.kubernetes.io/part-of: temporal
+        name: interp-e9e1a2f650
+        namespace: adhar-system
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            adhar.io/temporal-namespace: shop-dev
+            app.kubernetes.io/name: adhar-interpreter
+        strategy:
+          type: Recreate
+        template:
+          metadata:
+            labels:
+              adhar.io/temporal-build: cd394ab9
+              adhar.io/temporal-namespace: shop-dev
+              app.kubernetes.io/component: adhar-interpreter
+              app.kubernetes.io/name: adhar-interpreter
+          spec:
+            containers:
+            - args:
+              - workflow
+              - interpreter
+              - --namespace=shop-dev
+              env:
+              - name: ADHAR_TEMPORAL_ADDRESS
+                value: temporal-frontend.adhar-system.svc.cluster.local:7233
+              - name: ADHAR_TEMPORAL_TLS_SERVER_NAME
+                value: temporal-frontend.adhar-system.svc
+              - name: ADHAR_TEMPORAL_CA_FILE
+                value: /etc/temporal/ca/ca.crt
+              - name: ADHAR_TEMPORAL_OIDC_TOKEN_URL
+                value: http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/token
+              - name: ADHAR_TEMPORAL_OIDC_CLIENT_ID
+                value: temporal-w-shop-dev-interpreter
+              - name: ADHAR_TEMPORAL_OIDC_CLIENT_SECRET_FILE
+                value: /etc/temporal/client/clientSecret
+              - name: ADHAR_PLATFORM_IMAGE
+                value: ghcr.io/adhar-io/adhar:0.1.75
+              - name: ADHAR_TEMPORAL_DEPLOYMENT_NAME
+                value: adhar-interpreter
+              - name: ADHAR_TEMPORAL_BUILD_ID
+                value: adhar-0.1.75
+              - name: ADHAR_INTERPRETER_ROLE
+                value: current
+              - name: ADHAR_EVENTS_BRIDGE_URL
+                value: http://adhar-events-bridge-service.adhar-system.svc.cluster.local:8080
+              image: ghcr.io/adhar-io/adhar:0.1.75
+              livenessProbe:
+                failureThreshold: 3
+                httpGet:
+                  path: /healthz
+                  port: health
+                periodSeconds: 20
+                timeoutSeconds: 5
+              name: interpreter
+              ports:
+              - containerPort: 9464
+                name: metrics
+              - containerPort: 8081
+                name: health
+              readinessProbe:
+                failureThreshold: 3
+                httpGet:
+                  path: /readyz
+                  port: health
+                periodSeconds: 10
+                timeoutSeconds: 3
+              resources:
+                limits:
+                  memory: 128Mi
+                requests:
+                  cpu: 20m
+                  memory: 48Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+              - mountPath: /etc/temporal/ca
+                name: ca
+                readOnly: true
+              - mountPath: /etc/temporal/client
+                name: client
+                readOnly: true
+              - mountPath: /tmp
+                name: tmp
+            enableServiceLinks: false
+            securityContext:
+              runAsNonRoot: true
+              seccompProfile:
+                type: RuntimeDefault
+            serviceAccountName: interp-e9e1a2f650
+            terminationGracePeriodSeconds: 60
+            volumes:
+            - name: ca
+              secret:
+                items:
+                - key: ca.crt
+                  path: ca.crt
+                secretName: temporal-frontend-ca
+            - name: client
+              secret:
+                secretName: temporal-w-e9e1a2f650-interp
+            - emptyDir:
+                sizeLimit: 16Mi
+              name: tmp
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: kubernetes-provider

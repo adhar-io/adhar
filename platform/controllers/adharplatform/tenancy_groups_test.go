@@ -342,8 +342,10 @@ func TestNoCompositionBindsAnUnqualifiedTeamGroup(t *testing.T) {
 	// actions, as a literal, or as prose placeholders — or a `*` pattern.
 	// (and jq string interpolation, `\(.org).\(.team)`, which the Gitea team map uses;
 	// and a Python f-string organisation prefix, `ws-team-{ORG}.`, which Plane's
-	// membership sync matches every team of the platform organisation with).
-	qualified := regexp.MustCompile(`^(%s\.%s|\*|\\\([^)]*\)\.\\\(|\{[A-Za-z_]+\}\.|(\{\{[^}]*\}\}|[a-z0-9][a-z0-9-]*|<[^>]+>)\.(\{\{|[a-z0-9]|<))`)
+	// membership sync matches every team of the platform organisation with;
+	// and a regex that CAPTURES both halves, `ws-team-(?<org>…)\\.(?<team>…)`,
+	// which the Temporal token-size check maps groups with).
+	qualified := regexp.MustCompile(`^(%s\.%s|\*|\\\([^)]*\)\.\\\(|\{[A-Za-z_]+\}\.|\(\?<[A-Za-z_]+>[^)]*\)\\+\.\(|(\{\{[^}]*\}\}|[a-z0-9][a-z0-9-]*|<[^>]+>)\.(\{\{|[a-z0-9]|<))`)
 	check := func(rel, text string) {
 		for _, i := range indexesOf(text, "ws-team-") {
 			if !qualified.MatchString(text[i+len("ws-team-"):]) {

@@ -208,6 +208,7 @@ func Validate(spec *Spec, raw map[string]any) Verdict {
 		}
 	}
 	vc := &validation{v: &v, spec: spec, signals: signals, params: params, defaultRetry: defaultRetry, stack: map[string]bool{}}
+	vc.schedules(spec)
 	for i := range spec.Templates {
 		vc.template(fmt.Sprintf("spec.templates[%d]", i), &spec.Templates[i])
 	}
@@ -228,8 +229,16 @@ func Validate(spec *Spec, raw map[string]any) Verdict {
 	if vc.events > EventBudget {
 		v.errf("spec", "one execution could write about %d history events with every retry spent; the budget is %d — split it into sub-flows (workflowRef)", vc.events, EventBudget)
 	}
+	if tighterRules != nil {
+		tighterRules(spec, &v)
+	}
 	return v
 }
+
+// tighterRules is a rule set N+1 laid over this one. Always nil in the
+// product: TestTighterRulesDoNotBreakRecordedRuns sets it to prove validation
+// is recorded at start and never re-run when a history is replayed (§7.4).
+var tighterRules func(*Spec, *Verdict)
 
 func contains(xs []string, x string) bool {
 	for _, e := range xs {
@@ -545,11 +554,17 @@ func (vc *validation) dag(p string, t *Template) {
 			}
 		}
 		if r := tk.TemplateRef; r != nil {
-			if r.Name != "adhar-steps" || r.Template != "approval" || !r.ClusterScope {
-				v.errf(tp+".templateRef", "contract 1 knows one catalogue step, {name: adhar-steps, template: approval, clusterScope: true}; Argo WorkflowTemplates are delegated in T5")
-			} else {
+			switch {
+			case IsApproval(r):
 				vc.approval(tp, tk)
+			case r.Name == CatalogueTemplate:
+				v.errf(tp+".templateRef", "contract 1 knows one catalogue step, {name: adhar-steps, template: approval, clusterScope: true}; the catalogue's other steps are durable nodes of their own, and another durable workflow is a workflowRef")
+			default:
+				vc.delegation(tp, tk)
 			}
+		}
+		if tk.Compensate != nil && tk.Template == "" && (tk.TemplateRef == nil || IsApproval(tk.TemplateRef)) {
+			v.errf(tp+".compensate", "only a task that runs a template or delegates to Argo has something to compensate; on an approval, a code workflow or a workflowRef it would never run")
 		}
 		if w := tk.Workflow; w != nil && w.Type == "" {
 			v.errf(tp+".workflow.type", "a code workflow names its type")
@@ -662,6 +677,32 @@ func argument(a *Arguments, name string) *string {
 	return nil
 }
 
+// k8sNameRE is a Kubernetes object name (a DNS-1123 subdomain).
+var k8sNameRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
+
+// delegation checks a task delegated to Argo (adhar.step.argo, §7.11): a
+// WorkflowTemplate (a ClusterWorkflowTemplate with clusterScope) and the
+// template it starts at. Whether it exists, and whether Argo runs here at all,
+// is only known when the run reaches it.
+func (vc *validation) delegation(tp string, tk *Task) {
+	r := tk.TemplateRef
+	if len(r.Name) > 253 || !k8sNameRE.MatchString(r.Name) {
+		vc.v.errf(tp+".templateRef.name", "%q is not a WorkflowTemplate name", r.Name)
+	}
+	if r.Template == "" {
+		vc.v.errf(tp+".templateRef.template", "a delegation to Argo names the template it starts at (its entrypoint)")
+	} else if !nameRE.MatchString(r.Template) {
+		vc.v.errf(tp+".templateRef.template", "%q is not a template name", r.Template)
+	}
+	if tk.Arguments != nil {
+		for _, a := range tk.Arguments.Parameters {
+			if a.Value == nil {
+				vc.v.errf(tp+".arguments", "argument %q of a delegation to Argo has no value", a.Name)
+			}
+		}
+	}
+}
+
 // approval checks the arguments of an adhar-steps/approval task.
 func (vc *validation) approval(tp string, tk *Task) {
 	ap := argument(tk.Arguments, "approvers")
@@ -770,9 +811,12 @@ func (vc *validation) count(t *Template, times, depth int) {
 				if tt := vc.spec.Template(tk.Template); tt != nil {
 					vc.count(tt, n, depth+1)
 				}
-			case tk.TemplateRef != nil: // approval: its timeout timer, an Update, the read-approval activity
+			case IsApproval(tk.TemplateRef): // approval: its timeout timer, an Update, the read-approval activity
 				vc.activities += n
 				vc.events += n * (eventsPerTimer + eventsPerUpdate + eventsPerActivity)
+			case tk.TemplateRef != nil: // Argo delegation: one activity; heartbeats add no events
+				vc.activities += n
+				vc.events += n * eventsPerActivity
 			case tk.Workflow != nil: // one activity; heartbeats add no events
 				vc.activities += n
 				vc.events += n * eventsPerActivity

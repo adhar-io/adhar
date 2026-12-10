@@ -1,0 +1,146 @@
+# Engines from project shop's game-day account (system:serviceaccount:shop:adhar-gameday),
+# one per target the tenancy rule must decide (manifests/policies.yaml #8, G1).
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: own-test
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/gameday-run: r1, adhar.io/project: shop, adhar.io/application: checkout}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: adhar.io/application=checkout, appkind: ""}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: PODS_AFFECTED_PERC, value: "0"}]
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: own-prod
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/gameday-run: r1, adhar.io/project: shop, adhar.io/application: checkout}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-prod, applabel: adhar.io/application=checkout, appkind: ""}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: PODS_AFFECTED_PERC, value: "0"}]
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: other-project
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/gameday-run: r1, adhar.io/project: shop, adhar.io/application: checkout}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: cart-test, applabel: adhar.io/application=checkout, appkind: ""}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: PODS_AFFECTED_PERC, value: "0"}]
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: other-organisation
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/gameday-run: r1, adhar.io/project: shop, adhar.io/application: checkout}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: globex-shop-test, applabel: adhar.io/application=checkout, appkind: ""}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: PODS_AFFECTED_PERC, value: "0"}]
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: missing-namespace
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/gameday-run: r1, adhar.io/project: shop, adhar.io/application: checkout}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: nowhere, applabel: adhar.io/application=checkout, appkind: ""}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: PODS_AFFECTED_PERC, value: "0"}]
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: platform-namespace
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/gameday-run: r1, adhar.io/project: shop, adhar.io/application: checkout}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: adhar-system, applabel: adhar.io/application=checkout, appkind: ""}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: PODS_AFFECTED_PERC, value: "0"}]
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: home-namespace
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/gameday-run: r1, adhar.io/project: shop, adhar.io/application: checkout}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop, applabel: adhar.io/application=checkout, appkind: ""}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: PODS_AFFECTED_PERC, value: "0"}]
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: no-application
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/project: shop}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: adhar.io/application=checkout, appkind: ""}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: PODS_AFFECTED_PERC, value: "0"}]
+---
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: wrong-project-label
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/project: cart, adhar.io/application: checkout}
+spec:
+  engineState: active
+  chaosServiceAccount: k8s-chaos-admin
+  appinfo: {appns: shop-test, applabel: adhar.io/application=checkout, appkind: ""}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}, {name: PODS_AFFECTED_PERC, value: "0"}]

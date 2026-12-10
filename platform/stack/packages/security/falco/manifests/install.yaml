@@ -1520,12 +1520,14 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 5
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /api/v1/healthz
               port: http
             initialDelaySeconds: 10
             periodSeconds: 5
+            timeoutSeconds: 5
           resources:
             {}
       volumes:
@@ -1590,12 +1592,14 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 5
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /ping
               port: http
             initialDelaySeconds: 10
             periodSeconds: 5
+            timeoutSeconds: 5
           envFrom:
             - secretRef:
                 name: falco-falcosidekick

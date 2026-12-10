@@ -1,0 +1,114 @@
+# Admission requests for policy adhar-workflow-control-pods-default-scheduler
+# (manifests/platform/policies.yaml #11, W5 Volcano toggle).
+#
+# ── Allowed ─────────────────────────────────────────────────────────────────────
+# One step on Volcano, in its namespace's queue; the rest on the default scheduler.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: train-on-volcano, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      steps:
+        - - name: run-batch
+            templateRef: {name: adhar-batch-steps, template: run, clusterScope: true}
+            arguments:
+              parameters: [{name: batchJob, value: importer}, {name: parameters, value: "{}"}]
+        - - name: train
+            template: train
+    - name: train
+      schedulerName: volcano
+      metadata:
+        annotations: {scheduling.volcano.sh/queue-name: acme-payments-dev}
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# A step-level podSpecPatch that names the scheduler is a step's own choice.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: step-patch, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      podSpecPatch: '{"schedulerName": "volcano"}'
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# The default scheduler named for the whole workflow changes nothing.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: default-scheduler, namespace: shop-dev}
+spec:
+  entrypoint: main
+  schedulerName: default-scheduler
+  podSpecPatch: '{"enableServiceLinks": false}'
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# ── Refused ─────────────────────────────────────────────────────────────────────
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: whole-workflow, namespace: shop-dev}
+spec:
+  entrypoint: main
+  schedulerName: volcano
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: template-defaults, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templateDefaults:
+    schedulerName: volcano
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: workflow-patch, namespace: shop-dev}
+spec:
+  entrypoint: main
+  podSpecPatch: |
+    schedulerName: volcano
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: nightly-on-volcano, namespace: shop-dev}
+spec:
+  schedules: ["0 2 * * *"]
+  workflowSpec:
+    entrypoint: main
+    schedulerName: volcano
+    templates:
+      - name: main
+        container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: run-on-volcano, namespace: sandbox}
+spec:
+  entrypoint: main
+  templateDefaults:
+    podSpecPatch: '{"schedulerName":"volcano"}'
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# ── Not checked ─────────────────────────────────────────────────────────────────
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: platform-volcano, namespace: adhar-system}
+spec:
+  entrypoint: main
+  schedulerName: volcano
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}

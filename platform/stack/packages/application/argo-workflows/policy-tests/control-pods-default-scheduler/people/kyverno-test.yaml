@@ -1,0 +1,29 @@
+# W5: a step may run on Volcano; a whole workflow may not.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: control-pods-default-scheduler-people}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-control-pods-default-scheduler
+  kind: WorkflowTemplate
+  resources: [shop-dev/train-on-volcano, shop-dev/step-patch, shop-dev/default-scheduler]
+  result: pass
+- policy: adhar-workflow-control-pods-default-scheduler
+  kind: WorkflowTemplate
+  resources: [shop-dev/whole-workflow, shop-dev/template-defaults, shop-dev/workflow-patch]
+  result: fail
+- policy: adhar-workflow-control-pods-default-scheduler
+  kind: CronWorkflow
+  resources: [shop-dev/nightly-on-volcano]
+  result: fail
+- policy: adhar-workflow-control-pods-default-scheduler
+  kind: Workflow
+  resources: [sandbox/run-on-volcano]
+  result: fail
+- policy: adhar-workflow-control-pods-default-scheduler
+  kind: WorkflowTemplate
+  resources: [adhar-system/platform-volcano]
+  result: skip

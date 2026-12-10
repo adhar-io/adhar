@@ -12,3 +12,8 @@ echo "# VALKEY OPERATOR INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/data/valkey/generate-manifests.sh'" >>${INSTALL_YAML}
 echo "# Source: hyperspike/valkey-operator ${VERSION} release install bundle" >>${INSTALL_YAML}
 curl -sSL "https://github.com/hyperspike/valkey-operator/releases/download/${VERSION}/install.yaml" >>${INSTALL_YAML}
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

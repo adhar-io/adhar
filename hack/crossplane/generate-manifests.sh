@@ -78,3 +78,8 @@ for path in sys.argv[1:]:
     open(path, "w").write(src)
     print(f"  {path.split('/')[-1]}: re-applied enableServiceLinks on {added} Deployment(s)")
 PYEOF
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoBootstrapProbeShipsAOneSecondTimeout). Idempotent.
+python3 "$HACK_DIR/../probe-timeouts.py" --seconds 3 "$INSTALL_YAML" "$INSTALL_HA_YAML"

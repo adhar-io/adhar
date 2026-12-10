@@ -213,6 +213,7 @@ spec:
               port: http
             periodSeconds: 15
             failureThreshold: 80      # up to 20 minutes to download + load
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /health

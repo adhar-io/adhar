@@ -1,0 +1,10 @@
+# The lever engaged by on-call.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata: {name: chaos-settings-engaged}
+spec:
+  resources:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: adhar-chaos-settings, namespace: adhar-system}
+      data: {safetyLever: engaged, reason: "payments incident INC-42", by: "oidc:oncall@example.com"}

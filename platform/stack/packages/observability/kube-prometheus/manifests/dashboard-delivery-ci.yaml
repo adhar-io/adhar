@@ -3388,6 +3388,176 @@ data:
             },
             {
               "type": "timeseries",
+              "title": "argo-server API latency p95",
+              "description": "95th percentile time argo-server takes to answer a unary API call, by method — what the console and `adhar workflow` wait for. Watches are left out: they stay open by design. ArgoServerAPISlow fires above 5 s for 15 minutes.",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "targets": [
+                {
+                  "datasource": {
+                    "type": "prometheus",
+                    "uid": "${datasource}"
+                  },
+                  "expr": "max by (grpc_method) (adhar:argo_server_unary_latency_seconds:p95_5m)",
+                  "legendFormat": "{{grpc_method}}",
+                  "range": true,
+                  "instant": false,
+                  "editorMode": "code",
+                  "refId": "A"
+                }
+              ],
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "s",
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "custom": {
+                    "drawStyle": "line",
+                    "lineInterpolation": "smooth",
+                    "lineWidth": 2,
+                    "fillOpacity": 18,
+                    "gradientMode": "opacity",
+                    "showPoints": "never",
+                    "pointSize": 4,
+                    "spanNulls": 60000,
+                    "axisBorderShow": false,
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "insertNulls": false,
+                    "stacking": {
+                      "mode": "none",
+                      "group": "A"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    },
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    }
+                  },
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": null
+                      }
+                    ]
+                  }
+                },
+                "overrides": []
+              },
+              "options": {
+                "legend": {
+                  "showLegend": true,
+                  "displayMode": "table",
+                  "placement": "bottom",
+                  "calcs": [
+                    "mean",
+                    "max",
+                    "lastNotNull"
+                  ],
+                  "sortBy": "Last *",
+                  "sortDesc": true
+                },
+                "tooltip": {
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "id": 36,
+              "gridPos": {
+                "h": 8,
+                "w": 16,
+                "x": 0,
+                "y": 35
+              }
+            },
+            {
+              "type": "stat",
+              "title": "argo-server metrics",
+              "description": "argo-server's /metrics, read with its scrape identity's token (ArgoServerMetricsUnreadable). Shows targets up / total; red when any target is down.",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "targets": [
+                {
+                  "datasource": {
+                    "type": "prometheus",
+                    "uid": "${datasource}"
+                  },
+                  "expr": "sum(up{job=~\"argo-server\"})",
+                  "legendFormat": "up",
+                  "range": true,
+                  "instant": false,
+                  "editorMode": "code",
+                  "refId": "A"
+                },
+                {
+                  "datasource": {
+                    "type": "prometheus",
+                    "uid": "${datasource}"
+                  },
+                  "expr": "count(up{job=~\"argo-server\"})",
+                  "legendFormat": "total",
+                  "range": true,
+                  "instant": false,
+                  "editorMode": "code",
+                  "refId": "B"
+                }
+              ],
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "blue",
+                        "value": null
+                      }
+                    ]
+                  },
+                  "mappings": [],
+                  "noValue": "not scraped"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "center",
+                "textMode": "value_and_name",
+                "orientation": "auto",
+                "wideLayout": true,
+                "showPercentChange": false,
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                }
+              },
+              "id": 37,
+              "gridPos": {
+                "h": 8,
+                "w": 8,
+                "x": 16,
+                "y": 35
+              }
+            },
+            {
+              "type": "timeseries",
               "title": "CPU by pod",
               "description": "CPU cores used per pod, with the CPU request dashed. Above the request the pod competes for spare node CPU and is first to be throttled under contention.",
               "datasource": {
@@ -3516,12 +3686,12 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 36,
+              "id": 38,
               "gridPos": {
                 "h": 8,
                 "w": 8,
                 "x": 0,
-                "y": 35
+                "y": 43
               }
             },
             {
@@ -3661,12 +3831,12 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 37,
+              "id": 39,
               "gridPos": {
                 "h": 8,
                 "w": 8,
                 "x": 8,
-                "y": 35
+                "y": 43
               }
             },
             {
@@ -3782,18 +3952,18 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 38,
+              "id": 40,
               "gridPos": {
                 "h": 8,
                 "w": 8,
                 "x": 16,
-                "y": 35
+                "y": 43
               }
             }
           ]
         },
         {
-          "id": 39,
+          "id": 41,
           "type": "row",
           "title": "Argo Events",
           "collapsed": true,
@@ -3900,7 +4070,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 40,
+              "id": 42,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -4020,7 +4190,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 41,
+              "id": 43,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -4128,7 +4298,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 42,
+              "id": 44,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -4139,7 +4309,7 @@ data:
           ]
         },
         {
-          "id": 43,
+          "id": 45,
           "type": "row",
           "title": "Harbor & kpack (images)",
           "collapsed": true,
@@ -4568,7 +4738,7 @@ data:
                   }
                 ]
               },
-              "id": 44,
+              "id": 46,
               "gridPos": {
                 "h": 9,
                 "w": 24,
@@ -4706,7 +4876,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 45,
+              "id": 47,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -4851,7 +5021,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 46,
+              "id": 48,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -4972,7 +5142,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 47,
+              "id": 49,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -5013,7 +5183,7 @@ data:
                 "sortOrder": "Descending",
                 "enableInfiniteScrolling": true
               },
-              "id": 48,
+              "id": 50,
               "gridPos": {
                 "h": 9,
                 "w": 24,
@@ -5024,7 +5194,7 @@ data:
           ]
         },
         {
-          "id": 49,
+          "id": 51,
           "type": "row",
           "title": "Nexus Repository",
           "collapsed": true,
@@ -5179,7 +5349,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 50,
+              "id": 52,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -5331,7 +5501,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 51,
+              "id": 53,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -5476,7 +5646,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 52,
+              "id": 54,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -5649,7 +5819,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 53,
+              "id": 55,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -5784,7 +5954,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 54,
+              "id": 56,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -5878,7 +6048,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 55,
+              "id": 57,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -6016,7 +6186,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 56,
+              "id": 58,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -6161,7 +6331,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 57,
+              "id": 59,
               "gridPos": {
                 "h": 8,
                 "w": 8,
@@ -6282,7 +6452,7 @@ data:
                   "sort": "desc"
                 }
               },
-              "id": 58,
+              "id": 60,
               "gridPos": {
                 "h": 8,
                 "w": 8,

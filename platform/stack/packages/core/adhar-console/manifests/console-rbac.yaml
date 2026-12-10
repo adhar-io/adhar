@@ -42,6 +42,14 @@
 #                                                   below binds it. A team's own runs need no
 #                                                   console permission: they are RBAC on
 #                                                   argoproj.io workflows in the run's namespace.
+#   chaos-safety            update                  engage / release the chaos safety lever
+#                                                   (design 0026 §6.4): platform staff and
+#                                                   on-call (adhar-console-chaos-oncall below)
+#   chaos-settings          update                  production opt-in, limits, blackouts:
+#                                                   platform staff only (cluster-admin)
+#   gamedays                approve | run-production approve | start a production game day
+#                                                   (D-14): platform staff, plus the groups an
+#                                                   operator binds to adhar-console-gameday-approver
 #
 # * = ORGANISATION-SCOPED. The console answers these itself and never asks the
 # apiserver: it reads the Keycloak groups on the signed-in user's verified
@@ -284,3 +292,51 @@ subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: Group
     name: oidc:security-admin
+---
+# On-call may pull the chaos safety lever (design 0026 §6.4, §8.5): stopping
+# every game day must not wait for a platform engineer. Releasing it is the
+# same permission — the console records who and why either way. Changing the
+# settings (production opt-in, limits, blackouts) is NOT here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-console-chaos-oncall
+  labels:
+    adhar.io/component: rbac
+rules:
+  - apiGroups: [console.adhar.io]
+    resources: [chaos-safety]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: adhar-console-chaos-oncall
+  labels:
+    adhar.io/component: rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: adhar-console-chaos-oncall
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: oidc:oncall
+---
+# Production game days (D-14): approving a plan and starting it. Platform
+# staff hold both through cluster-admin. Shipped UNBOUND on purpose — who else
+# may approve production chaos is each platform's decision: bind this role to
+# the named approver group(s), e.g.
+#   kubectl create clusterrolebinding adhar-console-gameday-approver \
+#     --clusterrole adhar-console-gameday-approver --group oidc:<approvers>
+# A plan's Owner is refused as its approver by the console whatever they hold.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-console-gameday-approver
+  labels:
+    adhar.io/component: rbac
+rules:
+  - apiGroups: [console.adhar.io]
+    resources: [gamedays]
+    verbs: [approve, run-production]

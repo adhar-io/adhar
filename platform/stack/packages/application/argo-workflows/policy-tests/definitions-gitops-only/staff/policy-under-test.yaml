@@ -1,0 +1,85 @@
+# FIXTURE COPY of adhar-workflow-definitions-gitops-only (manifests/platform/policies.yaml).
+#
+# The kyverno CLI gives a CEL policy an UPDATE whose old object IS the new one,
+# so the shipped policy can never see a schedule that changed. This copy differs
+# from it in exactly one expression: the variable `old` is the prod schedule as
+# Git declares it (shop-prod/nightly-ledger-check) instead of `oldObject`.
+# TestDefinitionsGitOpsOnlyFixtureIsThisPolicy fails when anything else differs,
+# so a change to the policy has to be made here too.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-workflow-definitions-gitops-only
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Workflow definitions in test and prod come from Git
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: WorkflowTemplate, CronWorkflow, WorkflowEventBinding
+    policies.kyverno.io/description: >-
+      In namespaces labelled adhar.io/tier test or prod, WorkflowTemplates and
+      CronWorkflows (and, in prod, WorkflowEventBindings) are written only by
+      Argo CD from Git, by Crossplane, or by the workflow controller; platform
+      staff may only suspend or resume a schedule.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [workflowtemplates, cronworkflows, workfloweventbindings]
+    namespaceSelector:
+      matchExpressions:
+        - {key: adhar.io/tier, operator: In, values: [test, prod]}
+  matchConditions:
+    - name: not-a-gitops-writer
+      expression: >-
+        !(request.userInfo.username in [
+          'system:serviceaccount:adhar-system:argocd-application-controller',
+          'system:serviceaccount:adhar-system:crossplane',
+          'system:serviceaccount:adhar-system:provider-kubernetes',
+          'system:serviceaccount:adhar-system:argo'])
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+    # A trigger in a test namespace is the console's to create (§7.2).
+    - name: bindings-only-in-prod
+      expression: >-
+        request.kind.kind != 'WorkflowEventBinding'
+        || (namespaceObject != null && namespaceObject.metadata.?labels[?'adhar.io/tier'].orValue('') == 'prod')
+  variables:
+    - name: tier
+      expression: "namespaceObject == null ? '' : namespaceObject.metadata.?labels[?'adhar.io/tier'].orValue('')"
+    - name: staff
+      expression: >-
+        request.userInfo.?groups.orValue([]).exists(g, g in ['oidc:platform-admin', 'oidc:platform-engineer'])
+    # The object before this update (its own variable so the policy test can
+    # hand it a different one: the CLI's UPDATE has old == new).
+    - name: old
+      expression: >-
+        {"metadata": dyn({"name": dyn("nightly-ledger-check"), "namespace": dyn("shop-prod")}), "spec": dyn({"schedules": dyn([dyn("0 2 * * *")]), "concurrencyPolicy": dyn("Forbid"), "workflowSpec": dyn({"workflowTemplateRef": dyn({"name": dyn("ledger-check")})})})}
+    # Everything in the spec but `suspend` is what it was.
+    - name: onlySuspend
+      expression: >-
+        request.operation == 'UPDATE' && request.kind.kind == 'CronWorkflow'
+        && object.?spec.orValue({}).all(k, k == 'suspend' || (k in variables.old.?spec.orValue({}) && variables.old.spec[k] == object.spec[k]))
+        && variables.old.?spec.orValue({}).all(k, k == 'suspend' || k in object.?spec.orValue({}))
+  validations:
+    - expression: variables.staff && variables.onlySuspend
+      messageExpression: >-
+        request.kind.kind + ' ' + object.metadata.name + ' is in a ' + variables.tier +
+        ' namespace, where workflow definitions come from Git: commit it under
+        deploy/base/workflows/ of the application (Kargo promotes it here) or
+        automation/workflows/ of the project, or publish it from the designer or
+        `adhar workflow template publish`, which open a pull request
+        (docs/WORKFLOWS.md#gitops). Drafts and hand-applied templates belong in
+        a dev namespace.'

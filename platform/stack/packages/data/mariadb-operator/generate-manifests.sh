@@ -95,3 +95,8 @@ PY
 
 stamp_waves "${INSTALL_YAML}"
 stamp_waves "${CLUSTER_YAML}"
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

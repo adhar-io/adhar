@@ -19,11 +19,13 @@ resources:
   - ui-edge-ca.yaml
   - ui-proxy.yaml
   - descriptor.yaml
+  - interpreter-lint.yaml
   - networkpolicy.yaml
   - metrics.yaml
   - rules.yaml
   - policies.yaml
   - sweeper.yaml
+  - token-size.yaml
   - crds.yaml
   - rbac.yaml
   - cleanup.yaml

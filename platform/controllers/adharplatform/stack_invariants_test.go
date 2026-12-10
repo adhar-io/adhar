@@ -269,7 +269,14 @@ func TestEnabledElementsExistAndKyvernoResourcesFollowTheEngine(t *testing.T) {
 // killed it 29 times; harbor-core then FATALs after its own 60 s database wait,
 // which took jobservice, registry, nginx and exporter down with it (55-66
 // restarts each). A probe timeout must leave room for a contended node.
+//
+// A probe that names NO timeout is a one-second probe too — that is the
+// kubelet's default — so since T6-14 a missing timeoutSeconds fails across the
+// whole stack (probe_timeouts_test.go; generators end with
+// hack/probe-timeouts.py).
 func TestNoProbeShipsAOneSecondTimeout(t *testing.T) {
+	checkProbeTimeouts(t, stackRoot(t), "platform/stack/",
+		"set timeoutSeconds in the manifest, or — if the file is rendered — in the generator (values, or hack/probe-timeouts.py as its last step)")
 	root := filepath.Join(stackRoot(t), "packages")
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() || !(strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")) {
@@ -296,8 +303,12 @@ func TestNoProbeShipsAOneSecondTimeout(t *testing.T) {
 // both of its probes to one second; it is raised in hack/gitea/values*.yaml.
 //
 // Argo CD's chart defaults most of its probes to one second too; they are
-// raised in hack/argocd/values*.yaml (2026-11-28). Nothing is exempt.
+// raised in hack/argocd/values*.yaml (2026-11-28). Nothing is exempt from
+// the explicit one-second rule; a MISSING timeout (also one second) is allowed
+// only where probeTimeoutAllowList says so.
 func TestNoBootstrapProbeShipsAOneSecondTimeout(t *testing.T) {
+	checkProbeTimeouts(t, "resources", "resources/",
+		"raise it in the generator (values, or hack/probe-timeouts.py as its last step), not the rendered file")
 	root := "resources"
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() || !(strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") || strings.HasSuffix(path, ".tmpl")) {

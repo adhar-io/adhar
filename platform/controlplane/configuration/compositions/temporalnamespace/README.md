@@ -18,6 +18,7 @@ temporal package, fail-closed) refuses every other creator.
 | `<ns>` | RoleBinding `adhar-durable-approver` | `approverGroups` → ClusterRole `adhar-durable-approver` (the Project resolves Q-12) |
 | `<ns>` | Role + RoleBinding `adhar-interpreter` | jobs, pods, pods/log, the four workflow kinds + status, durableworkers — **no Secrets** |
 | adhar-system | SA, Password + ExternalSecret `temporal-w-<h>-interp`, Deployment `interp-<h>`, PodMonitor, CiliumNetworkPolicy, (KEDA) ScaledObject | the interpreter, only while wanted |
+| adhar-system | Deployment `interp-<h>-<b8>` + Job `tns-<h>-drained-<b8>` per previous build still draining | Pinned Worker Versioning (below) |
 
 The Namespace itself is never patched here; the Project composition stamps
 `adhar.io/project-uid` and `adhar.io/temporal-namespace` on the namespaces it
@@ -44,6 +45,37 @@ the `tns-<h>-drain` Job finds no open execution in either namespace
 The image is the `manager` container of `adhar-controller-manager` (the release
 the cluster runs). The KEDA ScaledObject ships with `minReplicaCount: 1` until
 V-23/V-28 are verified.
+
+## Pinned Worker Versioning (D-20, T6-4)
+
+Every interpreter registers as a version of the Worker Deployment
+`adhar-interpreter` in `<ns>.adhar`, and every run is **pinned** to the build it
+started on. The build id is the platform image's last path element with `:` and
+`@` made `-` (`ghcr.io/adhar-io/adhar:0.1.90` → `adhar-0.1.90`), set as
+`ADHAR_TEMPORAL_BUILD_ID` with `ADHAR_TEMPORAL_DEPLOYMENT_NAME` and
+`ADHAR_INTERPRETER_ROLE` (`platform/workflows/durable/versioning.go`).
+
+- `interp-<h>` is the **current** build: the worker, the request watcher, and,
+  once it polls, it makes its own version the deployment's Current Version
+  (`SetWorkerDeploymentCurrentVersion` is a namespace write, which its client
+  holds; the server refuses a version that is not polling yet). Its selector is
+  unchanged from before versioning (selectors are immutable).
+- When the image changes, the build the observed `interp-<h>` ran is kept as
+  `interp-<h>-<b8>` (`b8` = first 8 hex of sha256(build id), pods named
+  `adhar-interpreter-draining` so no selector overlaps), role **draining**: the
+  worker only — no watcher, never promotes itself — for the runs pinned to it.
+  A rollback makes the old build current again and keeps the newer one draining.
+- `tns-<h>-drained-<b8>` polls `temporal worker deployment describe-version`
+  every 5 minutes as the interpreter's own client and succeeds when the version
+  is `drained`, `inactive` (never current) or unknown to the server; its success
+  removes the draining Deployment and itself. Anything else, errors included,
+  waits. It is Ready from the start: a drain lasts as long as the longest pinned
+  run (continue-as-new keeps the pin), and the namespace is not unready meanwhile.
+- An observed interpreter without a build id predates versioning: its runs are
+  unversioned and follow the Current Version, so nothing is kept for them.
+- The PodMonitor and the CiliumNetworkPolicy select both roles by
+  `app.kubernetes.io/component: adhar-interpreter`. KEDA scales only the
+  current build; a draining build runs one pod.
 
 ## Not here
 

@@ -1,0 +1,10 @@
+# Which validation refused each `fail` row (hack/policy-test.sh).
+adhar-chaosengine-guardrails:
+  own-prod: ChaosEngine own-prod aims at the production environment shop-prod
+  other-project: ChaosEngine other-project from the game-day account of namespace shop aims at namespace cart-test
+  other-organisation: ChaosEngine other-organisation from the game-day account of namespace shop aims at namespace globex-shop-test
+  missing-namespace: ChaosEngine missing-namespace from the game-day account of namespace shop aims at namespace nowhere
+  platform-namespace: ChaosEngine platform-namespace from the game-day account of namespace shop aims at namespace adhar-system
+  home-namespace: ChaosEngine home-namespace from the game-day account of namespace shop aims at namespace shop
+  no-application: ChaosEngine no-application from the game-day account of namespace shop aims at namespace shop-test
+  wrong-project-label: ChaosEngine wrong-project-label from the game-day account of namespace shop aims at namespace shop-test

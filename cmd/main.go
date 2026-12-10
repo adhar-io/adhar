@@ -42,6 +42,7 @@ import (
 	events "adhar-io/adhar/cmd/events"
 	"adhar-io/adhar/cmd/fleet"
 	functioncmd "adhar-io/adhar/cmd/function"
+	gamedaycmd "adhar-io/adhar/cmd/gameday"
 	"adhar-io/adhar/cmd/get"
 	"adhar-io/adhar/cmd/gitops"
 	"adhar-io/adhar/cmd/health"
@@ -127,6 +128,7 @@ func init() {
 	apps.ApplicationCmd.GroupID = GroupDevelop
 	functioncmd.FunctionCmd.GroupID = GroupDevelop
 	batch.BatchCmd.GroupID = GroupDevelop
+	gamedaycmd.GameDayCmd.GroupID = GroupOperate
 	workflowcmd.WorkflowCmd.GroupID = GroupDevelop
 	pipeline.PipelineCmd.GroupID = GroupDevelop
 	gitops.GitOpsCmd.GroupID = GroupDevelop
@@ -196,6 +198,7 @@ func init() {
 		apps.ApplicationCmd,         // Apps command for application management
 		functioncmd.FunctionCmd,     // Function command for scale-to-zero workloads on Knative
 		batch.BatchCmd,              // Batch command: run, watch, stop, restart and hold the platform's batch jobs
+		gamedaycmd.GameDayCmd,       // GameDay command: plan, run and decide game days; the chaos safety lever
 		workflowcmd.WorkflowCmd,     // Workflow command: run, watch, approve, retry and stop Argo Workflows runs
 		push.PushCmd,                // Push command: runs new-service (Deployment + Service; app-ci builds)
 		dev.DevCmd,                  // Dev command: the inner loop — sync the working tree to a dev namespace

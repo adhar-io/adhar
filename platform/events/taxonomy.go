@@ -83,6 +83,52 @@ const (
 	TypeBatchScheduleMissed     = "io.adhar.batch.schedule.missed"
 	TypeBatchDeadlineEndangered = "io.adhar.batch.deadline.endangered"
 	TypeBatchDeadlineMissed     = "io.adhar.batch.deadline.missed"
+
+	// Workflows — runs and approvals of BOTH engines (design 0026 §7.4–§7.5,
+	// design 0029 §11.6). Argo Workflows runs are published by the console's
+	// recorder (it watches them; there is nothing in Go to publish from), and
+	// Temporal runs by the per-namespace interpreter, which also sets the
+	// `engine` extension. Subject `<ns>/<workflow>` (Argo) or `<ns>/<wid>/<rid>`
+	// (Temporal), `/<node>` appended for an approval. A run ends in exactly one
+	// of succeeded / failed / errored / stopped (Argo) or succeeded / failed /
+	// cancelled / terminated (Temporal: a cancel lets the workflow compensate, a
+	// terminate does not). The ids are deterministic so a recorder restart does
+	// not produce a second event: `sha256(uid:phase)[0:32]` for Argo,
+	// `sha256(rid:node:transition)[0:32]` for Temporal.
+	TypeWorkflowRunStarted        = "io.adhar.workflow.run.started"
+	TypeWorkflowRunSucceeded      = "io.adhar.workflow.run.succeeded"
+	TypeWorkflowRunFailed         = "io.adhar.workflow.run.failed"
+	TypeWorkflowRunErrored        = "io.adhar.workflow.run.errored"
+	TypeWorkflowRunStopped        = "io.adhar.workflow.run.stopped"
+	TypeWorkflowRunCancelled      = "io.adhar.workflow.run.cancelled"
+	TypeWorkflowRunTerminated     = "io.adhar.workflow.run.terminated"
+	TypeWorkflowApprovalRequested = "io.adhar.workflow.approval.requested"
+	TypeWorkflowApprovalDecided   = "io.adhar.workflow.approval.decided"
+	TypeWorkflowTemplatePublished = "io.adhar.workflow.template.published"
+
+	// Resilience — game days (design 0026 §8.9). Evidence, so its topic keeps
+	// ninety days. Subjects: `<ns>/<plan>` for a game day, `<ns>/<run>` for its
+	// report, `<ns>/<run>/<checkpoint>` for a checkpoint, `<env-ns>/<engine>`
+	// for a fault, `platform` for the safety lever.
+	TypeGameDayScheduled    = "io.adhar.resilience.gameday.scheduled"
+	TypeGameDayStarted      = "io.adhar.resilience.gameday.started"
+	TypeGameDayAborted      = "io.adhar.resilience.gameday.aborted"
+	TypeGameDayCompleted    = "io.adhar.resilience.gameday.completed"
+	TypeCheckpointRequested = "io.adhar.resilience.checkpoint.requested"
+	TypeCheckpointDecided   = "io.adhar.resilience.checkpoint.decided"
+	TypeFaultInjected       = "io.adhar.resilience.fault.injected"
+	TypeFaultReverted       = "io.adhar.resilience.fault.reverted"
+	TypeReportFinalized     = "io.adhar.resilience.report.finalized"
+	TypeSafetyLeverEngaged  = "io.adhar.resilience.safetylever.engaged"
+	TypeSafetyLeverReleased = "io.adhar.resilience.safetylever.released"
+)
+
+// The workflow engines an `io.adhar.workflow.*` event names in its `engine`
+// extension. Absent means Argo Workflows, which published before the
+// extension existed.
+const (
+	EngineArgo     = "argo"
+	EngineTemporal = "temporal"
 )
 
 // The topics. One per DOMAIN, not one per type: a consumer interested in
@@ -97,6 +143,10 @@ const (
 	TopicDelivery = "adhar.delivery"
 	TopicAI       = "adhar.ai"
 	TopicBatch    = "adhar.batch"
+	// Runs and approvals of both workflow engines.
+	TopicWorkflow = "adhar.workflow"
+	// Game days: evidence, kept ninety days.
+	TopicResilience = "adhar.resilience"
 )
 
 // Topics is every topic the platform publishes to, which the manifests must
@@ -104,7 +154,7 @@ const (
 // drift: a type routed to a topic that does not exist is accepted by the bridge
 // and then silently auto-created with the broker's defaults (one partition, the
 // broker's retention), which is not what any of these want.
-var Topics = []string{TopicPlatform, TopicCluster, TopicTenancy, TopicDelivery, TopicAI, TopicBatch}
+var Topics = []string{TopicPlatform, TopicCluster, TopicTenancy, TopicDelivery, TopicAI, TopicBatch, TopicWorkflow, TopicResilience}
 
 // TopicFor routes an event type to its topic by DOMAIN — the second segment of
 // the type. Deriving it rather than keeping a map means a new event type is

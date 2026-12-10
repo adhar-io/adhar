@@ -529,10 +529,12 @@ spec:
           httpGet:
             path: /ready
             port: http
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             path: /healthz
             port: http
+          timeoutSeconds: 3
         resources:
           limits:
             memory: 512Mi
@@ -626,10 +628,12 @@ spec:
           httpGet:
             path: /v1/policies
             port: http
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             path: /v1/policies
             port: http
+          timeoutSeconds: 3
         resources: {}
         volumeMounts:
         - name: config-file
@@ -711,10 +715,12 @@ spec:
           httpGet:
             path: /healthz
             port: http
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             path: /healthz
             port: http
+          timeoutSeconds: 3
         resources:
           limits:
             memory: 512Mi

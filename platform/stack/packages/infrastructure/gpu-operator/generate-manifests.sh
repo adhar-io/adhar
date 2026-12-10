@@ -50,3 +50,8 @@ with open(path, "w") as fh:
 print(f"dropped {len(hooks)} helm hook object(s); wave-annotated {n} of {len(docs)}")
 PY
 echo "rendered gpu-operator ${CHART_VERSION}"
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

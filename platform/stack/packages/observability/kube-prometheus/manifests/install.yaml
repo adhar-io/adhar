@@ -97424,7 +97424,29 @@ data:
     \ queue and waiting for nodes.\n      name: status_inqueue\n    - each:\n    \
     \    gauge:\n          nilIsZero: true\n          path:\n          - status\n\
     \          - running\n        type: Gauge\n      help: PodGroups running.\n  \
-    \    name: status_running\n"
+    \    name: status_running\n  - groupVersionKind:\n      group: workflows.adhar.io\n\
+    \      kind: DurableRun\n      version: v1alpha1\n    labelsFromPath:\n      name:\n\
+    \      - metadata\n      - name\n      namespace:\n      - metadata\n      - namespace\n\
+    \      phase:\n      - status\n      - phase\n    metricNamePrefix: kube_durablerun\n\
+    \    metrics:\n    - each:\n        info:\n          labelsFromPath:\n       \
+    \     uid:\n            - metadata\n            - uid\n        type: Info\n  \
+    \    help: One series per DurableRun; phase is empty until the interpreter acts\
+    \ on\n        it (D-40).\n      name: info\n  - groupVersionKind:\n      group:\
+    \ workflows.adhar.io\n      kind: DurableApproval\n      version: v1alpha1\n \
+    \   labelsFromPath:\n      name:\n      - metadata\n      - name\n      namespace:\n\
+    \      - metadata\n      - namespace\n      phase:\n      - status\n      - phase\n\
+    \    metricNamePrefix: kube_durableapproval\n    metrics:\n    - each:\n     \
+    \   info:\n          labelsFromPath:\n            uid:\n            - metadata\n\
+    \            - uid\n        type: Info\n      help: One series per DurableApproval;\
+    \ phase empty or Pending = not yet carried\n        out.\n      name: info\n \
+    \ - groupVersionKind:\n      group: workflows.adhar.io\n      kind: DurableRunAction\n\
+    \      version: v1alpha1\n    labelsFromPath:\n      name:\n      - metadata\n\
+    \      - name\n      namespace:\n      - metadata\n      - namespace\n      phase:\n\
+    \      - status\n      - phase\n    metricNamePrefix: kube_durablerunaction\n\
+    \    metrics:\n    - each:\n        info:\n          labelsFromPath:\n       \
+    \     uid:\n            - metadata\n            - uid\n        type: Info\n  \
+    \    help: One series per DurableRunAction; phase empty or Pending = not yet carried\n\
+    \        out.\n      name: info\n"
 
 ---
 apiVersion: v1
@@ -97703,6 +97725,15 @@ rules:
   resources:
   - podgroups
   - queues
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - workflows.adhar.io
+  resources:
+  - durableruns
+  - durableapprovals
+  - durablerunactions
   verbs:
   - list
   - watch
@@ -98517,6 +98548,7 @@ spec:
           httpGet:
             path: /api/health
             port: grafana
+          timeoutSeconds: 5
         resources:
           requests:
             cpu: 200m

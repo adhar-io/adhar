@@ -1,0 +1,4 @@
+# Which validation refused each `fail` row (hack/policy-test.sh).
+adhar-gameday-templates-crossplane-only:
+  gameday-checkout-basics: WorkflowTemplate gameday-checkout-basics belongs to a GameDay plan
+  gameday-monthly-resilience: CronWorkflow gameday-monthly-resilience belongs to a GameDay plan

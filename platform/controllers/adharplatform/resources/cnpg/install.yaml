@@ -21158,6 +21158,7 @@ spec:
             port: webhook-server
             scheme: HTTPS
           initialDelaySeconds: 3
+          timeoutSeconds: 3
         name: manager
         ports:
         - containerPort: 8080
@@ -21172,6 +21173,7 @@ spec:
             port: webhook-server
             scheme: HTTPS
           initialDelaySeconds: 3
+          timeoutSeconds: 3
         resources:
           limits:
             memory: 400Mi
@@ -21195,6 +21197,7 @@ spec:
             port: webhook-server
             scheme: HTTPS
           periodSeconds: 5
+          timeoutSeconds: 3
         volumeMounts:
         - mountPath: /controller
           name: scratch-data

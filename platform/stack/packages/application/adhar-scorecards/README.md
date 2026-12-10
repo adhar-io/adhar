@@ -95,6 +95,32 @@ and the detail says so, and no schedule is called stopped (a healthy job's kept
 runs are gone after their TTL too). A batch application serves nothing, so
 `httproute_exposed`, `load_test` and `chaos_pod_delete` do not apply to it.
 
+### Durable workflows (Temporal)
+
+An application whose environment namespaces run durable workflows (design
+0029 §11.7) earns up to seven more signals. They are computed apart from the
+main scorer by the `adhar-scorecard-temporal` CronJob
+(`manifests/temporal-signals.yaml`, at :25 and :55) and written to ConfigMap
+`adhar-scorecards-temporal` as `{generatedAt, prometheus, byNs: {<namespace>:
+[signal...]}}`, each signal already in the scorer's shape. A namespace with no
+DurableWorkflow and no DurableWorker has NO entry, so an application that uses
+no Temporal gets no signal rather than a zero. The job holds no Temporal
+credential: it reads the Kubernetes objects and the platform Prometheus.
+
+| Signal | Category | Passes when |
+|---|---|---|
+| `durable_failure_ratio` | reliability | failed + timed-out runs are at most 5% of the runs that closed in 7 days (server metrics `workflow_success/failed/timeout`, by `temporal_namespace`) |
+| `durable_nondeterminism` | reliability | no `NonDeterminismError` workflow-task failure in 7 days on any DurableWorker (SDK metric `temporal_workflow_task_execution_failed`) |
+| `durable_steps_bounded` | operations | every container, script and http step has `activeDeadlineSeconds`, or its definition a `defaults.timeout` (retries are always bounded: an unset limit is 0) |
+| `durable_schedules_active` | operations | no declared schedule has been paused for more than 7 days |
+| `durable_no_terminate` | operations | prod namespaces only: no `terminate` DurableRunAction in 30 days |
+| `durable_worker_metrics` | observability | every DurableWorker's pods export SDK metrics (`up == 1` on its PodMonitor job `<ns>/<name>-temporal`) |
+| `durable_compensation` | resilience | each definition that calls out (http steps or Argo delegations) compensates at least one task |
+
+A signal that needs Prometheus is not applicable while Prometheus does not
+answer, so a monitoring outage never lowers a grade. The scorer merges
+`byNs[<environment namespace>]` into each environment's signals.
+
 ## Grades
 
 | Grade | Score |
@@ -145,6 +171,7 @@ badge colours).
 | `manifests/scorecard-crd-and-samples.yaml` | Tunable weights + grade thresholds (`adhar-scorecard-config`) |
 | `manifests/scorer-cronjob.yaml` | The `score.sh` script ConfigMap + `adhar-scorecard-scorer` CronJob |
 | `manifests/console-integration.yaml` | Backstage annotation contract, proxy/TechInsights config, badge colours |
+| `manifests/temporal-signals.yaml` | Durable-workflow signals: script ConfigMap, read-only RBAC, `adhar-scorecard-temporal` CronJob writing `adhar-scorecards-temporal` |
 
 ## Running it by hand
 

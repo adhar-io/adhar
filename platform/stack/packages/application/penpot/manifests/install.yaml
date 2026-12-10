@@ -260,6 +260,7 @@ spec:
               path: /readyz
               port: http
             periodSeconds: 10
+            timeoutSeconds: 5
       volumes:
       - name: app-data
         emptyDir: {}

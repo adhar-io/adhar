@@ -183,9 +183,11 @@ spec:
             httpGet: {path: /health, port: http}
             periodSeconds: 15
             failureThreshold: 160   # first start downloads 28 GB and compiles kernels
+            timeoutSeconds: 5
           readinessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 10
+            timeoutSeconds: 5
           resources:
             requests:
               cpu: "4"

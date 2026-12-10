@@ -19,3 +19,8 @@ python3 post-render.py "${INSTALL_YAML}"
 # NOTE: manifests/dependencies.yaml (in-namespace Postgres + Valkey),
 # manifests/httproute.yaml.tmpl and manifests/console-token.yaml (the console's
 # API token) are static and intentionally NOT regenerated here.
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 5 "${INSTALL_YAML}"

@@ -235,7 +235,8 @@ var k2Bootstrap = regexp.MustCompile(`(adhar-kafka|%s)-kafka-bootstrap\.adhar-sy
 // only its pods can reach). kafka-ui shipped pointing at a Service that never
 // existed; the same scan catches a client nobody migrated.
 func TestEveryKafkaClientInTheStackAuthenticates(t *testing.T) {
-	saslMarkers := []string{"scram-sha-512", "SASL_PLAINTEXT", "SASL_SSL", "authType\n", "saslMechanism"}
+	// Argo Events spells the mechanism in capitals (`mechanism: SCRAM-SHA-512`).
+	saslMarkers := []string{"scram-sha-512", "SCRAM-SHA-512", "SASL_PLAINTEXT", "SASL_SSL", "authType\n", "saslMechanism"}
 	seen := 0
 	for _, root := range []string{stackPackagesDir(t), filepath.Join(controlPlaneDir(t), "compositions")} {
 		_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
@@ -321,7 +322,7 @@ func TestThePlatformKafkaUsersHoldOnlyTheirOwnGrants(t *testing.T) {
 	if bridge == nil || users["adhar-kafka-ui"] == nil {
 		t.Fatalf("users.yaml declares %v; want adhar-events-bridge and adhar-kafka-ui", users)
 	}
-	var topics []string
+	var topics, groups []string
 	for _, a := range k2ACLs(t, bridge) {
 		if a.Type != "allow" {
 			continue
@@ -333,9 +334,12 @@ func TestThePlatformKafkaUsersHoldOnlyTheirOwnGrants(t *testing.T) {
 			}
 			topics = append(topics, a.Name)
 		case "group":
-			if a.Name != "adhar-" || a.Pattern != "prefix" {
+			// Exactly the readers' prefixes: a bare `adhar-` also covers every
+			// Argo Events Sensor's group (`adhar-system-<sensor>`).
+			if (a.Name != "adhar-cli-" && a.Name != "adhar-console-") || a.Pattern != "prefix" {
 				t.Errorf("the bridge holds group %s %q; its readers' groups are adhar-cli-* and adhar-console-*", a.Pattern, a.Name)
 			}
+			groups = append(groups, a.Name)
 		default:
 			t.Errorf("the bridge holds %s %q", a.Resource, a.Name)
 		}
@@ -344,6 +348,10 @@ func TestThePlatformKafkaUsersHoldOnlyTheirOwnGrants(t *testing.T) {
 				t.Errorf("the bridge may %s %s %q", op, a.Resource, a.Name)
 			}
 		}
+	}
+	sort.Strings(groups)
+	if got := strings.Join(groups, ","); got != "adhar-cli-,adhar-console-" {
+		t.Errorf("the bridge's readers hold groups [%s]; want both adhar-cli- (the CLI) and adhar-console- (the Console), or one of them cannot read", got)
 	}
 	sort.Strings(topics)
 	want := append([]string(nil), events.Topics...)

@@ -468,6 +468,13 @@ packages:
     namespace: "adhar-system"
     category: "application"
     manifestPath: "application/argo-workflows/manifests/platform"
+  # argo-workflows-triggers: the platform-event relay (docs/design/0026 §7.3). Off
+  # locally: it needs argo-events and kafka-operator, which are off here too.
+  - name: "argo-workflows-triggers"
+    enabled: "false"
+    namespace: "adhar-system"
+    category: "application"
+    manifestPath: "application/argo-workflows/manifests/triggers"
   # temporal: the durable workflow engine (docs/design/0029). Opt-in (D-30, Q-6).
   - name: "temporal"
     enabled: "false"

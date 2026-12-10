@@ -15691,12 +15691,14 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 30
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /ready
               port: http
             initialDelaySeconds: 10
             periodSeconds: 30
+            timeoutSeconds: 5
           securityContext: 
             allowPrivilegeEscalation: false
             capabilities:

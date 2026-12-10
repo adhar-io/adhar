@@ -20,3 +20,8 @@ sed -i.bak -e 's#cert-manager.io/inject-ca-from: kamaji-system/#cert-manager.io/
 
 # The Issuer's sync wave, which the chart cannot set. Keep last.
 python3 post-render.py "${INSTALL_YAML}"
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

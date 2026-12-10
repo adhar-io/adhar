@@ -86,5 +86,10 @@ if [ ${#CA_ARGS[@]} -gt 0 ] && ! grep -q "ca.crt: $CA_CRT\$" "$TMP"; then
 fi
 
 cp "$TMP" "$INSTALL_YAML"
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoBootstrapProbeShipsAOneSecondTimeout). Idempotent.
+python3 "$HACK_DIR/../probe-timeouts.py" --seconds 5 "$INSTALL_YAML"
 echo "Cilium manifest updated to version $CILIUM_VERSION (rendered for Kubernetes $KUBE_VERSION)."
 echo "Now run generate-clustermesh.sh: clustermesh.yaml is rendered from the same chart version."

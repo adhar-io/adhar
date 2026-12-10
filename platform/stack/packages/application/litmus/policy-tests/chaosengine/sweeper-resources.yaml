@@ -1,0 +1,21 @@
+# The controller manager's chaos sweeper (platform/controllers/chaos, design
+# 0026 §8.5) stopping a game-day engine while the safety lever is engaged: an
+# UPDATE that sets engineState stop. Abort layer 4 depends on this never being
+# refused — the lever validation applies to engines STARTING, nothing else.
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: stopping-gameday
+  namespace: adhar-system
+  labels: {adhar.io/chaos-gameday: checkout-basics, adhar.io/gameday-run: checkout-basics-x7k2p, adhar.io/application: checkout, adhar.io/project: shop}
+  annotations: {adhar.io/gameday-namespace: shop}
+spec:
+  engineState: stop
+  chaosServiceAccount: k8s-chaos-admin
+  annotationCheck: "false"
+  appinfo: {appns: shop-test, applabel: adhar.io/application=checkout, appkind: ""}
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env: [{name: TOTAL_CHAOS_DURATION, value: "60"}]

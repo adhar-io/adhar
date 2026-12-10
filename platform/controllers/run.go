@@ -11,6 +11,7 @@ import (
 	"adhar-io/adhar/platform/controllers/adharplatform"
 	"adhar-io/adhar/platform/controllers/autoscaler"
 	batchobserver "adhar-io/adhar/platform/controllers/batch"
+	"adhar-io/adhar/platform/controllers/chaos"
 	"adhar-io/adhar/platform/controllers/custompackage"
 	"adhar-io/adhar/platform/controllers/dataplane"
 	"adhar-io/adhar/platform/events"
@@ -157,6 +158,17 @@ func RunControllers(
 		}
 		if err := observer.SetupWithManager(mgr); err != nil {
 			logger.Error(err, "unable to create batch observer")
+		}
+	}
+
+	// The chaos sweeper (design 0026 §8.5): stops stranded game-day faults and
+	// enforces the chaos safety lever even when every guard pod is gone. Only in
+	// the long-running manager, leader-elected; it polls with a dynamic client
+	// and starts no informer, so a cluster without Litmus or Argo Workflows
+	// cannot fail the cache sync. Its own publisher (source chaos-sweeper).
+	if !exitOnSync {
+		if err := chaos.SetupWithManager(mgr, events.NewFromEnv(cfg.Host, "chaos-sweeper")); err != nil {
+			logger.Error(err, "unable to create chaos sweeper")
 		}
 	}
 

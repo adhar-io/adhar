@@ -291,6 +291,30 @@ rules:
     resources: ["clusterroles"]
     resourceNames: ["adhar-workflow-executor", "adhar-workflow-launcher"]
     verbs: ["bind"]
+  # Each Environment binds its team's Argo SSO accounts (compositions/env, W5
+  # SSO delegation, design 0026): the team operator role and the viewer role
+  # (application/argo-workflows manifests/platform/sso.yaml). The provider holds
+  # neither (pods delete, secrets get on adhar-workflow-artifacts, every Argo
+  # kind), so every team's argo-sso-* RoleBinding would be refused. By name.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["adhar-argo-team-operator", "adhar-argo-viewer"]
+    verbs: ["bind"]
+  # Game days (design 0026 §8.5, G1): each Project binds its adhar-gameday
+  # ServiceAccount to the litmus package's Role adhar-system/adhar-gameday-engines
+  # (RoleBinding adhar-gameday-engines-<project>). The provider holds no
+  # litmuschaos.io rights, so the binding needs `bind`, pinned to that Role.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles"]
+    resourceNames: ["adhar-gameday-engines"]
+    verbs: ["bind"]
+  # ...and the game-day Roles the Project composes grant Leases (the chaos lock
+  # lives in the target environment's namespace; the guard heartbeats one in the
+  # home namespace). A creator may grant only what it holds, so the provider
+  # holds Leases too.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Where Volcano runs, a Team composes its three leaf queues and a ClusterRole +
   # ClusterRoleBinding giving its group `get` on exactly those (compositions/team,
   # design 0025 §4.3). All three kinds are cluster-scoped and the names are per team,

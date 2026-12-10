@@ -126,9 +126,11 @@ spec:
             httpGet: {path: /health, port: http}
             periodSeconds: 15
             failureThreshold: 120   # first start downloads the weights
+            timeoutSeconds: 5
           readinessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 10
+            timeoutSeconds: 5
           resources:
             # Six of the node's eight CPUs: generation speed on CPU is linear
             # in cores, and this is the only thing on the platform that turns

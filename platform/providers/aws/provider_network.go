@@ -1831,17 +1831,23 @@ func (p *Provider) deleteVPCAndGateway(ctx context.Context, clusterName string, 
 		return nil
 	}
 
+	var failed []string
 	// First, detach and delete Internet Gateways
 	for _, igw := range igws {
 		log.Printf("   Detaching and deleting Internet Gateway %s...\n", igw)
 
-		// Find VPC this IGW is attached to
+		// Find VPC this IGW is attached to. A detach is refused while a public
+		// address is still mapped in the VPC (a load balancer being released),
+		// so it is retried rather than given up on the first refusal.
 		for _, vpc := range vpcs {
-			_, err := p.ec2Client.DetachInternetGateway(ctx, &ec2.DetachInternetGatewayInput{
-				InternetGatewayId: aws.String(igw),
-				VpcId:             aws.String(vpc),
+			err := retryOnDependency(ctx, dependencyAttempts, dependencyBackoff, func() error {
+				_, err := p.ec2Client.DetachInternetGateway(ctx, &ec2.DetachInternetGatewayInput{
+					InternetGatewayId: aws.String(igw),
+					VpcId:             aws.String(vpc),
+				})
+				return err
 			})
-			if err != nil {
+			if err != nil && !strings.Contains(err.Error(), "Gateway.NotAttached") {
 				log.Printf("Warning: Failed to detach Internet Gateway %s from VPC %s: %v", igw, vpc, err)
 			}
 		}
@@ -1851,6 +1857,7 @@ func (p *Provider) deleteVPCAndGateway(ctx context.Context, clusterName string, 
 		})
 		if err != nil {
 			log.Printf("Warning: Failed to delete Internet Gateway %s: %v", igw, err)
+			failed = append(failed, fmt.Sprintf("internet gateway %s: %v", igw, err))
 		}
 	}
 
@@ -1866,11 +1873,15 @@ func (p *Provider) deleteVPCAndGateway(ctx context.Context, clusterName string, 
 		err = p.deleteVPCWithRetry(ctx, vpc)
 		if err != nil {
 			log.Printf("Warning: Failed to delete VPC %s: %v", vpc, err)
+			failed = append(failed, fmt.Sprintf("VPC %s: %v", vpc, err))
 		} else {
 			log.Printf("   ● Successfully deleted VPC %s\n", vpc)
 		}
 	}
 
+	if len(failed) > 0 {
+		return fmt.Errorf("%s", strings.Join(failed, "; "))
+	}
 	return nil
 }
 

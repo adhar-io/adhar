@@ -1491,6 +1491,7 @@ spec:
           periodSeconds: 2
           successThreshold: 1
           initialDelaySeconds: 5
+          timeoutSeconds: 5
         livenessProbe:
           httpGet:
             host: "127.0.0.1"
@@ -2416,6 +2417,7 @@ spec:
             failureThreshold: 20
             # Retry more frequently at startup so that it can be considered started more quickly.
             periodSeconds: 3
+            timeoutSeconds: 5
           volumeMounts:
           - name: tmp-volume
             mountPath: /tmp
@@ -2517,10 +2519,12 @@ spec:
           httpGet:
             path: /healthz
             port: http
+          timeoutSeconds: 5
         readinessProbe:
           httpGet:
             path: /
             port: http
+          timeoutSeconds: 5
         volumeMounts:
         - name: hubble-ui-nginx-conf
           mountPath: /etc/nginx/conf.d/default.conf

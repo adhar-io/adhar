@@ -967,7 +967,7 @@ func (v *volcanoSuite) scaleUpsFor(ctx context.Context, since time.Time, gang st
 // partitioned criteria skip, saying which tasks they wait for.
 func (v *volcanoSuite) scaffoldPartitioned(t *testing.T) {
 	vc := v.e.vc
-	tpl, err := ensureApp(t, v.e, appSpec{Name: vc.App, Templates: vc.Templates, Phase2: true,
+	tpl, err := ensureApp(t, v.e, appSpec{Name: vc.App, Templates: vc.Templates, Phase2: true, Reuse: vc.Reuse,
 		Params: []string{"--param", "batchMode=cron", "--param", "schedule=" + v.e.cfg.Schedule, "--param", "timeZone=UTC",
 			"--param", "description=adhar batch e2e partitioned"}})
 	if _, ok := err.(errNoTemplate); ok {
@@ -1065,8 +1065,8 @@ func (v *volcanoSuite) managerEndsWorkers(t *testing.T) {
 			case "worker":
 				if at, ok := endedAt(p); ok {
 					workerSeen[p.Name] = at
-				} else if p.DeletionTimestamp != nil {
-					workerSeen[p.Name] = p.DeletionTimestamp.Time
+				} else if at, ok := DeletionRequestedAt(p); ok {
+					workerSeen[p.Name] = at
 				} else {
 					alive++
 				}
@@ -1125,16 +1125,26 @@ func (v *volcanoSuite) killWorker(t *testing.T) {
 
 	pods, err := v.gangPods(v.ctx, devNS, name)
 	require.NoError(t, err)
-	var worker *corev1.Pod
+	// Every running worker, not the first: Spring Batch does not record which
+	// worker holds a partition, and killing one that held none let the manager
+	// and the other worker finish the run inside the gang's 120 s graceful
+	// release, so nothing was left to resume (EKS, 2026-12-10).
+	var killed []string
 	for i := range pods {
 		if RoleOf(pods[i]) == "worker" && pods[i].Status.Phase == corev1.PodRunning {
-			worker = &pods[i]
-			break
+			require.NoError(t, s.c.KillBatchContainer(v.ctx, pods[i]))
+			killed = append(killed, pods[i].Name)
 		}
 	}
-	require.NotNil(t, worker, "no running worker%s", v.describeGang(v.ctx, devNS, name))
-	require.NoError(t, s.c.KillBatchContainer(v.ctx, *worker))
-	t.Logf("SIGKILLed worker %s", worker.Name)
+	require.NotEmpty(t, killed, "no running worker%s", v.describeGang(v.ctx, devNS, name))
+	t.Logf("SIGKILLed workers %v", killed)
+	// A SIGKILL from a node pod takes seconds to land; a run that finished in
+	// that time leaves nothing to resume, which is the harness's fault, not the
+	// platform's (EKS, 2026-12-10: 50000 rows in 11 s, the kill 4 s too late).
+	if l, err := s.c.Ledger(v.ctx, devNS, s.cfg.App, identity); err == nil && len(l.Completed()) > 0 {
+		require.FailNow(t, "the run completed before the SIGKILL landed",
+			"nothing was left to resume; raise ADHAR_E2E_BATCH_ITEMS (now %d) so a run outlasts the kill", s.cfg.Items)
+	}
 
 	rctx, rcancel := v.budget(v.e.cfg.Run)
 	defer rcancel()
@@ -1224,28 +1234,37 @@ func (v *volcanoSuite) removeVolcano(t *testing.T) {
 	require.NoError(t, err)
 	app, err := TrackingApp(desc.Annotations)
 	require.NoError(t, err)
-	appset, err := v.c.DC.Resource(appSetGVR).Namespace(e2e.PlatformNamespace).Get(ctx, e2e.PlatformAppSet, metav1.GetOptions{})
+	// The ApplicationSet that generated that Application: helm-charts-local on
+	// Kind, helm-charts-production on a production-profile cluster.
+	argoApp, err := v.c.DC.Resource(argoAppGVR).Namespace(e2e.PlatformNamespace).Get(ctx, app, metav1.GetOptions{})
+	require.NoError(t, err, "Application %s, which manages the descriptor", app)
+	appsetName, err := OwningAppSet(argoApp)
+	require.NoError(t, err)
+	appset, err := v.c.DC.Resource(appSetGVR).Namespace(e2e.PlatformNamespace).Get(ctx, appsetName, metav1.GetOptions{})
 	require.NoError(t, err)
 	element, err := ElementForApplication(appset, app)
 	require.NoError(t, err)
 	require.Contains(t, []string{"adhar-batch-volcano", "volcano"}, element,
 		"the descriptor is managed by %s, which carries more than Volcano: it must ship in the Volcano elements (FU-13) for A2.10 to remove it alone", element)
+	if reason := RemovalUnsafe(element, v.e.cfg.SkipUp); reason != "" {
+		t.Skip(reason)
+	}
 
 	// The BatchJobs, as they are before; nothing below may edit them.
-	jobs := map[string]int64{}
+	jobs := map[string]string{}
 	apps := []string{v.e.cfg.App}
 	if v.part != nil {
 		apps = append(apps, vc.App)
 	}
 	for _, a := range apps {
 		if bj, err := v.c.DC.Resource(batchJobGVR).Namespace(devNS).Get(ctx, a, metav1.GetOptions{}); err == nil {
-			jobs[a] = bj.GetGeneration()
+			jobs[a] = DeclaredSpec(bj)
 		}
 	}
 	require.NotEmpty(t, jobs, "no BatchJob to watch fall back: the Phase-1 app was never scaffolded")
 
 	patch := func(on bool) error {
-		cur, err := v.c.DC.Resource(appSetGVR).Namespace(e2e.PlatformNamespace).Get(context.Background(), e2e.PlatformAppSet, metav1.GetOptions{})
+		cur, err := v.c.DC.Resource(appSetGVR).Namespace(e2e.PlatformNamespace).Get(context.Background(), appsetName, metav1.GetOptions{})
 		if err != nil {
 			return err
 		}
@@ -1253,7 +1272,7 @@ func (v *volcanoSuite) removeVolcano(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = v.c.DC.Resource(appSetGVR).Namespace(e2e.PlatformNamespace).Patch(context.Background(), e2e.PlatformAppSet, types.JSONPatchType, p, metav1.PatchOptions{})
+		_, err = v.c.DC.Resource(appSetGVR).Namespace(e2e.PlatformNamespace).Patch(context.Background(), appsetName, types.JSONPatchType, p, metav1.PatchOptions{})
 		return err
 	}
 	// The ApplicationSet is itself under GitOps: its owner Application would
@@ -1267,12 +1286,12 @@ func (v *volcanoSuite) removeVolcano(t *testing.T) {
 		require.NoError(t, err)
 		if hold != nil {
 			_, err = argoApps.Patch(ctx, AppSetOwner, types.JSONPatchType, hold, metav1.PatchOptions{})
-			require.NoError(t, err, "hold the automated sync of %s, which owns ApplicationSet %s", AppSetOwner, e2e.PlatformAppSet)
+			require.NoError(t, err, "hold the automated sync of %s, which owns ApplicationSet %s", AppSetOwner, appsetName)
 		}
 	} else if !apierrors.IsNotFound(err) {
 		require.NoError(t, err, "Application %s", AppSetOwner)
 	}
-	require.NoError(t, patch(false), "switch off %s in ApplicationSet %s", element, e2e.PlatformAppSet)
+	require.NoError(t, patch(false), "switch off %s in ApplicationSet %s", element, appsetName)
 	restored := false
 	restore := func() {
 		if restored {
@@ -1330,10 +1349,10 @@ func (v *volcanoSuite) removeVolcano(t *testing.T) {
 				fmt.Sprintf("status.scheduler %q, template %v, %s", scheduler, problems, why), nil
 		}))
 	}
-	for a, gen := range jobs {
+	for a, declared := range jobs {
 		bj, err := v.c.DC.Resource(batchJobGVR).Namespace(devNS).Get(ctx, a, metav1.GetOptions{})
 		require.NoError(t, err)
-		assert.Equal(t, gen, bj.GetGeneration(), "BatchJob %s was edited: A2.10 is 'no manual edits'", a)
+		assert.Equal(t, declared, DeclaredSpec(bj), "BatchJob %s was edited: A2.10 is 'no manual edits'", a)
 	}
 
 	// A run completes on the native path, the partitioned one without a gang.

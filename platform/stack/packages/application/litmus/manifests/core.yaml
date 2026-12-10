@@ -3191,7 +3191,7 @@ spec:
       serviceAccountName: litmus
       containers:
       - name: chaos-operator
-        image: litmuschaos.docker.scarf.sh/litmuschaos/chaos-operator:3.31.0
+        image: litmuschaos.docker.scarf.sh/litmuschaos/chaos-operator:3.33.0
         imagePullPolicy: Always
         command:
         - chaos-operator
@@ -3199,7 +3199,7 @@ spec:
         - -leader-elect=true
         env:
         - name: CHAOS_RUNNER_IMAGE
-          value: litmuschaos.docker.scarf.sh/litmuschaos/chaos-runner:3.31.0
+          value: litmuschaos.docker.scarf.sh/litmuschaos/chaos-runner:3.33.0
         - name: WATCH_NAMESPACE
           value: null
         - name: POD_NAME

@@ -1794,6 +1794,7 @@ spec:
             port: 8081
           initialDelaySeconds: 15
           periodSeconds: 20
+          timeoutSeconds: 3
         name: manager
         readinessProbe:
           httpGet:
@@ -1801,6 +1802,7 @@ spec:
             port: 8081
           initialDelaySeconds: 5
           periodSeconds: 10
+          timeoutSeconds: 3
         resources:
           limits:
             cpu: 500m

@@ -63,4 +63,5 @@ spec:
               host: 127.0.0.1
               port: 8443
             periodSeconds: 10
+            timeoutSeconds: 3
       restartPolicy: Always

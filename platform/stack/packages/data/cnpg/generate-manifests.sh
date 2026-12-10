@@ -18,5 +18,11 @@ helm repo add cnpg https://cloudnative-pg.github.io/charts --force-update
 helm repo update cnpg
 helm template --namespace adhar-system cnpg cnpg/cloudnative-pg -f values.yaml --version ${CHART_VERSION} --kube-version 1.31.0 --include-crds >>${INSTALL_YAML}
 
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Before the copy, so the
+# bootstrap copy carries it too; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"
+
 cp "${INSTALL_YAML}" "${CONTROLLER_COPY}"
 echo "wrote ${INSTALL_YAML} and ${CONTROLLER_COPY}"

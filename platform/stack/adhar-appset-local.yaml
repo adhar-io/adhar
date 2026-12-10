@@ -572,6 +572,13 @@ spec:
             namespace: "adhar-system"
             category: "application"
             manifestPath: "application/argo-workflows/manifests/platform"
+          # argo-workflows-triggers: the platform-event relay (docs/design/0026 §7.3). Off
+          # locally: it needs argo-events and kafka-operator, which are off here too.
+          - name: "argo-workflows-triggers"
+            enabled: "false"
+            namespace: "adhar-system"
+            category: "application"
+            manifestPath: "application/argo-workflows/manifests/triggers"
           # temporal: the durable workflow engine beside Argo Workflows
           # (docs/design/0029). Opt-in locally (Q-6: ~0.4 CPU idle for the
           # engine); on in production since T1 acceptance.
@@ -944,6 +951,16 @@ spec:
           name: trivy-operator-trivy-config
           jqPathExpressions:
             - '.data["trivy.ignoreFile"]'
+        # The chaos safety lever and game-day caps (application/litmus,
+        # chaos-settings.yaml) are runtime state: the console (PUT
+        # /api/gamedays/safety) and `adhar gameday safety` write them as the
+        # person. Self-heal must never release an engaged lever.
+        # Guard: TestChaosSettingsAreNotSelfHealed.
+        - group: ""
+          kind: ConfigMap
+          name: adhar-chaos-settings
+          jsonPointers:
+            - /data
         # A claim's storage class is IMMUTABLE — a PVC's spec.storageClassName,
         # and a StatefulSet's volumeClaimTemplates. When a package moves a store
         # to another class (RustFS, the Harbor registry and Loki moved to

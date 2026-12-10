@@ -1,0 +1,115 @@
+# The platform-event relay, part 1: read the event topics teams may subscribe
+# to (docs/design/0026 §7.3) and put each event on the Argo Events bus.
+#
+# One source per topic: a Kafka EventSource reads exactly one topic. Each has
+# its own consumer group `_adhar-workflow-relay.<domain>` (KafkaUser
+# adhar-workflow-relay holds that prefix and READ on these six topics, nothing
+# else), starts from the NEWEST offset so a first install does not replay two
+# weeks of history into every binding, and parses the record as JSON: the
+# platform publishes CloudEvents in structured mode, so the record value IS the
+# event (platform/events/CONTRACT.md).
+#
+# Not relayed: adhar.cluster and adhar.ai. Cluster events concern no project
+# and agent-run events are the runtime's own business; a team that needs one
+# asks for it here, which is a platform change and a review.
+apiVersion: argoproj.io/v1alpha1
+kind: EventSource
+metadata:
+  name: adhar-platform-bus
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: triggers
+  annotations:
+    # How this client authenticates to adhar-kafka (users.yaml); Argo Events
+    # spells the mechanism in capitals below.
+    adhar.io/kafka-authentication: scram-sha-512
+    argocd.argoproj.io/sync-wave: "20"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  eventBusName: default
+  replicas: 1
+  template:
+    container:
+      resources:
+        requests: {cpu: 10m, memory: 64Mi}
+        limits: {memory: 256Mi}
+  kafka:
+    # packages synced and degraded, releases promoted
+    delivery:
+      url: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094
+      topic: adhar.delivery
+      jsonBody: true
+      consumerGroup:
+        groupName: _adhar-workflow-relay.delivery
+        oldest: false
+        rebalanceStrategy: range
+      sasl:
+        mechanism: SCRAM-SHA-512
+        userSecret: {name: adhar-workflow-relay-kafka, key: user}
+        passwordSecret: {name: adhar-workflow-relay-kafka, key: password}
+    # the platform's own components becoming ready or failing
+    platform:
+      url: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094
+      topic: adhar.platform
+      jsonBody: true
+      consumerGroup:
+        groupName: _adhar-workflow-relay.platform
+        oldest: false
+        rebalanceStrategy: range
+      sasl:
+        mechanism: SCRAM-SHA-512
+        userSecret: {name: adhar-workflow-relay-kafka, key: user}
+        passwordSecret: {name: adhar-workflow-relay-kafka, key: password}
+    # organisations, teams and projects created or removed
+    tenancy:
+      url: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094
+      topic: adhar.tenancy
+      jsonBody: true
+      consumerGroup:
+        groupName: _adhar-workflow-relay.tenancy
+        oldest: false
+        rebalanceStrategy: range
+      sasl:
+        mechanism: SCRAM-SHA-512
+        userSecret: {name: adhar-workflow-relay-kafka, key: user}
+        passwordSecret: {name: adhar-workflow-relay-kafka, key: password}
+    # workflow runs and approvals (the console's recorder)
+    workflow:
+      url: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094
+      topic: adhar.workflow
+      jsonBody: true
+      consumerGroup:
+        groupName: _adhar-workflow-relay.workflow
+        oldest: false
+        rebalanceStrategy: range
+      sasl:
+        mechanism: SCRAM-SHA-512
+        userSecret: {name: adhar-workflow-relay-kafka, key: user}
+        passwordSecret: {name: adhar-workflow-relay-kafka, key: password}
+    # game days, checkpoints and their reports
+    resilience:
+      url: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094
+      topic: adhar.resilience
+      jsonBody: true
+      consumerGroup:
+        groupName: _adhar-workflow-relay.resilience
+        oldest: false
+        rebalanceStrategy: range
+      sasl:
+        mechanism: SCRAM-SHA-512
+        userSecret: {name: adhar-workflow-relay-kafka, key: user}
+        passwordSecret: {name: adhar-workflow-relay-kafka, key: password}
+    # batch runs, holds, missed slots and deadlines
+    batch:
+      url: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094
+      topic: adhar.batch
+      jsonBody: true
+      consumerGroup:
+        groupName: _adhar-workflow-relay.batch
+        oldest: false
+        rebalanceStrategy: range
+      sasl:
+        mechanism: SCRAM-SHA-512
+        userSecret: {name: adhar-workflow-relay-kafka, key: user}
+        passwordSecret: {name: adhar-workflow-relay-kafka, key: password}

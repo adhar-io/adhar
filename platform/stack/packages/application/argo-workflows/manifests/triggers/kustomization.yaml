@@ -1,0 +1,12 @@
+# The platform-event relay (docs/design/0026 §7.3): ApplicationSet element
+# `argo-workflows-triggers`, production only — it needs argo-events (the bus,
+# application/argo-events/manifests/eventbus.yaml) and kafka-operator (the
+# topics and KafkaUsers in data/kafka-operator/manifests), which are
+# production-only.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - rbac.yaml
+  - kafkatopics.yaml
+  - eventsource.yaml
+  - sensor.yaml

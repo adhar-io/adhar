@@ -302,6 +302,13 @@ func (r *AdharPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		}
 	}
 
+	// Best effort: a failed retry must not hold the rest of the reconcile.
+	if localBuild.Status.Gitea.Available {
+		if _, err := r.retryGiteaTokenJob(ctx, &localBuild); err != nil {
+			logger.Error(err, "retrying the Gitea admin token Job")
+		}
+	}
+
 	// The clustermesh-apiserver is opt-in and is typically switched on long
 	// after the foundation is installed — the block above only runs while
 	// ArgoCD/Gateway/Gitea are still missing, so reconciling it there would

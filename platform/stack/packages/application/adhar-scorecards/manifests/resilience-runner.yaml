@@ -20,6 +20,12 @@
 #   5. live SLO: p95 latency and 5xx ratio over 24 h from Prometheus, read from
 #      the most-promoted environment that actually served traffic.
 #
+# ONE CHAOS ACTOR PER ENVIRONMENT (design 0026 §8.6). While the chaos safety
+# lever is engaged, or a game day holds Lease `adhar-chaos-lock` in the
+# environment, the hourly run skips the application (recorded under
+# `.skipped`, previous evidence kept) and the gate waits up to
+# `chaos_lock_wait_seconds` (20 min) and then fails closed.
+#
 # An application is retested when its image changes or its evidence is older
 # than `runner_max_age_hours`; at most `runner_apps_per_run` per run, oldest
 # evidence first, so a large fleet is covered over several runs instead of one
@@ -152,6 +158,9 @@ data:
     CHAOS_EXPERIMENTS="$(readcfg chaos_experiments pod-delete,pod-network-latency,pod-cpu-hog)"
     NET_LATENCY_MS="$(readcfg chaos_network_latency_ms 300)"
     SLO_DEFAULT="$(readcfg slo_availability 99.9)"
+    # How long the gate waits for a game day to release the environment
+    # before it fails closed (design 0026 §8.6).
+    LOCK_WAIT="$(readcfg chaos_lock_wait_seconds 1200)"
     # Gate mode (see the header). Its Jobs and ChaosEngines carry their own
     # prefix so a gate and the hourly run never delete each other's objects.
     VERIFY_APP="${VERIFY_APP:-}"
@@ -434,6 +443,42 @@ data:
       esac
     }
 
+    # ── one chaos actor per environment (design 0026 §8.6) ────────────────
+    # chaos_blocked <ns> -> prints why no chaos (and no load) may run in <ns>
+    # now, or nothing. Only where Litmus is installed: elsewhere run_chaos
+    # records every fault as unavailable and the load test still runs.
+    chaos_blocked() {
+      local ns="$1" settings lever reason lease
+      kubectl get crd chaosengines.litmuschaos.io >/dev/null 2>&1 || return 0
+      # The safety lever. Missing or unreadable reads as ENGAGED, as it does for
+      # the game-day guards, the sweeper and Kyverno. Kyverno admits THIS
+      # runner's engines either way (it is a platform requester), so this check
+      # is the lever's only hold on the runner.
+      if settings="$(kubectl -n adhar-system get configmap adhar-chaos-settings -o json 2>/dev/null)"; then
+        lever="$(printf '%s' "$settings" | jq -r '.data.safetyLever // "engaged"')"
+        reason="$(printf '%s' "$settings" | jq -r '.data.reason // ""')"
+      else
+        lever=engaged; reason="adhar-chaos-settings is missing or unreadable"
+      fi
+      if [ "$lever" != released ]; then
+        echo "the chaos safety lever is engaged${reason:+ ($reason)}"
+        return 0
+      fi
+      # A game day holds Lease adhar-chaos-lock in the environment it is
+      # breaking (holder gameday/<namespace>/<run>) and renews it while it runs.
+      # A lease that cannot be READ is a lock: never inject into a game day.
+      if ! lease="$(kubectl -n "$ns" get lease adhar-chaos-lock --ignore-not-found -o json 2>/dev/null)"; then
+        echo "the chaos lock in $ns could not be read"
+        return 0
+      fi
+      [ -n "$lease" ] || return 0
+      printf '%s' "$lease" | jq -r --arg ns "$ns" --argjson now "$(date -u +%s)" '
+        .spec as $s | ($s.holderIdentity // "") as $h
+        | if $h == "" or ($s.renewTime // "") == "" then empty
+          else (($s.renewTime | sub("\\.[0-9]+"; "") | fromdateiso8601) + ($s.leaseDurationSeconds // 15)) as $exp
+            | if $exp > $now then "environment \($ns) under game day \($h | split("/") | last) (\($h))" else empty end
+          end'
+    }
     run_chaos() {  # run_chaos <app> <ns> <workload-json> <probe-url> [experiment] [env-overrides-json] -> prints JSON
       local app="$1" ns="$2" wl="$3" url="$4" exp="${5:-pod-delete}" over="${6:-{\}}" engine result phase verdict pct i start rec desired ready
       # Litmus must wait for a replacement pod at least as long as the app's
@@ -602,6 +647,37 @@ data:
         fi
       fi
 
+      # One chaos actor per environment (§8.6). The hourly run SKIPS the
+      # application and keeps its previous evidence (the scorer ignores the
+      # skip); the gate WAITS up to LOCK_WAIT and then FAILS CLOSED — it never
+      # silently passes and never injects into a game day.
+      held="$(chaos_blocked "$ns")"
+      if [ -n "$held" ] && [ -n "$VERIFY_APP" ]; then
+        waited=0
+        while [ -n "$held" ] && [ "$waited" -lt "$LOCK_WAIT" ]; do
+          log "$app: $held; waiting (${waited}s of ${LOCK_WAIT}s)"
+          sleep 30; waited=$((waited + 30))
+          held="$(chaos_blocked "$ns")"
+        done
+      fi
+      if [ -n "$held" ]; then
+        if [ -n "$VERIFY_APP" ]; then
+          log "$app: gate fails closed: $held"
+          gate="$(jq -nc --arg r "$held" '{verdict: "fail", reasons: [$r]}')"
+          jq --arg a "$app" --arg ns "$ns" --arg env "$env" --arg img "$image_now" --arg at "$(now_iso)" --argjson g "$gate" \
+            '.[$a].gates[$ns] = ($g + {environment: $env, image: $img, at: $at})' \
+            "$W/results.json" >"$W/r.tmp" && mv "$W/r.tmp" "$W/results.json"
+          echo fail >"$W/gate.verdict"
+          echo "ADHAR_GATE_VERDICT $gate"
+        else
+          log "$app: skipped: $held"
+          jq --arg a "$app" --arg ns "$ns" --arg r "$held" --arg at "$(now_iso)" \
+            '.[$a].skipped = {namespace: $ns, reason: $r, at: $at}' \
+            "$W/results.json" >"$W/r.tmp" && mv "$W/r.tmp" "$W/results.json"
+        fi
+        continue
+      fi
+
       # Faults first, on a rested autoscaler (see wait_settled); the load test
       # follows once the replicas the faults restarted are ready again.
       kind="$(printf '%s' "$wl" | jq -r .kind)"
@@ -651,7 +727,7 @@ data:
       jq --arg a "$app" --arg env "$env" --arg ns "$ns" --arg url "$url" --arg at "$(now_iso)" \
          --argjson t "$(now_epoch)" --arg img "$(printf '%s' "$wl" | jq -r .image)" \
          --argjson perf "$perf" --argjson chaos "$chaos" --argjson suite "$suite" \
-        '.[$a] = ((.[$a] // {}) | del(.pending)) + {environment: $env, namespace: $ns, target: $url, image: $img,
+        '.[$a] = ((.[$a] // {}) | del(.pending, .skipped)) + {environment: $env, namespace: $ns, target: $url, image: $img,
                    testedAt: $at, testedAtEpoch: $t, performance: $perf, chaos: $chaos, chaosSuite: $suite}' \
         "$W/results.json" >"$W/r.tmp" && mv "$W/r.tmp" "$W/results.json"
       tested=$((tested + 1))
@@ -700,6 +776,7 @@ data:
       | reduce $names[] as $a ({}; .[$a] =
           (if ($t | index($a)) or ($l[$a] == null) then $o[$a]
            else ($l[$a] + (if $o[$a].slo != null then {slo: $o[$a].slo} else {} end)
+                        + (if $o[$a].skipped != null then {skipped: $o[$a].skipped} else {} end)
                         + {gates: (($o[$a].gates // {}) + ($l[$a].gates // {}))}) end))' >"$W/merged.json"
     kubectl create configmap "$RESULTS_CM" -n "$NS" --from-file=results.json="$W/merged.json" \
       --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -835,6 +912,11 @@ rules:
     verbs: ["get", "list"]
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
+    verbs: ["get"]
+  # The chaos lock a game day holds in the environment it breaks (design 0026
+  # §8.6): read-only, so the runner can wait for it and never take it.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
     verbs: ["get"]
   # The container runtime (k3s keeps its socket elsewhere) for the network and
   # stress faults.

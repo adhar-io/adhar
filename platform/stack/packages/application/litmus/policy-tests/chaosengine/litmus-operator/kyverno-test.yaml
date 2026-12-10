@@ -1,0 +1,16 @@
+# Litmus running an engine it already admitted (finalizers, status, stop) is
+# never refused, whatever the engine holds.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: chaosengine-litmus-operator}
+policies: [../../../manifests/policies.yaml]
+resources: [../resources.yaml]
+context: ../released.yaml
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [node-fault, experiment-image]
+  operation: UPDATE
+  result: skip

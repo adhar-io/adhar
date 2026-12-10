@@ -7,6 +7,7 @@
 #   http-check    wait until a URL answers as expected (Argo's HTTP template)
 #   wait-healthy  wait until a Deployment, StatefulSet, Rollout or Job is healthy
 #   k6-load       a short k6 load test against a URL, its result as outputs
+#   durable-run   start a DurableWorkflow in this namespace and wait for it (0029 §7.10)
 # (run-gameday arrives with G2.)
 #
 # Every step is pinned, sized and non-root. A step that runs adhar logic runs the
@@ -207,6 +208,81 @@ spec:
           - json
         env:
           # The root filesystem is read-only; anything the CLI caches goes here.
+          - name: HOME
+            value: /tmp
+        resources:
+          requests:
+            cpu: 10m
+            memory: 48Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+
+    # ── durable-run ─────────────────────────────────────────────────────────
+    # Argo → a durable canvas definition (docs/design/0029 §7.10, T5-2): starts
+    # a DurableWorkflow in the workflow's namespace as a DurableRun, as the run's
+    # executor (adhar-workflow; provenance `serviceaccount`), and waits for it
+    # to end. The step's exit code is the run's outcome (0 done, non-zero failed,
+    # refused or cancelled) and outputs.result is the DurableRun as JSON.
+    # Parameters reach the CLI as ONE JSON object (the image has no shell to
+    # expand a list into repeated -p). No retryStrategy: a retried step would
+    # create a SECOND DurableRun, and a durable run retries its own steps.
+    - name: durable-run
+      metadata:
+        annotations:
+          adhar.io/node-kind: durable-run
+          workflows.argoproj.io/title: Run a durable workflow
+          workflows.argoproj.io/description: >-
+            Starts a DurableWorkflow in this namespace on the platform's
+            Temporal engine and waits for the run to end.
+      inputs:
+        parameters:
+          - name: definition
+            description: The DurableWorkflow's name, in the workflow's namespace.
+          - name: parameters
+            description: The run's parameters, a JSON object of strings.
+            default: "{}"
+          - name: timeout
+            description: Give up waiting after this long (a Go duration; the run itself carries on).
+            default: 23h
+      activeDeadlineSeconds: 86400
+      container:
+        image: {{ .PlatformImage }}
+        imagePullPolicy: IfNotPresent
+        command: [/adhar]
+        args:
+          - workflow
+          - submit
+          - --engine
+          - temporal
+          - --from
+          - "durable/{{`{{inputs.parameters.definition}}`}}"
+          - "--parameters-json={{`{{inputs.parameters.parameters}}`}}"
+          - -n
+          - "{{`{{workflow.namespace}}`}}"
+          - --wait
+          - "--timeout={{`{{inputs.parameters.timeout}}`}}"
+          - -o
+          - json
+        env:
           - name: HOME
             value: /tmp
         resources:

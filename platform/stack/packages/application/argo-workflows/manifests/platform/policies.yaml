@@ -1,7 +1,7 @@
 # Admission policies that make the engine's invariants true on the cluster rather
 # than in this repository (docs/design/0026 §5.8; W0 ships #1 and #2, W1 adds #3,
-# 4b (#4's record is final), #5 and the S-1 policy at the end; later phases
-# append theirs to this file). #4, the one mutating policy, is provenance.yaml.
+# 4b (#4's record is final), #5 and the S-1 policy at the end; W2 adds #7 and
+# W3 turns #5 to Enforce and adds #6; later phases append theirs to this file). #4, the one mutating policy, is provenance.yaml.
 #
 # CEL ValidatingPolicies (policies.kyverno.io/v1) since the Kyverno 1.20
 # migration: 1.20 deleted the legacy kyverno.io engine, so a ClusterPolicy there
@@ -450,7 +450,7 @@ spec:
         record is not changed afterwards.'
 ---
 # 5 — In team namespaces a workflow starts a SAVED template (INV-2, D-7; Audit in
-# W1, Enforce in W3).
+# W1, Enforce since W3).
 #
 # A Workflow created in a workload namespace names a WorkflowTemplate (or a
 # ClusterWorkflowTemplate) and sets only what a run form sets: arguments, the
@@ -461,9 +461,10 @@ spec:
 # template or schedule asks for more than a day (activeDeadlineSeconds; the
 # controller's default is 6 h).
 #
-# Audit until W3: the console and the CLI submit only this shape, and reports
-# from a soak show what else is out there before it is refused (then
-# `validationActions: [Deny]`).
+# Enforced since W3 (it was Audit through W1–W2 so a soak could show what else
+# was out there). The console, the CLI, the WorkflowEventBinding path, cron
+# schedules and the game-day launcher all submit exactly this shape; a retry or
+# a resubmit is an UPDATE of, or a copy of, a Workflow that already passed.
 #
 # The three former rules are three checks of ONE validation (variables.failures:
 # every failing check is reported, as each failing rule was), each guarded to the
@@ -501,7 +502,7 @@ metadata:
       workflow, template or schedule may ask for a deadline over 24 hours.
 spec:
   failurePolicy: Ignore
-  validationActions: [Audit]
+  validationActions: [Deny]
   evaluation:
     background:
       enabled: false
@@ -547,10 +548,10 @@ spec:
     # The message of each former rule that fails, in the rules' order. A
     # ValidatingPolicy stops at its first failing validation and reports only
     # that one, while the legacy policy reported each failing rule: a Workflow
-    # with no template AND a two-day deadline was two findings. This is an Audit
-    # soak whose reports decide what W3 refuses, so a hidden second finding would
-    # be a finding nobody counts; the three checks are one validation whose
-    # message names every failure.
+    # with no template AND a two-day deadline was two findings. A refusal that
+    # names only the first would send the author back twice (and the W1–W2 soak
+    # would have hidden a second finding), so the three checks are one
+    # validation whose message names every failure.
     - name: failures
       expression: >-
         (variables.kind != 'Workflow' || variables.update || variables.savedTemplate ? [] :
@@ -558,12 +559,12 @@ spec:
         template. In team namespaces a Workflow sets workflowTemplateRef and
         only arguments, entrypoint, podMetadata, workflowMetadata, priority,
         shutdown and suspend; put everything else in a WorkflowTemplate
-        (docs/WORKFLOWS.md). This will be refused from W3.'])
+        (docs/WORKFLOWS.md#saved-templates).'])
         + (variables.kind != 'CronWorkflow' || variables.cronSavedTemplate ? [] :
         ['CronWorkflow ' + object.metadata.name + ' does not start a saved
         template. Its workflowSpec sets workflowTemplateRef and only arguments,
         entrypoint, podMetadata, workflowMetadata, priority, shutdown and
-        suspend (docs/WORKFLOWS.md). This will be refused from W3.'])
+        suspend (docs/WORKFLOWS.md#saved-templates).'])
         + (request.userInfo.username == 'system:serviceaccount:adhar-system:argo' || !variables.deadline ? [] :
         [object.kind + '/' + object.metadata.name + ' asks for an
         activeDeadlineSeconds over 86400. A workflow in a team namespace runs
@@ -577,7 +578,10 @@ spec:
 ---
 # S-1 — Reserved identities run only from their sanctioned creators
 # (docs/design/0026 §11.2; Audit in W1, Enforce in W3 after a soak — it guards
-# the promotion gate).
+# the promotion gate). STILL AUDIT after W3 was built: the two-week soak was
+# waived by the user on 2026-12-10 (design 0026 §18), and S-1 stays Audit until
+# an operator flips `validationActions` to [Deny]. Everything else is ready for
+# that flip; read the policy's Audit PolicyReports first.
 #
 # Policy #3 closes the Argo path to a reserved ServiceAccount. This closes the
 # rest: a team admin may create any Pod or Job in its namespace, as any
@@ -777,6 +781,115 @@ spec:
         (application/adhar-scorecards resilience-runner.yaml): a gate may start
         that runner and nothing else in adhar-system.'
 ---
+# 6 — In test and prod, workflow definitions come from Git (INV-2, §4.5; W3).
+#
+# A dev namespace is where a team tries things: drafts (#7), hand-applied
+# templates and console-created triggers are fine there. In a namespace whose
+# tier is test or prod a definition arrives the way the application does — an
+# app's deploy/base/workflows/ promoted by Kargo and synced by its Argo CD
+# Application, or a project's automation/ synced by `<project>-automation` —
+# so what runs there is what was reviewed and merged, and `kubectl apply` by a
+# team admin is refused:
+#   WorkflowTemplate, CronWorkflow   test and prod
+#   WorkflowEventBinding             prod only: in test the console creates a
+#                                    webhook trigger as the user (§6.4, §7.2),
+#                                    which a test-tier refusal would break.
+# Writers that are not refused:
+#   argocd-application-controller    Git, synced
+#   crossplane, provider-kubernetes  the GameDay composition's templates (§8.4)
+#   argo (the workflow controller)   a CronWorkflow has no status subresource, so
+#                                    recording a run (and a stopStrategy
+#                                    suspending it) is an UPDATE of the object
+#   platform staff                   ONLY an UPDATE of a CronWorkflow that
+#   (oidc:platform-admin,            changes nothing in its spec but `suspend`:
+#    oidc:platform-engineer)         the Engine page's "suspend all schedules"
+#                                    is the incident lever, and it must work in
+#                                    prod. Argo CD's selfHeal puts Git's value
+#                                    back on its next sync unless Git changes.
+# Only CREATE and UPDATE: a DELETE is left to Argo CD's selfHeal (it recreates
+# the object from Git), because refusing it would also refuse the namespace
+# controller emptying a namespace being deleted. An object being deleted is not
+# checked (the garbage collector's finalizer removal is an UPDATE).
+#
+# failurePolicy Ignore (DEC-4): while Kyverno is down a hand-applied template
+# goes through, and Argo CD's selfHeal replaces it with Git's on its next sync.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-workflow-definitions-gitops-only
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Workflow definitions in test and prod come from Git
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: WorkflowTemplate, CronWorkflow, WorkflowEventBinding
+    policies.kyverno.io/description: >-
+      In namespaces labelled adhar.io/tier test or prod, WorkflowTemplates and
+      CronWorkflows (and, in prod, WorkflowEventBindings) are written only by
+      Argo CD from Git, by Crossplane, or by the workflow controller; platform
+      staff may only suspend or resume a schedule.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [workflowtemplates, cronworkflows, workfloweventbindings]
+    namespaceSelector:
+      matchExpressions:
+        - {key: adhar.io/tier, operator: In, values: [test, prod]}
+  matchConditions:
+    - name: not-a-gitops-writer
+      expression: >-
+        !(request.userInfo.username in [
+          'system:serviceaccount:adhar-system:argocd-application-controller',
+          'system:serviceaccount:adhar-system:crossplane',
+          'system:serviceaccount:adhar-system:provider-kubernetes',
+          'system:serviceaccount:adhar-system:argo'])
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+    # A trigger in a test namespace is the console's to create (§7.2).
+    - name: bindings-only-in-prod
+      expression: >-
+        request.kind.kind != 'WorkflowEventBinding'
+        || (namespaceObject != null && namespaceObject.metadata.?labels[?'adhar.io/tier'].orValue('') == 'prod')
+  variables:
+    - name: tier
+      expression: "namespaceObject == null ? '' : namespaceObject.metadata.?labels[?'adhar.io/tier'].orValue('')"
+    - name: staff
+      expression: >-
+        request.userInfo.?groups.orValue([]).exists(g, g in ['oidc:platform-admin', 'oidc:platform-engineer'])
+    # The object before this update (its own variable so the policy test can
+    # hand it a different one: the CLI's UPDATE has old == new).
+    - name: old
+      expression: oldObject
+    # Everything in the spec but `suspend` is what it was.
+    - name: onlySuspend
+      expression: >-
+        request.operation == 'UPDATE' && request.kind.kind == 'CronWorkflow'
+        && object.?spec.orValue({}).all(k, k == 'suspend' || (k in variables.old.?spec.orValue({}) && variables.old.spec[k] == object.spec[k]))
+        && variables.old.?spec.orValue({}).all(k, k == 'suspend' || k in object.?spec.orValue({}))
+  validations:
+    - expression: variables.staff && variables.onlySuspend
+      messageExpression: >-
+        request.kind.kind + ' ' + object.metadata.name + ' is in a ' + variables.tier +
+        ' namespace, where workflow definitions come from Git: commit it under
+        deploy/base/workflows/ of the application (Kargo promotes it here) or
+        automation/workflows/ of the project, or publish it from the designer or
+        `adhar workflow template publish`, which open a pull request
+        (docs/WORKFLOWS.md#gitops). Drafts and hand-applied templates belong in
+        a dev namespace.'
+---
 # 7 — Drafts live only in dev, and only for a week (D-7, §4.5; W2).
 #
 # A draft is the one workflow definition that bypasses Git: the console's
@@ -889,3 +1002,243 @@ spec:
         adhar.io/draft-expires, an RFC 3339 time (2026-11-25T10:00:00Z) at most
         seven days from now; the platform deletes the draft when it passes.
         Saving the draft again sets a fresh one.'
+---
+# 10 — A workflow's locks live in its own namespace (W5, DB-backed semaphores).
+#
+# Argo v4.1.6 names every lock by a namespace and a key (workflow/sync/
+# lock_name.go): a database semaphore is the `sync_limit` row `<ns>/<key>`, a
+# database mutex `mtx/<ns>/<key>`, a ConfigMap semaphore reads its size from a
+# ConfigMap in <ns>. The namespace defaults to the workflow's own, and a
+# semaphore's or mutex's `namespace:` overrides it. With the database locks on
+# (workflow-controller-configmap `synchronization`), every namespace shares one
+# set of tables, so an override is a reach into another tenant: hold its mutex
+# for a day, fill its semaphore, starve its runs; a ConfigMap semaphore can read
+# another namespace's ConfigMap. Outside adhar-system a lock may name its own
+# namespace or none.
+#
+# Where a lock can be declared, every one of which is checked:
+#   spec.synchronization                      the workflow-level lock
+#   spec.templateDefaults.synchronization     merged into every template
+#   spec.templates[].synchronization          a template's lock
+#   …dag.tasks[].inline / steps[][].inline    an inline template, which may hold
+#                                             its own steps and DAGs: nested up
+#                                             to four levels is checked, and a
+#                                             fifth level is refused outright
+#                                             (CEL cannot recurse)
+# — of a Workflow, a WorkflowTemplate, and a CronWorkflow's spec.workflowSpec.
+# The value must be the namespace LITERALLY: Argo substitutes parameters into a
+# template's synchronization before it takes the lock, so `{{inputs.…}}` would
+# choose the namespace at run time.
+#
+# Writers that are not refused:
+#   crossplane, provider-kubernetes    the GameDay composition's template takes
+#                                      the platform's `adhar-system/chaos-<env>`
+#                                      mutex: one game day per environment,
+#                                      whoever starts it (§8.4)
+#   argo (the workflow controller)     records runs on the objects it reconciles
+# Argo CD is checked like a person: a team's Git syncs through it.
+#
+# failurePolicy Ignore (DEC-4): while Kyverno is down such a reference goes
+# through; the damage is a lock contended, never data read. Admission-only, as
+# every policy in this file (TestArgoPoliciesAddNoPolicyReports).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-workflow-locks-stay-home
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Workflow locks live in the workflow's own namespace
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Workflow, WorkflowTemplate, CronWorkflow
+    policies.kyverno.io/description: >-
+      Outside adhar-system a semaphore or mutex (database or ConfigMap) may name
+      only its own namespace, so one tenant can neither hold nor fill another
+      tenant's locks in the shared synchronization tables.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [workflows, workflowtemplates, cronworkflows]
+    namespaceSelector:
+      matchExpressions:
+        - {key: kubernetes.io/metadata.name, operator: NotIn, values: [adhar-system]}
+  matchConditions:
+    - name: not-a-platform-writer
+      expression: >-
+        !(request.userInfo.username in [
+          'system:serviceaccount:adhar-system:crossplane',
+          'system:serviceaccount:adhar-system:provider-kubernetes',
+          'system:serviceaccount:adhar-system:argo'])
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    - name: home
+      expression: object.metadata.?namespace.orValue(request.namespace)
+    - name: spec
+      expression: >-
+        request.kind.kind == 'CronWorkflow'
+        ? object.?spec.?workflowSpec.orValue({})
+        : object.?spec.orValue({})
+    # The spec itself carries the workflow-level lock, so it is the first
+    # "template"; templateDefaults is merged into every template.
+    - name: level0
+      expression: >-
+        [variables.spec]
+        + (has(variables.spec.templateDefaults) ? [variables.spec.templateDefaults] : [])
+        + variables.spec.?templates.orValue([])
+    - name: level1
+      expression: >-
+        variables.level0.map(t,
+          t.?dag.?tasks.orValue([]).filter(k, has(k.inline)).map(k, k.inline)
+          + t.?steps.orValue([]).flatten().filter(s, has(s.inline)).map(s, s.inline)).flatten()
+    - name: level2
+      expression: >-
+        variables.level1.map(t,
+          t.?dag.?tasks.orValue([]).filter(k, has(k.inline)).map(k, k.inline)
+          + t.?steps.orValue([]).flatten().filter(s, has(s.inline)).map(s, s.inline)).flatten()
+    - name: level3
+      expression: >-
+        variables.level2.map(t,
+          t.?dag.?tasks.orValue([]).filter(k, has(k.inline)).map(k, k.inline)
+          + t.?steps.orValue([]).flatten().filter(s, has(s.inline)).map(s, s.inline)).flatten()
+    - name: level4
+      expression: >-
+        variables.level3.map(t,
+          t.?dag.?tasks.orValue([]).filter(k, has(k.inline)).map(k, k.inline)
+          + t.?steps.orValue([]).flatten().filter(s, has(s.inline)).map(s, s.inline)).flatten()
+    - name: tooDeep
+      expression: >-
+        variables.level4.exists(t,
+          t.?dag.?tasks.orValue([]).exists(k, has(k.inline))
+          || t.?steps.orValue([]).flatten().exists(s, has(s.inline)))
+    - name: locks
+      expression: >-
+        (variables.level0 + variables.level1 + variables.level2 + variables.level3 + variables.level4)
+        .map(t, t.?synchronization.?semaphores.orValue([]) + t.?synchronization.?mutexes.orValue([]))
+        .flatten()
+    # Every namespace a lock names that is not this one (an empty value is the
+    # default, this namespace; a value that is not a string is refused too).
+    - name: foreign
+      expression: >-
+        variables.locks.filter(l,
+          has(l.namespace) && l.namespace != '' && l.namespace != variables.home)
+        .map(l, type(l.namespace) == string ? l.namespace : '(a value that is not a string)')
+  validations:
+    - expression: "!variables.tooDeep"
+      messageExpression: >-
+        request.kind.kind + ' ' + object.metadata.name + ' nests inline
+        templates more than four levels deep, which the platform cannot check
+        for locks in other namespaces. Move the inner steps into a named
+        template (docs/WORKFLOWS.md#locks).'
+    - expression: variables.foreign.size() == 0
+      messageExpression: >-
+        request.kind.kind + ' ' + object.metadata.name + ' takes a semaphore or
+        mutex in namespace ' + variables.foreign.join(', ') + '. A lock is
+        shared by every workflow that names it, so outside adhar-system a lock
+        lives in the namespace of the workflow (' + variables.home + '): drop
+        its namespace field (docs/WORKFLOWS.md#locks).'
+---
+# 11 — Workflow control pods never wait in a batch queue (W5, design 0026 §10).
+#
+# Argo orchestrates and Volcano schedules: a step whose PODS need batch capacity
+# opts in on its own template —
+#   templates:
+#     - name: train
+#       schedulerName: volcano
+#       metadata:
+#         annotations: {scheduling.volcano.sh/queue-name: <leaf>}   # optional
+#       container: …
+# — and core/adhar-batch's adhar-batch-queue-default / -binding default that
+# pod's queue to the namespace's leaf `<organisation>-<team>-<tier>` and refuse
+# any other, as for every Volcano pod. A gang is never inside Argo: it is a
+# BatchJob run, started by adhar-batch-steps/run, whose own pod names no
+# scheduler (catalog/adhar-batch-steps.yaml.tmpl).
+#
+# What is refused is choosing Volcano for EVERY pod of a workflow, which would
+# put its control pods — the step that starts and watches a batch run, exit
+# handlers, the HTTP agent — into the queue they are waiting on: a queue full of
+# runs then holds the very pods that would finish them. Workflow-wide means
+#   spec.schedulerName, spec.templateDefaults.schedulerName,
+#   or a schedulerName in spec.podSpecPatch / templateDefaults.podSpecPatch,
+# of a Workflow, a WorkflowTemplate, or a CronWorkflow's spec.workflowSpec.
+#
+# Every namespace but adhar-system; the workflow controller (status writes) is
+# not checked. failurePolicy Ignore (DEC-4): while Kyverno is down such a
+# workflow runs, and its control pods queue — slow, never unsafe.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-workflow-control-pods-default-scheduler
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Workflow control pods stay on the default scheduler
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Workflow, WorkflowTemplate, CronWorkflow
+    policies.kyverno.io/description: >-
+      A workflow may put a step's pods on Volcano by setting schedulerName on that
+      step's template, never for the whole workflow, so the pods that orchestrate
+      batch runs never wait in a batch queue.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [workflows, workflowtemplates, cronworkflows]
+    namespaceSelector:
+      matchExpressions:
+        - {key: kubernetes.io/metadata.name, operator: NotIn, values: [adhar-system]}
+  matchConditions:
+    - name: not-the-workflow-controller
+      expression: request.userInfo.username != 'system:serviceaccount:adhar-system:argo'
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    - name: spec
+      expression: >-
+        request.kind.kind == 'CronWorkflow'
+        ? object.?spec.?workflowSpec.orValue({})
+        : object.?spec.orValue({})
+    - name: wide
+      expression: >-
+        [variables.spec, variables.spec.?templateDefaults.orValue({})]
+    # Where the whole workflow chose Volcano (any spelling of a podSpecPatch
+    # that names a scheduler counts: it is merged into every pod).
+    - name: places
+      expression: >-
+        (variables.spec.?schedulerName.orValue('') == 'volcano' ? ['spec.schedulerName'] : [])
+        + (variables.spec.?templateDefaults.?schedulerName.orValue('') == 'volcano' ? ['spec.templateDefaults.schedulerName'] : [])
+        + (string(variables.spec.?podSpecPatch.orValue('')).contains('schedulerName') ? ['spec.podSpecPatch'] : [])
+        + (string(variables.spec.?templateDefaults.?podSpecPatch.orValue('')).contains('schedulerName') ? ['spec.templateDefaults.podSpecPatch'] : [])
+  validations:
+    - expression: variables.places.size() == 0
+      messageExpression: >-
+        request.kind.kind + ' ' + object.metadata.name + ' chooses a scheduler
+        for every pod (' + variables.places.join(', ') + '), which would queue
+        the pods that start and watch batch runs behind those runs. Set
+        schedulerName: volcano on the templates whose pods need batch capacity,
+        and start a gang as a BatchJob step (docs/WORKFLOWS.md#batch).'

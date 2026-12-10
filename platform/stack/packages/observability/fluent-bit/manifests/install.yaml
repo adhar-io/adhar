@@ -218,10 +218,12 @@ spec:
             httpGet:
               path: /
               port: http
+            timeoutSeconds: 3
           readinessProbe:
             httpGet:
               path: /api/v2/health
               port: http
+            timeoutSeconds: 3
           resources:
             limits:
               cpu: 200m

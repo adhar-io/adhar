@@ -1,0 +1,10 @@
+# No adhar-chaos-settings at all: reads as engaged.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata: {name: chaos-settings-missing}
+spec:
+  resources:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: something-else, namespace: adhar-system}
+      data: {}

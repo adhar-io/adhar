@@ -1,0 +1,1282 @@
+# The game-day scenario catalogue and plan templates (docs/design/0026 §8.4,
+# docs/GAMEDAYS.md#the-catalogue). ONE source for four readers:
+#   the GameDay composition   validates every fault of a plan against it
+#   the `fault` step          renders the ChaosEngine from it (env, blast, probe)
+#   the console               palette, hypotheses, knobs, plan templates
+#   the scorer                blast weights
+# Ported once from the console's SCENARIOS (chaos-scenarios.ts, 16) and
+# CHAOS_FAULTS (chaos-kinds.ts, 27 explained faults of the 29 installed) on
+# 2026-12-10, plus the G3 scenarios db-primary-failover (CloudNativePG) and
+# batch-worker-kill (BatchJob, design 0025). From G1 this ConfigMap is the source
+# of truth; the console keeps its constants only as a fallback for platforms
+# older than this file.
+#
+# catalogue.json  {version, scenarios[], faults[]}
+#   scenario  id, title, family, fault (a ChaosExperiment installed by
+#             experiments.yaml), blast low|medium|high, hypothesis, rationale,
+#             seconds, env (fault variables), target app|database|batchjob,
+#             nodeLevel (node faults are platform game days only), minReplicas,
+#             probe http|none
+#   fault     id, family, label, blast, blurb, node, knobs[{env,label,default,hint}]
+#             — a plan may override only a knob its fault declares
+# planTemplates.json  {version, templates[]}: partial GameDay parameters with
+#             $APP / $DATABASE / $BATCHJOB placeholders (`needs` names them)
+#
+# Guards: TestGameDayCatalogueNamesOnlyInstalledFaults (every fault is in
+# experiments.yaml and in the Kyverno policy's literal list),
+# TestGameDayPlanTemplatesRenderValidPlans.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adhar-gameday-catalogue
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: litmus
+    adhar.io/gameday-catalogue: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+data:
+  catalogue.json: |
+    {
+     "version": 1,
+     "scenarios": [
+      {
+       "id": "pod-delete-one",
+       "title": "One replica is deleted",
+       "family": "availability",
+       "fault": "pod-delete",
+       "blast": "low",
+       "hypothesis": "The pod is rescheduled and ready within its normal startup time; no request fails.",
+       "rationale": "The single most common real failure. If this hurts, nothing else in this list matters yet.",
+       "seconds": 60,
+       "env": {
+        "CHAOS_INTERVAL": "20",
+        "FORCE": "false"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 2,
+       "probe": "http"
+      },
+      {
+       "id": "container-kill",
+       "title": "A container is killed inside a running pod",
+       "family": "availability",
+       "fault": "container-kill",
+       "blast": "medium",
+       "hypothesis": "The container restarts in place and the readiness probe removes it from the service until it is back.",
+       "rationale": "Finds pods that keep receiving traffic while a sidecar or main container is restarting — a readiness probe that only checks the process, not the dependency.",
+       "seconds": 30,
+       "env": {
+        "CHAOS_INTERVAL": "10"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "pod-delete-majority",
+       "title": "Most replicas are deleted at once",
+       "family": "availability",
+       "fault": "pod-delete",
+       "blast": "high",
+       "hypothesis": "The remaining replica absorbs the load, or the disruption budget refuses the deletion.",
+       "rationale": "What a bad node drain or a zone failure looks like. Tests the PodDisruptionBudget and whether one replica can actually carry the service.",
+       "seconds": 60,
+       "env": {
+        "CHAOS_INTERVAL": "60",
+        "FORCE": "true",
+        "PODS_AFFECTED_PERC": "67"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 3,
+       "probe": "http"
+      },
+      {
+       "id": "net-latency",
+       "title": "The network gets slow",
+       "family": "network",
+       "fault": "pod-network-latency",
+       "blast": "low",
+       "hypothesis": "Latency rises but requests complete; timeouts are longer than the added delay and nothing retries into a storm.",
+       "rationale": "Slow is worse than down: a dead dependency fails fast, a slow one ties up every worker until the pool is exhausted.",
+       "seconds": 120,
+       "env": {
+        "NETWORK_LATENCY": "200",
+        "JITTER": "50"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "net-loss",
+       "title": "Packets are dropped",
+       "family": "network",
+       "fault": "pod-network-loss",
+       "blast": "medium",
+       "hypothesis": "TCP retransmits; throughput drops but the error rate stays at zero.",
+       "rationale": "Lossy links between zones and flapping NICs both look exactly like this.",
+       "seconds": 120,
+       "env": {
+        "NETWORK_PACKET_LOSS_PERCENTAGE": "10"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "net-partition",
+       "title": "The network is partitioned",
+       "family": "network",
+       "fault": "pod-network-partition",
+       "blast": "high",
+       "hypothesis": "The targets are unreachable; callers fail fast with a clear error and recover the moment the partition lifts.",
+       "rationale": "The split-brain rehearsal. Clients that hang instead of failing, and leaders that keep leading without quorum, both show up here.",
+       "seconds": 60,
+       "env": {
+        "POLICY_TYPES": "all"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "net-corrupt",
+       "title": "Packets are corrupted",
+       "family": "network",
+       "fault": "pod-network-corruption",
+       "blast": "medium",
+       "hypothesis": "Checksums catch the corruption and TCP retransmits; nothing above the transport notices.",
+       "rationale": "Faulty hardware exists. It tends to show up as inexplicable protocol errors from one host.",
+       "seconds": 90,
+       "env": {
+        "NETWORK_PACKET_CORRUPTION_PERCENTAGE": "5"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "cpu-stress",
+       "title": "CPU is contended",
+       "family": "resource",
+       "fault": "pod-cpu-hog",
+       "blast": "low",
+       "hypothesis": "Latency degrades gracefully; CPU limits keep the noise from spilling onto neighbours.",
+       "rationale": "A noisy neighbour, a runaway job, or the autoscaler catching up late all look like this.",
+       "seconds": 120,
+       "env": {
+        "CPU_CORES": "1"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "memory-stress",
+       "title": "Memory is consumed",
+       "family": "resource",
+       "fault": "pod-memory-hog",
+       "blast": "medium",
+       "hypothesis": "The pod is OOM-killed and restarted cleanly rather than swapping or taking the node down.",
+       "rationale": "The most common cause of a pod dying in production, and the one whose limits are most often set by guessing.",
+       "seconds": 90,
+       "env": {
+        "MEMORY_CONSUMPTION": "256"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "io-stress",
+       "title": "Disk I/O is saturated",
+       "family": "storage",
+       "fault": "pod-io-stress",
+       "blast": "medium",
+       "hypothesis": "The service stays within its latency budget; a slow volume does not block the request path.",
+       "rationale": "Throttled cloud volumes and a neighbour compacting a database both slow the disk without failing it.",
+       "seconds": 120,
+       "env": {
+        "FILESYSTEM_UTILIZATION_PERCENTAGE": "10"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "disk-fill",
+       "title": "The disk fills up",
+       "family": "storage",
+       "fault": "disk-fill",
+       "blast": "medium",
+       "hypothesis": "Writes fail with a clear error; the service keeps serving reads and recovers when space returns.",
+       "rationale": "Logs and caches grow until they don’t. Finds services that die instead of degrading when a write fails.",
+       "seconds": 90,
+       "env": {
+        "FILL_PERCENTAGE": "80"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "dns-error",
+       "title": "DNS stops resolving",
+       "family": "dependency",
+       "fault": "pod-dns-error",
+       "blast": "medium",
+       "hypothesis": "Established connections keep working; new ones fail fast and recover as soon as resolution returns.",
+       "rationale": "CoreDNS restarting, a search-path change, an upstream outage — every service depends on DNS and almost none of them test it.",
+       "seconds": 60,
+       "env": {},
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "dns-spoof",
+       "title": "DNS returns the wrong address",
+       "family": "dependency",
+       "fault": "pod-dns-spoof",
+       "blast": "high",
+       "hypothesis": "Connections to the wrong host fail TLS verification and are refused rather than trusted.",
+       "rationale": "A poisoned cache or a stale record. If your clients accept whatever DNS says, this is how you find out.",
+       "seconds": 60,
+       "env": {
+        "SPOOF_MAP": "{\"example.invalid\":\"127.0.0.1\"}"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "http-status",
+       "title": "HTTP responses become errors",
+       "family": "dependency",
+       "fault": "pod-http-status-code",
+       "blast": "medium",
+       "hypothesis": "Callers see a 500 and either retry with backoff or fail cleanly; no one treats the error as an empty result.",
+       "rationale": "Half the dependency handling in a codebase is only ever exercised in production. Exercise it here.",
+       "seconds": 60,
+       "env": {
+        "STATUS_CODE": "500",
+        "TARGET_SERVICE_PORT": "8080"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "http-delay",
+       "title": "HTTP responses are delayed",
+       "family": "dependency",
+       "fault": "pod-http-latency",
+       "blast": "low",
+       "hypothesis": "Callers time out at their configured deadline, not at the dependency’s, and shed load rather than queue it.",
+       "rationale": "The other half: a dependency that answers eventually. This is where missing client timeouts turn one slow service into a slow platform.",
+       "seconds": 90,
+       "env": {
+        "LATENCY": "3000",
+        "TARGET_SERVICE_PORT": "8080"
+       },
+       "target": "app",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "node-drain",
+       "title": "A node is drained",
+       "family": "node",
+       "fault": "node-drain",
+       "blast": "high",
+       "hypothesis": "Every pod on the node reschedules; disruption budgets pace the eviction and the service never loses all replicas.",
+       "rationale": "Every upgrade, every autoscaler scale-down. The rehearsal for the maintenance that is going to happen anyway.",
+       "seconds": 90,
+       "env": {},
+       "target": "app",
+       "nodeLevel": true,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "db-primary-failover",
+       "title": "The database primary is lost",
+       "family": "dependency",
+       "fault": "pod-delete",
+       "blast": "high",
+       "hypothesis": "CloudNativePG promotes a replica within 30 s; the application reconnects and no committed write is lost.",
+       "rationale": "The rehearsal for a switchover nobody planned: a primary node dying. Finds connection pools that never reconnect and writes acknowledged before they were replicated.",
+       "seconds": 60,
+       "env": {
+        "CHAOS_INTERVAL": "60",
+        "FORCE": "true"
+       },
+       "target": "database",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "http"
+      },
+      {
+       "id": "batch-worker-kill",
+       "title": "A batch worker dies mid-run",
+       "family": "availability",
+       "fault": "pod-delete",
+       "blast": "medium",
+       "hypothesis": "The run restarts the lost worker's partition from its last committed chunk; no item is processed twice and the run still completes.",
+       "rationale": "A Spring Batch job that cannot restart is a job somebody reruns by hand at 3 a.m. (design 0025).",
+       "seconds": 60,
+       "env": {
+        "CHAOS_INTERVAL": "60",
+        "FORCE": "true"
+       },
+       "target": "batchjob",
+       "nodeLevel": false,
+       "minReplicas": 1,
+       "probe": "none"
+      }
+     ],
+     "faults": [
+      {
+       "id": "pod-delete",
+       "family": "pod",
+       "label": "Pod delete",
+       "blast": "low",
+       "blurb": "Deletes target pods at an interval; the controller must replace them.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "30"
+        },
+        {
+         "env": "CHAOS_INTERVAL",
+         "label": "Interval (s)",
+         "default": "10"
+        },
+        {
+         "env": "FORCE",
+         "label": "Force",
+         "default": "false",
+         "hint": "true skips the grace period"
+        }
+       ]
+      },
+      {
+       "id": "container-kill",
+       "family": "pod",
+       "label": "Container kill",
+       "blast": "medium",
+       "blurb": "Kills a container inside a running pod; the pod itself stays.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "30"
+        },
+        {
+         "env": "CHAOS_INTERVAL",
+         "label": "Interval (s)",
+         "default": "10"
+        },
+        {
+         "env": "TARGET_CONTAINER",
+         "label": "Container",
+         "default": "",
+         "hint": "empty = first container"
+        }
+       ]
+      },
+      {
+       "id": "pod-autoscaler",
+       "family": "pod",
+       "label": "Scale up",
+       "blast": "medium",
+       "blurb": "Scales the deployment up and checks it comes back to its replica count.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "REPLICA_COUNT",
+         "label": "Replicas",
+         "default": "5"
+        }
+       ]
+      },
+      {
+       "id": "pod-cpu-hog",
+       "family": "stress",
+       "label": "CPU hog",
+       "blast": "low",
+       "blurb": "Burns CPU inside the target pods.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "CPU_CORES",
+         "label": "Cores",
+         "default": "1"
+        }
+       ]
+      },
+      {
+       "id": "pod-memory-hog",
+       "family": "stress",
+       "label": "Memory hog",
+       "blast": "low",
+       "blurb": "Fills memory inside the target pods towards their limit.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "MEMORY_CONSUMPTION",
+         "label": "MB",
+         "default": "500"
+        }
+       ]
+      },
+      {
+       "id": "pod-io-stress",
+       "family": "stress",
+       "label": "I/O stress",
+       "blast": "medium",
+       "blurb": "Saturates disk I/O from inside the target pods.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "FILESYSTEM_UTILIZATION_PERCENTAGE",
+         "label": "Filesystem %",
+         "default": "10"
+        }
+       ]
+      },
+      {
+       "id": "pod-network-latency",
+       "family": "network",
+       "label": "Latency",
+       "blast": "low",
+       "blurb": "Adds delay to every packet the target pods send.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "NETWORK_LATENCY",
+         "label": "Latency (ms)",
+         "default": "2000"
+        },
+        {
+         "env": "JITTER",
+         "label": "Jitter (ms)",
+         "default": "0"
+        }
+       ]
+      },
+      {
+       "id": "pod-network-loss",
+       "family": "network",
+       "label": "Packet loss",
+       "blast": "medium",
+       "blurb": "Drops a percentage of the target pods’ packets.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "NETWORK_PACKET_LOSS_PERCENTAGE",
+         "label": "Loss %",
+         "default": "100"
+        }
+       ]
+      },
+      {
+       "id": "pod-network-corruption",
+       "family": "network",
+       "label": "Corruption",
+       "blast": "medium",
+       "blurb": "Corrupts a percentage of packets in flight.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "NETWORK_PACKET_CORRUPTION_PERCENTAGE",
+         "label": "Corrupt %",
+         "default": "100"
+        }
+       ]
+      },
+      {
+       "id": "pod-network-duplication",
+       "family": "network",
+       "label": "Duplication",
+       "blast": "low",
+       "blurb": "Duplicates a percentage of packets.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "NETWORK_PACKET_DUPLICATION_PERCENTAGE",
+         "label": "Duplicate %",
+         "default": "100"
+        }
+       ]
+      },
+      {
+       "id": "pod-network-partition",
+       "family": "network",
+       "label": "Partition",
+       "blast": "high",
+       "blurb": "Isolates the target pods with a NetworkPolicy — nothing in or out.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "POLICY_TYPES",
+         "label": "Direction",
+         "default": "all",
+         "hint": "all | ingress | egress"
+        }
+       ]
+      },
+      {
+       "id": "pod-http-latency",
+       "family": "http",
+       "label": "HTTP latency",
+       "blast": "low",
+       "blurb": "Proxies the pod’s HTTP port and delays every response.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "TARGET_SERVICE_PORT",
+         "label": "Port",
+         "default": "8080"
+        },
+        {
+         "env": "LATENCY",
+         "label": "Latency (ms)",
+         "default": "2000"
+        }
+       ]
+      },
+      {
+       "id": "pod-http-status-code",
+       "family": "http",
+       "label": "HTTP status code",
+       "blast": "medium",
+       "blurb": "Rewrites responses to a status code of your choosing.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "TARGET_SERVICE_PORT",
+         "label": "Port",
+         "default": "8080"
+        },
+        {
+         "env": "STATUS_CODE",
+         "label": "Status",
+         "default": "500"
+        }
+       ]
+      },
+      {
+       "id": "pod-http-reset-peer",
+       "family": "http",
+       "label": "HTTP reset",
+       "blast": "medium",
+       "blurb": "Resets connections after a delay — what a crashing upstream looks like.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "TARGET_SERVICE_PORT",
+         "label": "Port",
+         "default": "8080"
+        },
+        {
+         "env": "RESET_TIMEOUT",
+         "label": "Reset after (ms)",
+         "default": "0"
+        }
+       ]
+      },
+      {
+       "id": "pod-http-modify-body",
+       "family": "http",
+       "label": "HTTP modify body",
+       "blast": "medium",
+       "blurb": "Replaces response bodies.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "TARGET_SERVICE_PORT",
+         "label": "Port",
+         "default": "8080"
+        },
+        {
+         "env": "RESPONSE_BODY",
+         "label": "Body",
+         "default": ""
+        }
+       ]
+      },
+      {
+       "id": "pod-http-modify-header",
+       "family": "http",
+       "label": "HTTP modify header",
+       "blast": "low",
+       "blurb": "Adds or rewrites HTTP headers in flight.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "TARGET_SERVICE_PORT",
+         "label": "Port",
+         "default": "8080"
+        },
+        {
+         "env": "HEADERS_MAP",
+         "label": "Headers (JSON)",
+         "default": "{}"
+        }
+       ]
+      },
+      {
+       "id": "pod-dns-error",
+       "family": "dns",
+       "label": "DNS error",
+       "blast": "medium",
+       "blurb": "Makes name resolution fail for the target pods.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "TARGET_HOSTNAMES",
+         "label": "Hostnames",
+         "default": "",
+         "hint": "empty = all"
+        }
+       ]
+      },
+      {
+       "id": "pod-dns-spoof",
+       "family": "dns",
+       "label": "DNS spoof",
+       "blast": "high",
+       "blurb": "Answers lookups with an address of your choosing.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "SPOOF_MAP",
+         "label": "Spoof map (JSON)",
+         "default": "{}"
+        }
+       ]
+      },
+      {
+       "id": "disk-fill",
+       "family": "io",
+       "label": "Disk fill",
+       "blast": "medium",
+       "blurb": "Fills the pod’s ephemeral storage towards its limit.",
+       "node": false,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "FILL_PERCENTAGE",
+         "label": "Fill %",
+         "default": "80"
+        }
+       ]
+      },
+      {
+       "id": "node-cpu-hog",
+       "family": "node",
+       "label": "Node CPU hog",
+       "blast": "medium",
+       "blurb": "Burns CPU on a whole node — every pod on it competes.",
+       "node": true,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "NODE_CPU_CORE",
+         "label": "Cores",
+         "default": "1"
+        }
+       ]
+      },
+      {
+       "id": "node-memory-hog",
+       "family": "node",
+       "label": "Node memory hog",
+       "blast": "high",
+       "blurb": "Consumes node memory; the kubelet starts evicting.",
+       "node": true,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "MEMORY_CONSUMPTION_PERCENTAGE",
+         "label": "Memory %",
+         "default": "30"
+        }
+       ]
+      },
+      {
+       "id": "node-io-stress",
+       "family": "node",
+       "label": "Node I/O stress",
+       "blast": "medium",
+       "blurb": "Saturates a node’s disk.",
+       "node": true,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "FILESYSTEM_UTILIZATION_PERCENTAGE",
+         "label": "Filesystem %",
+         "default": "10"
+        }
+       ]
+      },
+      {
+       "id": "node-drain",
+       "family": "node",
+       "label": "Node drain",
+       "blast": "high",
+       "blurb": "Cordons and drains a node; everything on it must reschedule.",
+       "node": true,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        }
+       ]
+      },
+      {
+       "id": "node-taint",
+       "family": "node",
+       "label": "Node taint",
+       "blast": "high",
+       "blurb": "Taints a node NoExecute; pods without a toleration are evicted.",
+       "node": true,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        },
+        {
+         "env": "TAINTS",
+         "label": "Taints",
+         "default": "node.kubernetes.io/unreachable:NoExecute"
+        }
+       ]
+      },
+      {
+       "id": "kubelet-service-kill",
+       "family": "node",
+       "label": "Kubelet kill",
+       "blast": "high",
+       "blurb": "Stops the kubelet; the node goes NotReady.",
+       "node": true,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        }
+       ]
+      },
+      {
+       "id": "docker-service-kill",
+       "family": "node",
+       "label": "Container runtime kill",
+       "blast": "high",
+       "blurb": "Stops the container runtime on a node.",
+       "node": true,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        }
+       ]
+      },
+      {
+       "id": "disk-loss",
+       "family": "node",
+       "label": "Disk loss",
+       "blast": "high",
+       "blurb": "Detaches a cloud disk from a node.",
+       "node": true,
+       "knobs": [
+        {
+         "env": "TOTAL_CHAOS_DURATION",
+         "label": "Duration (s)",
+         "default": "60"
+        }
+       ]
+      }
+     ]
+    }
+  planTemplates.json: |
+    {
+     "version": 1,
+     "templates": [
+      {
+       "id": "first-game-day",
+       "title": "Your first game day",
+       "type": "train-teams",
+       "description": "One replica dies. The smallest experiment worth running, and the one that must pass before any other.",
+       "needs": [
+        "app"
+       ],
+       "parameters": {
+        "objective": "$APP keeps serving while one replica is deleted.",
+        "mode": "attended",
+        "steadyState": {
+         "holdFor": "2m",
+         "slis": [
+          {
+           "name": "availability",
+           "app": "$APP",
+           "kind": "http-availability",
+           "objective": ">= 99%"
+          }
+         ]
+        },
+        "abortWhen": [
+         {
+          "sli": "availability",
+          "below": 95,
+          "for": "1m"
+         },
+         {
+          "alerts": {
+           "severity": "critical"
+          }
+         }
+        ],
+        "stages": [
+         {
+          "name": "lose-a-replica",
+          "faults": [
+           {
+            "scenario": "pod-delete-one",
+            "app": "$APP",
+            "duration": "60s",
+            "expect": {
+             "recoveryWithin": "60s"
+            }
+           }
+          ],
+          "onHypothesisFailure": "stop"
+         }
+        ]
+       }
+      },
+      {
+       "id": "dependency-failures",
+       "title": "Dependency failures",
+       "type": "validate-past-outage",
+       "description": "A dependency answers with errors, then slowly. Exercises timeouts, retries and error handling.",
+       "needs": [
+        "app"
+       ],
+       "parameters": {
+        "objective": "$APP fails fast and recovers when a dependency errors or slows down.",
+        "mode": "attended",
+        "steadyState": {
+         "holdFor": "5m",
+         "slis": [
+          {
+           "name": "availability",
+           "app": "$APP",
+           "kind": "http-availability",
+           "objective": ">= 99%"
+          }
+         ]
+        },
+        "abortWhen": [
+         {
+          "sli": "availability",
+          "below": 95,
+          "for": "1m"
+         },
+         {
+          "alerts": {
+           "severity": "critical"
+          }
+         }
+        ],
+        "stages": [
+         {
+          "name": "errors",
+          "faults": [
+           {
+            "scenario": "http-status",
+            "app": "$APP",
+            "duration": "60s"
+           }
+          ],
+          "onHypothesisFailure": "ask"
+         },
+         {
+          "name": "slow",
+          "faults": [
+           {
+            "scenario": "http-delay",
+            "app": "$APP",
+            "duration": "90s"
+           }
+          ],
+          "checkpoint": {
+           "question": "Errors handled. Slow the dependency down?",
+           "timeout": "15m"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "network-resilience",
+       "title": "Network resilience",
+       "type": "exploratory",
+       "description": "Latency, then packet loss, then a partition, each gated on the previous one passing.",
+       "needs": [
+        "app"
+       ],
+       "parameters": {
+        "objective": "$APP degrades gracefully as the network gets worse.",
+        "mode": "attended",
+        "steadyState": {
+         "holdFor": "5m",
+         "slis": [
+          {
+           "name": "availability",
+           "app": "$APP",
+           "kind": "http-availability",
+           "objective": ">= 99%"
+          }
+         ]
+        },
+        "abortWhen": [
+         {
+          "sli": "availability",
+          "below": 90,
+          "for": "2m"
+         },
+         {
+          "alerts": {
+           "severity": "critical"
+          }
+         }
+        ],
+        "stages": [
+         {
+          "name": "latency",
+          "faults": [
+           {
+            "scenario": "net-latency",
+            "app": "$APP",
+            "duration": "120s"
+           }
+          ],
+          "onHypothesisFailure": "stop"
+         },
+         {
+          "name": "loss",
+          "faults": [
+           {
+            "scenario": "net-loss",
+            "app": "$APP",
+            "duration": "120s"
+           }
+          ],
+          "onHypothesisFailure": "ask"
+         },
+         {
+          "name": "partition",
+          "faults": [
+           {
+            "scenario": "net-partition",
+            "app": "$APP",
+            "duration": "60s"
+           }
+          ],
+          "checkpoint": {
+           "question": "Latency and loss held. Partition the targets?",
+           "timeout": "15m"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "database-failover",
+       "title": "Database primary failover",
+       "type": "validate-past-outage",
+       "description": "The CloudNativePG primary is lost. A replica must be promoted and the application must reconnect.",
+       "needs": [
+        "app",
+        "database"
+       ],
+       "parameters": {
+        "objective": "$APP reconnects within 30 s of $DATABASE's primary being lost, and loses no committed write.",
+        "mode": "attended",
+        "steadyState": {
+         "holdFor": "5m",
+         "slis": [
+          {
+           "name": "availability",
+           "app": "$APP",
+           "kind": "http-availability",
+           "objective": ">= 99%"
+          }
+         ]
+        },
+        "abortWhen": [
+         {
+          "sli": "availability",
+          "below": 90,
+          "for": "2m"
+         },
+         {
+          "alerts": {
+           "severity": "critical"
+          }
+         }
+        ],
+        "stages": [
+         {
+          "name": "primary-lost",
+          "faults": [
+           {
+            "scenario": "db-primary-failover",
+            "app": "$APP",
+            "duration": "60s",
+            "database": "$DATABASE",
+            "expect": {
+             "recoveryWithin": "60s"
+            }
+           }
+          ],
+          "onHypothesisFailure": "stop"
+         }
+        ]
+       }
+      },
+      {
+       "id": "batch-restartability",
+       "title": "Batch restartability",
+       "type": "tune-observability",
+       "description": "A batch worker dies mid-run. The run must restart from its last committed chunk (design 0025).",
+       "needs": [
+        "app",
+        "batchJob"
+       ],
+       "parameters": {
+        "objective": "$BATCHJOB completes after losing a worker, processing every item exactly once.",
+        "mode": "attended",
+        "steadyState": {
+         "holdFor": "1m",
+         "slis": [
+          {
+           "name": "workers",
+           "app": "$APP",
+           "kind": "ready-replicas",
+           "objective": ">= 1"
+          }
+         ]
+        },
+        "abortWhen": [
+         {
+          "alerts": {
+           "severity": "critical"
+          }
+         }
+        ],
+        "stages": [
+         {
+          "name": "lose-a-worker",
+          "faults": [
+           {
+            "scenario": "batch-worker-kill",
+            "app": "$APP",
+            "duration": "60s",
+            "batchJob": "$BATCHJOB"
+           }
+          ],
+          "onHypothesisFailure": "stop"
+         }
+        ]
+       }
+      },
+      {
+       "id": "monthly-resilience",
+       "title": "Monthly resilience program",
+       "type": "exploratory",
+       "description": "An unattended, scheduled program on a non-production environment: one replica and slow network, first Monday of the month.",
+       "needs": [
+        "app"
+       ],
+       "parameters": {
+        "objective": "$APP still survives losing a replica and a slow network.",
+        "mode": "unattended",
+        "program": "monthly-resilience",
+        "schedule": {
+         "cron": [
+          "0 10 1-7 * 1"
+         ],
+         "timezone": "UTC"
+        },
+        "steadyState": {
+         "holdFor": "5m",
+         "slis": [
+          {
+           "name": "availability",
+           "app": "$APP",
+           "kind": "http-availability",
+           "objective": ">= 99%"
+          }
+         ]
+        },
+        "abortWhen": [
+         {
+          "sli": "availability",
+          "below": 95,
+          "for": "1m"
+         },
+         {
+          "alerts": {
+           "severity": "critical"
+          }
+         }
+        ],
+        "stages": [
+         {
+          "name": "lose-a-replica",
+          "faults": [
+           {
+            "scenario": "pod-delete-one",
+            "app": "$APP",
+            "duration": "60s"
+           }
+          ],
+          "onHypothesisFailure": "stop"
+         },
+         {
+          "name": "slow-network",
+          "faults": [
+           {
+            "scenario": "net-latency",
+            "app": "$APP",
+            "duration": "120s"
+           }
+          ],
+          "onHypothesisFailure": "continue"
+         }
+        ]
+       }
+      }
+     ]
+    }

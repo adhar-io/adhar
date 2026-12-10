@@ -1,0 +1,111 @@
+# Admission requests for policy adhar-workflow-definitions-gitops-only
+# (manifests/platform/policies.yaml #6, Enforce, W3).
+#
+# A template applied by hand in each tier.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: ledger-check, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates: [{name: main, container: {image: docker.io/library/busybox:1.36}}]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: ledger-check, namespace: shop-test}
+spec:
+  entrypoint: main
+  templates: [{name: main, container: {image: docker.io/library/busybox:1.36}}]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: ledger-check, namespace: shop-prod}
+spec:
+  entrypoint: main
+  templates: [{name: main, container: {image: docker.io/library/busybox:1.36}}]
+---
+# The platform's own namespace has no tier: #6 does not apply (#2 guards the
+# cluster-scoped catalogue, Argo CD the rest).
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: platform-task, namespace: adhar-system}
+spec:
+  entrypoint: main
+  templates: [{name: main, container: {image: docker.io/library/busybox:1.36}}]
+---
+# The prod schedule as Git declares it, and three edits of it.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: nightly-ledger-check, namespace: shop-prod}
+spec:
+  schedules: ["0 2 * * *"]
+  concurrencyPolicy: Forbid
+  workflowSpec:
+    workflowTemplateRef: {name: ledger-check}
+---
+# Suspended (the incident lever): only spec.suspend differs.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: nightly-ledger-check-suspended, namespace: shop-prod}
+spec:
+  schedules: ["0 2 * * *"]
+  concurrencyPolicy: Forbid
+  suspend: true
+  workflowSpec:
+    workflowTemplateRef: {name: ledger-check}
+---
+# Suspended AND moved to another hour: more than the lever.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: nightly-ledger-check-rescheduled, namespace: shop-prod}
+spec:
+  schedules: ["0 3 * * *"]
+  concurrencyPolicy: Forbid
+  suspend: true
+  workflowSpec:
+    workflowTemplateRef: {name: ledger-check}
+---
+# A field Git did not set, added by hand.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: nightly-ledger-check-widened, namespace: shop-prod}
+spec:
+  schedules: ["0 2 * * *"]
+  concurrencyPolicy: Allow
+  workflowSpec:
+    workflowTemplateRef: {name: ledger-check}
+---
+# A field Git set, dropped by hand.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: nightly-ledger-check-trimmed, namespace: shop-prod}
+spec:
+  schedules: ["0 2 * * *"]
+  workflowSpec:
+    workflowTemplateRef: {name: ledger-check}
+---
+# Webhook triggers: the console creates them as the user in dev and test.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowEventBinding
+metadata: {name: on-gitea-push, namespace: shop-test}
+spec:
+  event: {selector: discriminator == "on-gitea-push"}
+  submit: {workflowTemplateRef: {name: ledger-check}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowEventBinding
+metadata: {name: on-gitea-push, namespace: shop-prod}
+spec:
+  event: {selector: discriminator == "on-gitea-push"}
+  submit: {workflowTemplateRef: {name: ledger-check}}
+---
+# Being deleted: the garbage collector's finalizer removal must go through.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: retired
+  namespace: shop-prod
+  deletionTimestamp: "2026-12-10T00:00:00Z"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  entrypoint: main
+  templates: [{name: main, container: {image: docker.io/library/busybox:1.36}}]

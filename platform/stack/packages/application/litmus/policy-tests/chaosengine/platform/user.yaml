@@ -1,0 +1,7 @@
+# A platform engineer on the console's Chaos page, as themselves.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata: {name: chaosengine-platform}
+userInfo:
+  username: oidc:ops@example.com
+  groups: [oidc:platform-engineer, system:authenticated]

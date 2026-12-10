@@ -276,6 +276,7 @@ func podResources(r Resources) (corev1.ResourceRequirements, error) {
 // Job is the step activity: create-or-get the attempt's Job, watch it with a
 // heartbeat, classify the outcome, delete it on cancellation (§7.11).
 func (a *Activities) Job(ctx context.Context, s JobStep) (*StepResult, error) {
+	defer trackRunning(a.Namespace)()
 	want, err := BuildJob(a.Namespace, a.PlatformImage, s)
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), InvalidStep, nil)
@@ -312,6 +313,11 @@ func (a *Activities) Job(ctx context.Context, s JobStep) (*StepResult, error) {
 		activity.RecordHeartbeat(ctx, job.Name)
 		select {
 		case <-ctx.Done():
+			if workerStopping(ctx) {
+				// The interpreter is shutting down, not the run being cancelled:
+				// leave the Job running so the retried activity adopts it.
+				return nil, ctx.Err()
+			}
 			dctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			_ = jobs.Delete(dctx, job.Name, metav1.DeleteOptions{PropagationPolicy: ptr.To(metav1.DeletePropagationBackground)})
 			cancel()

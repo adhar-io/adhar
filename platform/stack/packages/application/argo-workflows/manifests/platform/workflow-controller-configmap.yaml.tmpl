@@ -52,8 +52,15 @@ data:
       limits:
         cpu: 250m
         memory: 256Mi
+    # The argoexec image names no non-root user, so runAsNonRoot ALONE makes the
+    # kubelet refuse the init container ("image will run as root") and every step
+    # of a workflow that sets no pod securityContext sits in
+    # CreateContainerConfigError — a team's first workflow, not the platform
+    # tasks, which set their own UID (EKS W0 load test, 2026-12-10). 8737 is the
+    # UID Argo documents for the executor.
     securityContext:
       runAsNonRoot: true
+      runAsUser: 8737
       allowPrivilegeEscalation: false
       capabilities:
         drop:
@@ -134,6 +141,55 @@ data:
         key: password
       ssl: true
       sslMode: require
+  # ── Database locks (W5): semaphores and mutexes with `database:` live in the
+  # archive's Postgres, in their own tables (sync_limit, sync_state,
+  # sync_controller, sync_lock, migrated through sync_schema_history — none
+  # collides with the archive's). A database semaphore's size is the sync_limit
+  # row `<namespace>/<key>`; enableAPI lets argo-server create, read, update and
+  # delete those rows, each call authorised as `can-i <verb> workflows` in that
+  # namespace (server/sync/sync_db.go), so a team sizes only its own.
+  #
+  # Every namespace shares these tables, and a lock's `namespace:` field would
+  # reach into another one: Kyverno #10 (adhar-workflow-locks-stay-home,
+  # policies.yaml) refuses that outside adhar-system. Do not turn this on
+  # without that policy (TestDatabaseLocksShipWithTheirNamespaceGuard).
+  #
+  #   controllerName  one controller per cluster (INV-1); the name keys its
+  #                   heartbeat and the locks it holds.
+  #   semaphoreLimitCacheSeconds  a resized semaphore takes effect within 10 s
+  #                   instead of every check reading the database.
+  #   reconnectionConfig  as for the archive: ride out a CNPG restart. argo-server
+  #                   PANICS at start if enableAPI cannot reach the database
+  #                   (server/sync/sync_server.go), and restarts until it can.
+  synchronization: |
+    enableAPI: true
+    controllerName: adhar
+    pollSeconds: 5
+    heartbeatSeconds: 60
+    inactiveControllerSeconds: 300
+    semaphoreLimitCacheSeconds: 10
+    connectionTimeoutSeconds: 10
+    connectionPool:
+      maxIdleConns: 1
+      maxOpenConns: 4
+      connMaxLifetime: 300s
+    reconnectionConfig:
+      maxRetries: 10
+      baseDelaySeconds: 1
+      maxDelaySeconds: 30
+      retryMultiple: 2
+    postgresql:
+      host: argo-workflows-db-rw.adhar-system.svc.cluster.local
+      port: 5432
+      database: argo
+      userNameSecret:
+        name: argo-workflows-db-credentials
+        key: username
+      passwordSecret:
+        name: argo-workflows-db-credentials
+        key: password
+      ssl: true
+      sslMode: require
   # ── Metrics: plain HTTP on 9090, reachable only from Prometheus
   # (networkpolicy.yaml). Upstream defaults `secure` to TRUE, and a PodMonitor
   # scraping http against a TLS port reads `up == 0` forever
@@ -148,10 +204,13 @@ data:
     - name: Open in Adhar console
       scope: workflow
       url: https://console.adhar.localtest.me:8443/platform?section=workflow-runs&run=${metadata.namespace}/${metadata.name}
-  # ── SSO for the native UI, platform staff only (D-11, §5.4 — sso.yaml maps the
+  # ── SSO for the native UI: platform staff (D-11, §5.4), and teams in their own
+  # namespaces through delegation (W5) — sso.yaml maps the
   # groups to Argo-scoped ServiceAccounts; nothing maps to cluster-admin).
   #   filterGroupsRegex   only the groups a rule can match ride in the session
-  #                       cookie, which is capped at 4 KB.
+  #                       cookie, which is capped at 4 KB: platform staff, and
+  #                       (W5, namespace delegation) teams and organisation
+  #                       admins, whose own accounts live in their namespaces.
   #   rootCA              the platform's self-signed edge certificate, when it has
   #                       one. v4.1.6 APPENDS this to the system roots
   #                       (server/auth/sso/clients.go), so it does not stop a
@@ -176,6 +235,11 @@ data:
     sessionExpiry: 8h
     filterGroupsRegex:
       - "^platform-.*$"
+      # ws-team-<org>.<team> only. Written through template actions so the
+      # rendered pattern is '^ws-team-[a-z0-9-]+\.[a-z0-9-]+$' while the source
+      # still reads as an organisation-qualified team group to the tenancy guard.
+      - '^ws-team-{{ "[a-z0-9-]+\\" }}.{{ "[a-z0-9-]+" }}$'
+      - "^org-.*-admin$"
     rbac:
       enabled: true
 {{- if .SelfSignedCert }}

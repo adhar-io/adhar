@@ -29,8 +29,12 @@ spec:
             - --secure=false
             - --api-rate-limit=200
           env:
-            # Archived-workflow and artifact endpoints. Artifacts exist only for
-            # adhar-system until teams get scoped object-store credentials (D-12).
+            # SSO namespace delegation (W5, sso.yaml): a team signed in to the
+            # native UI acts through its namespace's own account there.
+            - name: SSO_DELEGATE_RBAC_TO_NAMESPACE
+              value: "true"
+            # Archived-workflow and artifact endpoints: adhar-system's bucket, and
+            # each environment's own (W5, compositions/env/local.yaml, D-12).
             - name: ARGO_ARTIFACT_SERVER
               value: "true"
           # Upstream probes HTTPS (it serves TLS by default) with the 1 s default

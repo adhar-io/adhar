@@ -1,0 +1,15 @@
+# Which validation refused each `fail` row (hack/policy-test.sh).
+adhar-chaosengine-guardrails:
+  experiment-image: ChaosEngine experiment-image overrides an image
+  secret-mount: ChaosEngine secret-mount overrides an image
+  runner-image: ChaosEngine runner-image overrides an image
+  sidecar: ChaosEngine sidecar overrides an image
+  cmd-probe: ChaosEngine cmd-probe uses a probe other than httpProbe or promProbe
+  k8s-probe: ChaosEngine k8s-probe uses a probe other than httpProbe or promProbe
+  helper-image: ChaosEngine helper-image sets a reserved fault variable
+  redirected-target: ChaosEngine redirected-target sets a reserved fault variable
+  node-fault: ChaosEngine node-fault runs a node fault
+  not-in-catalogue: ChaosEngine not-in-catalogue must run exactly one fault from the installed catalogue
+  two-faults: ChaosEngine two-faults must run exactly one fault from the installed catalogue
+  unlabelled: ChaosEngine unlabelled carries neither adhar.io/chaos-gameday nor adhar.io/resilience-test
+  other-runner-identity: ChaosEngine other-runner-identity runs as chaosServiceAccount default

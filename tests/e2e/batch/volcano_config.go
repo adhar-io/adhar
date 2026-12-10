@@ -27,9 +27,12 @@ import (
 //	ADHAR_E2E_KUBE_VERSION=<v>           passed to `adhar up --kube-version` (default: the CLI's, v1.37.x)
 //	ADHAR_E2E_VOLCANO_KUBE_MINOR=<n>     the lowest Kubernetes minor the canary accepts (default 37, design §4.6)
 type VolcanoConfig struct {
-	Enabled          bool
-	Stack            string
-	App              string
+	Enabled bool
+	Stack   string
+	App     string
+	// Reuse: the partitioned app already exists (ADHAR_E2E_BATCH_REUSE with an
+	// explicit ADHAR_E2E_VOLCANO_APP): skip its scaffold, as the Phase-1 app does.
+	Reuse            bool
 	Templates        []string
 	Gang             int
 	Hold             time.Duration
@@ -89,6 +92,7 @@ func LoadVolcanoConfig(getenv func(string) string, base Config) (VolcanoConfig, 
 		KubeVersion:    strings.TrimSpace(getenv("ADHAR_E2E_KUBE_VERSION")),
 		MinKubeMinor:   count("ADHAR_E2E_VOLCANO_KUBE_MINOR", 37, 20, 99),
 	}
+	c.Reuse = base.Reuse && c.App != ""
 	if c.App == "" {
 		c.App = "batch-e2e-p" + base.Tag
 	}

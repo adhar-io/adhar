@@ -1,0 +1,11 @@
+# A team admin of shop (admin in dev and test, view in prod).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: definitions-gitops-only-team-admin
+userInfo:
+  username: oidc:alice@example.com
+  groups:
+    - oidc:ws-team-acme.shop
+    - oidc:org-acme-admin
+    - system:authenticated

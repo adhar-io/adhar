@@ -86,6 +86,24 @@ func overlayBase(t *testing.T, e appSetElement) appSetElement {
 	return e
 }
 
+// haOverlayBase maps a production HA overlay (<pkg>/manifests/ha, a
+// kustomization over ../platform: the same objects with more replicas and
+// disruption budgets) to the base the local profile deploys. Only production
+// points at one (application/temporal, design 0029 T6-5).
+func haOverlayBase(t *testing.T, e appSetElement) appSetElement {
+	t.Helper()
+	if !strings.HasSuffix(e.ManifestPath, "/manifests/ha") {
+		return e
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "stack", "packages", e.ManifestPath, "kustomization.yaml"))
+	if err != nil || !strings.Contains(string(raw), "\n  - ../platform\n") {
+		t.Errorf("%s points at %s, which is not a kustomize overlay over ../platform", e.Name, e.ManifestPath)
+		return e
+	}
+	e.ManifestPath = strings.TrimSuffix(e.ManifestPath, "/ha") + "/platform"
+	return e
+}
+
 func TestLocalProductionAppSetParity(t *testing.T) {
 	local := loadAppSetElements(t, "adhar-appset-local.yaml")
 	prod := loadAppSetElements(t, "adhar-appset-production.yaml")
@@ -96,7 +114,7 @@ func TestLocalProductionAppSetParity(t *testing.T) {
 	}
 	pset := map[[4]string]bool{}
 	for _, e := range prod {
-		pset[wiring(e)] = true
+		pset[wiring(haOverlayBase(t, e))] = true
 	}
 	for w := range lset {
 		if !pset[w] {

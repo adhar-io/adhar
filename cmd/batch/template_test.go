@@ -134,3 +134,21 @@ func TestRunParamsReadTheRunsOwnVariables(t *testing.T) {
 		t.Errorf("runImage = %q", runImage(run))
 	}
 }
+
+// A run reports its kind in the run template's words (§6.5), so the
+// partitioned fallback without Volcano is an IndexedJob, not a Job.
+func TestRunKindNamesTheIndexedFallback(t *testing.T) {
+	for want, obj := range map[string]map[string]interface{}{
+		"Job":        {"apiVersion": "batch/v1", "kind": "Job", "spec": map[string]interface{}{}},
+		"IndexedJob": {"apiVersion": "batch/v1", "kind": "Job", "spec": map[string]interface{}{"completionMode": "Indexed"}},
+		"VolcanoJob": {"apiVersion": "batch.volcano.sh/v1alpha1", "kind": "Job", "spec": map[string]interface{}{}},
+	} {
+		run := &unstructured.Unstructured{Object: obj}
+		if got := runKindOf(run); got != want {
+			t.Errorf("runKindOf(%v) = %q, want %q", obj, got, want)
+		}
+		if want != "VolcanoJob" && gvrOfRun(run) != jobGVR {
+			t.Errorf("a %s is not served from batch/v1 jobs", want)
+		}
+	}
+}

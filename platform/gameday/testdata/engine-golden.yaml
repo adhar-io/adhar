@@ -1,0 +1,57 @@
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  annotations:
+    adhar.io/gameday-namespace: shop
+    adhar.io/hypothesis: The pod is rescheduled and ready within its normal startup
+      time; no request fails.
+  labels:
+    adhar.io/application: checkout
+    adhar.io/chaos-fault: pod-delete
+    adhar.io/chaos-gameday: checkout-dependency-failures
+    adhar.io/chaos-scenario: pod-delete-one
+    adhar.io/environment: test
+    adhar.io/gameday-plan: checkout-dependency-failures
+    adhar.io/gameday-run: gameday-checkout-dependency-failures-x7k2p
+    adhar.io/gameday-stage: lose-a-replica
+    adhar.io/project: shop
+    app.kubernetes.io/managed-by: adhar-gameday
+  name: gameday-checkout-dependency-fa-9ff96969
+  namespace: adhar-system
+spec:
+  annotationCheck: "false"
+  appinfo:
+    appkind: ""
+    applabel: adhar.io/application=checkout
+    appns: shop-test
+  chaosServiceAccount: k8s-chaos-admin
+  engineState: active
+  experiments:
+  - name: pod-delete
+    spec:
+      components:
+        env:
+        - name: CHAOS_INTERVAL
+          value: "20"
+        - name: FORCE
+          value: "false"
+        - name: PODS_AFFECTED_PERC
+          value: "0"
+        - name: TOTAL_CHAOS_DURATION
+          value: "60"
+      probe:
+      - httpProbe/inputs:
+          method:
+            get:
+              criteria: ==
+              responseCode: "200"
+          url: http://checkout.shop-test.svc.cluster.local:8080/healthz
+        mode: Continuous
+        name: steady-state
+        runProperties:
+          interval: 5s
+          probeTimeout: 5s
+          retry: 1
+          stopOnFailure: true
+        type: httpProbe
+  jobCleanUpPolicy: retain

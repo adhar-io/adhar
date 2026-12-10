@@ -1,0 +1,24 @@
+# #9: Crossplane writes a plan's template and CronWorkflow.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: gameday-templates-crossplane}
+policies: [../../../manifests/policies.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-gameday-templates-crossplane-only
+  kind: WorkflowTemplate
+  resources: [gameday-checkout-basics]
+  result: pass
+- isValidatingPolicy: true
+  policy: adhar-gameday-templates-crossplane-only
+  kind: CronWorkflow
+  resources: [gameday-monthly-resilience]
+  result: pass
+- isValidatingPolicy: true
+  policy: adhar-gameday-templates-crossplane-only
+  kind: CronWorkflow
+  resources: [gameday-monthly-resilience]
+  operation: DELETE
+  result: pass

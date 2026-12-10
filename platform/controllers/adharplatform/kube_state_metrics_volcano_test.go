@@ -506,9 +506,14 @@ func TestVolcanoQueueAlertRuleTestsUseTheSeriesKubeStateMetricsPublishes(t *test
 			captured[m[1]][l[1]] = true
 		}
 	}
-	// What is published is what the capture shows.
+	// What is published is what the capture shows. The capture is Volcano's
+	// alone: the same config also publishes the durable request objects
+	// (kube_durable*, pinned by TestKubeStateMetricsPublishesDurableRequests).
 	_, cfg := ksmCRSValuesFile(t)
 	for _, r := range cfg.Spec.Resources {
+		if !strings.HasPrefix(r.Prefix, "kube_volcano_") {
+			continue
+		}
 		for name := range r.published() {
 			if captured[name] == nil {
 				t.Errorf("%s is configured but absent from the capture; recapture it", name)

@@ -3619,6 +3619,7 @@ spec:
             periodSeconds: 10
             successThreshold: 1
             failureThreshold: 3
+            timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /healthz/
@@ -3627,6 +3628,7 @@ spec:
             periodSeconds: 10
             successThreshold: 1
             failureThreshold: 10
+            timeoutSeconds: 3
           resources:
             requests:
               cpu: 50m
@@ -3715,6 +3717,7 @@ spec:
             periodSeconds: 10
             successThreshold: 1
             failureThreshold: 10
+            timeoutSeconds: 3
           readinessProbe:
             httpGet:
               scheme: HTTP
@@ -3724,6 +3727,7 @@ spec:
             periodSeconds: 10
             successThreshold: 1
             failureThreshold: 3
+            timeoutSeconds: 3
           volumeMounts:
             - mountPath: /tmp
               name: tmp-data

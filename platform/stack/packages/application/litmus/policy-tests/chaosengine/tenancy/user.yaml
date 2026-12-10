@@ -1,0 +1,7 @@
+# Project shop's game-day account (Project composition, §8.5).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata: {name: project-gameday}
+userInfo:
+  username: system:serviceaccount:shop:adhar-gameday
+  groups: [system:serviceaccounts, system:serviceaccounts:shop, system:authenticated]

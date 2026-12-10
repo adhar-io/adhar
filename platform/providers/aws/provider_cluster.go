@@ -476,11 +476,21 @@ func (p *Provider) DeleteCluster(ctx context.Context, clusterID string) error {
 	}); err != nil {
 		log.Printf("Warning: Failed to delete SSH key pair adhar-%s: %v", clusterName, err)
 	}
+
+	// The verdict is read back from AWS, not taken from the steps above: each
+	// of them logs a refusal and carries on, and on 2026-12-10 an EKS teardown
+	// reported "Internet Gateway and VPC deleted" and exited 0 with the VPC,
+	// its gateway, a subnet and a security group still in the account. Local
+	// state is kept while anything survives, so a re-run has a record to work
+	// from.
+	if left := teardownLeftovers(p.discoverVPCs(ctx, clusterName), p.discoverInternetGateways(ctx, clusterName)); len(left) > 0 {
+		return fmt.Errorf("cluster %s deleted but its network is still in AWS (%s); run `adhar down` again to finish, or delete them in the console",
+			clusterName, strings.Join(left, ", "))
+	}
 	provider.RemoveClusterState(clusterName)
 
 	log.Printf("\n● Cluster '%s' comprehensive deletion completed!\n", clusterName)
-	log.Printf("✖ All AWS resources associated with the cluster have been cleaned up.\n")
-	log.Printf("● Cluster %s comprehensive deletion completed", clusterName)
+	log.Printf("● No VPC or internet gateway of the cluster is left in AWS.\n")
 	return nil
 }
 

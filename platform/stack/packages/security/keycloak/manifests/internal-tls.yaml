@@ -1,0 +1,151 @@
+# In-cluster HTTPS for Keycloak (docs/design/0029 R-12, T6-8).
+#
+# The edge keeps reaching Keycloak over plain HTTP 8080 — TLS terminates at the
+# Cilium Gateway — and so does every in-cluster client that has not moved. This
+# adds a SECOND listener, HTTPS 8443, for the clients whose trust must not rest
+# on the pod network: first the Temporal frontend's JWKS (its only trust anchor,
+# F-2), then anything that sends a credential to Keycloak in-cluster.
+#
+# A CA of the package's OWN, as the temporal package does (tls.yaml there): a
+# namespaced selfSigned Issuer signs the CA certificate and a namespaced CA
+# Issuer signs the serving certificate — all in adhar-system, so no other package
+# can sign with this CA, and the package adds no ClusterIssuer. The serving
+# certificate names the Service only; the public hostname stays with the edge.
+#
+#   keycloak-internal-tls  Keycloak's serving certificate (tls.crt, tls.key,
+#                          ca.crt), mounted by the Deployment only.
+#   keycloak-internal-ca   ca.crt ALONE, for every client: copied by ESO out of
+#                          the serving Secret, so no client — and no RBAC grant
+#                          that lets a composition read it — ever names a Secret
+#                          holding a private key.
+#
+# A client ADDS this CA to its trust; it never replaces the trust set with it
+# (a pinned CA file replaces the system roots in most TLS stacks — Go's
+# SSL_CERT_FILE, a JVM truststore — and the client then fails on every public
+# endpoint it also calls). The Temporal server mounts it as one more directory in
+# SSL_CERT_DIR (temporal/values.yaml).
+#
+# Waves 6/7/8/9, one step per link, AFTER the Database (5) and BEFORE the
+# Deployment (10) that mounts the serving Secret: an Issuer in the same wave as a
+# Certificate naming it wedges the sync if the Issuer's apply fails (cert-manager's
+# webhook not up yet) — the sync waits on the Certificate and never retries.
+# Keycloak's startup therefore depends on cert-manager (now a declared dependency
+# in adhar-package.yaml); cert-manager renews at two thirds of the lifetime and
+# Keycloak re-reads the files every https-certificates-reload-period (1h).
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: keycloak-selfsigned
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: keycloak, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: keycloak-internal-ca
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: keycloak, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  isCA: true
+  commonName: adhar-keycloak-internal-ca
+  secretName: keycloak-internal-ca-signer
+  duration: 87600h      # 10 years: rotating the CA means re-trusting every client
+  renewBefore: 720h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {name: keycloak-selfsigned, kind: Issuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: keycloak-internal-ca
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: keycloak, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  ca:
+    secretName: keycloak-internal-ca-signer
+---
+# PKCS#8: Keycloak (Vert.x) read a SEC1 "EC PRIVATE KEY" on 26.8.2 in the T6-8
+# spike as well, but PKCS#8 is the encoding every Java PEM reader accepts.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: keycloak-internal-tls
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: keycloak, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "8"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  secretName: keycloak-internal-tls
+  commonName: keycloak.adhar-system.svc
+  dnsNames:
+    - keycloak.adhar-system.svc
+    - keycloak.adhar-system.svc.cluster.local
+    - keycloak.adhar-system
+    - keycloak
+  duration: 2160h
+  renewBefore: 720h
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  usages: [server auth, digital signature, key encipherment]
+  issuerRef: {name: keycloak-internal-ca, kind: Issuer}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: keycloak-internal-ca
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: keycloak, app.kubernetes.io/component: tls}
+  annotations:
+    argocd.argoproj.io/sync-wave: "9"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  # The CA is ten years; an hour is plenty, and a rotated CA arrives within it.
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: platform}
+  target:
+    name: keycloak-internal-ca
+    template:
+      metadata:
+        labels: {app.kubernetes.io/name: keycloak, app.kubernetes.io/component: tls}
+  data:
+    - secretKey: ca.crt
+      remoteRef: {key: keycloak-internal-tls, property: ca.crt}
+---
+# How the rest of the platform names this realm without hard-coding a host: the
+# public issuer below is rewritten to the cluster's own domain when the stack is
+# staged (stageStack), like every other https://keycloak.<host> in it.
+#
+#   issuer            the realm's `iss` and — load-bearing — the AUDIENCE a
+#                     Kubernetes ServiceAccount token must carry to authenticate
+#                     a federated client (T6-15; Keycloak 26.8.2 answers any other
+#                     audience with "Invalid token audience", the in-cluster URL
+#                     included). The DurableWorker composition reads it from here.
+#   internalUrl       the HTTPS listener; trust caSecret's ca.crt for it.
+#   kubernetesIdentityProvider  the realm's identity provider for ServiceAccount
+#                     tokens (temporal-tenancy.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: keycloak, app.kubernetes.io/component: descriptor}
+data:
+  realm: adhar
+  issuer: https://keycloak.adhar.localtest.me:8443/realms/adhar
+  internalUrl: https://keycloak.adhar-system.svc.cluster.local:8443
+  internalIssuerPath: /realms/adhar
+  caSecret: keycloak-internal-ca
+  caKey: ca.crt
+  kubernetesIdentityProvider: kubernetes

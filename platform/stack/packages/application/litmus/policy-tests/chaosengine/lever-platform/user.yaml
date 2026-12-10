@@ -1,0 +1,7 @@
+# A platform admin running a fault while the lever is engaged.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata: {name: chaosengine-lever-platform}
+userInfo:
+  username: oidc:admin@example.com
+  groups: [oidc:platform-admin, system:authenticated]

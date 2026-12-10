@@ -9,9 +9,11 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	provider "adhar-io/adhar/platform/providers"
 	"adhar-io/adhar/platform/types"
@@ -355,7 +357,10 @@ func (p *Provider) sweepCCMSecurityGroups(ctx context.Context, clusterName, vpcI
 		if !(mine || isELBGroup) || other && !ownsExclusively(tags, clusterName) {
 			continue
 		}
-		if _, err := p.ec2Client.DeleteSecurityGroup(ctx, &ec2.DeleteSecurityGroupInput{GroupId: sg.GroupId}); err != nil {
+		if err := retryOnDependency(ctx, dependencyAttempts, dependencyBackoff, func() error {
+			_, err := p.ec2Client.DeleteSecurityGroup(ctx, &ec2.DeleteSecurityGroupInput{GroupId: sg.GroupId})
+			return err
+		}); err != nil {
 			problems = append(problems, fmt.Sprintf("failed to delete security group %s (%s): %v",
 				aws.ToString(sg.GroupId), aws.ToString(sg.GroupName), err))
 			continue
@@ -375,9 +380,121 @@ func (p *Provider) sweepInClusterResources(ctx context.Context, clusterName stri
 	}
 	var problems []string
 	problems = append(problems, p.sweepLoadBalancers(ctx, clusterName, vpcID)...)
+	// A deleted load balancer releases its network interfaces — and the public
+	// addresses mapped onto them — asynchronously, tens of seconds later. Until
+	// they are gone its `k8s-elb-*` group, the subnets and the internet gateway
+	// all refuse deletion with DependencyViolation ("has some mapped public
+	// address(es)" on the gateway), and the EKS teardown of 2026-12-10 left the
+	// VPC, a subnet, the gateway and that group behind while reporting success.
+	if vpcID != "" {
+		if left := waitForLoadBalancerInterfaces(ctx, p.ec2Client, vpcID, elbInterfaceTimeout, elbInterfacePoll); len(left) > 0 {
+			problems = append(problems, fmt.Sprintf("load balancer network interfaces still present in %s after %s: %s",
+				vpcID, elbInterfaceTimeout, strings.Join(left, ", ")))
+		}
+	}
 	problems = append(problems, p.sweepCCMSecurityGroups(ctx, clusterName, vpcID)...)
 	problems = append(problems, p.sweepOrphanedVolumes(ctx, clusterName)...)
 	return problems
+}
+
+// How long a teardown waits for AWS to release what a deleted load balancer
+// held, and how hard it retries a deletion AWS refuses for a dependency that is
+// still being released.
+const (
+	elbInterfaceTimeout = 5 * time.Minute
+	elbInterfacePoll    = 10 * time.Second
+	dependencyAttempts  = 6
+)
+
+func dependencyBackoff(attempt int) time.Duration { return time.Duration(attempt*5) * time.Second }
+
+// eniLister is the one EC2 call the interface wait makes; *ec2.Client has it.
+type eniLister interface {
+	DescribeNetworkInterfaces(ctx context.Context, in *ec2.DescribeNetworkInterfacesInput,
+		optFns ...func(*ec2.Options)) (*ec2.DescribeNetworkInterfacesOutput, error)
+}
+
+// isLoadBalancerInterface reports whether an ENI belongs to an Elastic Load
+// Balancer of either flavour: AWS describes them "ELB <name>" (classic) or
+// "ELB net/…" / "ELB app/…" (v2), requested by amazon-elb.
+func isLoadBalancerInterface(eni ec2types.NetworkInterface) bool {
+	return strings.HasPrefix(aws.ToString(eni.Description), "ELB ") ||
+		aws.ToString(eni.RequesterId) == "amazon-elb" ||
+		eni.InterfaceType == ec2types.NetworkInterfaceTypeNetworkLoadBalancer
+}
+
+// waitForLoadBalancerInterfaces polls until no load-balancer ENI is left in the
+// VPC, and returns the ones still there when the timeout runs out. A failed
+// listing counts as "still there": nothing was seen gone.
+func waitForLoadBalancerInterfaces(ctx context.Context, api eniLister, vpcID string, timeout, poll time.Duration) []string {
+	deadline := time.Now().Add(timeout)
+	for {
+		var left []string
+		out, err := api.DescribeNetworkInterfaces(ctx, &ec2.DescribeNetworkInterfacesInput{
+			Filters: []ec2types.Filter{{Name: aws.String("vpc-id"), Values: []string{vpcID}}},
+		})
+		if err != nil {
+			left = []string{fmt.Sprintf("(could not list: %v)", err)}
+		} else {
+			for _, eni := range out.NetworkInterfaces {
+				if isLoadBalancerInterface(eni) {
+					left = append(left, aws.ToString(eni.NetworkInterfaceId))
+				}
+			}
+		}
+		if len(left) == 0 {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return left
+		}
+		log.Printf("   waiting for %d load balancer network interface(s) in %s to be released...", len(left), vpcID)
+		select {
+		case <-ctx.Done():
+			return left
+		case <-time.After(poll):
+		}
+	}
+}
+
+// isDependencyViolation reports AWS refusing a deletion because something still
+// refers to the resource — usually something being released at that moment.
+func isDependencyViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "DependencyViolation")
+}
+
+// retryOnDependency runs op until it succeeds, fails for any other reason, or
+// has been refused for a dependency `attempts` times.
+func retryOnDependency(ctx context.Context, attempts int, backoff func(int) time.Duration, op func() error) error {
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if err = op(); !isDependencyViolation(err) {
+			return err
+		}
+		if attempt == attempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(backoff(attempt)):
+		}
+	}
+	return err
+}
+
+// teardownLeftovers is the verdict on a teardown: what the cloud STILL holds for
+// the cluster after every step ran, read back rather than inferred from the
+// steps' own reports. Empty means the network is really gone.
+func teardownLeftovers(vpcs, gateways []string) []string {
+	var left []string
+	for _, v := range vpcs {
+		left = append(left, "VPC "+v)
+	}
+	for _, g := range gateways {
+		left = append(left, "internet gateway "+g)
+	}
+	return left
 }
 
 // ---------------------------------------------------------------------------

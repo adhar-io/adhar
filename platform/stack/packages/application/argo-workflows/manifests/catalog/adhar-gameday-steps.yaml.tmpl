@@ -1,0 +1,803 @@
+# adhar-gameday-steps — the vetted game-day step library (docs/design/0026 §8.4,
+# G1). A GameDay plan is rendered (compositions/gameday/argo.yaml) into a
+# WorkflowTemplate that calls ONLY these templates, by reference:
+#
+#   templateRef: {name: adhar-gameday-steps, template: fault, clusterScope: true}
+#
+#   guard        daemon: abortWhen, critical alerts, deploys, the safety lever,
+#                its own heartbeat Lease gameday-<run>-guard; on a breach it stops
+#                the run's engines and Stops the workflow (onExit still runs)
+#   preflight    lever, blackout, concurrency cap, Lease adhar-chaos-lock in the
+#                target namespace, no critical alert, steady state for holdFor,
+#                targets resolve with minReplicas; exit 1 = refused (a reason)
+#   checkpoint   a person decides proceed | abort; no answer by `timeout` = abort
+#   fault        one ChaosEngine from the catalogue; verdict Pass/Fail/Error as an
+#                OUTPUT (exit 0 on any verdict, 2 on an infrastructure error)
+#   load         constant-rate HTTP load through the Gateway or in-cluster
+#   recover      seconds until readiness and steady state hold again; stage verdict
+#   revert       exit handler: stop and delete the run's engines, release the Lease
+#   collect      exit handler: the report, the score, gameday-results-<plan>, events
+#   run-gameday  for an ordinary workflow: start a GameDay run as a child and wait
+#                for its verdict (G2; `adhar gameday run --wait --parent`)
+#
+# Every step except run-gameday reads the plan from the RUN's snapshot (the
+# workflow parameter `plan`, one allowed value), never from the live GameDay, so a
+# plan edited mid-run cannot change the run. Code: platform/gameday, cmd/gameday
+# (`adhar gameday step <name>`). Every step is pinned to the platform image
+# (rendered at seed time, D-19), sized, non-root and read-only; Argo's own
+# expressions are wrapped in Go raw strings because this file is a Go template
+# first.
+#
+# Identity: the WORKFLOW's ServiceAccount — `adhar-gameday` in a project's home
+# namespace (Project composition), which may create ChaosEngines in adhar-system
+# only through Role adhar-gameday-engines and only for its own project's
+# environment namespaces (Kyverno adhar-chaosengine-guardrails, tenancy rule).
+# run-gameday runs as the calling workflow's identity (`adhar-workflow`).
+#
+# Every template is node kind `gameday` (the palette's vocabulary); the step
+# itself is adhar.io/gameday-step. Only run-gameday is meant for the workflow
+# designer's palette — the others need a run's plan snapshot and fail without
+# one.
+#
+# Game-day control pods use the default scheduler and never a batch queue (§10).
+# Only Argo CD writes ClusterWorkflowTemplates (adhar-cwt-platform-only).
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterWorkflowTemplate
+metadata:
+  name: adhar-gameday-steps
+  labels:
+    app.kubernetes.io/part-of: adhar-platform
+    adhar.io/catalog: "true"
+    adhar.io/catalog-tags: gamedays.chaos
+  annotations:
+    workflows.argoproj.io/title: Game-day steps
+    workflows.argoproj.io/description: >-
+      The vetted steps a GameDay plan is built from (design 0026 §8.4), and
+      run-gameday, which starts a game day from any workflow.
+spec:
+  templates:
+    # ── guard ─────────────────────────────────────────────────────────────
+    # Runs until the DAG ends. Heartbeat: Lease gameday-<run>-guard in the target
+    # namespace; `fault` refuses to inject when it is older than 15 s (no guard, no
+    # injection). On a breach: annotate adhar.io/abort-reason, engineState stop on
+    # every engine of the run, then spec.shutdown Stop.
+    - name: guard
+      metadata:
+        annotations:
+          adhar.io/node-kind: gameday
+          adhar.io/gameday-step: guard
+          workflows.argoproj.io/title: Game-day guard
+          workflows.argoproj.io/description: >-
+            Watches the run's abort conditions, the safety lever and deploys to the
+            targets every 5 s, and stops the run when one is breached.
+      daemon: true
+      container:
+        image: {{ .PlatformImage }}
+        imagePullPolicy: IfNotPresent
+        command: [/adhar]
+        args:
+          - gameday
+          - step
+          - guard
+        env:
+          - name: HOME
+            value: /tmp
+          - name: ADHAR_GAMEDAY_PLAN
+            value: "{{`{{workflow.parameters.plan}}`}}"
+          - name: ADHAR_GAMEDAY_RUN
+            value: "{{`{{workflow.name}}`}}"
+          - name: ADHAR_GAMEDAY_RUN_UID
+            value: "{{`{{workflow.uid}}`}}"
+          - name: ADHAR_GAMEDAY_NAMESPACE
+            value: "{{`{{workflow.namespace}}`}}"
+          - name: ADHAR_GAMEDAY_DRY_RUN
+            value: "{{`{{workflow.parameters.dry-run}}`}}"
+          # Game-day events (io.adhar.resilience.*) through the platform bus;
+          # unreachable is a dropped event, never a failed step.
+          - name: ADHAR_EVENTS_BRIDGE_URL
+            value: http://adhar-events-bridge-service.adhar-system.svc.cluster.local:8080
+          - name: ADHAR_GAMEDAY_PROMETHEUS_URL
+            value: http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090
+        ports:
+          - {name: guard, containerPort: 8080}
+        readinessProbe:
+          # Daemoned only once the guard has evaluated every condition once:
+          # preflight waits for it (`depends: guard.Daemoned`), so no fault
+          # can start before something is watching it.
+          httpGet: {path: /ready, port: 8080}
+          periodSeconds: 2
+          timeoutSeconds: 2
+        resources:
+          requests:
+            cpu: 10m
+            memory: 48Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+
+    # ── preflight ─────────────────────────────────────────────────────────
+    # Exit 0 pass · 1 refused (the reason is the step's message) · 2 error.
+    - name: preflight
+      metadata:
+        annotations:
+          adhar.io/node-kind: gameday
+          adhar.io/gameday-step: preflight
+          workflows.argoproj.io/title: Game-day preflight
+          workflows.argoproj.io/description: >-
+            Refuses before any injection unless the lever is released, no blackout or
+            critical alert applies, the chaos Lease is ours, steady state holds and every
+            target resolves.
+      activeDeadlineSeconds: 3600
+      outputs:
+        parameters:
+          - name: targets
+            description: The resolved targets (JSON).
+            valueFrom:
+              path: /tmp/out/targets
+              default: "[]"
+          - name: preflight
+            description: What was checked (JSON).
+            valueFrom:
+              path: /tmp/out/preflight
+              default: "{}"
+      container:
+        image: {{ .PlatformImage }}
+        imagePullPolicy: IfNotPresent
+        command: [/adhar]
+        args:
+          - gameday
+          - step
+          - preflight
+        env:
+          - name: HOME
+            value: /tmp
+          - name: ADHAR_GAMEDAY_PLAN
+            value: "{{`{{workflow.parameters.plan}}`}}"
+          - name: ADHAR_GAMEDAY_RUN
+            value: "{{`{{workflow.name}}`}}"
+          - name: ADHAR_GAMEDAY_RUN_UID
+            value: "{{`{{workflow.uid}}`}}"
+          - name: ADHAR_GAMEDAY_NAMESPACE
+            value: "{{`{{workflow.namespace}}`}}"
+          - name: ADHAR_GAMEDAY_DRY_RUN
+            value: "{{`{{workflow.parameters.dry-run}}`}}"
+          # Game-day events (io.adhar.resilience.*) through the platform bus;
+          # unreachable is a dropped event, never a failed step.
+          - name: ADHAR_EVENTS_BRIDGE_URL
+            value: http://adhar-events-bridge-service.adhar-system.svc.cluster.local:8080
+          - name: ADHAR_GAMEDAY_PROMETHEUS_URL
+            value: http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090
+        resources:
+          requests:
+            cpu: 10m
+            memory: 48Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+
+    # ── checkpoint ────────────────────────────────────────────────────────
+    # A suspend node: the console's run room and `adhar gameday approve|abort`
+    # supply `decision` (proceed | abort), `note` and `approver` and resume it.
+    # No answer before `timeout` resumes it with the defaults: ABORT (Argo
+    # v4 executeSuspend → OverrideOutputParametersWithDefault). An abort is an
+    # output: the stage's faults are skipped by their `when`.
+    - name: checkpoint
+      metadata:
+        annotations:
+          adhar.io/node-kind: gameday
+          adhar.io/gameday-step: checkpoint
+          workflows.argoproj.io/title: Game-day checkpoint
+          workflows.argoproj.io/description: >-
+            A person decides whether the game day proceeds to the next stage. No
+            answer before the timeout aborts.
+      inputs:
+        parameters:
+          - name: stage
+            description: The stage this checkpoint gates.
+          - name: question
+            description: What the coordinator is asked.
+            default: "Proceed?"
+          - name: timeout
+            description: How long to wait (a duration); then abort.
+            default: "15m"
+          - name: previous-verdict
+            description: The previous stage's verdict, shown with the question.
+            default: ""
+      outputs:
+        parameters:
+          - name: decision
+            enum: [proceed, abort]
+            valueFrom:
+              supplied: {}
+              default: "abort"
+          - name: note
+            valueFrom:
+              supplied: {}
+              default: ""
+          - name: approver
+            valueFrom:
+              supplied: {}
+              default: ""
+      suspend:
+        duration: "{{`{{inputs.parameters.timeout}}`}}"
+
+    # ── fault ─────────────────────────────────────────────────────────────
+    # Exit 0 on any verdict (Pass/Fail/Error is an output), 2 on an infrastructure
+    # error. Refuses unless the guard Lease is fresh. Engine name
+    # <run>-<stage>-<i>-<scenario>, created in adhar-system, stopped on SIGTERM.
+    - name: fault
+      metadata:
+        annotations:
+          adhar.io/node-kind: gameday
+          adhar.io/gameday-step: fault
+          workflows.argoproj.io/title: Game-day fault
+          workflows.argoproj.io/description: >-
+            Injects one fault from the catalogue through a ChaosEngine and records the
+            hypothesis verdict. A broken hypothesis is a result, not a failure.
+      retryStrategy:
+        # Only a lost pod: an answer is never retried.
+        retryPolicy: OnError
+        limit: 2
+        backoff: {duration: 10s, factor: 2}
+      inputs:
+        parameters:
+          - name: stage
+            description: The stage task prefix (s1, s2, …), for the report.
+          - name: stage-index
+            description: The stage's position in the plan (0-based).
+          - name: index
+            description: The fault's (or load's) position in the stage (0-based).
+      outputs:
+        parameters:
+          - name: verdict
+            description: Pass, Fail or Error.
+            valueFrom:
+              path: /tmp/out/verdict
+              default: "Error"
+          - name: probeSuccess
+            description: Litmus probeSuccessPercentage.
+            valueFrom:
+              path: /tmp/out/probeSuccess
+              default: "0"
+          - name: engine
+            description: The ChaosEngine's name.
+            valueFrom:
+              path: /tmp/out/engine
+              default: ""
+          - name: startedAt
+            description: RFC 3339.
+            valueFrom:
+              path: /tmp/out/startedAt
+              default: ""
+          - name: endedAt
+            description: RFC 3339.
+            valueFrom:
+              path: /tmp/out/endedAt
+              default: ""
+      container:
+        image: {{ .PlatformImage }}
+        imagePullPolicy: IfNotPresent
+        command: [/adhar]
+        args:
+          - gameday
+          - step
+          - fault
+          - --stage-index
+          - "{{`{{inputs.parameters.stage-index}}`}}"
+          - --index
+          - "{{`{{inputs.parameters.index}}`}}"
+        env:
+          - name: HOME
+            value: /tmp
+          - name: ADHAR_GAMEDAY_PLAN
+            value: "{{`{{workflow.parameters.plan}}`}}"
+          - name: ADHAR_GAMEDAY_RUN
+            value: "{{`{{workflow.name}}`}}"
+          - name: ADHAR_GAMEDAY_RUN_UID
+            value: "{{`{{workflow.uid}}`}}"
+          - name: ADHAR_GAMEDAY_NAMESPACE
+            value: "{{`{{workflow.namespace}}`}}"
+          - name: ADHAR_GAMEDAY_DRY_RUN
+            value: "{{`{{workflow.parameters.dry-run}}`}}"
+          # Game-day events (io.adhar.resilience.*) through the platform bus;
+          # unreachable is a dropped event, never a failed step.
+          - name: ADHAR_EVENTS_BRIDGE_URL
+            value: http://adhar-events-bridge-service.adhar-system.svc.cluster.local:8080
+          - name: ADHAR_GAMEDAY_PROMETHEUS_URL
+            value: http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090
+        resources:
+          requests:
+            cpu: 10m
+            memory: 48Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+
+    # ── load ──────────────────────────────────────────────────────────────
+    # G1 ships the platform's own constant-rate generator (no k6 image in the
+    # step); a Performance Center test named in the plan is recorded in the report.
+    # Exit 0 always; thresholdsPassed is an output.
+    - name: load
+      metadata:
+        annotations:
+          adhar.io/node-kind: gameday
+          adhar.io/gameday-step: load
+          workflows.argoproj.io/title: Game-day load
+          workflows.argoproj.io/description: >-
+            Constant-rate HTTP load against the application while the stage's faults
+            run, through the Gateway (the users' path) or in-cluster.
+      inputs:
+        parameters:
+          - name: stage
+            description: The stage task prefix (s1, s2, …), for the report.
+          - name: stage-index
+            description: The stage's position in the plan (0-based).
+          - name: index
+            description: The fault's (or load's) position in the stage (0-based).
+      outputs:
+        parameters:
+          - name: summary
+            description: Requests, errors, p95 (JSON).
+            valueFrom:
+              path: /tmp/out/summary
+              default: "{}"
+          - name: thresholdsPassed
+            description: true or false.
+            valueFrom:
+              path: /tmp/out/thresholdsPassed
+              default: "false"
+      container:
+        image: {{ .PlatformImage }}
+        imagePullPolicy: IfNotPresent
+        command: [/adhar]
+        args:
+          - gameday
+          - step
+          - load
+          - --stage-index
+          - "{{`{{inputs.parameters.stage-index}}`}}"
+          - --index
+          - "{{`{{inputs.parameters.index}}`}}"
+        env:
+          - name: HOME
+            value: /tmp
+          - name: ADHAR_GAMEDAY_PLAN
+            value: "{{`{{workflow.parameters.plan}}`}}"
+          - name: ADHAR_GAMEDAY_RUN
+            value: "{{`{{workflow.name}}`}}"
+          - name: ADHAR_GAMEDAY_RUN_UID
+            value: "{{`{{workflow.uid}}`}}"
+          - name: ADHAR_GAMEDAY_NAMESPACE
+            value: "{{`{{workflow.namespace}}`}}"
+          - name: ADHAR_GAMEDAY_DRY_RUN
+            value: "{{`{{workflow.parameters.dry-run}}`}}"
+          # Game-day events (io.adhar.resilience.*) through the platform bus;
+          # unreachable is a dropped event, never a failed step.
+          - name: ADHAR_EVENTS_BRIDGE_URL
+            value: http://adhar-events-bridge-service.adhar-system.svc.cluster.local:8080
+          - name: ADHAR_GAMEDAY_PROMETHEUS_URL
+            value: http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090
+        resources:
+          requests:
+            cpu: 100m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+
+    # ── recover ───────────────────────────────────────────────────────────
+    # verdict = Pass only when every fault passed and recovery finished within
+    # expect.recoveryWithin; the next stage's `when` reads it.
+    - name: recover
+      metadata:
+        annotations:
+          adhar.io/node-kind: gameday
+          adhar.io/gameday-step: recover
+          workflows.argoproj.io/title: Game-day recovery
+          workflows.argoproj.io/description: >-
+            Measures how long the targets take to be ready and in steady state again,
+            and decides the stage's verdict.
+      inputs:
+        parameters:
+          - name: stage
+            description: The stage task prefix (s1, s2, …), for the report.
+          - name: stage-index
+            description: The stage's position in the plan (0-based).
+          - name: verdicts
+            description: The stage's fault verdicts, comma-separated.
+            default: ""
+      outputs:
+        parameters:
+          - name: verdict
+            description: The stage's verdict, Pass or Fail.
+            valueFrom:
+              path: /tmp/out/verdict
+              default: "Fail"
+          - name: recoverySeconds
+            description: Seconds until steady state held again.
+            valueFrom:
+              path: /tmp/out/recoverySeconds
+              default: "-1"
+      container:
+        image: {{ .PlatformImage }}
+        imagePullPolicy: IfNotPresent
+        command: [/adhar]
+        args:
+          - gameday
+          - step
+          - recover
+          - --stage-index
+          - "{{`{{inputs.parameters.stage-index}}`}}"
+          - --verdicts
+          - "{{`{{inputs.parameters.verdicts}}`}}"
+        env:
+          - name: HOME
+            value: /tmp
+          - name: ADHAR_GAMEDAY_PLAN
+            value: "{{`{{workflow.parameters.plan}}`}}"
+          - name: ADHAR_GAMEDAY_RUN
+            value: "{{`{{workflow.name}}`}}"
+          - name: ADHAR_GAMEDAY_RUN_UID
+            value: "{{`{{workflow.uid}}`}}"
+          - name: ADHAR_GAMEDAY_NAMESPACE
+            value: "{{`{{workflow.namespace}}`}}"
+          - name: ADHAR_GAMEDAY_DRY_RUN
+            value: "{{`{{workflow.parameters.dry-run}}`}}"
+          # Game-day events (io.adhar.resilience.*) through the platform bus;
+          # unreachable is a dropped event, never a failed step.
+          - name: ADHAR_EVENTS_BRIDGE_URL
+            value: http://adhar-events-bridge-service.adhar-system.svc.cluster.local:8080
+          - name: ADHAR_GAMEDAY_PROMETHEUS_URL
+            value: http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090
+        resources:
+          requests:
+            cpu: 10m
+            memory: 48Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+
+    # ── revert ────────────────────────────────────────────────────────────
+    # Exit 0 always: a revert that fails must not hide the report.
+    - name: revert
+      metadata:
+        annotations:
+          adhar.io/node-kind: gameday
+          adhar.io/gameday-step: revert
+          workflows.argoproj.io/title: Game-day revert
+          workflows.argoproj.io/description: >-
+            Stops and deletes every engine of the run, reports leftovers and releases
+            the chaos Lease. Runs on success, failure and Stop.
+      retryStrategy:
+        # Only a lost pod: an answer is never retried.
+        retryPolicy: OnError
+        limit: 2
+        backoff: {duration: 10s, factor: 2}
+      outputs:
+        parameters:
+          - name: leftovers
+            description: What Litmus should have removed and did not (JSON).
+            valueFrom:
+              path: /tmp/out/leftovers
+              default: "[]"
+      container:
+        image: {{ .PlatformImage }}
+        imagePullPolicy: IfNotPresent
+        command: [/adhar]
+        args:
+          - gameday
+          - step
+          - revert
+        env:
+          - name: HOME
+            value: /tmp
+          - name: ADHAR_GAMEDAY_PLAN
+            value: "{{`{{workflow.parameters.plan}}`}}"
+          - name: ADHAR_GAMEDAY_RUN
+            value: "{{`{{workflow.name}}`}}"
+          - name: ADHAR_GAMEDAY_RUN_UID
+            value: "{{`{{workflow.uid}}`}}"
+          - name: ADHAR_GAMEDAY_NAMESPACE
+            value: "{{`{{workflow.namespace}}`}}"
+          - name: ADHAR_GAMEDAY_DRY_RUN
+            value: "{{`{{workflow.parameters.dry-run}}`}}"
+          # Game-day events (io.adhar.resilience.*) through the platform bus;
+          # unreachable is a dropped event, never a failed step.
+          - name: ADHAR_EVENTS_BRIDGE_URL
+            value: http://adhar-events-bridge-service.adhar-system.svc.cluster.local:8080
+          - name: ADHAR_GAMEDAY_PROMETHEUS_URL
+            value: http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090
+        resources:
+          requests:
+            cpu: 10m
+            memory: 48Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+
+    # ── collect ───────────────────────────────────────────────────────────
+    # Writes ConfigMap gameday-results-<plan> in the TARGET environment namespace
+    # (history of the last 10 runs) and emits io.adhar.resilience.* events. Exit 0
+    # always.
+    - name: collect
+      metadata:
+        annotations:
+          adhar.io/node-kind: gameday
+          adhar.io/gameday-step: collect
+          workflows.argoproj.io/title: Game-day report
+          workflows.argoproj.io/description: >-
+            Gathers results, decisions and timings into the run's report, scores it and
+            publishes it for the scorer and the console.
+      retryStrategy:
+        # Only a lost pod: an answer is never retried.
+        retryPolicy: OnError
+        limit: 2
+        backoff: {duration: 10s, factor: 2}
+      outputs:
+        parameters:
+          - name: report
+            description: The run's report (JSON, ≤ 64 KiB).
+            valueFrom:
+              path: /tmp/out/report
+              default: "{}"
+          - name: verdict
+            description: Passed, Failed, Aborted or Error.
+            valueFrom:
+              path: /tmp/out/verdict
+              default: "Error"
+          - name: score
+            description: 0–100.
+            valueFrom:
+              path: /tmp/out/score
+              default: "0"
+      container:
+        image: {{ .PlatformImage }}
+        imagePullPolicy: IfNotPresent
+        command: [/adhar]
+        args:
+          - gameday
+          - step
+          - collect
+        env:
+          - name: HOME
+            value: /tmp
+          - name: ADHAR_GAMEDAY_PLAN
+            value: "{{`{{workflow.parameters.plan}}`}}"
+          - name: ADHAR_GAMEDAY_RUN
+            value: "{{`{{workflow.name}}`}}"
+          - name: ADHAR_GAMEDAY_RUN_UID
+            value: "{{`{{workflow.uid}}`}}"
+          - name: ADHAR_GAMEDAY_NAMESPACE
+            value: "{{`{{workflow.namespace}}`}}"
+          - name: ADHAR_GAMEDAY_DRY_RUN
+            value: "{{`{{workflow.parameters.dry-run}}`}}"
+          # Game-day events (io.adhar.resilience.*) through the platform bus;
+          # unreachable is a dropped event, never a failed step.
+          - name: ADHAR_EVENTS_BRIDGE_URL
+            value: http://adhar-events-bridge-service.adhar-system.svc.cluster.local:8080
+          - name: ADHAR_GAMEDAY_PROMETHEUS_URL
+            value: http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090
+        resources:
+          requests:
+            cpu: 10m
+            memory: 48Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+
+    # ── run-gameday ───────────────────────────────────────────────────────
+    # `adhar gameday run <plan> --wait --parent` as the CALLING workflow's identity:
+    # it needs create on workflows in the plan's namespace. The child carries
+    # adhar.io/parent-workflow, so the console links the two. Fails when the game
+    # day does (verdict other than Passed) unless allow-failure is "true".
+    - name: run-gameday
+      metadata:
+        annotations:
+          adhar.io/node-kind: gameday
+          adhar.io/gameday-step: run-gameday
+          workflows.argoproj.io/title: Run a game day
+          workflows.argoproj.io/description: >-
+            Starts a run of a GameDay plan as a child of this workflow and waits for its
+            verdict (G2).
+      inputs:
+        parameters:
+          - name: plan
+            description: The GameDay's name.
+          - name: namespace
+            description: The project's home namespace; empty means this workflow's.
+            default: ""
+          - name: timeout
+            description: Give up waiting after this long.
+            default: "4h"
+          - name: allow-failure
+            description: Set to true to succeed whatever the verdict.
+            default: "false"
+      outputs:
+        parameters:
+          - name: verdict
+            description: Passed, Failed, Aborted or Error.
+            valueFrom:
+              path: /tmp/out/verdict
+              default: "Error"
+          - name: run
+            description: The game-day workflow's name.
+            valueFrom:
+              path: /tmp/out/run
+              default: ""
+          - name: score
+            description: 0–100.
+            valueFrom:
+              path: /tmp/out/score
+              default: "0"
+      container:
+        image: {{ .PlatformImage }}
+        imagePullPolicy: IfNotPresent
+        command: [/adhar]
+        args:
+          - gameday
+          - run
+          - "{{`{{inputs.parameters.plan}}`}}"
+          - --namespace
+          - "{{`{{inputs.parameters.namespace}}`}}"
+          - --wait
+          - --timeout
+          - "{{`{{inputs.parameters.timeout}}`}}"
+          - --parent
+          - "{{`{{workflow.namespace}}`}}/{{`{{workflow.name}}`}}"
+          - "--allow-failure={{`{{inputs.parameters.allow-failure}}`}}"
+          - --out
+          - /tmp/out
+        env:
+          - name: HOME
+            value: /tmp
+        resources:
+          requests:
+            cpu: 10m
+            memory: 48Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

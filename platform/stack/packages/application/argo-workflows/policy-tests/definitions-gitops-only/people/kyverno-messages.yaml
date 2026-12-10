@@ -1,0 +1,7 @@
+# Which validation refused each `fail` row (hack/policy-test.sh).
+adhar-workflow-definitions-gitops-only:
+  shop-test/ledger-check: WorkflowTemplate ledger-check is in a test namespace, where workflow definitions come from Git
+  shop-prod/ledger-check: WorkflowTemplate ledger-check is in a prod namespace, where workflow definitions come from Git
+  shop-prod/nightly-ledger-check: CronWorkflow nightly-ledger-check is in a prod namespace
+  shop-prod/nightly-ledger-check-suspended: CronWorkflow nightly-ledger-check-suspended is in a prod namespace
+  shop-prod/on-gitea-push: WorkflowEventBinding on-gitea-push is in a prod namespace

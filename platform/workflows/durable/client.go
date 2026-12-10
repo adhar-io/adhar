@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -73,13 +74,35 @@ func (c Config) Validate() error {
 
 // tokenSource mints client_credentials tokens and caches each until a minute
 // before it expires (the realm gives temporal-w-* clients 300 s, D-21).
+//
+// Client secret rotation (T6-13, security/adhar-credential-rotation) changes
+// the Secret mounted at ClientSecretFile while the keycloak package's tenancy
+// reconciler moves Keycloak to the new value on ITS next run (every 5 minutes),
+// and kubelet updates the mounted files on its own schedule — so for a few
+// minutes the file and Keycloak may disagree in either direction. The rotation
+// writes the new value to `clientSecretNext` and the old to
+// `clientSecretPrevious` beside `clientSecret` (one Secret, projected whole), and
+// every refresh tries clientSecret, clientSecretNext, clientSecretPrevious and
+// the last secret that worked, first success wins: whichever of the two values
+// Keycloak holds at that moment is among them, and no restart is needed.
 type tokenSource struct {
-	cfg    Config
-	hc     *http.Client
-	mu     sync.Mutex
-	token  string
-	expiry time.Time
+	cfg      Config
+	hc       *http.Client
+	mu       sync.Mutex
+	token    string
+	expiry   time.Time
+	hardExp  time.Time // the token's own exp: still usable until then if a refresh fails
+	lastGood string
 }
+
+// rotationKeys are the files beside ClientSecretFile a rotation writes.
+var rotationKeys = []string{"clientSecretNext", "clientSecretPrevious"}
+
+// errClientRejected is the token endpoint refusing the client's credentials
+// (401 / invalid_client) — the one answer worth trying another candidate for.
+type errClientRejected struct{ msg string }
+
+func (e errClientRejected) Error() string { return e.msg }
 
 func (t *tokenSource) Token(ctx context.Context) (string, error) {
 	t.mu.Lock()
@@ -92,19 +115,75 @@ func (t *tokenSource) Token(ctx context.Context) (string, error) {
 	if t.token != "" && wallNow().Before(t.expiry) {
 		return t.token, nil
 	}
-	secret, err := os.ReadFile(t.cfg.ClientSecretFile)
-	if err != nil {
-		return "", fmt.Errorf("reading the client secret: %w", err)
-	}
-	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {t.cfg.ClientID}, "client_secret": {strings.TrimSpace(string(secret))}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.cfg.TokenURL, strings.NewReader(form.Encode()))
+	cands, err := t.candidates()
 	if err != nil {
 		return "", err
+	}
+	var last error
+	for _, secret := range cands {
+		tok, expiresIn, err := t.mint(ctx, secret)
+		if err == nil {
+			t.token, t.expiry, t.hardExp, t.lastGood = tok, refreshAt(tok, expiresIn), jwtExp(tok), secret
+			return t.token, nil
+		}
+		last = err
+		if _, rejected := err.(errClientRejected); !rejected {
+			break // the endpoint is down or confused: another secret will not help
+		}
+	}
+	// A refresh starts a minute before exp: while the cached token is still
+	// valid, serve it rather than fail the call.
+	if t.token != "" && !t.hardExp.IsZero() && wallNow().Add(5*time.Second).Before(t.hardExp) {
+		return t.token, nil
+	}
+	return "", last
+}
+
+// candidates are the secrets to try, in order, without repeats: the mounted
+// clientSecret, the rotation's next and previous values when present, and the
+// last one that worked.
+func (t *tokenSource) candidates() ([]string, error) {
+	b, err := os.ReadFile(t.cfg.ClientSecretFile)
+	if err != nil && t.lastGood == "" {
+		return nil, fmt.Errorf("reading the client secret: %w", err)
+	}
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		for _, o := range out {
+			if o == s {
+				return
+			}
+		}
+		out = append(out, s)
+	}
+	add(string(b))
+	dir := filepath.Dir(t.cfg.ClientSecretFile)
+	for _, k := range rotationKeys {
+		if b, err := os.ReadFile(filepath.Join(dir, k)); err == nil {
+			add(string(b))
+		}
+	}
+	add(t.lastGood)
+	if len(out) == 0 {
+		return nil, fmt.Errorf("the client secret file %s is empty", t.cfg.ClientSecretFile)
+	}
+	return out, nil
+}
+
+func (t *tokenSource) mint(ctx context.Context, secret string) (string, int, error) {
+	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {t.cfg.ClientID}, "client_secret": {secret}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.cfg.TokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", 0, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := t.hc.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("token endpoint: %w", err)
+		return "", 0, fmt.Errorf("token endpoint: %w", err)
 	}
 	defer resp.Body.Close()
 	var body struct {
@@ -113,10 +192,13 @@ func (t *tokenSource) Token(ctx context.Context) (string, error) {
 		Error       string `json:"error"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusOK || body.AccessToken == "" {
-		return "", fmt.Errorf("token endpoint answered %d %s", resp.StatusCode, body.Error) // never the body: it may echo the secret
+		msg := fmt.Sprintf("token endpoint answered %d %s", resp.StatusCode, body.Error) // never the body: it may echo the secret
+		if resp.StatusCode == http.StatusUnauthorized || body.Error == "invalid_client" || body.Error == "unauthorized_client" {
+			return "", 0, errClientRejected{msg}
+		}
+		return "", 0, fmt.Errorf("%s", msg)
 	}
-	t.token, t.expiry = body.AccessToken, refreshAt(body.AccessToken, body.ExpiresIn)
-	return t.token, nil
+	return body.AccessToken, body.ExpiresIn, nil
 }
 
 // wallNow is the wall clock without its monotonic reading.

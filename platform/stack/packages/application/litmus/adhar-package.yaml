@@ -28,7 +28,7 @@ dependencies:
     category: security
 provenance:
   sourceRepo: https://github.com/adhar-io/adhar
-  upstreamChart: litmuschaos/litmus 3.30.0 + litmuschaos/litmus-core 3.31.1 + litmuschaos/kubernetes-chaos 3.31.0
+  upstreamChart: litmuschaos/litmus 3.30.0 + litmuschaos/litmus-core 3.31.1 + litmuschaos/kubernetes-chaos 3.31.0 (execution-plane images 3.33.0)
   signed: true                 # release artifacts are Cosign-keyless signed by the GoReleaser pipeline
   cosignKeyless: true          # Sigstore Fulcio + Rekor, ADR-0019
   scanned: true

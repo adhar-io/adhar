@@ -281,11 +281,13 @@ spec:
               service: inference-extension
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 5
           readinessProbe:
             grpc:
               port: 9003
               service: inference-extension
             periodSeconds: 2
+            timeoutSeconds: 5
           env:
             - name: NAMESPACE
               valueFrom:

@@ -1,0 +1,15 @@
+# Abort layer 4: with the lever engaged no new engine is admitted from a game
+# day; stopping one (an UPDATE that keeps engineState stop) is never refused.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: chaosengine-lever}
+policies: [../../../manifests/policies.yaml]
+resources: [../resources.yaml]
+context: ../engaged.yaml
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [ok-gameday, ok-resilience]
+  result: fail

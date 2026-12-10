@@ -40,6 +40,10 @@ data:
     # none (an older score.sh, a fixture) gets no batch signals rather than a jq
     # compile error on an undefined variable.
     | ((($ARGS.named.batchf // [{}])[0] // {}).byKey // {}) as $batchBy
+    # Durable-workflow signals (temporal-signals.yaml, design 0029 §11.7): byNs
+    # per ENVIRONMENT namespace, already in the signal shape. A namespace with
+    # no Temporal has no entry, so nothing is added — never a 0.
+    | ((($ARGS.named.temporalf // [{}])[0] // {}).byNs // {}) as $temporalBy
     | ((($ARGS.named.batchf // [{}])[0] // {}).prometheus // false) as $batchProm
     | ($ARGS.named.batchminpct // 95) as $batchminpct
     | ($ARGS.named.batchwindow // 7) as $batchwindow
@@ -447,7 +451,7 @@ data:
             health: $b.health,
             sync: $b.sync,
             evidence: ($ev | {environment, image, testedAt, target, performance, chaos, chaosSuite, slo, pending} | with_entries(select(.value != null))),
-            signals: ($b.signals + ($b | static_resilience($rep.env // $rep.ns)) + ($b | supply_efficiency($rep.env // $rep.ns)) + evidence_signals($ev; $b.batchOnly) + team_signals($appName) + batch_signals($rep; $group; $ev)),
+            signals: ($b.signals + ($b | static_resilience($rep.env // $rep.ns)) + ($b | supply_efficiency($rep.env // $rep.ns)) + evidence_signals($ev; $b.batchOnly) + team_signals($appName) + batch_signals($rep; $group; $ev) + ($temporalBy[$rep.ns] // [])),
         perfCenter: ($perfCenter[$appName] // null),
         gameDays: ($gameDays[$appName] // null)
           }
@@ -595,6 +599,50 @@ data:
                 | {key: .key, value: ($rs | last | {name, o, at})})
           | from_entries)
       }
+  gameday.jq: |
+    # Game-day evidence per application (design 0026 §8.6-§8.7), from two inputs:
+    #   $results  ChaosResults in adhar-system. ONLY those labelled
+    #             adhar.io/chaos-gameday count (the label Litmus copies from the
+    #             engine): the hourly runner's and the promotion gate's engines
+    #             carry adhar.io/resilience-test instead and are graded by their
+    #             own signals, never as game days. Filtered here as well as by
+    #             the kubectl selector so the rule is testable offline
+    #             (TestScorerCountsOnlyGameDays).
+    #   $reports  ConfigMaps gameday-results-<plan> (label adhar.io/gameday-results)
+    #             written by a GameDay's collect step: `history.json` (newest
+    #             last) or `latest.json`, each run {run, plan, environment,
+    #             namespace, verdict, score, startedAt, finishedAt,
+    #             faults: [{scenario, fault, app, engine, verdict, probeSuccess,
+    #             recoverySeconds}]}. A fault whose ChaosResult still exists is
+    #             counted once (keyed by engine).
+    # Output: {<app>: {count, experiments, latest: {experiment, engine, verdict, probe, at}}}.
+    def fromResults: [ (($results[0] // {}).items // [])[]
+        | select(((.metadata.labels // {})["adhar.io/chaos-gameday"] // "") != "")
+        | . as $r | (.status.history.targets // [])[] | {
+          app: .name,
+          experiment: ($r.spec.experiment // ""),
+          engine: ($r.spec.engine // ""),
+          verdict: ($r.status.experimentStatus.verdict // ""),
+          probe: ($r.status.experimentStatus.probeSuccessPercentage // ""),
+          at: ($r.metadata.creationTimestamp // "") } ];
+    def runsOf: (.data // {}) as $d
+        | (($d["history.json"] // "") | fromjson? // null) as $h
+        | if ($h | type) == "array" then $h[]
+          else (($d["latest.json"] // "") | fromjson? // empty) end;
+    def fromReports: [ (($reports[0] // {}).items // [])[]
+        | select(((.metadata.labels // {})["adhar.io/gameday-results"] // "") == "true")
+        | runsOf | . as $run | ($run.faults // [])[] | select((.app // "") != "") | {
+          app: .app,
+          experiment: (.fault // .scenario // ""),
+          engine: (.engine // ""),
+          verdict: (.verdict // ""),
+          probe: ((.probeSuccess // "") | tostring),
+          at: ($run.finishedAt // $run.startedAt // "") } ];
+    (fromResults + fromReports)
+      | (map(select(.engine == "")) + (map(select(.engine != "")) | unique_by([.app, .engine])))
+      | group_by(.app) | map({key: .[0].app, value: {count: length,
+          experiments: ([.[].experiment] | unique), latest: (sort_by(.at) | last)}})
+      | from_entries
   score.sh: |
     #!/usr/bin/env bash
     # adhar production-readiness scorer. Gathers real adhar-controlplane signals and
@@ -739,11 +787,16 @@ data:
     # succeeded-pod count, is the success.
     W="${BATCH_WINDOW_DAYS}d"
     BJ='max by (namespace, job_name, label_adhar_io_batch_job) (max_over_time(kube_job_labels{label_adhar_io_batch_job!=""}['"$W"']))'
+    # Selectors with a comma are kept out of the double-quoted command substitutions
+    # below: bash 3.2 (macOS, where the tests run this block) brace-expands
+    # {a,b} there and split each Volcano query in two.
+    VOK='{phase="Completed",batch_job!=""}'
+    VFAIL='{phase=~"Failed|Terminated|Aborted",batch_job!=""}'
     jq -n -c \
       --argjson nok "$(promraw "count by (namespace, label_adhar_io_batch_job) ((max by (namespace, job_name) (max_over_time(kube_job_complete{condition=\"true\"}[$W])) > 0) * on (namespace, job_name) group_left (label_adhar_io_batch_job) $BJ)")" \
       --argjson nfail "$(promraw "count by (namespace, label_adhar_io_batch_job) ((max by (namespace, job_name) (max_over_time(kube_job_failed{condition=\"true\"}[$W])) > 0) * on (namespace, job_name) group_left (label_adhar_io_batch_job) $BJ)")" \
-      --argjson vok "$(promraw "count by (namespace, batch_job) (max by (namespace, vcjob, batch_job) (max_over_time(kube_volcano_job_status_phase{phase=\"Completed\",batch_job!=\"\"}[$W])) > 0)")" \
-      --argjson vfail "$(promraw "count by (namespace, batch_job) (max by (namespace, vcjob, batch_job) (max_over_time(kube_volcano_job_status_phase{phase=~\"Failed|Terminated|Aborted\",batch_job!=\"\"}[$W])) > 0)")" \
+      --argjson vok "$(promraw "count by (namespace, batch_job) (max by (namespace, vcjob, batch_job) (max_over_time(kube_volcano_job_status_phase$VOK[$W])) > 0)")" \
+      --argjson vfail "$(promraw "count by (namespace, batch_job) (max by (namespace, vcjob, batch_job) (max_over_time(kube_volcano_job_status_phase$VFAIL[$W])) > 0)")" \
       '{native: {succeeded: $nok, failed: $nfail}, volcano: {succeeded: $vok, failed: $vfail}}' \
       >"$WORKDIR/batchprom.json" 2>/dev/null || echo '{}' >"$WORKDIR/batchprom.json"
     jq -n -c -f "$SCRIPT_DIR/batch.jq" \
@@ -776,6 +829,12 @@ data:
       -o jsonpath='{.data.results\.json}' >"$WORKDIR/evidence.json" 2>/dev/null || true
     jq -e 'type == "object"' "$WORKDIR/evidence.json" >/dev/null 2>&1 || echo '{}' >"$WORKDIR/evidence.json"
 
+    # Durable-workflow signals, computed apart by adhar-scorecards-temporal
+    # (temporal-signals.yaml). Absent until its first run, and absent for good
+    # where Temporal is off: an empty object adds no signal.
+    kubectl -n "$OUT_NS" get configmap adhar-scorecards-temporal -o jsonpath='{.data.temporal\.json}' >"$WORKDIR/temporal.json" 2>/dev/null || true
+    jq -e 'type == "object"' "$WORKDIR/temporal.json" >/dev/null 2>&1 || echo '{}' >"$WORKDIR/temporal.json"
+
     # Performance Center results a team ran themselves (console, schedule, CI)
     # against an application: the console stamps adhar.io/application on every
     # result whose test targets one. Only the verdict the Performance Center
@@ -805,23 +864,30 @@ data:
       | from_entries' "$WORKDIR/perfcenter.raw" >"$WORKDIR/perfcenter.json" 2>/dev/null || echo '{}' >"$WORKDIR/perfcenter.json"
     rm -f "$WORKDIR/perfcenter.raw"
 
-    # Game days: Litmus results of chaos run from the console (or ChaosCenter)
-    # rather than by the resilience runner, attributed to an application by the
-    # workload Litmus targeted — every template names its Rollout after the app.
-    kubectl -n "$OUT_NS" get chaosresults.litmuschaos.io -o json 2>/dev/null >"$WORKDIR/gameday.raw" || true
+    # Game days: Litmus results of chaos a GAME DAY ran, attributed to an
+    # application by the workload Litmus targeted — every template names its
+    # Rollout after the app. A game day is recognised by the label its engines
+    # carry, `adhar.io/chaos-gameday` (the console MVP and the GameDay step
+    # library both set it; Kyverno's adhar-chaosengine-guardrails requires it or
+    # adhar.io/resilience-test), which the Litmus runner copies from the engine
+    # onto the ChaosResult (chaos-runner SetEngineLabels -> experiment pod ->
+    # litmus-go pkg/result). Selecting by engine NAME counted the promotion
+    # gate's `adhar-gate-chaos-*` engines as game days (G1 F1, design 0026
+    # §8.6); TestScorerCountsOnlyGameDays.
+    #
+    # From G1 a GameDay's `collect` step deletes its ChaosResults (they pile up
+    # in adhar-system otherwise) and writes the run's summary into ConfigMap
+    # `gameday-results-<plan>` (label adhar.io/gameday-results) in the
+    # ENVIRONMENT namespace the plan targeted — an application namespace, so it
+    # is read like every other signal, over the application namespaces only
+    # (TestTheScorerOnlyScansApplicationNamespaces). Contract:
+    # docs/GAMEDAYS.md#results.
+    kubectl -n "$OUT_NS" get chaosresults.litmuschaos.io -l adhar.io/chaos-gameday -o json 2>/dev/null >"$WORKDIR/gameday.raw" || true
     [ -s "$WORKDIR/gameday.raw" ] || echo '{"items":[]}' >"$WORKDIR/gameday.raw"
-    jq -c '[ (.items // [])[] | select((.spec.engine // "") | startswith("adhar-chaos-") | not)
-        | . as $r | (.status.history.targets // [])[] | {
-          app: .name,
-          experiment: ($r.spec.experiment // ""),
-          engine: ($r.spec.engine // ""),
-          verdict: ($r.status.experimentStatus.verdict // ""),
-          probe: ($r.status.experimentStatus.probeSuccessPercentage // ""),
-          at: ($r.metadata.creationTimestamp // "") } ]
-      | group_by(.app) | map({key: .[0].app, value: {count: length,
-          experiments: ([.[].experiment] | unique), latest: (sort_by(.at) | last)}})
-      | from_entries' "$WORKDIR/gameday.raw" >"$WORKDIR/gameday.json" 2>/dev/null || echo '{}' >"$WORKDIR/gameday.json"
-    rm -f "$WORKDIR/gameday.raw"
+    fetch_ns configmaps gameday-reports adhar.io/gameday-results=true
+    jq -n -c -f "$SCRIPT_DIR/gameday.jq" --slurpfile results "$WORKDIR/gameday.raw" --slurpfile reports "$WORKDIR/gameday-reports.raw" \
+      >"$WORKDIR/gameday.json" 2>/dev/null || echo '{}' >"$WORKDIR/gameday.json"
+    rm -f "$WORKDIR/gameday.raw" "$WORKDIR/gameday-reports.raw"
 
     echo "adhar-scorecard: indexing signals..."
     # `.status.resources` is ArgoCD's own inventory of what each Application
@@ -943,6 +1009,7 @@ data:
       --slurpfile vulnsf "$WORKDIR/vulns.json" \
       --slurpfile metricsf "$WORKDIR/metrics.json" \
       --slurpfile batchf "$WORKDIR/batch.json" \
+      --slurpfile temporalf "$WORKDIR/temporal.json" \
       --argjson wrel "$W_REL" --argjson wsec "$W_SEC" \
       --argjson wobs "$W_OBS" --argjson wops "$W_OPS" \
       --argjson wperf "$W_PERF" --argjson wres "$W_RES" \

@@ -60,3 +60,8 @@ for d in docs:
 open(path, 'w').write('\n---\n'.join(out))
 print("annotated %d CRDs with sync-wave -5" % n)
 PY
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

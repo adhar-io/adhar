@@ -266,10 +266,17 @@ func buildRun(t *runTemplate, name, namespace, trigger string, params map[string
 	return run
 }
 
-// runKindOf tells a native Job from a Volcano one by its API group.
+// runKindOf names a run object in the run template's vocabulary (§6.5:
+// Job | IndexedJob | VolcanoJob): a Volcano one by its API group, an Indexed
+// one by its completion mode. `-o json`'s `kind` used to say Job for the
+// Indexed Job a partitioned BatchJob runs without Volcano (EKS, 2026-12-10,
+// A2.10), so a caller could not tell the fallback from a single-mode run.
 func runKindOf(run *unstructured.Unstructured) string {
 	if strings.HasPrefix(run.GetAPIVersion(), "batch.volcano.sh") {
 		return "VolcanoJob"
+	}
+	if mode, _, _ := unstructured.NestedString(run.Object, "spec", "completionMode"); mode == "Indexed" {
+		return "IndexedJob"
 	}
 	return "Job"
 }

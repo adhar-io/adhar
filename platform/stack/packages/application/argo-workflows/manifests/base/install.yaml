@@ -401,6 +401,7 @@ spec:
             scheme: HTTPS
           initialDelaySeconds: 10
           periodSeconds: 20
+          timeoutSeconds: 3
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

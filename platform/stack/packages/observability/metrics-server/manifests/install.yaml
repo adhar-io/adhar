@@ -214,6 +214,7 @@ spec:
               scheme: HTTPS
             initialDelaySeconds: 0
             periodSeconds: 10
+            timeoutSeconds: 3
           readinessProbe:
             failureThreshold: 3
             httpGet:
@@ -222,6 +223,7 @@ spec:
               scheme: HTTPS
             initialDelaySeconds: 20
             periodSeconds: 10
+            timeoutSeconds: 3
           volumeMounts:
             - name: tmp
               mountPath: /tmp

@@ -1,0 +1,134 @@
+# Who the platform-event relay is when it hands an event to argo-server
+# (docs/design/0026 §7.3).
+#
+# argo-server answers POST /api/v1/events/<ns>/<discriminator> AS ITS CALLER
+# (--auth-mode=client): it lists that namespace's WorkflowEventBindings, reads
+# the template each matching binding names and creates the Workflow, all with
+# the bearer's own client (argo-workflows v4.1.6 server/event/event_server.go,
+# dispatch/operation.go). Those three permissions, and nothing else, are what
+# the relay's ServiceAccount holds.
+#
+# Cluster-wide, because the relay posts to whichever project home an event
+# names (`adharproject`). That is not a tenant crossing: the URL's namespace is
+# the event's own project, a binding only ever sees events about its namespace,
+# and every Workflow it starts still passes Kyverno policy #5 (templates only,
+# no reserved ServiceAccounts) exactly as a person's would.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adhar-workflow-relay
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: triggers
+---
+# The relay's bearer token. A service-account-token Secret: the token is minted
+# by the API server, so there is no secret material in Git.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: adhar-workflow-relay-token
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: triggers
+  annotations:
+    kubernetes.io/service-account.name: adhar-workflow-relay
+type: kubernetes.io/service-account-token
+---
+# An HTTP trigger can only send a header VALUE from a Secret, and argo-server
+# wants `Bearer <token>`: this Secret is that header, kept current by ESO from
+# the token above (the `platform` store reads Secrets in adhar-system only).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: adhar-workflow-relay-bearer
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: triggers
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  secretStoreRef:
+    name: platform
+    kind: ClusterSecretStore
+  refreshInterval: 1m
+  target:
+    name: adhar-workflow-relay-bearer
+    template:
+      engineVersion: v2
+      data:
+        authorization: 'Bearer {{ .token }}'
+  data:
+    - secretKey: token
+      remoteRef:
+        key: adhar-workflow-relay-token
+        property: token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-workflow-relay
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: triggers
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workfloweventbindings]
+    verbs: [list]
+  - apiGroups: [argoproj.io]
+    resources: [workflowtemplates, clusterworkflowtemplates]
+    verbs: [get]
+  - apiGroups: [argoproj.io]
+    resources: [workflows]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: adhar-workflow-relay
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: triggers
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: adhar-workflow-relay
+subjects:
+  - kind: ServiceAccount
+    name: adhar-workflow-relay
+    namespace: adhar-system
+---
+# The relay's Kafka credential (KafkaUser adhar-workflow-relay in
+# data/kafka-operator/manifests/users.yaml: read the subscribable event topics).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: adhar-workflow-relay-kafka
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: triggers
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  secretStoreRef:
+    name: platform
+    kind: ClusterSecretStore
+  refreshInterval: 1m
+  target:
+    name: adhar-workflow-relay-kafka
+    template:
+      engineVersion: v2
+      data:
+        user: adhar-workflow-relay
+        password: '{{ .password }}'
+  data:
+    - secretKey: password
+      remoteRef:
+        key: adhar-workflow-relay
+        property: password

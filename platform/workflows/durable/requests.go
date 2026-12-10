@@ -76,6 +76,10 @@ type RunInput struct {
 	// Parent starts only: the snapshot the parent's start activity resolved and
 	// froze, so a child never re-reads a definition the parent has already pinned.
 	Parent *ParentInput `json:"parent,omitempty"`
+	// Carry is the previous segment's state, set ONLY by the interpreter's
+	// own continue-as-new (§7.5, §7.8) and accepted only when the server
+	// attests the execution continued another.
+	Carry *CarriedState `json:"carry,omitempty"`
 }
 
 // ParentInput is what a parent hands its workflowRef child.

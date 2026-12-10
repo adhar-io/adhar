@@ -31,8 +31,9 @@ rules:
 #     creator grant what it does not hold ("attempting to grant RBAC permissions
 #     not currently held"), so the provider holds EXACTLY the interpreter's rules
 #     — reads of the four workflows.adhar.io kinds, their status, pods, pods/log
-#     and DurableWorkers (jobs it already holds) — rather than `escalate` on
-#     every Role;
+#     and DurableWorkers (jobs it already holds), and create/get/patch of Argo
+#     Workflows (the Argo delegation, adhar.step.argo) — rather than `escalate`
+#     on every Role;
 #   * the approver RoleBinding to ClusterRole adhar-durable-approver (temporal
 #     package rbac.yaml): `bind`, pinned by name, as for the platform's other
 #     tenant-facing roles;
@@ -58,6 +59,9 @@ rules:
   - apiGroups: ["platform.adhar.io"]
     resources: ["durableworkers"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["argoproj.io"]
+    resources: ["workflows"]
+    verbs: ["create", "get", "patch"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles"]
     resourceNames: ["adhar-durable-approver"]

@@ -14,13 +14,13 @@ adhar-workflows-reference-templates:
     Workflow inline-two-days does not start a saved template. In team namespaces
     a Workflow sets workflowTemplateRef and only arguments, entrypoint,
     podMetadata, workflowMetadata, priority, shutdown and suspend; put everything
-    else in a WorkflowTemplate (docs/WORKFLOWS.md). This will be refused from W3.
+    else in a WorkflowTemplate (docs/WORKFLOWS.md#saved-templates).
     Workflow/inline-two-days asks for an activeDeadlineSeconds over 86400.
   shop-test/cron-inline-two-days: >-
     CronWorkflow cron-inline-two-days does not start a saved template. Its
     workflowSpec sets workflowTemplateRef and only arguments, entrypoint,
     podMetadata, workflowMetadata, priority, shutdown and suspend
-    (docs/WORKFLOWS.md). This will be refused from W3.
+    (docs/WORKFLOWS.md#saved-templates).
     CronWorkflow/cron-inline-two-days asks for an activeDeadlineSeconds over 86400.
   # An UPDATE: the deadline is the only finding.
   shop-test/inline-two-days-updated: Workflow/inline-two-days-updated asks for an activeDeadlineSeconds over 86400.

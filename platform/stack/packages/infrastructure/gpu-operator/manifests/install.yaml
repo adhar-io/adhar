@@ -8196,12 +8196,14 @@ spec:
             path: /healthz
             port: http
           initialDelaySeconds: 10
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             path: /healthz
             port: http
           initialDelaySeconds: 5
           failureThreshold: 10
+          timeoutSeconds: 3
         env:
         - name: NODE_NAME
           valueFrom:
@@ -8343,15 +8345,18 @@ spec:
             path: /healthz
             port: http
           failureThreshold: 30
+          timeoutSeconds: 3
         livenessProbe:
           httpGet:
             path: /healthz
             port: http
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             path: /healthz
             port: http
           failureThreshold: 10
+          timeoutSeconds: 3
         ports:
         - containerPort: 8080
           name: http
@@ -8439,11 +8444,13 @@ spec:
             path: /healthz
             port: http
           initialDelaySeconds: 10
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             path: /healthz
             port: http
           initialDelaySeconds: 5
+          timeoutSeconds: 3
         env:
         - name: NODE_NAME
           valueFrom:
@@ -8532,12 +8539,14 @@ spec:
             port: 8081
           initialDelaySeconds: 15
           periodSeconds: 20
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             path: /readyz
             port: 8081
           initialDelaySeconds: 5
           periodSeconds: 10
+          timeoutSeconds: 3
         resources:
           limits:
             cpu: 500m

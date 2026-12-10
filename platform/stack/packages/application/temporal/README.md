@@ -18,7 +18,8 @@ the T0 load generator uses Go SDK v1.51.0 (2026-11-10; v1.52.0 is eligible from
 | `generate-manifests.sh` | `helm template` + post-render + **assertions on the rendered config** (refuses a run whose output does not say what `values.yaml` asks for) |
 | `manifests/base/` | generated: server (5 services) and web UI |
 | `manifests/platform/schema-job.yaml` | generated: schema setup/update, Argo CD Sync hook, wave −2 |
-| `manifests/platform/*` | Database, archive bucket + scoped user, TLS, Keycloak clients, SSO gate + route, descriptor, network policy, metrics, rules, admission (P5, P6) |
+| `manifests/platform/*` | Database, archive bucket + scoped user, TLS, Keycloak clients, SSO gate + route, descriptor, network policy, metrics, rules, admission (P5, P6), tenancy sweeper, token-size check |
+| `manifests/ha/` | the HA profile (T6-5): `../platform` plus two replicas, a node spread and a PodDisruptionBudget for each server service (UI stays at one); for the production element |
 | `policy-tests/` | `make policy-test` fixtures for P5 and P6 |
 
 Sync order: credentials −6 → Database, Bucket −5 → TLS −4 → archive user Job −3
@@ -71,10 +72,85 @@ the diff, push.
   `Secret/temporal-provisioner`) and uses the `temporal` CLI against
   `temporal-frontend.adhar-system.svc:7233` with the CA from
   `Secret/temporal-frontend-ca`. Every call is attributed (principal propagation).
+- **Interpreter client secrets rotate monthly** (T6-13):
+  `security/adhar-credential-rotation/manifests/temporal-client-rotation.yaml`
+  writes `clientSecretNext`/`clientSecretPrevious`, waits for kubelet, then
+  `clientSecret`; the keycloak tenancy reconciler moves the client within five
+  minutes, and the interpreter tries all three values plus the last that worked on
+  each refresh, so nothing restarts. It may touch only the Secrets each
+  TemporalNamespace grants it by name. Worker (`DurableWorker`) secrets are not
+  rotated yet: their client is the team's code, which must re-read the secret per
+  token first.
+- **Token size** (R-6): `manifests/platform/token-size.yaml` rebuilds every
+  person's `permissions` claim hourly from the TemporalNamespace XRs and
+  `ConfigMap/keycloak-directory` (the tenancy reconciler's mapping) and fails its
+  Job when a token is estimated over `MAX_TOKEN_BYTES` (8 KiB, a stand-in until the
+  console → frontend limit is measured) or its inputs cannot be read;
+  `TemporalTokenSizeCheckFailing` fires after 3 hours without a pass. The Job log's
+  `OVER:` lines name the people.
 - **Restore** of `temporal-db` (barman, `s3://adhar-backups/cnpg/temporal-db`)
   rewinds EVERY tenant (§5.4): activities completed after the restore point run
   again, decisions made after it are lost while their request objects keep a final
-  status. Treat it as a platform event (drill: T6-12).
+  status. Treat it as a platform event: the runbook and the drill that proves it
+  are [below](#point-in-time-restore-runbook-and-drill-t6-12).
+
+## Point-in-time restore: runbook and drill (T6-12)
+
+**Status: written 2026-12-10, drill NOT yet run.** Run it on a scratch cluster
+before a real restore is ever needed; mark each step "(drill)" as verified or
+corrected. The `Database` composition has no recovery parameter, so the restored
+CNPG `Cluster` is put back by hand while the XR is paused.
+
+What a restore rewinds and what it does not:
+
+| Thing | After restoring to time T | What to do |
+|---|---|---|
+| Executions, timers, signals, Updates (`temporal`), visibility (`temporal_visibility`) | as at T | — |
+| Activities that completed after T | run again. A step Job is named from run, node and attempt (`d-<hash>`), so one that still exists is adopted with its result; one already gone (TTL 1 h after it finished) is re-created and the step **executes a second time** | steps must be idempotent (§7.3); tell the teams whose runs crossed T |
+| Argo delegations after T | adopted by name (`da-<hash>`) while the Workflow exists, else submitted again | as above |
+| `DurableRun` objects accepted after T | their workflow no longer exists: the watcher's wait ends in `NotFound` and the object settles `Done` / `Failed` with that message, never re-started (`TestARunLostToARestoreSettlesAsFailed`) | re-create the request if the run is still wanted |
+| `DurableApproval` / `DurableRunAction` settled after T | the decision or action is lost from the history, the object keeps its final status, and the watcher does **not** re-apply a settled request (`TestCodeApprovalRedeliveryIsHarmless`) | the run waits again at its approval node; the approver (or an operator, as them) creates a new request |
+| Schedules created, changed or deleted after T | as at T | the interpreter's reconcile loop restores every declared schedule within a minute of its next wake |
+| Temporal namespaces of `TemporalNamespace`s created after T | missing (the provisioner Job is hash-named and ran once) | delete that provisioner Job: the composition re-creates it and it re-provisions |
+| Keycloak roles, Kubernetes objects, archives in `temporal-archive`, external side effects | current, not rewound | — |
+
+Runbook (operator holds cluster-admin; nothing here is GitOps-driven, so record
+every command):
+
+1. **Freeze.** Turn off automated sync on Application `temporal` (Argo CD
+   self-heal would undo step 3). Annotate `Database/temporal-db`
+   `crossplane.io/paused=true`, so Crossplane does not re-compose the Cluster
+   with `initdb` while it is gone.
+2. **Back up the present.** `kubectl cnpg backup temporal-db -n adhar-system`
+   (or a `Backup` object) and wait for it to complete: it is the way back if T was
+   wrong.
+3. **Stop the writers.** Scale every `temporal-*` server Deployment and every
+   `interp-*` Deployment (and its KEDA `ScaledObject`: pause it with
+   `autoscaling.keda.sh/paused-replicas: "0"`) to zero; DurableWorkers will
+   retry their pollers and need nothing.
+4. **Recover.** Save `kubectl get cluster.postgresql.cnpg.io temporal-db -o yaml`,
+   delete the Cluster, and re-create it from that spec with
+   `bootstrap.recovery: {source: origin, recoveryTarget: {targetTime: "<T, RFC 3339>"}}`
+   and an `externalClusters` entry `origin` whose `barmanObjectStore` is the
+   saved `spec.backup.barmanObjectStore` (`s3://adhar-backups/cnpg/temporal-db`,
+   same credentials). Give the new timeline its own archive: set
+   `spec.backup.barmanObjectStore.serverName: temporal-db-r<n>`, because CNPG
+   refuses to archive WAL into a non-empty path. (drill: confirm the composition,
+   once unpaused, keeps this `serverName` or carry it into the composition.)
+5. **Restart.** Wait for the Cluster to be healthy, scale the server back, wait
+   for `temporal operator cluster health`, unpause the ScaledObjects, scale the
+   interpreters back, remove the pause annotation, turn sync back on.
+6. **Repair.** For every `TemporalNamespace` created after T, delete its
+   provisioner Job (`-l app.kubernetes.io/component=temporal-provisioner`).
+   List the requests settled after T (`status.settledAt`) for the teams.
+
+The drill on a scratch cluster checks, with numbers in this README:
+a run with a step that finished between T and the restore re-adopts its Job
+(Job younger than 1 h) and re-executes one older than 1 h; an approval decided
+after T is waiting again and its `DurableApproval` is untouched; a `DurableRun`
+accepted after T settles `Failed` (not found); a schedule declared after T exists
+again within one minute of the interpreter waking; a `TemporalNamespace` created
+after T is usable after step 6; total downtime of steps 3–5.
 
 ## Purge (destroys histories)
 

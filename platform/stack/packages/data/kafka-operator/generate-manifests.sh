@@ -23,3 +23,8 @@ helm template strimzi-cluster-operator strimzi/strimzi-kafka-operator \
   --set resources.requests.memory=192Mi \
   --set resources.limits.memory=384Mi \
   >>${INSTALL_YAML}
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 5 "${INSTALL_YAML}"

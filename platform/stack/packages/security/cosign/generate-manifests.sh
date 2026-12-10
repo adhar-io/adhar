@@ -28,3 +28,8 @@ echo "# This file is auto-generated with 'platform/stack/packages/security/cosig
 helm repo add sigstore https://sigstore.github.io/helm-charts --force-update
 helm repo update sigstore
 helm template --include-crds --namespace ${NAMESPACE} policy-controller sigstore/policy-controller -f values.yaml --version ${CHART_VERSION} >>${INSTALL_YAML}
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

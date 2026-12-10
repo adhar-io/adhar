@@ -168,6 +168,7 @@ func newHarness(t *testing.T, user string, groups []string, objs ...runtime.Obje
 		workflows.WorkflowTemplateGVR:        "WorkflowTemplateList",
 		workflows.ClusterWorkflowTemplateGVR: "ClusterWorkflowTemplateList",
 		workflows.CronWorkflowGVR:            "CronWorkflowList",
+		workflows.WorkflowEventBindingGVR:    "WorkflowEventBindingList",
 	}, objs...)
 	// The API server fills generateName; the fake does not.
 	generated := 0
@@ -211,7 +212,9 @@ func resetFlags() {
 	archiveResubmitMemoized, archiveResubmitParams = false, nil
 	decideNode, decideComment = "", ""
 	logsNode, logsContainer, logsFollow = "", "main", false
-	cronAll = false
+	cronAll, cronRunWait, cronRunWatch, cronRunTimeout = false, false, false, 0
+	triggerAll, triggerTemplate, triggerClusterTemplate, triggerSelector, triggerParams = false, "", false, "", nil
+	triggerEvent, triggerSubject, triggerDryRun, triggerData, triggerYes = "", "", false, "", false
 	for _, c := range append([]*cobra.Command{WorkflowCmd}, allCommands(WorkflowCmd)...) {
 		c.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
 	}
@@ -250,9 +253,24 @@ func TestEveryConsoleRunActionHasACLIVerb(t *testing.T) {
 		"retry", "resubmit", "approve", "reject", "delete",
 		"archive list", "archive get", "archive retry", "archive resubmit",
 		"cron list", "cron suspend", "cron resume",
+		// Durable runs (design 0029 §9): the console's Temporal views and actions.
+		"durable list", "durable get", "durable lint", "durable convert",
+		"signal", "cancel", "reset", "history", "query",
+		"requests list", "worker list", "cron get", "cron trigger",
 	} {
 		if !have["workflow "+verb] {
 			t.Errorf("adhar workflow lacks %q", verb)
+		}
+	}
+	// The verbs both engines serve choose one with --engine; without it a
+	// durable run reachable from the console has no CLI form at all.
+	for _, c := range allCommands(WorkflowCmd) {
+		path := strings.TrimPrefix(c.CommandPath(), "workflow ")
+		switch path {
+		case "list", "get", "watch", "submit", "approve", "reject", "terminate", "resubmit", "cron list", "cron get":
+			if c.Flags().Lookup("engine") == nil {
+				t.Errorf("adhar workflow %s has no --engine: it cannot reach a durable run", path)
+			}
 		}
 	}
 }
@@ -967,7 +985,31 @@ func TestEveryConsoleBFFRouteHasACLIVerb(t *testing.T) {
 	if len(ops) < 10 {
 		t.Fatalf("parsed %d routes from model.ts; update this test's parser", len(ops))
 	}
+	// The Temporal routes (temporal-authz.ts, /api/workflows/temporal/*) are
+	// held to the same rule (design 0029 §9).
+	tmodel := filepath.Join(filepath.Dir(model), "temporal-authz.ts")
+	tsrc, err := os.ReadFile(tmodel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunion := regexp.MustCompile(`(?s)export type TemporalRoute =(.*?)\n\n`).FindSubmatch(tsrc)
+	if tunion == nil {
+		t.Fatal("no `export type TemporalRoute =` union in temporal-authz.ts; update this test's parser")
+	}
+	tops := regexp.MustCompile(`op: '([a-z.-]+)'`).FindAllSubmatch(tunion[1], -1)
+	if len(tops) < 5 {
+		t.Fatalf("parsed %d routes from temporal-authz.ts; update this test's parser", len(tops))
+	}
+	ops = append(ops, tops...)
 	verbs := map[string][]string{
+		"t.runs.list":      {"list"},
+		"t.run.get":        {"get"},
+		"t.run.history":    {"history"},
+		"t.run.query":      {"query"},
+		"t.schedules.list": {"cron list"},
+		"t.schedule.get":   {"cron get"},
+		"t.taskqueue.get":  {"worker list"},
+		"t.lint":           {"durable lint"},
 		"run.get":          {"get"},
 		"run.retry":        {"retry"},
 		"run.resubmit":     {"resubmit"},
@@ -977,6 +1019,12 @@ func TestEveryConsoleBFFRouteHasACLIVerb(t *testing.T) {
 		"archive.get":      {"archive get"},
 		"archive.retry":    {"archive retry"},
 		"archive.resubmit": {"archive resubmit"},
+		// W4 triggers (design 0026 §7.4): the console's Triggers page.
+		"triggers.webhook.create": {"trigger create-webhook"},
+		"triggers.bus.create":     {"trigger subscribe"},
+		"triggers.token":          {"trigger token"},
+		"triggers.test":           {"trigger test"},
+		"triggers.rotate":         {"trigger rotate"},
 	}
 	noVerb := map[string]string{
 		"capabilities":       "the console's own module gate, not an action",
@@ -986,6 +1034,9 @@ func TestEveryConsoleBFFRouteHasACLIVerb(t *testing.T) {
 		"drafts.test-run":    "the designer's test run of an unpublished draft (dev namespaces only); from a terminal the same thing is `kubectl apply` of the template and `adhar workflow submit --from template/NAME`",
 		"engine.get":         "the platform-staff Engine page; operators use Grafana and the native UI",
 		"engine.suspend-all": "the platform-staff Engine page; `cron suspend` covers one schedule",
+		"t.capabilities":     "the console's own module gate, not an action",
+		"t.runs.count":       "the run list's total, a header number; `list --engine temporal` lists the runs",
+		"t.engine":           "the platform-staff Engine page; operators use Grafana and the Temporal UI",
 	}
 	have := map[string]bool{}
 	for _, c := range allCommands(WorkflowCmd) {
@@ -1006,5 +1057,37 @@ func TestEveryConsoleBFFRouteHasACLIVerb(t *testing.T) {
 				t.Errorf("the console serves %q; `adhar workflow %s` does not exist", op, v)
 			}
 		}
+	}
+}
+
+// `cron get` defaults to Argo (as `cron list` does; --engine temporal reads a
+// durable schedule): one CronWorkflow, its row and its spec; a missing one is
+// an error, not empty output.
+func TestArgoCronGetShowsTheScheduleAndItsSpec(t *testing.T) {
+	cron := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "argoproj.io/v1alpha1", "kind": "CronWorkflow",
+		"metadata": map[string]interface{}{"name": "hourly", "namespace": "team"},
+		"spec": map[string]interface{}{"schedules": []interface{}{"0 * * * *"}, "concurrencyPolicy": "Forbid",
+			"stopStrategy": map[string]interface{}{"expression": "cronworkflow.failed >= 3"},
+			"workflowSpec": map[string]interface{}{"workflowTemplateRef": map[string]interface{}{"name": "sync"}}},
+		"status": map[string]interface{}{"failed": int64(3), "phase": "Stopped"},
+	}}
+	h := newHarness(t, "bob", nil, cron)
+	engineFlag = ""
+	if err := h.execute(t, "cron", "get", "team/hourly", "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	var d CronDetail
+	if err := json.Unmarshal(h.out.Bytes(), &d); err != nil {
+		t.Fatalf("%v: %s", err, h.out.String())
+	}
+	if d.Name != "hourly" || d.Namespace != "team" || d.From != "template/sync" || !d.Stopped || d.StopStrategy == "" || d.Spec["concurrencyPolicy"] != "Forbid" {
+		t.Errorf("cron get %+v", d)
+	}
+	if err := h.execute(t, "cron", "get", "team/hourly"); err != nil || !strings.Contains(h.out.String(), "concurrencyPolicy: Forbid") {
+		t.Errorf("cron get without -o is yaml: %v %s", err, h.out.String())
+	}
+	if err := h.execute(t, "cron", "get", "team/nope"); err == nil {
+		t.Error("a missing schedule must be an error")
 	}
 }

@@ -10,3 +10,8 @@ echo "# This file is auto-generated with 'platform/stack/packages/data/open-meta
 helm repo add open-metadata https://helm.open-metadata.org --force-update
 helm repo update open-metadata
 helm template --include-crds --namespace adhar-system openmetadata open-metadata/openmetadata -f values.yaml --version ${CHART_VERSION} >>${INSTALL_YAML}
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 5 "${INSTALL_YAML}"

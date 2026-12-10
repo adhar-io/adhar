@@ -1,0 +1,48 @@
+# The relay Sensor's own topics on the Argo Events bus. A Sensor on a Kafka
+# EventBus records which triggers it has evaluated (`-trigger`) and which
+# actions it has completed (`-action`) in two topics of its own, named from the
+# bus topic and the Sensor (argo-events v1.9.11 pkg/eventbus/kafka/sensor/
+# kafka_sensor.go). Declared, not auto-created, because an auto-created topic
+# gets one partition and the broker's retention, and a Sensor whose topics are
+# missing exits. KafkaUser adhar-argo-events holds the `_adhar-argo-events-`
+# prefix that covers both.
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: adhar-argo-events-adhar-workflow-relay-trigger
+  namespace: adhar-system
+  labels:
+    strimzi.io/cluster: adhar-kafka
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: triggers
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  topicName: _adhar-argo-events-adhar-workflow-relay-trigger
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: "86400000"
+    cleanup.policy: delete
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: adhar-argo-events-adhar-workflow-relay-action
+  namespace: adhar-system
+  labels:
+    strimzi.io/cluster: adhar-kafka
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: triggers
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  topicName: _adhar-argo-events-adhar-workflow-relay-action
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: "86400000"
+    cleanup.policy: delete

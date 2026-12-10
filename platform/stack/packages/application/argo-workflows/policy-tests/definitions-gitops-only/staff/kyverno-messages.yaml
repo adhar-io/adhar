@@ -1,0 +1,7 @@
+# Which validation refused each `fail` row (hack/policy-test.sh).
+adhar-workflow-definitions-gitops-only:
+  shop-prod/nightly-ledger-check-rescheduled: CronWorkflow nightly-ledger-check-rescheduled is in a prod namespace
+  shop-prod/nightly-ledger-check-widened: CronWorkflow nightly-ledger-check-widened is in a prod namespace
+  shop-prod/nightly-ledger-check-trimmed: CronWorkflow nightly-ledger-check-trimmed is in a prod namespace
+  shop-prod/nightly-ledger-check: CronWorkflow nightly-ledger-check is in a prod namespace
+  shop-prod/ledger-check: WorkflowTemplate ledger-check is in a prod namespace

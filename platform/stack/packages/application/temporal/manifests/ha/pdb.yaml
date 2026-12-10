@@ -1,0 +1,57 @@
+# Disruption budgets for the HA profile (kustomization.yaml): a drain evicts one
+# pod of a service at a time, never both.
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: temporal-frontend
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: frontend}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: temporal, app.kubernetes.io/component: frontend}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: temporal-internal-frontend
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: internal-frontend}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: temporal, app.kubernetes.io/component: internal-frontend}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: temporal-history
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: history}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: temporal, app.kubernetes.io/component: history}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: temporal-matching
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: matching}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: temporal, app.kubernetes.io/component: matching}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: temporal-worker
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: worker}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: temporal, app.kubernetes.io/instance: temporal, app.kubernetes.io/component: worker}

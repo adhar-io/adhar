@@ -4,6 +4,16 @@
 #
 # The team's TOTAL across projects is capped by the hierarchical tenant quota
 # (security/adhar-tenant-quotas) when an allowance is declared for it.
+#
+# Where Argo Workflows runs (production profile), the project also gets an
+# AUTOMATION HOME: the Argo CD Application `<name>-automation` applies every
+# `*.yaml` under `automation/` of the project's repository (workflows in
+# automation/workflows/, game-day plans in automation/gamedays/) to the home
+# namespace — merge is deploy. The repository is seeded with
+# automation/README.md. Publish into it with
+# `adhar workflow template publish -f FILE --home project:payments-api`
+# (docs/WORKFLOWS.md). It also gets the `adhar-gameday` identity game-day steps
+# run as (docs/design/0026 §8.5).
 apiVersion: platform.adhar.io/v1alpha1
 kind: Project
 metadata:

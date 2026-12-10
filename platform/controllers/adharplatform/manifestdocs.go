@@ -27,3 +27,20 @@ func dropManifestDocument(manifest []byte, kind, name string) []byte {
 	}
 	return []byte(strings.Join(kept, "\n---"))
 }
+
+// keepManifestDocument returns only the document with the given kind and
+// metadata.name (empty when there is none).
+func keepManifestDocument(manifest []byte, kind, name string) []byte {
+	for _, doc := range strings.Split(string(manifest), "\n---") {
+		var meta struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &meta); err == nil && meta.Kind == kind && meta.Metadata.Name == name {
+			return []byte(doc)
+		}
+	}
+	return nil
+}

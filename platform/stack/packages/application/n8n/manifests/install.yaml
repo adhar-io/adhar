@@ -131,14 +131,17 @@ spec:
               path: /healthz
               port: http
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /healthz
               port: http
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /healthz/readiness
               port: http
+            timeoutSeconds: 5
           resources:
             requests:
               cpu: 20m

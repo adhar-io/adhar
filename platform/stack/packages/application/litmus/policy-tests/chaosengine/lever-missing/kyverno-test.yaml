@@ -1,0 +1,14 @@
+# A cluster without adhar-chaos-settings reads as ENGAGED (fail closed).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: chaosengine-lever-missing}
+policies: [../../../manifests/policies.yaml]
+resources: [../resources.yaml]
+context: ../missing.yaml
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [ok-gameday]
+  result: fail

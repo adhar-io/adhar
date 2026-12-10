@@ -187,6 +187,11 @@ data:
 
     sync_accounts() { # sync_accounts <users.json> <source-id> <group-team map>
       local dir="$1" src="$2" map="$3" made=0 changed=0 row login code
+      set_admin_row() { # uses row, login, src; counts into changed
+        code=$(gitea_api PATCH "/admin/users/${login}" "$(jq -c --argjson src "${src}" '{admin: .admin, login_name: .id, source_id: $src}' <<<"${row}")")
+        [ "${code}" = 200 ] && { changed=$((changed + 1)); echo "account ${login}: admin=$(jq -r .admin <<<"${row}")"; } \
+          || echo "WARNING: setting admin on ${login} answered ${code}"
+      }
       gitea_users /tmp/gusers.jsonl || return 0
       plan_accounts "${dir}" /tmp/gusers.jsonl "${src}" > /tmp/plan.jsonl
       while read -r row; do
@@ -197,11 +202,10 @@ data:
               login_name: .id, source_id: $src, must_change_password: false, send_notify: false}' <<<"${row}")")
             if [ "${code}" = 201 ]; then made=$((made + 1)); echo "account ${login}: created for $(jq -r .mail <<<"${row}")"
             else echo "WARNING: creating account ${login} answered ${code}: $(head -c 200 /tmp/api.out)"; continue; fi
-            [ "$(jq -r .admin <<<"${row}")" = true ] || continue ;&
-          set-admin)
-            code=$(gitea_api PATCH "/admin/users/${login}" "$(jq -c --argjson src "${src}" '{admin: .admin, login_name: .id, source_id: $src}' <<<"${row}")")
-            [ "${code}" = 200 ] && { changed=$((changed + 1)); echo "account ${login}: admin=$(jq -r .admin <<<"${row}")"; } \
-              || echo "WARNING: setting admin on ${login} answered ${code}" ;;
+            # No `;&` fall-through into set-admin: bash 3.2 (macOS, where the
+            # tests run this script) has none.
+            [ "$(jq -r .admin <<<"${row}")" = true ] && set_admin_row ;;
+          set-admin) set_admin_row ;;
           skip) echo "account for $(jq -r .mail <<<"${row}"): skipped — $(jq -r .why <<<"${row}")" ;;
         esac
       done < /tmp/plan.jsonl

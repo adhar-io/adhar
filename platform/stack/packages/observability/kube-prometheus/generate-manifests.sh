@@ -52,11 +52,14 @@ for d in docs:
     # 2. No probe may ship with timeoutSeconds: 1 (TestNoProbeShipsAOneSecondTimeout).
     #    The node-exporter subchart ships exactly that, and one second is less
     #    than a loaded node needs to answer, so kubelet kills a healthy exporter.
+    #    A probe that names NO timeout is a one-second probe too (the kubelet
+    #    default) — Grafana's readiness probe was exactly that — so missing
+    #    counts as 1.
     if kind in ("Deployment", "StatefulSet", "DaemonSet"):
         for c in d.get("spec", {}).get("template", {}).get("spec", {}).get("containers", []):
             for probe in ("livenessProbe", "readinessProbe", "startupProbe"):
                 p = c.get(probe)
-                if isinstance(p, dict) and p.get("timeoutSeconds", 5) < 5:
+                if isinstance(p, dict) and p.get("timeoutSeconds", 1) < 5:
                     p["timeoutSeconds"] = 5
                     probes += 1
 

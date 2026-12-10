@@ -377,6 +377,7 @@ spec:
           httpGet:
             path: /readyz
             port: apiserv-health
+          timeoutSeconds: 5
         ports:
         - name: apiserv-health
           containerPort: 9880
@@ -422,6 +423,7 @@ spec:
           httpGet:
             path: /readyz
             port: kvmesh-health
+          timeoutSeconds: 5
         env:
         - name: CLUSTER_NAME
           valueFrom:

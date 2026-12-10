@@ -25,7 +25,7 @@ Two things are true of all of them:
 
 ## Files
 
-One example per object the platform defines — 37 Crossplane composites and the
+One example per object the platform defines — 45 Crossplane composites and the
 four CRDs its own controllers reconcile. `TestEveryPlatformObjectHasAnExample`
 fails if an object loses its example, and `TestExamplesMatchTheirSchema` checks
 every field here against the real schema, because an unknown field is PRUNED by
@@ -74,6 +74,7 @@ configures nothing.
 | `function.yaml` | Function | A serverless function on Knative Serving (scale-to-zero + on-demand autoscaling) |
 | `batch-job.yaml` | BatchJob | A Spring Batch job: scheduled or on demand, one Kubernetes run per attempt, restartable from its last commit |
 | `durable-worker.yaml` | DurableWorker | A code-first Temporal worker: its own credential (`<namespace>:write` only), env ConfigMap, monitoring and declared workflow catalogue |
+| `gameday.yaml` | GameDay | A game-day plan on one of a project's environments: validated, rendered into a workflow built only from the vetted chaos steps, run with `adhar gameday run` |
 | `temporal-namespace.yaml` | TemporalNamespace | Composed by a Project, never written by hand: the two Temporal namespaces of one Kubernetes namespace |
 | `scale.yaml` | Scale | Horizontal pod autoscaling for a workload |
 | `webhook.yaml` | Webhook | Platform events delivered to an endpoint of your own |

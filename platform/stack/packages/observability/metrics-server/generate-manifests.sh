@@ -26,3 +26,8 @@ if n != 4:
     sys.exit(f"generate-manifests: expected 4 'name: system:metrics-server' references (two ClusterRoles, the binding and its roleRef), found {n}; the chart changed")
 open(path, "w").write(s.replace("name: system:metrics-server", "name: adhar:metrics-server"))
 PYEOF
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

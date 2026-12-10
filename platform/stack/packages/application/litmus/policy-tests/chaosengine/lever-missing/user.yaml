@@ -1,0 +1,7 @@
+# The console MVP's game-day account.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata: {name: chaosengine-lever-missing}
+userInfo:
+  username: system:serviceaccount:adhar-system:adhar-chaos-gameday
+  groups: [system:serviceaccounts, system:serviceaccounts:adhar-system, system:authenticated]

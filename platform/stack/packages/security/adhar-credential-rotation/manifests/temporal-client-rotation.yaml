@@ -1,0 +1,186 @@
+# Temporal interpreter client-secret rotation (docs/design/0029 T6-13).
+#
+# Each TemporalNamespace that runs an interpreter has a Keycloak client
+# `temporal-w-<ns>-interpreter` whose secret lives in ONE Secret,
+# adhar-system/temporal-w-<sha256(ns)[:10]>-interp (key clientSecret), minted once
+# by the TemporalNamespace composition. The keycloak package's tenancy
+# reconciler PUTs that value onto the client on every run (every 5 minutes); the
+# interpreter re-reads the mounted file on every token refresh. So rotating is
+# changing the Secret — but kubelet's file sync and the reconciler's run land in
+# either order, and a 300 s token leaves no room to wait for both.
+#
+# The rotation therefore writes in two steps, and the interpreter tries every
+# value a rotation can leave behind (platform/workflows/durable/client.go):
+#   1. clientSecretNext = <new>, clientSecretPrevious = <current>;
+#   2. after PROPAGATION_SECONDS (kubelet has synced step 1 into the pod),
+#      clientSecret = <new>.
+# Whatever Keycloak holds at any moment — old until the reconciler runs, new
+# after — is one of clientSecret / clientSecretNext / clientSecretPrevious in the
+# pod, so no token refresh fails and nothing restarts. Keycloak is never called
+# from here: this holds NO Keycloak credential (the V-9 rule), and it may read
+# and patch only the Secrets each TemporalNamespace grants it by name
+# (interp-secret-rotation-role in the composition) — RBAC cannot grant by prefix.
+#
+# Workers (DurableWorker, `temporal-w-<ns>-<worker>`) are NOT rotated here: their
+# Secret lives in the team's namespace and their client is the team's code
+# (template / kit), which must first re-read the secret per token the way the
+# interpreter does. Tracked in design 0029 §14 T6.
+#
+# Monthly. A TemporalNamespace CRD that is not installed (Temporal disabled) is
+# nothing to rotate, not a failure; any other read or patch error fails the Job.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: temporal-client-rotation
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    app.kubernetes.io/name: credential-rotation
+    app.kubernetes.io/component: temporal-client-rotation
+    adhar.io/component: security
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: temporal-client-rotation
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    app.kubernetes.io/name: credential-rotation
+    app.kubernetes.io/component: temporal-client-rotation
+    adhar.io/component: security
+rules:
+  # Which namespaces have an interpreter. The Secrets themselves are granted one
+  # by one by the TemporalNamespace composition.
+  - apiGroups: ["platform.adhar.io"]
+    resources: ["temporalnamespaces"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: temporal-client-rotation
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    app.kubernetes.io/name: credential-rotation
+    app.kubernetes.io/component: temporal-client-rotation
+    adhar.io/component: security
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: temporal-client-rotation}
+subjects:
+  - {kind: ServiceAccount, name: temporal-client-rotation, namespace: adhar-system}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-client-rotation
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: credential-rotation
+    app.kubernetes.io/component: temporal-client-rotation
+    adhar.io/component: security
+data:
+  rotate.sh: |
+    #!/bin/bash
+    # Never prints a secret value.
+    set -uo pipefail
+    WAIT="${PROPAGATION_SECONDS:-180}"
+    W="${TMPDIR:-/tmp}/rotation"; mkdir -p "$W"
+    if ! kubectl -n adhar-system get temporalnamespaces.platform.adhar.io -o json >"$W/tns.json" 2>"$W/err"; then
+      if grep -q "the server doesn't have a resource type" "$W/err"; then
+        echo "no TemporalNamespace kind on this cluster: nothing to rotate"; exit 0
+      fi
+      echo "could not list TemporalNamespaces: $(head -c 300 "$W/err")"; exit 1
+    fi
+    rc=0
+    : >"$W/pending"
+    for ns in $(jq -r '.items[] | .spec.parameters.namespace // empty' "$W/tns.json" | sort -u); do
+      name="temporal-w-$(printf '%s' "$ns" | sha256sum | cut -c1-10)-interp"
+      if ! cur=$(kubectl -n adhar-system get secret "$name" -o jsonpath='{.data.clientSecret}' 2>"$W/err"); then
+        if grep -q -e 'NotFound' -e 'not found' -e 'Forbidden' -e 'forbidden' "$W/err"; then
+          echo "${ns}: no interpreter secret (${name}) granted to rotate; skipped"; continue
+        fi
+        echo "${ns}: could not read ${name}: $(head -c 200 "$W/err")"; rc=1; continue
+      fi
+      [ -n "$cur" ] || { echo "${ns}: ${name} has no clientSecret yet; skipped"; continue; }
+      new=$(head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40)
+      [ "${#new}" -eq 40 ] || { echo "${ns}: could not generate a secret"; rc=1; continue; }
+      nb=$(printf '%s' "$new" | base64 | tr -d '\n')
+      patch=$(jq -cn --arg n "$nb" --arg p "$cur" '{data: {clientSecretNext: $n, clientSecretPrevious: $p}}')
+      if kubectl -n adhar-system patch secret "$name" --type merge -p "$patch" >/dev/null 2>"$W/err"; then
+        printf '%s %s %s\n' "$ns" "$name" "$nb" >>"$W/pending"
+        echo "${ns}: step 1 written (next/previous)"
+      else
+        echo "${ns}: could not write step 1 to ${name}: $(head -c 200 "$W/err")"; rc=1
+      fi
+    done
+    unset cur new patch
+    if [ -s "$W/pending" ]; then
+      echo "waiting ${WAIT}s for kubelet to sync step 1 into the interpreters"
+      sleep "$WAIT"
+    fi
+    while read -r ns name nb; do
+      # Another rotation in between would have changed clientSecretNext: leave it be.
+      now=$(kubectl -n adhar-system get secret "$name" -o jsonpath='{.data.clientSecretNext}' 2>/dev/null)
+      if [ "$now" != "$nb" ]; then echo "${ns}: clientSecretNext changed under this run; step 2 skipped"; rc=1; continue; fi
+      if kubectl -n adhar-system patch secret "$name" --type merge -p "{\"data\":{\"clientSecret\":\"${nb}\"}}" >/dev/null 2>"$W/err"; then
+        echo "${ns}: rotated (Keycloak follows on the tenancy reconciler's next run)"
+      else
+        echo "${ns}: could not write step 2 to ${name}: $(head -c 200 "$W/err")"; rc=1
+      fi
+    done <"$W/pending"
+    rm -f "$W/pending"
+    exit "$rc"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: temporal-client-rotation
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: credential-rotation
+    app.kubernetes.io/component: temporal-client-rotation
+    adhar.io/component: security
+spec:
+  schedule: "40 3 1 * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: credential-rotation
+            app.kubernetes.io/component: temporal-client-rotation
+        spec:
+          serviceAccountName: temporal-client-rotation
+          restartPolicy: Never
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: rotate
+              image: docker.io/alpine/k8s:1.31.0
+              command: [bash, /scripts/rotate.sh]
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: PROPAGATION_SECONDS, value: "180"}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {memory: 96Mi}
+          volumes:
+            - {name: tmp, emptyDir: {sizeLimit: 8Mi}}
+            - {name: scripts, configMap: {name: temporal-client-rotation}}

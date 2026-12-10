@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -188,8 +189,13 @@ func (pg PodGroup) Unschedulable() (string, bool) {
 
 // Unstarted is a gang that has not been admitted to run: Volcano's Pending
 // (not enqueued, so its pods are not even created [S20]) or Inqueue (enqueued,
-// pods created and waiting to be bound together).
-func (pg PodGroup) Unstarted() bool { return pg.Phase == "Pending" || pg.Phase == "Inqueue" }
+// pods created and waiting to be bound together). A PodGroup the scheduler
+// has not reached yet has no status at all, so no phase: that is the earliest
+// unstarted state, and on EKS (2026-12-10) it is what a fresh 4-gang's
+// PodGroup read for its first seconds.
+func (pg PodGroup) Unstarted() bool {
+	return pg.Phase == "" || pg.Phase == "Pending" || pg.Phase == "Inqueue"
+}
 
 // VolcanoJob is a batch.volcano.sh Job's status.
 type VolcanoJob struct {
@@ -1113,4 +1119,62 @@ func (l Ledger) CheckPartitioned(items int64, minPartitions int) error {
 		}
 	}
 	return nil
+}
+
+// DeletionRequestedAt is when a pod was told to end: Kubernetes sets
+// deletionTimestamp to the END of the grace period (request time plus
+// deletionGracePeriodSeconds), so reading it as the request time adds the whole
+// grace period. On EKS (2026-12-10) a worker with the run template's 120 s grace
+// read as ending 2m2s after its manager although CompleteJob deleted it two
+// seconds after (A2.3).
+func DeletionRequestedAt(p corev1.Pod) (time.Time, bool) {
+	if p.DeletionTimestamp == nil {
+		return time.Time{}, false
+	}
+	at := p.DeletionTimestamp.Time
+	if g := p.DeletionGracePeriodSeconds; g != nil {
+		at = at.Add(-time.Duration(*g) * time.Second)
+	}
+	return at, true
+}
+
+// OwningAppSet is the ApplicationSet that generated an Argo CD Application, read
+// from its owner reference. The platform's is named after the profile
+// (helm-charts-local on Kind, helm-charts-production elsewhere), so a suite that
+// assumed the local name failed on a production-profile cluster (EKS,
+// 2026-12-10, A2.10).
+func OwningAppSet(app *unstructured.Unstructured) (string, error) {
+	for _, o := range app.GetOwnerReferences() {
+		if o.Kind == "ApplicationSet" && strings.HasPrefix(o.APIVersion, "argoproj.io/") {
+			return o.Name, nil
+		}
+	}
+	return "", fmt.Errorf("Application %s has no ApplicationSet owner: it is not one of the platform's generated Applications", app.GetName())
+}
+
+// DeclaredSpec is what a team declared on a BatchJob: its spec without
+// spec.crossplane, which Crossplane itself rewrites (resourceRefs) whenever the
+// composition swaps a composed resource. Removing Volcano swaps the Volcano Job
+// for an Indexed Job, so the generation moves with no edit by anyone (EKS,
+// 2026-12-10, A2.10); comparing generations read that as a manual edit.
+func DeclaredSpec(bj *unstructured.Unstructured) string {
+	spec, _, _ := unstructured.NestedMap(bj.Object, "spec")
+	delete(spec, "crossplane")
+	b, _ := json.Marshal(spec)
+	return string(b)
+}
+
+// RemovalUnsafe says why A2.10 must not switch element off, or "". Switching
+// off `volcano` deletes the whole engine's Application, and Argo CD's cascade
+// then stops at the root Queue, which Volcano's webhook refuses to delete while
+// it has child queues: the Application stays in deletion with the dashboard,
+// its proxy and the descriptor already gone, and turning the element back on
+// cannot cancel a deletion (EKS, 2026-12-10). On a cluster the suite built
+// itself that is recoverable by `adhar down`; on one it was pointed at
+// (ADHAR_E2E_SKIP_UP) it is not the suite's to break.
+func RemovalUnsafe(element string, pointedAt bool) string {
+	if element == "volcano" && pointedAt {
+		return "A2.10 would switch off `volcano`, the whole engine: on a cluster this suite did not create, its cascade deletion wedges on the root Queue's child queues and takes the dashboard and the descriptor with it. Ship the descriptor in `adhar-batch-volcano` (FU-13), or run A2.10 with `make e2e-batch-volcano` on a cluster the suite creates"
+	}
+	return ""
 }

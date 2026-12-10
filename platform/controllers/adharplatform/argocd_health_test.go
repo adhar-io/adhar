@@ -44,6 +44,8 @@ func TestArgoCDCanAssessEveryCustomKindTheStackSyncs(t *testing.T) {
 		"argoproj.io_ClusterWorkflowTemplate",
 		"argoproj.io_WorkflowEventBinding",
 		"platform.adhar.io_Bucket",
+		// Game days (design 0026 §8): judged by PlanValid as well as Ready.
+		"platform.adhar.io_GameDay",
 		// Volcano (ADR-0028). Argo CD ships no check for any of them.
 		"batch.volcano.sh_Job",
 		"batch.volcano.sh_CronJob",

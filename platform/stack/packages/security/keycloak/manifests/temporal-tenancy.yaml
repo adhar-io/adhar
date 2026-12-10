@@ -21,11 +21,20 @@
 #       tokens carry the hard-coded `permissions` ["<ns>.adhar:write", "<ns>:write"]
 #       — the ONLY writer of <ns>.adhar (INV-T4) — secret from the request's Secret
 #       in adhar-system, which must be named temporal-w-<sha256(ns)[:10]>-interp;
-#   worker request {namespace, worker, secretName}
+#   worker request {namespace, worker, secretName[, serviceAccount]}
 #     * client `temporal-w-<ns>-<worker>` with ["<ns>:write"] ONLY, secret read
 #       from Secret temporal-w-<worker> in the worker's own namespace (the
 #       DurableWorker composition grants this job `get` on exactly that one), and
-#       only where a namespace request for <ns> exists.
+#       only where a namespace request for <ns> exists;
+#     * with `serviceAccount` (T6-15, which must be exactly temporal-w-<worker>):
+#       ALSO client `temporal-w-<ns>.<worker>` — the same ["<ns>:write"], no
+#       secret at all: it authenticates with a Kubernetes ServiceAccount token of
+#       system:serviceaccount:<ns>:temporal-w-<worker> ("Signed JWT - Federated",
+#       authenticator `federated-jwt`, Keycloak 26.6+ supported). A Keycloak
+#       client has ONE authenticator, so the secret client stays beside it as the
+#       fallback while workers move over. The dot cannot occur in a namespace or
+#       worker name (DNS labels), so this id is unambiguous where
+#       `temporal-w-<ns>-<worker>` is not (ns a-b + worker c = ns a + worker b-c).
 # Refused, whatever a request says: a reserved or malformed namespace
 # (temporal-system, default, temporal-*, adhar-system, kube-*), a worker named
 # interpreter, and any name that would not match the frontend's bounded
@@ -89,12 +98,19 @@ data:
     }
     # A worker client: confidential, service account (client_credentials), no
     # browser flows, a 300 s token, the hard-coded permissions and the audience.
+    # With a fifth argument (a ServiceAccount subject) the client authenticates
+    # with that ServiceAccount's token through the realm's Kubernetes identity
+    # provider and holds NO secret (T6-15); otherwise with the Secret's value.
     tt_ensure_worker_client() {
-      local clientId="$1" perms="$2" secret_ns="$3" secret_name="$4" sec cid m mid
-      sec=$(kubectl -n "$secret_ns" get secret "$secret_name" -o jsonpath='{.data.clientSecret}' 2>/dev/null | base64 -d 2>/dev/null)
-      if [ -z "$sec" ]; then echo "temporal tenancy: ${secret_ns}/${secret_name} not minted yet; ${clientId} next run"; return 0; fi
-      jq -n --arg c "$clientId" --arg s "$sec" '{clientId:$c,name:$c,description:"Temporal worker (adhar temporal tenancy)",protocol:"openid-connect",publicClient:false,bearerOnly:false,standardFlowEnabled:false,implicitFlowEnabled:false,directAccessGrantsEnabled:false,serviceAccountsEnabled:true,fullScopeAllowed:false,clientAuthenticatorType:"client-secret",secret:$s,attributes:{"access.token.lifespan":"300"}}' > "${TMPDIR:-/tmp}/temporal-worker-client.json"
-      unset sec
+      local clientId="$1" perms="$2" secret_ns="$3" secret_name="$4" sub="${5:-}" sec cid m mid
+      if [ -n "$sub" ]; then
+        jq -n --arg c "$clientId" --arg i "$TT_K8S_IDP" --arg sub "$sub" '{clientId:$c,name:$c,description:"Temporal worker, Kubernetes ServiceAccount (adhar temporal tenancy)",protocol:"openid-connect",publicClient:false,bearerOnly:false,standardFlowEnabled:false,implicitFlowEnabled:false,directAccessGrantsEnabled:false,serviceAccountsEnabled:true,fullScopeAllowed:false,clientAuthenticatorType:"federated-jwt",attributes:{"access.token.lifespan":"300","jwt.credential.issuer":$i,"jwt.credential.sub":$sub}}' > "${TMPDIR:-/tmp}/temporal-worker-client.json"
+      else
+        sec=$(kubectl -n "$secret_ns" get secret "$secret_name" -o jsonpath='{.data.clientSecret}' 2>/dev/null | base64 -d 2>/dev/null)
+        if [ -z "$sec" ]; then echo "temporal tenancy: ${secret_ns}/${secret_name} not minted yet; ${clientId} next run"; return 0; fi
+        jq -n --arg c "$clientId" --arg s "$sec" '{clientId:$c,name:$c,description:"Temporal worker (adhar temporal tenancy)",protocol:"openid-connect",publicClient:false,bearerOnly:false,standardFlowEnabled:false,implicitFlowEnabled:false,directAccessGrantsEnabled:false,serviceAccountsEnabled:true,fullScopeAllowed:false,clientAuthenticatorType:"client-secret",secret:$s,attributes:{"access.token.lifespan":"300"}}' > "${TMPDIR:-/tmp}/temporal-worker-client.json"
+        unset sec
+      fi
       cid=$(client_uuid "$clientId")
       if [ -z "$cid" ]; then
         kc -X POST --data @"${TMPDIR:-/tmp}/temporal-worker-client.json" "${REALM_URL}/clients" >/dev/null
@@ -115,6 +131,87 @@ data:
         fi
       done
     }
+    # >>> federated client authentication (T6-15; exercised by
+    # temporal_identity_hardening_test.go and live-verified on a throw-away Kind
+    # cluster against quay.io/keycloak/keycloak:26.8.2)
+    #
+    # The realm's Kubernetes identity provider: alias `kubernetes`, provider
+    # `kubernetes` (feature kubernetes-service-accounts, on by default). The
+    # issuer is RESOLVED, never written: with issuerDiscoveryUrl set to the API
+    # server, Keycloak reads <api>/.well-known/openid-configuration when the
+    # provider is saved (with its OWN ServiceAccount token, the keycloak SA in
+    # install.yaml.tmpl, trusting the cluster CA through truststore-kubernetes-
+    # enabled) and persists `issuer` and `jwksUrl` — the cluster's own issuer
+    # on kubeadm and Kind (https://kubernetes.default.svc.cluster.local) and the
+    # cloud's on EKS/GKE/AKS, with nothing per cloud here. Saved again only when
+    # the discovery URL differs, so a run does not re-resolve it every 5 minutes.
+    # An identity provider of that alias that is NOT ours is left alone.
+    TT_K8S_IDP=kubernetes
+    TT_K8S_DISCOVERY=https://kubernetes.default.svc
+    TT_CLIENT_FLOW="adhar clients"
+    tt_ensure_k8s_idp() {
+      local cur pid disc payload
+      cur=$(kc "${REALM_URL}/identity-provider/instances/${TT_K8S_IDP}")
+      pid=$(printf '%s' "$cur" | jq -r '.providerId? // empty' 2>/dev/null)
+      disc=$(printf '%s' "$cur" | jq -r '.config.issuerDiscoveryUrl? // empty' 2>/dev/null)
+      if [ -n "$pid" ] && [ "$pid" != kubernetes ]; then
+        echo "WARNING: temporal tenancy: identity provider ${TT_K8S_IDP} is a ${pid} provider, not ours; ServiceAccount clients cannot authenticate"; return 1
+      fi
+      payload=$(jq -cn --arg a "$TT_K8S_IDP" --arg d "$TT_K8S_DISCOVERY" '{alias:$a,providerId:"kubernetes",enabled:true,hideOnLogin:true,config:{issuerDiscoveryUrl:$d}}')
+      if [ -z "$pid" ]; then
+        kc -X POST --data "$payload" "${REALM_URL}/identity-provider/instances" >/dev/null
+      elif [ "$disc" != "$TT_K8S_DISCOVERY" ]; then
+        kc -X PUT --data "$payload" "${REALM_URL}/identity-provider/instances/${TT_K8S_IDP}" >/dev/null
+      else
+        return 0
+      fi
+      # Read back: Keycloak refuses the save when it cannot resolve the issuer
+      # (API server unreachable, discovery forbidden), and says so only in the
+      # response body.
+      if [ -z "$(kc "${REALM_URL}/identity-provider/instances/${TT_K8S_IDP}" | jq -r '.config.jwksUrl? // empty' 2>/dev/null)" ]; then
+        echo "WARNING: temporal tenancy: identity provider ${TT_K8S_IDP} has no resolved JWKS (could Keycloak read ${TT_K8S_DISCOVERY}/.well-known/openid-configuration?); ServiceAccount clients cannot authenticate yet"; return 1
+      fi
+      echo "temporal tenancy: identity provider ${TT_K8S_IDP} resolves the cluster's ServiceAccount issuer"
+    }
+    # The realm's client authentication flow must offer `federated-jwt`. A realm
+    # CREATED on Keycloak 26.6+ has it in the built-in `clients` flow; one created
+    # earlier does not, no Keycloak migration adds it, and a built-in flow cannot
+    # be edited ("It is illegal to add execution to a built in flow"). So, only
+    # when it is missing: copy the bound flow to `adhar clients`, add the
+    # execution as ALTERNATIVE (an execution is added DISABLED) and bind the copy
+    # — the same flow plus one alternative, for every client of the realm.
+    tt_flow_execs() { kc "${REALM_URL}/authentication/flows/$(jq -rn --arg f "$1" '$f|@uri')/executions"; }
+    tt_has_federated() { printf '%s' "$1" | jq -e '[.[]? | select(.providerId=="federated-jwt" and .requirement=="ALTERNATIVE")] | length > 0' >/dev/null 2>&1; }
+    tt_ensure_federated_flow() {
+      local bound execs builtin enc rep
+      bound=$(kc "${REALM_URL}" | jq -r '.clientAuthenticationFlow // empty' 2>/dev/null)
+      if [ -z "$bound" ]; then echo "WARNING: temporal tenancy: the realm's client authentication flow could not be read"; return 1; fi
+      execs=$(tt_flow_execs "$bound")
+      tt_has_federated "$execs" && return 0
+      builtin=$(kc "${REALM_URL}/authentication/flows" | jq -r --arg f "$bound" '.[]? | select(.alias==$f) | .builtIn' 2>/dev/null)
+      if [ "$builtin" = true ]; then
+        if [ -z "$(kc "${REALM_URL}/authentication/flows" | jq -r --arg f "$TT_CLIENT_FLOW" '.[]? | select(.alias==$f) | .id' 2>/dev/null)" ]; then
+          kc -X POST --data "$(jq -cn --arg n "$TT_CLIENT_FLOW" '{newName:$n}')" "${REALM_URL}/authentication/flows/$(jq -rn --arg f "$bound" '$f|@uri')/copy" >/dev/null
+        fi
+        bound="$TT_CLIENT_FLOW"
+        execs=$(tt_flow_execs "$bound")
+      fi
+      enc=$(jq -rn --arg f "$bound" '$f|@uri')
+      if ! printf '%s' "$execs" | jq -e '[.[]? | select(.providerId=="federated-jwt")] | length > 0' >/dev/null 2>&1; then
+        kc -X POST --data '{"provider":"federated-jwt"}' "${REALM_URL}/authentication/flows/${enc}/executions/execution" >/dev/null
+        execs=$(tt_flow_execs "$bound")
+      fi
+      rep=$(printf '%s' "$execs" | jq -c '[.[]? | select(.providerId=="federated-jwt")] | first // empty | .requirement = "ALTERNATIVE"' 2>/dev/null)
+      [ -n "$rep" ] && kc -X PUT --data "$rep" "${REALM_URL}/authentication/flows/${enc}/executions" >/dev/null
+      if [ "$(kc "${REALM_URL}" | jq -r '.clientAuthenticationFlow // empty' 2>/dev/null)" != "$bound" ]; then
+        kc -X PUT --data "$(jq -cn --arg f "$bound" '{clientAuthenticationFlow:$f}')" "${REALM_URL}" >/dev/null
+      fi
+      if ! tt_has_federated "$(tt_flow_execs "$(kc "${REALM_URL}" | jq -r '.clientAuthenticationFlow // empty' 2>/dev/null)")"; then
+        echo "WARNING: temporal tenancy: the realm's client authentication flow still does not offer federated-jwt; ServiceAccount clients cannot authenticate"; return 1
+      fi
+      echo "temporal tenancy: client authentication flow ${bound} offers federated-jwt"
+    }
+    # <<< federated client authentication
     reconcile_temporal_tenancy() (
       set +e
       tid="$1"
@@ -156,15 +253,34 @@ data:
         fi
         # <ns>:write ONLY — never <ns>.adhar (D-36).
         clients=$(jq -cn --argjson a "$clients" --arg c "temporal-w-${ns}-${w}" --arg p "[\"${ns}:write\"]" --arg n "$ns" --arg s "temporal-w-${w}" '$a + [{id:$c, perms:$p, sns:$n, sname:$s}]')
+        # T6-15: the ServiceAccount client beside it. The subject is derived
+        # HERE from the namespace and the worker; the request may only confirm
+        # it, so no request can bind a client to someone else's ServiceAccount.
+        sa=$(printf '%s' "$q" | jq -r '.serviceAccount // ""')
+        if [ -n "$sa" ]; then
+          if [ "$sa" != "temporal-w-${w}" ]; then
+            echo "temporal tenancy: REFUSED ServiceAccount ${sa} for worker ${w} in ${ns} (it must be temporal-w-${w}); the secret client stays"
+          else
+            clients=$(jq -cn --argjson a "$clients" --arg c "temporal-w-${ns}.${w}" --arg p "[\"${ns}:write\"]" --arg n "$ns" --arg sub "system:serviceaccount:${ns}:${sa}" '$a + [{id:$c, perms:$p, sns:$n, sname:"", sub:$sub}]')
+          fi
+        fi
       done
       roles=$(printf '%s' "$roles" | jq -c 'unique')
       for r in $(printf '%s' "$roles" | jq -r '.[]'); do tt_ensure_role "$tid" "$r"; done
       for k in $(printf '%s' "$containers" | jq -r 'keys[]'); do
         tt_ensure_container "$tid" "$k" "$(printf '%s' "$containers" | jq -c --arg k "$k" '.[$k].roles | unique')" "$(printf '%s' "$containers" | jq -r --arg k "$k" '.[$k].group')"
       done
-      for c in $(printf '%s' "$clients" | jq -r '.[] | @base64'); do
+      # ServiceAccount clients need the identity provider and the flow first; a
+      # realm that cannot offer them gets no such client this run (its workers
+      # keep the secret client) rather than one that can never authenticate.
+      if printf '%s' "$clients" | jq -e '[.[] | select(.sub)] | length > 0' >/dev/null; then
+        if ! { tt_ensure_k8s_idp && tt_ensure_federated_flow; }; then
+          clients=$(printf '%s' "$clients" | jq -c '[.[] | select(.sub | not)] + [.[] | select(.sub) | .defer = true]')
+        fi
+      fi
+      for c in $(printf '%s' "$clients" | jq -r '.[] | select(.defer | not) | @base64'); do
         c=$(printf '%s' "$c" | base64 -d)
-        tt_ensure_worker_client "$(printf '%s' "$c" | jq -r .id)" "$(printf '%s' "$c" | jq -r .perms)" "$(printf '%s' "$c" | jq -r .sns)" "$(printf '%s' "$c" | jq -r .sname)"
+        tt_ensure_worker_client "$(printf '%s' "$c" | jq -r .id)" "$(printf '%s' "$c" | jq -r .perms)" "$(printf '%s' "$c" | jq -r .sns)" "$(printf '%s' "$c" | jq -r .sname)" "$(printf '%s' "$c" | jq -r '.sub // ""')"
       done
       # Removal: what Keycloak holds that no request asks for, after two runs.
       owned_roles=$(kc "${REALM_URL}/clients/${tid}/roles" | jq -c '[.[]? | .name | select(test("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.adhar)?:read$")) | select(startswith("temporal-system") | not)]')

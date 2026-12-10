@@ -919,6 +919,7 @@ spec:
           periodSeconds: 2
           tcpSocket:
             port: readyz
+          timeoutSeconds: 3
         ports:
         - name: readyz
           containerPort: 8081

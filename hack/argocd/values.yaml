@@ -933,6 +933,50 @@ configs:
         health_status.message = "Waiting for a Ready condition"
       end
       return health_status
+    resource.customizations.health.platform.adhar.io_GameDay: |
+      health_status = {}
+      -- Crossplane composite (compositions/gameday/argo.yaml, design 0026 §8):
+      -- the Database check, plus the plan's own verdict. PlanValid=False means
+      -- validation BLOCKED the plan (a scenario the catalogue does not offer,
+      -- production without approval, a blast radius over the limit), so no
+      -- WorkflowTemplate is composed and the XR can still read Ready. That will
+      -- not resolve on its own, so it is Degraded with the first blocking reason,
+      -- not Healthy and not Progressing.
+      if obj.status == nil or obj.status.conditions == nil then
+        health_status.status = "Progressing"
+        health_status.message = "Waiting for Crossplane to reconcile the composite"
+        return health_status
+      end
+      local ready = nil
+      local synced = nil
+      local plan = nil
+      for _, c in ipairs(obj.status.conditions) do
+        if c.type == "Ready" then ready = c end
+        if c.type == "Synced" then synced = c end
+        if c.type == "PlanValid" then plan = c end
+      end
+      if synced ~= nil and synced.status == "False" and synced.reason == "ReconcileError" then
+        health_status.status = "Degraded"
+        health_status.message = synced.message or "composition failed to reconcile"
+        return health_status
+      end
+      if plan ~= nil and plan.status == "False" then
+        health_status.status = "Degraded"
+        health_status.message = plan.message or plan.reason or "the game-day plan is blocked"
+        return health_status
+      end
+      if ready ~= nil and ready.status == "True" then
+        health_status.status = "Healthy"
+        health_status.message = (plan ~= nil and plan.message) or obj.status.message or "composed resources are ready"
+        return health_status
+      end
+      health_status.status = "Progressing"
+      if ready ~= nil then
+        health_status.message = obj.status.message or ready.message or ready.reason or "composing"
+      else
+        health_status.message = "Waiting for a Ready condition"
+      end
+      return health_status
     resource.customizations.health.postgresql.cnpg.io_Cluster: |
       health_status = {}
       if obj.status ~= nil and obj.status.phase ~= nil then

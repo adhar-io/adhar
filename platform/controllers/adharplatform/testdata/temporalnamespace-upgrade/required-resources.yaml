@@ -1,0 +1,53 @@
+# What the TemporalNamespace composition reads (crossplane render fixture).
+apiVersion: platform.adhar.io/v1alpha1
+kind: Project
+metadata:
+  name: shop
+  namespace: adhar-system
+  uid: 1f0e5a2b-1111-4222-8333-444455556666
+spec:
+  parameters: {name: shop, organisation: acme, team: web}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop-dev
+  labels:
+    adhar.io/organisation: acme
+    adhar.io/team: web
+    adhar.io/project: shop
+    adhar.io/project-uid: 1f0e5a2b-1111-4222-8333-444455556666
+    adhar.io/environment: dev
+    adhar.io/tier: dev
+    adhar.io/temporal-namespace: shop-dev
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: adhar-temporal, namespace: adhar-system}
+data:
+  archivalAvailable: "true"
+  archivalURI: s3://temporal-archive
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: temporal-frontend-ca, namespace: adhar-system}
+data:
+  ca.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCmZpeHR1cmUKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: adhar-controller-manager, namespace: adhar-system}
+spec:
+  template:
+    spec:
+      containers:
+        - {name: manager, image: "ghcr.io/adhar-io/adhar:0.1.76"}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: durableworkflows.workflows.adhar.io}
+---
+apiVersion: workflows.adhar.io/v1alpha1
+kind: DurableWorkflow
+metadata: {name: release-check, namespace: shop-dev}
+spec: {contract: 1, entrypoint: main, templates: []}

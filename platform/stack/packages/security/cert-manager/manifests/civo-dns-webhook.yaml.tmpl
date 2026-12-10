@@ -314,11 +314,13 @@ spec:
             scheme: HTTPS
             path: /healthz
             port: https
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             scheme: HTTPS
             path: /healthz
             port: https
+          timeoutSeconds: 3
         volumeMounts:
         - name: certs
           mountPath: /tls

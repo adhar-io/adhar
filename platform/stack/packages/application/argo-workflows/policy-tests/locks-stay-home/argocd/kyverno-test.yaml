@@ -1,0 +1,37 @@
+# W5: outside adhar-system a semaphore or mutex names only its own namespace.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: locks-stay-home-argocd}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-locks-stay-home
+  kind: WorkflowTemplate
+  resources: [shop-dev/own-db-locks, shop-dev/own-namespace-named, shop-dev/four-deep-at-home]
+  result: pass
+- policy: adhar-workflow-locks-stay-home
+  kind: Workflow
+  resources: [shop-dev/from-template]
+  result: pass
+- policy: adhar-workflow-locks-stay-home
+  kind: CronWorkflow
+  resources: [shop-dev/nightly-at-home]
+  result: pass
+- policy: adhar-workflow-locks-stay-home
+  kind: WorkflowTemplate
+  resources: [shop-dev/other-team-semaphore, shop-dev/platform-mutex, shop-dev/foreign-configmap, shop-dev/templated-namespace, shop-dev/inline-foreign, shop-dev/too-deep, shop-dev/four-deep-foreign, shop/gameday-checkout]
+  result: fail
+- policy: adhar-workflow-locks-stay-home
+  kind: CronWorkflow
+  resources: [shop-dev/nightly-foreign]
+  result: fail
+- policy: adhar-workflow-locks-stay-home
+  kind: Workflow
+  resources: [sandbox/inline-run-foreign]
+  result: fail
+- policy: adhar-workflow-locks-stay-home
+  kind: WorkflowTemplate
+  resources: [adhar-system/platform-shared]
+  result: skip

@@ -188,3 +188,8 @@ with open(os.path.join(out, "kustomization.yaml"), "w") as f:
 print(f"argo-workflows {version}: {len(kept)} objects in install.yaml, removed {len(dropped)}; "
       f"{len(crd_docs)} {crd_dir} CRDs")
 PYEOF
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and upstream sets none on the
+# controller (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 "${HERE}/../../../../../hack/probe-timeouts.py" --seconds 3 "${OUT}/install.yaml"

@@ -59,3 +59,8 @@ out, m = re.subn(r'(?m)^  namespace: flux-system$', '  namespace: adhar-system',
 open(path, 'w').write(out)
 print(f"repinned {n} source.toolkit.fluxcd.io object(s) from v1beta2 to v1; {m} flux-system namespace(s) moved to adhar-system")
 PYEOF
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

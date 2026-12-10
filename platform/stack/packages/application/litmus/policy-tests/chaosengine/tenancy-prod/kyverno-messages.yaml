@@ -1,0 +1,4 @@
+# Which validation refused each `fail` row (hack/policy-test.sh).
+adhar-chaosengine-guardrails:
+  other-project: ChaosEngine other-project from the game-day account of namespace shop aims at namespace cart-test
+  other-organisation: ChaosEngine other-organisation from the game-day account of namespace shop aims at namespace globex-shop-test

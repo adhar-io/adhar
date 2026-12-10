@@ -34737,6 +34737,7 @@ spec:
               port: 9093
             initialDelaySeconds: 1
             periodSeconds: 10
+            timeoutSeconds: 3
           startupProbe:
             httpGet:
               path: /readyz
@@ -34745,6 +34746,7 @@ spec:
             periodSeconds: 1
             
             failureThreshold: 120
+            timeoutSeconds: 3
           env:
             - name: GOMEMLIMIT
               valueFrom:

@@ -144,3 +144,8 @@ print(f"renamed {renamed} ConfigMap(s), repointed {repointed} CONFIG_*_NAME env 
       f"dropped rules from {stripped} aggregated ClusterRole(s), "
       f"disabled service links on {unlinked} Deployment(s)")
 PYEOF
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

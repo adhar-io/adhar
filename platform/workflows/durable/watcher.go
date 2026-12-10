@@ -27,6 +27,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
+
+	"adhar-io/adhar/platform/events"
 )
 
 // GVRDurableWorker is the code-first catalogue (§6.5).
@@ -91,6 +93,19 @@ func (w *Watcher) Run(ctx context.Context) error {
 		if !ok {
 			return fmt.Errorf("informer for %s never synced", gvr.Resource)
 		}
+	}
+	// Schedules (§4.5, T5-1): the interpreter is the only writer of
+	// <ns>.adhar, so it keeps the declared schedules there itself.
+	api := w.A.Schedules
+	if api == nil && w.A.Canvas != nil {
+		api = TemporalSchedules{C: w.A.Canvas}
+	}
+	if api != nil {
+		log := w.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		go RunScheduleReconciler(ctx, w.A.Dynamic, w.A.Namespace, api, w.Resync, log)
 	}
 	for {
 		select {
@@ -386,7 +401,9 @@ func (w *Watcher) handleAction(ctx context.Context, u *unstructured.Unstructured
 	case "cancel":
 		err = cancelRun(ctx, c, tns, wid, runID, string(u.GetUID()), why)
 	case "terminate":
-		err = c.TerminateWorkflow(ctx, wid, runID, why)
+		if err = c.TerminateWorkflow(ctx, wid, runID, why); err == nil && scope != "code" {
+			w.terminated(ctx, c, wid, runID, actor, reason)
+		}
 	case "reset":
 		err = w.reset(ctx, c, tns, u, wid, runID, why)
 	default:
@@ -445,4 +462,27 @@ func (w *Watcher) reset(ctx context.Context, c client.Client, tns string, u *uns
 	req := resetRequest(tns, wid, runID, why, eventID, string(u.GetUID()), exclude)
 	_, err := c.ResetWorkflowExecution(ctx, req)
 	return err
+}
+
+// terminated publishes run.terminated (§11.6): Terminate runs no workflow code,
+// so the interpreter cannot announce it itself. Same id scheme as the run's
+// other events, so a retried action is the same event.
+func (w *Watcher) terminated(ctx context.Context, c client.Client, wid, runID, actor, reason string) {
+	if w.A.Events == nil {
+		return
+	}
+	if runID == "" {
+		d, err := c.DescribeWorkflowExecution(ctx, wid, "")
+		if err != nil || d.GetWorkflowExecutionInfo() == nil {
+			return
+		}
+		runID = d.GetWorkflowExecutionInfo().GetExecution().GetRunId()
+	}
+	data, _ := json.Marshal(map[string]any{"namespace": w.A.Namespace, "workflowId": wid, "runId": runID,
+		"phase": NodeFailed, "terminatedBy": actor, "reason": reason})
+	w.A.Events.Publish(ctx, events.Event{
+		ID: EventID(runID, "", "terminated"), Type: events.TypeWorkflowRunTerminated,
+		Subject: EventSubject(w.A.Namespace, wid, runID, ""), DataContentType: "application/json", Data: data,
+		Engine: events.EngineTemporal, Correlation: wid,
+	})
 }

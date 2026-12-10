@@ -1,0 +1,179 @@
+{
+  "environment": "test",
+  "environmentNamespace": "shop-test",
+  "generation": 3,
+  "namespace": "shop",
+  "organisation": "acme",
+  "parameters": {
+    "abortWhen": [
+      {
+        "below": 97,
+        "for": "1m",
+        "sli": "checkout-availability"
+      },
+      {
+        "alerts": {
+          "severity": "critical"
+        }
+      },
+      {
+        "deploy": true
+      }
+    ],
+    "actionItems": {
+      "repo": "acme/shop",
+      "tracker": "gitea"
+    },
+    "displayName": "Checkout dependency failures",
+    "environment": "test",
+    "load": [
+      {
+        "app": "checkout",
+        "path": "/healthz",
+        "rate": "20/s",
+        "via": "gateway"
+      }
+    ],
+    "mode": "attended",
+    "objective": "Checkout keeps taking orders while a replica dies and the network to it gets slow.",
+    "participants": [
+      {
+        "role": "owner",
+        "user": "alice"
+      },
+      {
+        "role": "coordinator",
+        "user": "bob"
+      },
+      {
+        "briefed": false,
+        "group": "ws-team-acme.payments",
+        "role": "responder"
+      }
+    ],
+    "recovery": {
+      "between": "60s",
+      "steadyStateFor": "2m"
+    },
+    "runbooks": [
+      "https://gitea.adhar.localtest.me:8443/acme/shop/src/branch/main/docs/runbooks/checkout.md"
+    ],
+    "stages": [
+      {
+        "faults": [
+          {
+            "app": "checkout",
+            "duration": "60s",
+            "expect": {
+              "recoveryWithin": "60s"
+            },
+            "scenario": "pod-delete-one"
+          }
+        ],
+        "name": "lose-a-replica",
+        "onHypothesisFailure": "stop"
+      },
+      {
+        "checkpoint": {
+          "question": "Stage 1 held. Add 200 ms of latency?",
+          "timeout": "15m"
+        },
+        "faults": [
+          {
+            "app": "checkout",
+            "duration": "120s",
+            "params": {
+              "NETWORK_LATENCY": "200"
+            },
+            "scenario": "net-latency"
+          }
+        ],
+        "name": "slow-network"
+      }
+    ],
+    "steadyState": {
+      "holdFor": "5m",
+      "slis": [
+        {
+          "app": "checkout",
+          "kind": "http-availability",
+          "name": "checkout-availability",
+          "objective": "\u003e= 99.5%"
+        },
+        {
+          "app": "checkout",
+          "kind": "http-latency-p95",
+          "name": "checkout-latency",
+          "objective": "\u003c= 400ms"
+        }
+      ]
+    },
+    "type": "validate-past-outage"
+  },
+  "plan": "checkout-dependency-failures",
+  "project": "shop",
+  "scenarios": {
+    "net-latency": {
+      "blast": "low",
+      "env": {
+        "JITTER": "50",
+        "NETWORK_LATENCY": "200"
+      },
+      "family": "network",
+      "fault": "pod-network-latency",
+      "hypothesis": "Latency rises but requests complete; timeouts are longer than the added delay and nothing retries into a storm.",
+      "id": "net-latency",
+      "minReplicas": 1,
+      "nodeLevel": false,
+      "probe": "http",
+      "rationale": "Slow is worse than down: a dead dependency fails fast, a slow one ties up every worker until the pool is exhausted.",
+      "seconds": 120,
+      "target": "app",
+      "title": "The network gets slow"
+    },
+    "pod-delete-one": {
+      "blast": "low",
+      "env": {
+        "CHAOS_INTERVAL": "20",
+        "FORCE": "false"
+      },
+      "family": "availability",
+      "fault": "pod-delete",
+      "hypothesis": "The pod is rescheduled and ready within its normal startup time; no request fails.",
+      "id": "pod-delete-one",
+      "minReplicas": 2,
+      "nodeLevel": false,
+      "probe": "http",
+      "rationale": "The single most common real failure. If this hurts, nothing else in this list matters yet.",
+      "seconds": 60,
+      "target": "app",
+      "title": "One replica is deleted"
+    }
+  },
+  "targets": [
+    {
+      "app": "checkout",
+      "blast": "low",
+      "fault": "pod-delete",
+      "index": 0,
+      "kind": "app",
+      "namespace": "shop-test",
+      "scenario": "pod-delete-one",
+      "selector": "adhar.io/application=checkout",
+      "stage": "lose-a-replica"
+    },
+    {
+      "app": "checkout",
+      "blast": "low",
+      "fault": "pod-network-latency",
+      "index": 0,
+      "kind": "app",
+      "namespace": "shop-test",
+      "scenario": "net-latency",
+      "selector": "adhar.io/application=checkout",
+      "stage": "slow-network"
+    }
+  ],
+  "team": "payments",
+  "tier": "nonprod"
+}

@@ -259,6 +259,12 @@ func TestEveryEventTypeRoutesToADeclaredTopic(t *testing.T) {
 		TypeBatchRunStopped, TypeBatchRunResumed, TypeBatchRunSkipped, TypeBatchRunLost,
 		TypeBatchScheduleHeld, TypeBatchScheduleReleased, TypeBatchScheduleMissed,
 		TypeBatchDeadlineEndangered, TypeBatchDeadlineMissed,
+		TypeWorkflowRunStarted, TypeWorkflowRunSucceeded, TypeWorkflowRunFailed, TypeWorkflowRunErrored,
+		TypeWorkflowRunStopped, TypeWorkflowRunCancelled, TypeWorkflowRunTerminated,
+		TypeWorkflowApprovalRequested, TypeWorkflowApprovalDecided, TypeWorkflowTemplatePublished,
+		TypeGameDayScheduled, TypeGameDayStarted, TypeGameDayAborted, TypeGameDayCompleted,
+		TypeCheckpointRequested, TypeCheckpointDecided, TypeFaultInjected, TypeFaultReverted,
+		TypeReportFinalized, TypeSafetyLeverEngaged, TypeSafetyLeverReleased,
 	}
 	for _, typ := range all {
 		topic, ok := TopicFor(typ)

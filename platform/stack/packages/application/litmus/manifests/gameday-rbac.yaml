@@ -1,11 +1,17 @@
-# Identity for Console game days (modules/platform/src/data/chaos-scenarios.ts).
+# Identities for game days (docs/design/0026 §8.5, docs/GAMEDAYS.md).
 #
-# A game day is an Argo Workflow whose steps each create a ChaosEngine and wait
-# for its ChaosResult (litmus-checker). The workflow's pods therefore need two
-# things at once: the Argo executor's own permissions (report task results back
-# to the controller) and the chaos operator's (create engines, read results,
-# and on the revert step delete the engines it made). `k8s-chaos-admin` has the
-# second; this account adds the first and binds to the second.
+# A game day is an Argo Workflow whose steps create ChaosEngines in
+# adhar-system and wait for their ChaosResults; the Litmus runner pod those
+# engines start runs as `k8s-chaos-admin`, the ONE identity that holds the
+# fault runner's cluster rights. The workflow's own pods need far less: the
+# Argo executor's permissions, and create/stop/delete on the engines and
+# results in adhar-system.
+#
+# G0 (2026-12-10) removed the ClusterRoleBinding that gave this account
+# `k8s-chaos-admin` cluster-wide (G1 F2): with it, anyone able to start a
+# workflow as adhar-chaos-gameday held pods/exec, secrets and node writes in
+# every namespace. Its rights are now the Role below, in adhar-system only.
+# TestTheGameDayServiceAccountIsNotClusterWide keeps it that way.
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -44,11 +50,76 @@ metadata:
 subjects: [{kind: ServiceAccount, name: adhar-chaos-gameday, namespace: adhar-system}]
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-chaos-gameday-executor}
 ---
+# What a game-day step may do to chaos objects: create, stop and remove the
+# engines it starts, read and clear their results, read the installed fault
+# definitions, and read the two ConfigMaps every step consults (the safety
+# lever + caps, and the scenario catalogue). Nothing outside adhar-system and
+# no write to either ConfigMap — the lever is the console's and the CLI's
+# (as the person), never a game day's.
+#
+# Bound here to the platform's own game-day account (console MVP game days and
+# platform `GameDay`s in adhar-system). From G1 each project's `adhar-gameday`
+# ServiceAccount is bound to it by the Project composition (a RoleBinding
+# `adhar-gameday-engines-<project>` in adhar-system); the Kyverno policy
+# adhar-chaosengine-guardrails then confines what that account may aim at.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: Role
 metadata:
-  name: adhar-chaos-gameday-chaos
+  name: adhar-gameday-engines
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: litmus, adhar.io/component: chaos}
+  annotations: {argocd.argoproj.io/sync-wave: "2"}
+rules:
+  - apiGroups: [litmuschaos.io]
+    resources: [chaosengines]
+    verbs: [create, get, list, watch, patch, delete]
+  - apiGroups: [litmuschaos.io]
+    resources: [chaosresults]
+    verbs: [get, list, watch, delete]
+  - apiGroups: [litmuschaos.io]
+    resources: [chaosexperiments]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [adhar-chaos-settings, adhar-gameday-catalogue]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adhar-gameday-engines
+  namespace: adhar-system
   labels: {app.kubernetes.io/name: litmus, adhar.io/component: chaos}
   annotations: {argocd.argoproj.io/sync-wave: "2"}
 subjects: [{kind: ServiceAccount, name: adhar-chaos-gameday, namespace: adhar-system}]
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: k8s-chaos-admin}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-gameday-engines}
+---
+# The game-day catalogue and the chaos settings are read by PEOPLE too: the
+# console's plan designer and quick game day read the catalogue as the
+# signed-in user (it falls back to a built-in list on 403, which drifts from
+# what this platform installs), and the lever banner shows the settings. Both
+# are platform configuration, not secrets. Read-only, these two ConfigMaps
+# only; writing the settings is the console ServiceAccount's
+# (core/adhar-console console-chaos-settings), never a person's.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: adhar-gameday-catalogue-reader
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: litmus, adhar.io/component: chaos}
+  annotations: {argocd.argoproj.io/sync-wave: "2"}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [adhar-chaos-settings, adhar-gameday-catalogue]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adhar-gameday-catalogue-reader
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: litmus, adhar.io/component: chaos}
+  annotations: {argocd.argoproj.io/sync-wave: "2"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-gameday-catalogue-reader}

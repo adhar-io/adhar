@@ -52,3 +52,8 @@ with open(path, "w") as f:
     f.write("\n---\n".join(yaml.safe_dump(d, sort_keys=False) for d in docs))
 print(f"enableServiceLinks=false on {patched} workload(s)")
 PYEOF
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

@@ -1,0 +1,7 @@
+# Which places each refusal names (hack/policy-test.sh).
+adhar-workflow-control-pods-default-scheduler:
+  shop-dev/whole-workflow: WorkflowTemplate whole-workflow chooses a scheduler for every pod (spec.schedulerName),
+  shop-dev/template-defaults: WorkflowTemplate template-defaults chooses a scheduler for every pod (spec.templateDefaults.schedulerName),
+  shop-dev/workflow-patch: WorkflowTemplate workflow-patch chooses a scheduler for every pod (spec.podSpecPatch),
+  shop-dev/nightly-on-volcano: CronWorkflow nightly-on-volcano chooses a scheduler for every pod (spec.schedulerName),
+  sandbox/run-on-volcano: Workflow run-on-volcano chooses a scheduler for every pod (spec.templateDefaults.podSpecPatch),

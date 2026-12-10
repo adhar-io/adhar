@@ -232,7 +232,13 @@ func gradeBatchApps(t *testing.T, script map[string]string, apps, batch, evidenc
 // gradeBatchAppsWith is gradeBatchApps with extra --argjson tunables (they win).
 func gradeBatchAppsWith(t *testing.T, script map[string]string, apps, batch, evidence string, now int64, extra map[string]string) map[string][]scoredSignal {
 	t.Helper()
-	files := map[string]string{
+	return gradeScorerInputs(t, script, scorerInputs(apps, batch, evidence), now, extra)
+}
+
+// scorerInputs is every --slurpfile score.jq reads, with the given
+// applications, batch projection and evidence and an empty rest.
+func scorerInputs(apps, batch, evidence string) map[string]string {
+	return map[string]string{
 		"appsf": apps,
 		"workloadsf": `{"byKey":{"prod/Rollout/shop":{"kind":"Rollout","ns":"prod","name":"shop","replicas":2,"podLabels":{"app":"shop"},"progressive":true,"spread":true,` +
 			`"containers":[{"image":"h/library/shop@sha256:1","probes":true,"res":true,"preStop":true}]}},"byInstance":{},"byNs":{}}`,
@@ -241,6 +247,11 @@ func gradeBatchAppsWith(t *testing.T, script map[string]string, apps, batch, evi
 		"evidencef": evidence, "perfcenterf": `{}`, "gamedayf": `{}`, "vulnsf": `{}`, "metricsf": `{}`,
 		"batchf": batch,
 	}
+}
+
+// gradeScorerInputs runs score.jq over files and returns each service's signals.
+func gradeScorerInputs(t *testing.T, script map[string]string, files map[string]string, now int64, extra map[string]string) map[string][]scoredSignal {
+	t.Helper()
 	args := map[string]string{"batchminpct": "95", "batchwindow": "7", "now": fmt.Sprint(now)}
 	for k, v := range map[string]string{"wrel": "35", "wsec": "25", "wobs": "15", "wops": "25", "wperf": "20", "wres": "25",
 		"wsup": "20", "weff": "10", "cpumin": "10", "cpumax": "100", "memmin": "20", "memmax": "100",

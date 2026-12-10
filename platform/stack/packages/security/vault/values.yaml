@@ -50,6 +50,9 @@ server:
   readinessProbe:
     enabled: true
     path: "/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204"
+    # The chart's own default, made explicit: a probe that names no timeout
+    # reads as the kubelet's one second (TestNoProbeShipsAOneSecondTimeout).
+    timeoutSeconds: 3
   # No nginx Ingress; routing handled by manifests/httproute.yaml (Gateway API).
   ingress:
     enabled: false

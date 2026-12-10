@@ -158,6 +158,43 @@ spec:
             {{-   $blockedBy = "the platform image is not known yet (Deployment adhar-system/adhar-controller-manager not found)" -}}
             {{- end -}}
             {{- $deploy := and $want (ne $image "") -}}
+            {{- /* ── Pinned Worker Versioning (D-20, T6-4) ──
+                   The build id is the platform image's last path element with ":" and "@"
+                   made "-" (adhar-0.1.90, adhar-sha256-…): the image IS the interpreter's
+                   code. Runs are pinned to the build they started on, so when the image
+                   changes the previous build keeps a Deployment of its own (role
+                   draining, no watcher) until Temporal reports that version drained —
+                   read by Job tns-<h>-drained-<b8> — and only then goes. An observed
+                   Deployment without a build id predates versioning: its runs are
+                   unversioned, follow the Current Version, and need no drain. ── */ -}}
+            {{- $deploymentName := "adhar-interpreter" -}}
+            {{- $build := "" -}}
+            {{- if $image }}{{ $build = last (splitList "/" $image) | replace "@" "-" | replace ":" "-" | trunc 200 }}{{ end -}}
+            {{- $obsBuild := "" -}}
+            {{- $obsImage := "" -}}
+            {{- range (dig "interp-deployment" "resource" "spec" "forProvider" "manifest" "spec" "template" "spec" "containers" (list) $observed) -}}
+            {{-   if eq (toString (get . "name")) "interpreter" -}}
+            {{-     $obsImage = toString (get . "image") -}}
+            {{-     range (default (list) (get . "env")) }}{{ if eq (toString (get . "name")) "ADHAR_TEMPORAL_BUILD_ID" }}{{ $obsBuild = toString (get . "value") }}{{ end }}{{ end -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- $draining := dict -}}
+            {{- range $rn, $r := $observed -}}
+            {{-   if hasPrefix "interp-prev-" $rn -}}
+            {{-     $pb := "" -}}
+            {{-     $pi := "" -}}
+            {{-     range (dig "resource" "spec" "forProvider" "manifest" "spec" "template" "spec" "containers" (list) $r) -}}
+            {{-       if eq (toString (get . "name")) "interpreter" -}}
+            {{-         $pi = toString (get . "image") -}}
+            {{-         range (default (list) (get . "env")) }}{{ if eq (toString (get . "name")) "ADHAR_TEMPORAL_BUILD_ID" }}{{ $pb = toString (get . "value") }}{{ end }}{{ end -}}
+            {{-       end -}}
+            {{-     end -}}
+            {{-     $drainedJob := printf "interp-drained-%s" (trimPrefix "interp-prev-" $rn) -}}
+            {{-     $versionDrained := gt (int (default 0 (dig $drainedJob "resource" "status" "atProvider" "manifest" "status" "succeeded" 0 $observed))) 0 -}}
+            {{-     if and $pb $pi (ne $pb $build) (not $versionDrained) }}{{ $_ := set $draining $pb $pi }}{{ end -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- if and $obsBuild $obsImage $build (ne $obsBuild $build) }}{{ $_ := set $draining $obsBuild $obsImage }}{{ end -}}
             {{- /* ── the provisioner Job: named by the declaration, re-runs when it changes ── */ -}}
             {{- $decl := dict "v" 1 "ns" $ns "uid" $uid "project" $project "org" $org "env" $env "tier" $tier "retention" $retention "archival" $archival "uri" $archivalURI -}}
             {{- $jobHash := trunc 8 (sha256sum (toJson $decl)) -}}
@@ -540,6 +577,12 @@ spec:
                     - apiGroups: [platform.adhar.io]
                       resources: [durableworkers]
                       verbs: [get, list, watch]
+                    # Argo delegation (adhar.step.argo, §7.11): create the Workflow, read
+                    # it while it runs, and Stop it (a merge patch of spec.shutdown) when
+                    # the durable run is cancelled. No delete, no templates.
+                    - apiGroups: [argoproj.io]
+                      resources: [workflows]
+                      verbs: [create, get, patch]
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -643,11 +686,74 @@ spec:
                             kind: Password
                             name: {{ $clientSecret | quote }}
             ---
+            # T6-13: the client-secret rotation (security/adhar-credential-rotation,
+            # SA temporal-client-rotation) may read and patch THIS Secret and no
+            # other — RBAC cannot grant by name prefix, so each namespace grants its
+            # own. The rotation never touches Keycloak: the keycloak reconciler
+            # follows the Secret within five minutes, and the interpreter tries the
+            # rotation's next/previous values meanwhile (client.go).
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
             metadata:
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: interp-deployment
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-secret-rotation-role
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: Role
+                  metadata:
+                    name: {{ printf "%s-rotation" $clientSecret | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  rules:
+                    - apiGroups: [""]
+                      resources: [secrets]
+                      resourceNames: [{{ $clientSecret | quote }}]
+                      verbs: [get, patch]
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: interp-secret-rotation-binding
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: {{ printf "%s-rotation" $clientSecret | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ printf "%s-rotation" $clientSecret | quote }} }
+                  subjects:
+                    - { kind: ServiceAccount, name: temporal-client-rotation, namespace: adhar-system }
+            {{- /* The interpreter Deployments: the current build is
+                   composition-resource-name: interp-deployment (as before versioning),
+                   each draining build interp-prev-<b8>. One body for both, below. */ -}}
+            {{- $interpDeploys := list (dict "rn" "interp-deployment" "name" $interp "image" $image "build" $build "b8" (trunc 8 (sha256sum $build)) "role" "current" "app" "adhar-interpreter") -}}
+            {{- range $pb := (keys $draining | sortAlpha) -}}
+            {{-   $b8 := trunc 8 (sha256sum $pb) -}}
+            {{-   $interpDeploys = append $interpDeploys (dict "rn" (printf "interp-prev-%s" $b8) "name" (printf "%s-%s" $interp $b8) "image" (get $draining $pb) "build" $pb "b8" $b8 "role" "draining" "app" "adhar-interpreter-draining") -}}
+            {{- end -}}
+            {{- range $d := $interpDeploys }}
+            {{- /* Inside this loop $image is the image of the build this Deployment runs. */}}
+            {{- $image := $d.image }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $d.rn }}
             spec:
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
@@ -655,29 +761,39 @@ spec:
                   apiVersion: apps/v1
                   kind: Deployment
                   metadata:
-                    name: {{ $interp | quote }}
+                    name: {{ $d.name | quote }}
                     namespace: adhar-system
                     labels:
                       {{- range $k, $v := $labels }}
                       {{ $k }}: {{ $v | quote }}
                       {{- end }}
-                      app.kubernetes.io/name: adhar-interpreter
+                      app.kubernetes.io/name: {{ $d.app }}
                       app.kubernetes.io/component: adhar-interpreter
+                      adhar.io/temporal-build: {{ $d.b8 | quote }}
+                    annotations:
+                      adhar.io/temporal-build-id: {{ $d.build | quote }}
                   spec:
-                    {{- if not $keda }}
+                    {{- /* KEDA owns the current build's replicas; a draining build runs one pod until it drains. */}}
+                    {{- if or (ne $d.role "current") (not $keda) }}
                     replicas: 1
                     {{- end }}
                     strategy: { type: Recreate }
+                    {{- /* The current Deployment's selector is immutable and stays what it was;
+                           a draining build's pods carry another name so no selector overlaps. */}}
                     selector:
                       matchLabels:
-                        app.kubernetes.io/name: adhar-interpreter
+                        app.kubernetes.io/name: {{ $d.app }}
                         adhar.io/temporal-namespace: {{ $ns | quote }}
+                        {{- if ne $d.role "current" }}
+                        adhar.io/temporal-build: {{ $d.b8 | quote }}
+                        {{- end }}
                     template:
                       metadata:
                         labels:
-                          app.kubernetes.io/name: adhar-interpreter
+                          app.kubernetes.io/name: {{ $d.app }}
                           app.kubernetes.io/component: adhar-interpreter
                           adhar.io/temporal-namespace: {{ $ns | quote }}
+                          adhar.io/temporal-build: {{ $d.b8 | quote }}
                       spec:
                         serviceAccountName: {{ $interp | quote }}
                         enableServiceLinks: false
@@ -699,6 +815,17 @@ spec:
                               # Step pods run the output wrapper and the HTTP step from
                               # the platform's own image (§7.11) — the interpreter's.
                               - { name: ADHAR_PLATFORM_IMAGE, value: {{ $image | quote }} }
+                              # Pinned Worker Versioning (D-20): this build's version of the
+                              # Worker Deployment; `current` watches requests and makes itself
+                              # the Current Version once it polls, `draining` only serves the
+                              # runs pinned to it (durable/versioning.go).
+                              - { name: ADHAR_TEMPORAL_DEPLOYMENT_NAME, value: {{ $deploymentName | quote }} }
+                              - { name: ADHAR_TEMPORAL_BUILD_ID, value: {{ $d.build | quote }} }
+                              - { name: ADHAR_INTERPRETER_ROLE, value: {{ $d.role | quote }} }
+                              # Run and approval events (§11.6) through the platform bus, as the
+                              # manager publishes: advisory, dropped when the bridge is absent
+                              # (local profile), never in a run's way.
+                              - { name: ADHAR_EVENTS_BRIDGE_URL, value: "http://adhar-events-bridge-service.adhar-system.svc.cluster.local:8080" }
                             ports:
                               - { name: metrics, containerPort: 9464 }
                               - { name: health, containerPort: 8081 }
@@ -727,10 +854,16 @@ spec:
                         volumes:
                           - name: ca
                             secret: { secretName: temporal-frontend-ca, items: [ { key: ca.crt, path: ca.crt } ] }
+                          # The WHOLE Secret, not just clientSecret: a rotation (T6-13,
+                          # adhar-credential-rotation) adds clientSecretNext and
+                          # clientSecretPrevious, which the interpreter tries when Keycloak
+                          # and the mounted file disagree (client.go). Listing them as items
+                          # would fail the mount before the first rotation.
                           - name: client
-                            secret: { secretName: {{ $clientSecret | quote }}, items: [ { key: clientSecret, path: clientSecret } ] }
+                            secret: { secretName: {{ $clientSecret | quote }} }
                           - name: tmp
                             emptyDir: { sizeLimit: 16Mi }
+            {{- end }}
             ---
             # SDK metrics carry `namespace` = the TEMPORAL namespace (F-13).
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -753,9 +886,10 @@ spec:
                       {{- end }}
                   spec:
                     jobLabel: app.kubernetes.io/name
+                    # Both the current and the draining builds (component, not name).
                     selector:
                       matchLabels:
-                        app.kubernetes.io/name: adhar-interpreter
+                        app.kubernetes.io/component: adhar-interpreter
                         adhar.io/temporal-namespace: {{ $ns | quote }}
                     podMetricsEndpoints:
                       - port: metrics
@@ -769,8 +903,8 @@ spec:
                           - action: labeldrop
                             regex: exported_namespace
             ---
-            # INV-T15: the interpreter reaches the frontend, Keycloak and the API server
-            # (and DNS) — never a tenant. HTTP steps leave from the tenant namespace.
+            # INV-T15: the interpreter reaches the frontend, Keycloak, the API server and
+            # the event bridge (and DNS) — never a tenant. HTTP steps leave from the tenant namespace.
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
             metadata:
@@ -790,9 +924,10 @@ spec:
                       {{ $k }}: {{ $v | quote }}
                       {{- end }}
                   spec:
+                    # Both the current and the draining builds (component, not name).
                     endpointSelector:
                       matchLabels:
-                        app.kubernetes.io/name: adhar-interpreter
+                        app.kubernetes.io/component: adhar-interpreter
                         adhar.io/temporal-namespace: {{ $ns | quote }}
                     egress:
                       - toEndpoints:
@@ -807,6 +942,11 @@ spec:
                           - matchLabels: { k8s:io.kubernetes.pod.namespace: adhar-system, app: keycloak }
                         toPorts:
                           - ports: [ { port: "8080", protocol: TCP } ]
+                      # The event bus's HTTP bridge (§11.6), which admits adhar-system pods.
+                      - toEndpoints:
+                          - matchLabels: { k8s:io.kubernetes.pod.namespace: adhar-system, strimzi.io/kind: KafkaBridge, strimzi.io/cluster: adhar-events }
+                        toPorts:
+                          - ports: [ { port: "8080", protocol: TCP } ]
                       - toEntities: [kube-apiserver]
                     ingress:
                       - fromEndpoints:
@@ -816,12 +956,148 @@ spec:
                       - fromEntities: [host]
                         toPorts:
                           - ports: [ { port: "8081", protocol: TCP } ]
+            {{- range $pb := (keys $draining | sortAlpha) }}
+            {{- $b8 := trunc 8 (sha256sum $pb) }}
+            ---
+            # A draining build goes only when Temporal says no open run is pinned to it
+            # (D-20, T6-4): this Job polls `worker deployment describe-version` as the
+            # namespace's OWN interpreter client (describe is a namespace read, the
+            # client holds <ns>.adhar:write) and succeeds on "drained", on "inactive"
+            # (never current, so nothing was pinned to it) or when the server has no
+            # such version; anything else — draining, still current, an error — waits.
+            # Its success is what removes interp-prev-<b8> above. Ready from the start:
+            # a drain can take as long as the longest run, and the namespace is not
+            # unready meanwhile.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "interp-drained-%s" $b8 }}
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: batch/v1
+                  kind: Job
+                  metadata:
+                    name: {{ printf "tns-%s-drained-%s" $h $b8 | quote }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/component: temporal-provisioner
+                      adhar.io/temporal-build: {{ $b8 | quote }}
+                    annotations:
+                      adhar.io/temporal-build-id: {{ $pb | quote }}
+                  spec:
+                    # The loop runs inside one pod (a drain can take days); restarts are
+                    # for crashes only.
+                    backoffLimit: 20
+                    template:
+                      metadata:
+                        labels:
+                          app.kubernetes.io/component: temporal-provisioner
+                          adhar.io/temporal-namespace: {{ $ns | quote }}
+                      spec:
+                        restartPolicy: OnFailure
+                        enableServiceLinks: false
+                        automountServiceAccountToken: false
+                        securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
+                        containers:
+                          - name: drain-check
+                            image: temporalio/admin-tools:1.32.2
+                            securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+                            env:
+                              - { name: DEPLOYMENT_NAME, value: {{ $deploymentName | quote }} }
+                              - { name: BUILD_ID, value: {{ $pb | quote }} }
+                              - { name: CLIENT_ID, value: {{ $clientID | quote }} }
+                              - { name: INTERVAL, value: "300" }
+                              - { name: TOKEN_URL, value: "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/token" }
+                              - { name: TEMPORAL_NAMESPACE, value: {{ $canvas | quote }} }
+                              - { name: TEMPORAL_ADDRESS, value: "temporal-frontend.adhar-system.svc.cluster.local:7233" }
+                              - { name: TEMPORAL_TLS_SERVER_NAME, value: "temporal-frontend.adhar-system.svc" }
+                              - { name: TEMPORAL_TLS_SERVER_CA_CERT_PATH, value: /etc/temporal/ca/ca.crt }
+                            command: [sh, -c]
+                            args:
+                              - |
+                                set -u
+                                umask 077
+                                T="${TMPDIR:-/tmp}"
+                                C="${CRED_DIR:-/etc/temporal/client}"
+                                # The interpreter's token. During a rotation (T6-13) the mounted
+                                # secret and Keycloak may disagree for minutes: try each value.
+                                token() {
+                                  for f in clientSecret clientSecretNext clientSecretPrevious; do
+                                    [ -s "$C/$f" ] || continue
+                                    printf 'grant_type=client_credentials&client_id=%s&client_secret=%s' "$CLIENT_ID" "$(cat "$C/$f")" > "$T/token-request"
+                                    if wget -q -O "$T/token" --post-file="$T/token-request" "$TOKEN_URL" 2>/dev/null; then
+                                      rm -f "$T/token-request"
+                                      sed -n 's/.*"access_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$T/token"
+                                      rm -f "$T/token"
+                                      return 0
+                                    fi
+                                  done
+                                  rm -f "$T/token-request" "$T/token"
+                                  return 1
+                                }
+                                while :; do
+                                  if TEMPORAL_API_KEY=$(token) && [ -n "$TEMPORAL_API_KEY" ]; then
+                                    export TEMPORAL_API_KEY
+                                    if out=$(temporal worker deployment describe-version --deployment-name "$DEPLOYMENT_NAME" --build-id "$BUILD_ID" -o json 2>&1); then
+                                      flat=$(printf '%s' "$out" | tr -d ' \n\t\r')
+                                      case "$flat" in
+                                        *'"drainageStatus":"drained"'*|*'"status":"drained"'*) echo "$BUILD_ID is drained: no open run is pinned to it"; exit 0 ;;
+                                        *'"status":"inactive"'*) echo "$BUILD_ID was never current: no run is pinned to it"; exit 0 ;;
+                                      esac
+                                      echo "$BUILD_ID is not drained yet"
+                                    else
+                                      case "$out" in
+                                        *"Worker Deployment Version not found"*) echo "$BUILD_ID is unknown to the server: no run is pinned to it"; exit 0 ;;
+                                      esac
+                                      echo "could not describe $BUILD_ID (not the same as drained): $out"
+                                    fi
+                                  else
+                                    echo "no interpreter token yet"
+                                  fi
+                                  sleep "$INTERVAL"
+                                done
+                            volumeMounts:
+                              - { name: ca, mountPath: /etc/temporal/ca, readOnly: true }
+                              - { name: client, mountPath: /etc/temporal/client, readOnly: true }
+                              - { name: tmp, mountPath: /tmp }
+                            resources:
+                              requests: { cpu: 10m, memory: 32Mi }
+                              limits: { memory: 128Mi }
+                        volumes:
+                          - name: ca
+                            secret: { secretName: temporal-frontend-ca, items: [ { key: ca.crt, path: ca.crt } ] }
+                          - name: client
+                            secret: { secretName: {{ $clientSecret | quote }} }
+                          - name: tmp
+                            emptyDir: { sizeLimit: 1Mi }
+            {{- end }}
             {{- if $keda }}
             ---
             # Scale to zero in production (D-40), from platform Prometheus — no Temporal
-            # credential. minReplicaCount stays 1 until V-23 (the backlog series) and
-            # V-28 (the trigger wakes a sleeping interpreter for a run, a timer and a
-            # backlog) are verified; with min = max = 1 the object changes nothing yet.
+            # credential. minReplicaCount stays 1 until V-28 (the trigger wakes a sleeping
+            # interpreter for a run, a timer and a backlog) is observed live; with
+            # min = max = 1 the object changes nothing yet. The three terms (V-23,
+            # checked against the server 1.32.2 source on 2026-12-10):
+            #   approximate_backlog_count — matching's per-queue gauge, label `taskqueue`
+            #     (metrics.taskQueue = "taskqueue", NOT task_queue; its VALUES have "-" and
+            #     "." rewritten to "_", see the query), emitted every
+            #     matching.backlogMetricsEmitInterval (1m) while metrics.breakdownByTaskQueue
+            #     and metrics.breakdownByPartition are true (both default true). A timer
+            #     firing or a retried activity lands here, so they wake a sleeping interpreter.
+            #   adhar_durable_activities_running — the interpreter's own gauge (durable/
+            #     metrics.go): never scale in while a step's Job is being waited on. The
+            #     SDK's temporal_worker_task_slots_used does not exist here: the
+            #     interpreter installs no SDK metrics handler.
+            #   adhar_durable_requests_pending — the temporal package's recording rule over
+            #     kube-state-metrics: request objects no interpreter has acted on yet, the
+            #     only thing that wakes an interpreter for a NEW DurableRun or approval.
             # Composed directly beside the XR (both in adhar-system), not through an Object.
             apiVersion: keda.sh/v1alpha1
             kind: ScaledObject
@@ -845,7 +1121,12 @@ spec:
                     serverAddress: http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090
                     threshold: "1"
                     activationThreshold: "0"
-                    query: {{ printf "sum(approximate_backlog_count{temporal_namespace=~\"%s(\\\\.adhar)?\",task_queue=\"adhar-interpreter\"} or vector(0)) + sum(temporal_worker_task_slots_used{temporal_namespace=~\"%s(\\\\.adhar)?\",job=\"adhar-interpreter\"} or vector(0)) + sum(adhar_durable_requests_pending{namespace=\"%s\"} or vector(0))" $ns $ns $ns | quote }}
+                    # The server's reporter rewrites "-" and "." in label VALUES to "_":
+                    # dev.adhar is reported as dev_adhar and the queue as adhar_interpreter
+                    # (live on EKS, 2026-12-10). Matching the real names finds nothing, the
+                    # backlog term reads 0 for ever, and a sleeping interpreter never wakes
+                    # for a timer. The interpreter's own gauge keeps the real namespace.
+                    query: {{ printf "sum(approximate_backlog_count{temporal_namespace=~\"%s(_adhar)?\",taskqueue=\"adhar_interpreter\"} or vector(0)) + sum(adhar_durable_activities_running{temporal_namespace=\"%s\"} or vector(0)) + sum(adhar_durable_requests_pending{namespace=\"%s\"} or vector(0))" ($ns | replace "-" "_") $ns $ns | quote }}
             {{- end }}
             {{- if and (eq $mode "off") $had }}
             ---

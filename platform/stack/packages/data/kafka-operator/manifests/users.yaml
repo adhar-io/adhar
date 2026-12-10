@@ -46,10 +46,19 @@ spec:
         operations: [Write, Read, Describe]
       - resource: {type: topic, name: adhar.batch, patternType: literal}
         operations: [Write, Read, Describe]
+      - resource: {type: topic, name: adhar.workflow, patternType: literal}
+        operations: [Write, Read, Describe]
+      - resource: {type: topic, name: adhar.resilience, patternType: literal}
+        operations: [Write, Read, Describe]
       # The readers' consumer groups: `adhar-cli-<n>` (adhar events tail|list,
-      # adhar batch history) and `adhar-console-<n>` (the Console). A DASH, so
-      # the platform organisation's groups (`adhar.`) are not among them.
-      - resource: {type: group, name: adhar-, patternType: prefix}
+      # adhar batch history) and `adhar-console-<n>` (the Console). Exactly
+      # those two prefixes: a bare `adhar-` also matched every Argo Events
+      # Sensor's group on the shared bus (`adhar-system-<sensor>`), so a bridge
+      # reader could join one and steal its partitions. A DASH, so the platform
+      # organisation's groups (`adhar.`) are not among them either.
+      - resource: {type: group, name: adhar-cli-, patternType: prefix}
+        operations: [Read, Describe]
+      - resource: {type: group, name: adhar-console-, patternType: prefix}
         operations: [Read, Describe]
 ---
 # Kafka UI (data/kafka-ui): what the cluster holds and how far behind each
@@ -79,3 +88,87 @@ spec:
         operations: [Describe, DescribeConfigs]
       - resource: {type: group, name: "*", patternType: literal}
         operations: [Describe]
+---
+# The Argo Events bus (application/argo-events/manifests/eventbus.yaml): what
+# every EventSource and Sensor in adhar-system speaks to the EventBus with.
+#
+# Its topics are `_adhar-argo-events` and, per Sensor,
+# `_adhar-argo-events-<sensor>-{trigger,action}` (Argo Events derives both from
+# the bus topic). The leading UNDERSCORE is the isolation: a tenant reaches
+# topics only through `<org>.` and its environments' namespace prefixes, and
+# neither an organisation slug nor a namespace name can begin with `_`. Named
+# `adhar.argo-events` (design 0026 §7.3), the platform organisation's tenant
+# user — prefix `adhar.` — could write forged events onto the bus.
+#
+# A Sensor on a Kafka bus commits through a transactional producer whose id is
+# its POD NAME (`<sensor>-sensor-<hash>-…`) and consumes as group
+# `adhar-system-<sensor>`, so each Sensor adds one literal group and one
+# transactionalId prefix below; TestEverySensorOnTheBusHoldsItsOwnKafkaGrants
+# keeps the two lists equal.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: adhar-argo-events
+  namespace: adhar-system
+  labels:
+    strimzi.io/cluster: adhar-kafka
+    app.kubernetes.io/part-of: argo-events
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource: {type: topic, name: _adhar-argo-events, patternType: literal}
+        operations: [Write, Read, Describe]
+      - resource: {type: topic, name: _adhar-argo-events-, patternType: prefix}
+        operations: [Write, Read, Describe]
+      # Sensor adhar-workflow-relay (application/argo-workflows/manifests/triggers).
+      - resource: {type: group, name: adhar-system-adhar-workflow-relay, patternType: literal}
+        operations: [Read, Describe]
+      - resource: {type: transactionalId, name: adhar-workflow-relay-sensor-, patternType: prefix}
+        operations: [Write, Describe]
+---
+# The platform-event relay's reader (application/argo-workflows/manifests/
+# triggers/eventsource.yaml, design 0026 §7.3): it READS the event topics teams
+# may subscribe to, as consumer groups `_adhar-workflow-relay.<domain>` (one per
+# topic, one per EventSource source), and nothing else.
+# Underscore-led for the same reason as the bus: the bridge's readers hold the
+# group prefixes `adhar-cli-` and `adhar-console-` (a bare `adhar-` until
+# 2026-12-10), and a group a bridge consumer could join is a group it could
+# steal partitions from. It never writes an event topic — the relay
+# forwards what is published, it does not publish.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: adhar-workflow-relay
+  namespace: adhar-system
+  labels:
+    strimzi.io/cluster: adhar-kafka
+    app.kubernetes.io/part-of: argo-workflows
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource: {type: topic, name: adhar.delivery, patternType: literal}
+        operations: [Read, Describe]
+      - resource: {type: topic, name: adhar.platform, patternType: literal}
+        operations: [Read, Describe]
+      - resource: {type: topic, name: adhar.tenancy, patternType: literal}
+        operations: [Read, Describe]
+      - resource: {type: topic, name: adhar.workflow, patternType: literal}
+        operations: [Read, Describe]
+      - resource: {type: topic, name: adhar.resilience, patternType: literal}
+        operations: [Read, Describe]
+      - resource: {type: topic, name: adhar.batch, patternType: literal}
+        operations: [Read, Describe]
+      - resource: {type: group, name: _adhar-workflow-relay., patternType: prefix}
+        operations: [Read, Describe]

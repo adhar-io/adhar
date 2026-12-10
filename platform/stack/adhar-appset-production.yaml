@@ -562,6 +562,14 @@ spec:
             namespace: "adhar-system"
             category: "application"
             manifestPath: "application/argo-workflows/manifests/platform"
+          # argo-workflows-triggers: the platform-event relay (docs/design/0026 §7.3) —
+          # platform CloudEvents reach a project's WorkflowEventBindings (discriminator
+          # adhar-bus). Needs argo-events (the bus) and kafka-operator (topics, users).
+          - name: "argo-workflows-triggers"
+            enabled: "true"
+            namespace: "adhar-system"
+            category: "application"
+            manifestPath: "application/argo-workflows/manifests/triggers"
           # temporal: the durable workflow engine beside Argo Workflows
           # (docs/design/0029). On since 2026-12-07 (T1 accepted; the
           # springboot-temporal-worker template depends on it).
@@ -569,7 +577,9 @@ spec:
             enabled: "true"
             namespace: "adhar-system"
             category: "application"
-            manifestPath: "application/temporal/manifests/platform"
+            # The HA overlay (0029 T6-5): ../platform with every server service
+            # at two replicas, spread, each behind a PodDisruptionBudget.
+            manifestPath: "application/temporal/manifests/ha"
           - name: "adhar-console"
             enabled: "true"
             namespace: "adhar-system"
@@ -920,6 +930,16 @@ spec:
         name: trivy-operator-trivy-config
         jqPathExpressions:
         - '.data["trivy.ignoreFile"]'
+      # The chaos safety lever and game-day caps (application/litmus,
+      # chaos-settings.yaml) are runtime state: the console (PUT
+      # /api/gamedays/safety) and `adhar gameday safety` write them as the
+      # person. Self-heal must never release an engaged lever.
+      # Guard: TestChaosSettingsAreNotSelfHealed.
+      - group: ""
+        kind: ConfigMap
+        name: adhar-chaos-settings
+        jsonPointers:
+        - /data
       # A claim's storage class is IMMUTABLE — a PVC's spec.storageClassName,
       # and a StatefulSet's volumeClaimTemplates. When a package moves a store
       # to another class (RustFS, the Harbor registry and Loki moved to

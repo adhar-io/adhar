@@ -124,3 +124,28 @@ func NodeKillCommand(engine, node, containerID string) ([]string, error) {
 	}, "\n")
 	return []string{engine, "exec", node, "sh", "-c", script}, nil
 }
+
+// NodePodKillScript is the same SIGKILL for a node the host cannot exec into
+// (a cloud node): it runs in a privileged hostPID pod scheduled on that node.
+// Cloud nodes need not ship crictl (EKS AL2023 has ctr and nerdctl, no
+// crictl), so the container's process is found from /proc instead: the one
+// whose cgroup names the container id and whose parent is its
+// containerd-shim — the container's PID 1. Exactly one must match, so a
+// failed lookup never signals anything.
+func NodePodKillScript(containerID string) (string, error) {
+	m := containerdID.FindStringSubmatch(containerID)
+	if m == nil {
+		return "", fmt.Errorf("container %q is not a containerd container", containerID)
+	}
+	return strings.Join([]string{
+		`found=""`,
+		`for p in /proc/[0-9]*; do`,
+		`  grep -q '` + m[1] + `' "$p/cgroup" 2>/dev/null || continue`,
+		`  pp=$(awk '/^PPid:/{print $2}' "$p/status" 2>/dev/null)`,
+		`  case "$(tr '\0' ' ' < /proc/$pp/cmdline 2>/dev/null)" in *containerd-shim*) found="$found ${p#/proc/}";; esac`,
+		`done`,
+		`set -- $found`,
+		`[ "$#" -eq 1 ] && [ "$1" -gt 1 ] 2>/dev/null || { echo "want one process for ` + m[1] + `, found: $found" >&2; exit 1; }`,
+		`kill -9 "$1" && echo "killed $1"`,
+	}, "\n"), nil
+}

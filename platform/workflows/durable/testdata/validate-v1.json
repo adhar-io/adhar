@@ -858,6 +858,6647 @@
    "errors": [
     "maxParallel: must be between"
    ]
+  },
+  {
+   "name": "invalid template name",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "bad name!"
+        }
+       ]
+      }
+     },
+     {
+      "name": "bad name!",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "is not a valid name"
+   ]
+  },
+  {
+   "name": "duplicate template",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "duplicate template \"step\""
+   ]
+  },
+  {
+   "name": "onExit is not a template",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "onExit": "cleanup"
+   },
+   "ok": false,
+   "errors": [
+    "onExit \"cleanup\" is not a template"
+   ]
+  },
+  {
+   "name": "onExit names a template",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "onExit": "step"
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "invalid parameter name",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "arguments": {
+     "parameters": [
+      {
+       "name": "bad name",
+       "value": "x"
+      }
+     ]
+    }
+   },
+   "ok": false,
+   "errors": [
+    "parameter name \"bad name\" is not valid"
+   ]
+  },
+  {
+   "name": "duplicate parameter",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "arguments": {
+     "parameters": [
+      {
+       "name": "env",
+       "value": "dev"
+      },
+      {
+       "name": "env",
+       "value": "prod"
+      }
+     ]
+    }
+   },
+   "ok": false,
+   "errors": [
+    "duplicate parameter \"env\""
+   ]
+  },
+  {
+   "name": "parameter value outside its enum",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "arguments": {
+     "parameters": [
+      {
+       "name": "env",
+       "value": "qa",
+       "enum": [
+        "dev",
+        "prod"
+       ]
+      }
+     ]
+    }
+   },
+   "ok": false,
+   "errors": [
+    "is not one of"
+   ]
+  },
+  {
+   "name": "parameter value inside its enum",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "arguments": {
+     "parameters": [
+      {
+       "name": "env",
+       "value": "dev",
+       "enum": [
+        "dev",
+        "prod"
+       ]
+      }
+     ]
+    }
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "reserved signal name",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "signals": [
+     {
+      "name": "adhar.decide"
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "adhar.* is reserved"
+   ]
+  },
+  {
+   "name": "duplicate signal",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "signals": [
+     {
+      "name": "go"
+     },
+     {
+      "name": "go"
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "duplicate signal \"go\""
+   ]
+  },
+  {
+   "name": "declared signal",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "wait"
+        }
+       ]
+      }
+     },
+     {
+      "name": "wait",
+      "signal": {
+       "name": "go",
+       "timeout": "1h"
+      }
+     }
+    ],
+    "signals": [
+     {
+      "name": "go"
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "signal timeout not a duration",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "wait"
+        }
+       ]
+      }
+     },
+     {
+      "name": "wait",
+      "signal": {
+       "name": "go",
+       "timeout": "soon"
+      }
+     }
+    ],
+    "signals": [
+     {
+      "name": "go"
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "not a positive duration"
+   ]
+  },
+  {
+   "name": "defaults timeout not a duration",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "defaults": {
+     "timeout": "forever"
+    }
+   },
+   "ok": false,
+   "errors": [
+    "spec.defaults.timeout"
+   ]
+  },
+  {
+   "name": "retry limit not a number",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "retryStrategy": {
+       "limit": "many"
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "retryStrategy"
+   ]
+  },
+  {
+   "name": "when is not CEL",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step",
+         "when": "a ==="
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "when"
+   ]
+  },
+  {
+   "name": "depends grammar error",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        },
+        {
+         "name": "b",
+         "template": "step",
+         "depends": "a &&"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "depends"
+   ]
+  },
+  {
+   "name": "activity cap",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "x0",
+         "template": "inner"
+        },
+        {
+         "name": "x1",
+         "template": "inner"
+        },
+        {
+         "name": "x2",
+         "template": "inner"
+        },
+        {
+         "name": "x3",
+         "template": "inner"
+        },
+        {
+         "name": "x4",
+         "template": "inner"
+        },
+        {
+         "name": "x5",
+         "template": "inner"
+        },
+        {
+         "name": "x6",
+         "template": "inner"
+        },
+        {
+         "name": "x7",
+         "template": "inner"
+        },
+        {
+         "name": "x8",
+         "template": "inner"
+        },
+        {
+         "name": "x9",
+         "template": "inner"
+        },
+        {
+         "name": "x10",
+         "template": "inner"
+        },
+        {
+         "name": "x11",
+         "template": "inner"
+        },
+        {
+         "name": "x12",
+         "template": "inner"
+        },
+        {
+         "name": "x13",
+         "template": "inner"
+        },
+        {
+         "name": "x14",
+         "template": "inner"
+        },
+        {
+         "name": "x15",
+         "template": "inner"
+        },
+        {
+         "name": "x16",
+         "template": "inner"
+        },
+        {
+         "name": "x17",
+         "template": "inner"
+        },
+        {
+         "name": "x18",
+         "template": "inner"
+        },
+        {
+         "name": "x19",
+         "template": "inner"
+        },
+        {
+         "name": "x20",
+         "template": "inner"
+        },
+        {
+         "name": "x21",
+         "template": "inner"
+        },
+        {
+         "name": "x22",
+         "template": "inner"
+        },
+        {
+         "name": "x23",
+         "template": "inner"
+        },
+        {
+         "name": "x24",
+         "template": "inner"
+        },
+        {
+         "name": "x25",
+         "template": "inner"
+        },
+        {
+         "name": "x26",
+         "template": "inner"
+        },
+        {
+         "name": "x27",
+         "template": "inner"
+        },
+        {
+         "name": "x28",
+         "template": "inner"
+        },
+        {
+         "name": "x29",
+         "template": "inner"
+        },
+        {
+         "name": "x30",
+         "template": "inner"
+        },
+        {
+         "name": "x31",
+         "template": "inner"
+        },
+        {
+         "name": "x32",
+         "template": "inner"
+        },
+        {
+         "name": "x33",
+         "template": "inner"
+        },
+        {
+         "name": "x34",
+         "template": "inner"
+        },
+        {
+         "name": "x35",
+         "template": "inner"
+        },
+        {
+         "name": "x36",
+         "template": "inner"
+        },
+        {
+         "name": "x37",
+         "template": "inner"
+        },
+        {
+         "name": "x38",
+         "template": "inner"
+        },
+        {
+         "name": "x39",
+         "template": "inner"
+        },
+        {
+         "name": "x40",
+         "template": "inner"
+        },
+        {
+         "name": "x41",
+         "template": "inner"
+        },
+        {
+         "name": "x42",
+         "template": "inner"
+        },
+        {
+         "name": "x43",
+         "template": "inner"
+        },
+        {
+         "name": "x44",
+         "template": "inner"
+        },
+        {
+         "name": "x45",
+         "template": "inner"
+        },
+        {
+         "name": "x46",
+         "template": "inner"
+        },
+        {
+         "name": "x47",
+         "template": "inner"
+        },
+        {
+         "name": "x48",
+         "template": "inner"
+        },
+        {
+         "name": "x49",
+         "template": "inner"
+        },
+        {
+         "name": "x50",
+         "template": "inner"
+        },
+        {
+         "name": "x51",
+         "template": "inner"
+        },
+        {
+         "name": "x52",
+         "template": "inner"
+        },
+        {
+         "name": "x53",
+         "template": "inner"
+        },
+        {
+         "name": "x54",
+         "template": "inner"
+        },
+        {
+         "name": "x55",
+         "template": "inner"
+        },
+        {
+         "name": "x56",
+         "template": "inner"
+        },
+        {
+         "name": "x57",
+         "template": "inner"
+        },
+        {
+         "name": "x58",
+         "template": "inner"
+        },
+        {
+         "name": "x59",
+         "template": "inner"
+        },
+        {
+         "name": "x60",
+         "template": "inner"
+        },
+        {
+         "name": "x61",
+         "template": "inner"
+        },
+        {
+         "name": "x62",
+         "template": "inner"
+        },
+        {
+         "name": "x63",
+         "template": "inner"
+        },
+        {
+         "name": "x64",
+         "template": "inner"
+        },
+        {
+         "name": "x65",
+         "template": "inner"
+        },
+        {
+         "name": "x66",
+         "template": "inner"
+        },
+        {
+         "name": "x67",
+         "template": "inner"
+        },
+        {
+         "name": "x68",
+         "template": "inner"
+        },
+        {
+         "name": "x69",
+         "template": "inner"
+        },
+        {
+         "name": "x70",
+         "template": "inner"
+        },
+        {
+         "name": "x71",
+         "template": "inner"
+        },
+        {
+         "name": "x72",
+         "template": "inner"
+        },
+        {
+         "name": "x73",
+         "template": "inner"
+        },
+        {
+         "name": "x74",
+         "template": "inner"
+        },
+        {
+         "name": "x75",
+         "template": "inner"
+        },
+        {
+         "name": "x76",
+         "template": "inner"
+        },
+        {
+         "name": "x77",
+         "template": "inner"
+        },
+        {
+         "name": "x78",
+         "template": "inner"
+        },
+        {
+         "name": "x79",
+         "template": "inner"
+        },
+        {
+         "name": "x80",
+         "template": "inner"
+        },
+        {
+         "name": "x81",
+         "template": "inner"
+        },
+        {
+         "name": "x82",
+         "template": "inner"
+        },
+        {
+         "name": "x83",
+         "template": "inner"
+        },
+        {
+         "name": "x84",
+         "template": "inner"
+        },
+        {
+         "name": "x85",
+         "template": "inner"
+        },
+        {
+         "name": "x86",
+         "template": "inner"
+        },
+        {
+         "name": "x87",
+         "template": "inner"
+        },
+        {
+         "name": "x88",
+         "template": "inner"
+        },
+        {
+         "name": "x89",
+         "template": "inner"
+        },
+        {
+         "name": "x90",
+         "template": "inner"
+        },
+        {
+         "name": "x91",
+         "template": "inner"
+        },
+        {
+         "name": "x92",
+         "template": "inner"
+        },
+        {
+         "name": "x93",
+         "template": "inner"
+        },
+        {
+         "name": "x94",
+         "template": "inner"
+        },
+        {
+         "name": "x95",
+         "template": "inner"
+        },
+        {
+         "name": "x96",
+         "template": "inner"
+        },
+        {
+         "name": "x97",
+         "template": "inner"
+        },
+        {
+         "name": "x98",
+         "template": "inner"
+        },
+        {
+         "name": "x99",
+         "template": "inner"
+        },
+        {
+         "name": "x100",
+         "template": "inner"
+        },
+        {
+         "name": "x101",
+         "template": "inner"
+        },
+        {
+         "name": "x102",
+         "template": "inner"
+        },
+        {
+         "name": "x103",
+         "template": "inner"
+        },
+        {
+         "name": "x104",
+         "template": "inner"
+        },
+        {
+         "name": "x105",
+         "template": "inner"
+        },
+        {
+         "name": "x106",
+         "template": "inner"
+        },
+        {
+         "name": "x107",
+         "template": "inner"
+        },
+        {
+         "name": "x108",
+         "template": "inner"
+        },
+        {
+         "name": "x109",
+         "template": "inner"
+        },
+        {
+         "name": "x110",
+         "template": "inner"
+        },
+        {
+         "name": "x111",
+         "template": "inner"
+        },
+        {
+         "name": "x112",
+         "template": "inner"
+        },
+        {
+         "name": "x113",
+         "template": "inner"
+        },
+        {
+         "name": "x114",
+         "template": "inner"
+        },
+        {
+         "name": "x115",
+         "template": "inner"
+        },
+        {
+         "name": "x116",
+         "template": "inner"
+        },
+        {
+         "name": "x117",
+         "template": "inner"
+        },
+        {
+         "name": "x118",
+         "template": "inner"
+        },
+        {
+         "name": "x119",
+         "template": "inner"
+        },
+        {
+         "name": "x120",
+         "template": "inner"
+        },
+        {
+         "name": "x121",
+         "template": "inner"
+        },
+        {
+         "name": "x122",
+         "template": "inner"
+        },
+        {
+         "name": "x123",
+         "template": "inner"
+        },
+        {
+         "name": "x124",
+         "template": "inner"
+        },
+        {
+         "name": "x125",
+         "template": "inner"
+        },
+        {
+         "name": "x126",
+         "template": "inner"
+        },
+        {
+         "name": "x127",
+         "template": "inner"
+        },
+        {
+         "name": "x128",
+         "template": "inner"
+        },
+        {
+         "name": "x129",
+         "template": "inner"
+        },
+        {
+         "name": "x130",
+         "template": "inner"
+        },
+        {
+         "name": "x131",
+         "template": "inner"
+        },
+        {
+         "name": "x132",
+         "template": "inner"
+        },
+        {
+         "name": "x133",
+         "template": "inner"
+        },
+        {
+         "name": "x134",
+         "template": "inner"
+        },
+        {
+         "name": "x135",
+         "template": "inner"
+        },
+        {
+         "name": "x136",
+         "template": "inner"
+        },
+        {
+         "name": "x137",
+         "template": "inner"
+        },
+        {
+         "name": "x138",
+         "template": "inner"
+        },
+        {
+         "name": "x139",
+         "template": "inner"
+        },
+        {
+         "name": "x140",
+         "template": "inner"
+        },
+        {
+         "name": "x141",
+         "template": "inner"
+        },
+        {
+         "name": "x142",
+         "template": "inner"
+        },
+        {
+         "name": "x143",
+         "template": "inner"
+        },
+        {
+         "name": "x144",
+         "template": "inner"
+        },
+        {
+         "name": "x145",
+         "template": "inner"
+        },
+        {
+         "name": "x146",
+         "template": "inner"
+        },
+        {
+         "name": "x147",
+         "template": "inner"
+        },
+        {
+         "name": "x148",
+         "template": "inner"
+        },
+        {
+         "name": "x149",
+         "template": "inner"
+        }
+       ]
+      }
+     },
+     {
+      "name": "inner",
+      "dag": {
+       "tasks": [
+        {
+         "name": "t0",
+         "template": "step"
+        },
+        {
+         "name": "t1",
+         "template": "step"
+        },
+        {
+         "name": "t2",
+         "template": "step"
+        },
+        {
+         "name": "t3",
+         "template": "step"
+        },
+        {
+         "name": "t4",
+         "template": "step"
+        },
+        {
+         "name": "t5",
+         "template": "step"
+        },
+        {
+         "name": "t6",
+         "template": "step"
+        },
+        {
+         "name": "t7",
+         "template": "step"
+        },
+        {
+         "name": "t8",
+         "template": "step"
+        },
+        {
+         "name": "t9",
+         "template": "step"
+        },
+        {
+         "name": "t10",
+         "template": "step"
+        },
+        {
+         "name": "t11",
+         "template": "step"
+        },
+        {
+         "name": "t12",
+         "template": "step"
+        },
+        {
+         "name": "t13",
+         "template": "step"
+        },
+        {
+         "name": "t14",
+         "template": "step"
+        },
+        {
+         "name": "t15",
+         "template": "step"
+        },
+        {
+         "name": "t16",
+         "template": "step"
+        },
+        {
+         "name": "t17",
+         "template": "step"
+        },
+        {
+         "name": "t18",
+         "template": "step"
+        },
+        {
+         "name": "t19",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "activities; the cap is 2000"
+   ]
+  },
+  {
+   "name": "event budget",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "x0",
+         "template": "step"
+        },
+        {
+         "name": "x1",
+         "template": "step"
+        },
+        {
+         "name": "x2",
+         "template": "step"
+        },
+        {
+         "name": "x3",
+         "template": "step"
+        },
+        {
+         "name": "x4",
+         "template": "step"
+        },
+        {
+         "name": "x5",
+         "template": "step"
+        },
+        {
+         "name": "x6",
+         "template": "step"
+        },
+        {
+         "name": "x7",
+         "template": "step"
+        },
+        {
+         "name": "x8",
+         "template": "step"
+        },
+        {
+         "name": "x9",
+         "template": "step"
+        },
+        {
+         "name": "x10",
+         "template": "step"
+        },
+        {
+         "name": "x11",
+         "template": "step"
+        },
+        {
+         "name": "x12",
+         "template": "step"
+        },
+        {
+         "name": "x13",
+         "template": "step"
+        },
+        {
+         "name": "x14",
+         "template": "step"
+        },
+        {
+         "name": "x15",
+         "template": "step"
+        },
+        {
+         "name": "x16",
+         "template": "step"
+        },
+        {
+         "name": "x17",
+         "template": "step"
+        },
+        {
+         "name": "x18",
+         "template": "step"
+        },
+        {
+         "name": "x19",
+         "template": "step"
+        },
+        {
+         "name": "x20",
+         "template": "step"
+        },
+        {
+         "name": "x21",
+         "template": "step"
+        },
+        {
+         "name": "x22",
+         "template": "step"
+        },
+        {
+         "name": "x23",
+         "template": "step"
+        },
+        {
+         "name": "x24",
+         "template": "step"
+        },
+        {
+         "name": "x25",
+         "template": "step"
+        },
+        {
+         "name": "x26",
+         "template": "step"
+        },
+        {
+         "name": "x27",
+         "template": "step"
+        },
+        {
+         "name": "x28",
+         "template": "step"
+        },
+        {
+         "name": "x29",
+         "template": "step"
+        },
+        {
+         "name": "x30",
+         "template": "step"
+        },
+        {
+         "name": "x31",
+         "template": "step"
+        },
+        {
+         "name": "x32",
+         "template": "step"
+        },
+        {
+         "name": "x33",
+         "template": "step"
+        },
+        {
+         "name": "x34",
+         "template": "step"
+        },
+        {
+         "name": "x35",
+         "template": "step"
+        },
+        {
+         "name": "x36",
+         "template": "step"
+        },
+        {
+         "name": "x37",
+         "template": "step"
+        },
+        {
+         "name": "x38",
+         "template": "step"
+        },
+        {
+         "name": "x39",
+         "template": "step"
+        },
+        {
+         "name": "x40",
+         "template": "step"
+        },
+        {
+         "name": "x41",
+         "template": "step"
+        },
+        {
+         "name": "x42",
+         "template": "step"
+        },
+        {
+         "name": "x43",
+         "template": "step"
+        },
+        {
+         "name": "x44",
+         "template": "step"
+        },
+        {
+         "name": "x45",
+         "template": "step"
+        },
+        {
+         "name": "x46",
+         "template": "step"
+        },
+        {
+         "name": "x47",
+         "template": "step"
+        },
+        {
+         "name": "x48",
+         "template": "step"
+        },
+        {
+         "name": "x49",
+         "template": "step"
+        },
+        {
+         "name": "x50",
+         "template": "step"
+        },
+        {
+         "name": "x51",
+         "template": "step"
+        },
+        {
+         "name": "x52",
+         "template": "step"
+        },
+        {
+         "name": "x53",
+         "template": "step"
+        },
+        {
+         "name": "x54",
+         "template": "step"
+        },
+        {
+         "name": "x55",
+         "template": "step"
+        },
+        {
+         "name": "x56",
+         "template": "step"
+        },
+        {
+         "name": "x57",
+         "template": "step"
+        },
+        {
+         "name": "x58",
+         "template": "step"
+        },
+        {
+         "name": "x59",
+         "template": "step"
+        },
+        {
+         "name": "x60",
+         "template": "step"
+        },
+        {
+         "name": "x61",
+         "template": "step"
+        },
+        {
+         "name": "x62",
+         "template": "step"
+        },
+        {
+         "name": "x63",
+         "template": "step"
+        },
+        {
+         "name": "x64",
+         "template": "step"
+        },
+        {
+         "name": "x65",
+         "template": "step"
+        },
+        {
+         "name": "x66",
+         "template": "step"
+        },
+        {
+         "name": "x67",
+         "template": "step"
+        },
+        {
+         "name": "x68",
+         "template": "step"
+        },
+        {
+         "name": "x69",
+         "template": "step"
+        },
+        {
+         "name": "x70",
+         "template": "step"
+        },
+        {
+         "name": "x71",
+         "template": "step"
+        },
+        {
+         "name": "x72",
+         "template": "step"
+        },
+        {
+         "name": "x73",
+         "template": "step"
+        },
+        {
+         "name": "x74",
+         "template": "step"
+        },
+        {
+         "name": "x75",
+         "template": "step"
+        },
+        {
+         "name": "x76",
+         "template": "step"
+        },
+        {
+         "name": "x77",
+         "template": "step"
+        },
+        {
+         "name": "x78",
+         "template": "step"
+        },
+        {
+         "name": "x79",
+         "template": "step"
+        },
+        {
+         "name": "x80",
+         "template": "step"
+        },
+        {
+         "name": "x81",
+         "template": "step"
+        },
+        {
+         "name": "x82",
+         "template": "step"
+        },
+        {
+         "name": "x83",
+         "template": "step"
+        },
+        {
+         "name": "x84",
+         "template": "step"
+        },
+        {
+         "name": "x85",
+         "template": "step"
+        },
+        {
+         "name": "x86",
+         "template": "step"
+        },
+        {
+         "name": "x87",
+         "template": "step"
+        },
+        {
+         "name": "x88",
+         "template": "step"
+        },
+        {
+         "name": "x89",
+         "template": "step"
+        },
+        {
+         "name": "x90",
+         "template": "step"
+        },
+        {
+         "name": "x91",
+         "template": "step"
+        },
+        {
+         "name": "x92",
+         "template": "step"
+        },
+        {
+         "name": "x93",
+         "template": "step"
+        },
+        {
+         "name": "x94",
+         "template": "step"
+        },
+        {
+         "name": "x95",
+         "template": "step"
+        },
+        {
+         "name": "x96",
+         "template": "step"
+        },
+        {
+         "name": "x97",
+         "template": "step"
+        },
+        {
+         "name": "x98",
+         "template": "step"
+        },
+        {
+         "name": "x99",
+         "template": "step"
+        },
+        {
+         "name": "x100",
+         "template": "step"
+        },
+        {
+         "name": "x101",
+         "template": "step"
+        },
+        {
+         "name": "x102",
+         "template": "step"
+        },
+        {
+         "name": "x103",
+         "template": "step"
+        },
+        {
+         "name": "x104",
+         "template": "step"
+        },
+        {
+         "name": "x105",
+         "template": "step"
+        },
+        {
+         "name": "x106",
+         "template": "step"
+        },
+        {
+         "name": "x107",
+         "template": "step"
+        },
+        {
+         "name": "x108",
+         "template": "step"
+        },
+        {
+         "name": "x109",
+         "template": "step"
+        },
+        {
+         "name": "x110",
+         "template": "step"
+        },
+        {
+         "name": "x111",
+         "template": "step"
+        },
+        {
+         "name": "x112",
+         "template": "step"
+        },
+        {
+         "name": "x113",
+         "template": "step"
+        },
+        {
+         "name": "x114",
+         "template": "step"
+        },
+        {
+         "name": "x115",
+         "template": "step"
+        },
+        {
+         "name": "x116",
+         "template": "step"
+        },
+        {
+         "name": "x117",
+         "template": "step"
+        },
+        {
+         "name": "x118",
+         "template": "step"
+        },
+        {
+         "name": "x119",
+         "template": "step"
+        },
+        {
+         "name": "x120",
+         "template": "step"
+        },
+        {
+         "name": "x121",
+         "template": "step"
+        },
+        {
+         "name": "x122",
+         "template": "step"
+        },
+        {
+         "name": "x123",
+         "template": "step"
+        },
+        {
+         "name": "x124",
+         "template": "step"
+        },
+        {
+         "name": "x125",
+         "template": "step"
+        },
+        {
+         "name": "x126",
+         "template": "step"
+        },
+        {
+         "name": "x127",
+         "template": "step"
+        },
+        {
+         "name": "x128",
+         "template": "step"
+        },
+        {
+         "name": "x129",
+         "template": "step"
+        },
+        {
+         "name": "x130",
+         "template": "step"
+        },
+        {
+         "name": "x131",
+         "template": "step"
+        },
+        {
+         "name": "x132",
+         "template": "step"
+        },
+        {
+         "name": "x133",
+         "template": "step"
+        },
+        {
+         "name": "x134",
+         "template": "step"
+        },
+        {
+         "name": "x135",
+         "template": "step"
+        },
+        {
+         "name": "x136",
+         "template": "step"
+        },
+        {
+         "name": "x137",
+         "template": "step"
+        },
+        {
+         "name": "x138",
+         "template": "step"
+        },
+        {
+         "name": "x139",
+         "template": "step"
+        },
+        {
+         "name": "x140",
+         "template": "step"
+        },
+        {
+         "name": "x141",
+         "template": "step"
+        },
+        {
+         "name": "x142",
+         "template": "step"
+        },
+        {
+         "name": "x143",
+         "template": "step"
+        },
+        {
+         "name": "x144",
+         "template": "step"
+        },
+        {
+         "name": "x145",
+         "template": "step"
+        },
+        {
+         "name": "x146",
+         "template": "step"
+        },
+        {
+         "name": "x147",
+         "template": "step"
+        },
+        {
+         "name": "x148",
+         "template": "step"
+        },
+        {
+         "name": "x149",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "retryStrategy": {
+       "limit": 50
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "history events with every retry spent"
+   ]
+  },
+  {
+   "name": "activeDeadlineSeconds out of range",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "activeDeadlineSeconds": 0
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "must be between 1 and 604800"
+   ]
+  },
+  {
+   "name": "task cap per DAG",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "x0",
+         "template": "step"
+        },
+        {
+         "name": "x1",
+         "template": "step"
+        },
+        {
+         "name": "x2",
+         "template": "step"
+        },
+        {
+         "name": "x3",
+         "template": "step"
+        },
+        {
+         "name": "x4",
+         "template": "step"
+        },
+        {
+         "name": "x5",
+         "template": "step"
+        },
+        {
+         "name": "x6",
+         "template": "step"
+        },
+        {
+         "name": "x7",
+         "template": "step"
+        },
+        {
+         "name": "x8",
+         "template": "step"
+        },
+        {
+         "name": "x9",
+         "template": "step"
+        },
+        {
+         "name": "x10",
+         "template": "step"
+        },
+        {
+         "name": "x11",
+         "template": "step"
+        },
+        {
+         "name": "x12",
+         "template": "step"
+        },
+        {
+         "name": "x13",
+         "template": "step"
+        },
+        {
+         "name": "x14",
+         "template": "step"
+        },
+        {
+         "name": "x15",
+         "template": "step"
+        },
+        {
+         "name": "x16",
+         "template": "step"
+        },
+        {
+         "name": "x17",
+         "template": "step"
+        },
+        {
+         "name": "x18",
+         "template": "step"
+        },
+        {
+         "name": "x19",
+         "template": "step"
+        },
+        {
+         "name": "x20",
+         "template": "step"
+        },
+        {
+         "name": "x21",
+         "template": "step"
+        },
+        {
+         "name": "x22",
+         "template": "step"
+        },
+        {
+         "name": "x23",
+         "template": "step"
+        },
+        {
+         "name": "x24",
+         "template": "step"
+        },
+        {
+         "name": "x25",
+         "template": "step"
+        },
+        {
+         "name": "x26",
+         "template": "step"
+        },
+        {
+         "name": "x27",
+         "template": "step"
+        },
+        {
+         "name": "x28",
+         "template": "step"
+        },
+        {
+         "name": "x29",
+         "template": "step"
+        },
+        {
+         "name": "x30",
+         "template": "step"
+        },
+        {
+         "name": "x31",
+         "template": "step"
+        },
+        {
+         "name": "x32",
+         "template": "step"
+        },
+        {
+         "name": "x33",
+         "template": "step"
+        },
+        {
+         "name": "x34",
+         "template": "step"
+        },
+        {
+         "name": "x35",
+         "template": "step"
+        },
+        {
+         "name": "x36",
+         "template": "step"
+        },
+        {
+         "name": "x37",
+         "template": "step"
+        },
+        {
+         "name": "x38",
+         "template": "step"
+        },
+        {
+         "name": "x39",
+         "template": "step"
+        },
+        {
+         "name": "x40",
+         "template": "step"
+        },
+        {
+         "name": "x41",
+         "template": "step"
+        },
+        {
+         "name": "x42",
+         "template": "step"
+        },
+        {
+         "name": "x43",
+         "template": "step"
+        },
+        {
+         "name": "x44",
+         "template": "step"
+        },
+        {
+         "name": "x45",
+         "template": "step"
+        },
+        {
+         "name": "x46",
+         "template": "step"
+        },
+        {
+         "name": "x47",
+         "template": "step"
+        },
+        {
+         "name": "x48",
+         "template": "step"
+        },
+        {
+         "name": "x49",
+         "template": "step"
+        },
+        {
+         "name": "x50",
+         "template": "step"
+        },
+        {
+         "name": "x51",
+         "template": "step"
+        },
+        {
+         "name": "x52",
+         "template": "step"
+        },
+        {
+         "name": "x53",
+         "template": "step"
+        },
+        {
+         "name": "x54",
+         "template": "step"
+        },
+        {
+         "name": "x55",
+         "template": "step"
+        },
+        {
+         "name": "x56",
+         "template": "step"
+        },
+        {
+         "name": "x57",
+         "template": "step"
+        },
+        {
+         "name": "x58",
+         "template": "step"
+        },
+        {
+         "name": "x59",
+         "template": "step"
+        },
+        {
+         "name": "x60",
+         "template": "step"
+        },
+        {
+         "name": "x61",
+         "template": "step"
+        },
+        {
+         "name": "x62",
+         "template": "step"
+        },
+        {
+         "name": "x63",
+         "template": "step"
+        },
+        {
+         "name": "x64",
+         "template": "step"
+        },
+        {
+         "name": "x65",
+         "template": "step"
+        },
+        {
+         "name": "x66",
+         "template": "step"
+        },
+        {
+         "name": "x67",
+         "template": "step"
+        },
+        {
+         "name": "x68",
+         "template": "step"
+        },
+        {
+         "name": "x69",
+         "template": "step"
+        },
+        {
+         "name": "x70",
+         "template": "step"
+        },
+        {
+         "name": "x71",
+         "template": "step"
+        },
+        {
+         "name": "x72",
+         "template": "step"
+        },
+        {
+         "name": "x73",
+         "template": "step"
+        },
+        {
+         "name": "x74",
+         "template": "step"
+        },
+        {
+         "name": "x75",
+         "template": "step"
+        },
+        {
+         "name": "x76",
+         "template": "step"
+        },
+        {
+         "name": "x77",
+         "template": "step"
+        },
+        {
+         "name": "x78",
+         "template": "step"
+        },
+        {
+         "name": "x79",
+         "template": "step"
+        },
+        {
+         "name": "x80",
+         "template": "step"
+        },
+        {
+         "name": "x81",
+         "template": "step"
+        },
+        {
+         "name": "x82",
+         "template": "step"
+        },
+        {
+         "name": "x83",
+         "template": "step"
+        },
+        {
+         "name": "x84",
+         "template": "step"
+        },
+        {
+         "name": "x85",
+         "template": "step"
+        },
+        {
+         "name": "x86",
+         "template": "step"
+        },
+        {
+         "name": "x87",
+         "template": "step"
+        },
+        {
+         "name": "x88",
+         "template": "step"
+        },
+        {
+         "name": "x89",
+         "template": "step"
+        },
+        {
+         "name": "x90",
+         "template": "step"
+        },
+        {
+         "name": "x91",
+         "template": "step"
+        },
+        {
+         "name": "x92",
+         "template": "step"
+        },
+        {
+         "name": "x93",
+         "template": "step"
+        },
+        {
+         "name": "x94",
+         "template": "step"
+        },
+        {
+         "name": "x95",
+         "template": "step"
+        },
+        {
+         "name": "x96",
+         "template": "step"
+        },
+        {
+         "name": "x97",
+         "template": "step"
+        },
+        {
+         "name": "x98",
+         "template": "step"
+        },
+        {
+         "name": "x99",
+         "template": "step"
+        },
+        {
+         "name": "x100",
+         "template": "step"
+        },
+        {
+         "name": "x101",
+         "template": "step"
+        },
+        {
+         "name": "x102",
+         "template": "step"
+        },
+        {
+         "name": "x103",
+         "template": "step"
+        },
+        {
+         "name": "x104",
+         "template": "step"
+        },
+        {
+         "name": "x105",
+         "template": "step"
+        },
+        {
+         "name": "x106",
+         "template": "step"
+        },
+        {
+         "name": "x107",
+         "template": "step"
+        },
+        {
+         "name": "x108",
+         "template": "step"
+        },
+        {
+         "name": "x109",
+         "template": "step"
+        },
+        {
+         "name": "x110",
+         "template": "step"
+        },
+        {
+         "name": "x111",
+         "template": "step"
+        },
+        {
+         "name": "x112",
+         "template": "step"
+        },
+        {
+         "name": "x113",
+         "template": "step"
+        },
+        {
+         "name": "x114",
+         "template": "step"
+        },
+        {
+         "name": "x115",
+         "template": "step"
+        },
+        {
+         "name": "x116",
+         "template": "step"
+        },
+        {
+         "name": "x117",
+         "template": "step"
+        },
+        {
+         "name": "x118",
+         "template": "step"
+        },
+        {
+         "name": "x119",
+         "template": "step"
+        },
+        {
+         "name": "x120",
+         "template": "step"
+        },
+        {
+         "name": "x121",
+         "template": "step"
+        },
+        {
+         "name": "x122",
+         "template": "step"
+        },
+        {
+         "name": "x123",
+         "template": "step"
+        },
+        {
+         "name": "x124",
+         "template": "step"
+        },
+        {
+         "name": "x125",
+         "template": "step"
+        },
+        {
+         "name": "x126",
+         "template": "step"
+        },
+        {
+         "name": "x127",
+         "template": "step"
+        },
+        {
+         "name": "x128",
+         "template": "step"
+        },
+        {
+         "name": "x129",
+         "template": "step"
+        },
+        {
+         "name": "x130",
+         "template": "step"
+        },
+        {
+         "name": "x131",
+         "template": "step"
+        },
+        {
+         "name": "x132",
+         "template": "step"
+        },
+        {
+         "name": "x133",
+         "template": "step"
+        },
+        {
+         "name": "x134",
+         "template": "step"
+        },
+        {
+         "name": "x135",
+         "template": "step"
+        },
+        {
+         "name": "x136",
+         "template": "step"
+        },
+        {
+         "name": "x137",
+         "template": "step"
+        },
+        {
+         "name": "x138",
+         "template": "step"
+        },
+        {
+         "name": "x139",
+         "template": "step"
+        },
+        {
+         "name": "x140",
+         "template": "step"
+        },
+        {
+         "name": "x141",
+         "template": "step"
+        },
+        {
+         "name": "x142",
+         "template": "step"
+        },
+        {
+         "name": "x143",
+         "template": "step"
+        },
+        {
+         "name": "x144",
+         "template": "step"
+        },
+        {
+         "name": "x145",
+         "template": "step"
+        },
+        {
+         "name": "x146",
+         "template": "step"
+        },
+        {
+         "name": "x147",
+         "template": "step"
+        },
+        {
+         "name": "x148",
+         "template": "step"
+        },
+        {
+         "name": "x149",
+         "template": "step"
+        },
+        {
+         "name": "x150",
+         "template": "step"
+        },
+        {
+         "name": "x151",
+         "template": "step"
+        },
+        {
+         "name": "x152",
+         "template": "step"
+        },
+        {
+         "name": "x153",
+         "template": "step"
+        },
+        {
+         "name": "x154",
+         "template": "step"
+        },
+        {
+         "name": "x155",
+         "template": "step"
+        },
+        {
+         "name": "x156",
+         "template": "step"
+        },
+        {
+         "name": "x157",
+         "template": "step"
+        },
+        {
+         "name": "x158",
+         "template": "step"
+        },
+        {
+         "name": "x159",
+         "template": "step"
+        },
+        {
+         "name": "x160",
+         "template": "step"
+        },
+        {
+         "name": "x161",
+         "template": "step"
+        },
+        {
+         "name": "x162",
+         "template": "step"
+        },
+        {
+         "name": "x163",
+         "template": "step"
+        },
+        {
+         "name": "x164",
+         "template": "step"
+        },
+        {
+         "name": "x165",
+         "template": "step"
+        },
+        {
+         "name": "x166",
+         "template": "step"
+        },
+        {
+         "name": "x167",
+         "template": "step"
+        },
+        {
+         "name": "x168",
+         "template": "step"
+        },
+        {
+         "name": "x169",
+         "template": "step"
+        },
+        {
+         "name": "x170",
+         "template": "step"
+        },
+        {
+         "name": "x171",
+         "template": "step"
+        },
+        {
+         "name": "x172",
+         "template": "step"
+        },
+        {
+         "name": "x173",
+         "template": "step"
+        },
+        {
+         "name": "x174",
+         "template": "step"
+        },
+        {
+         "name": "x175",
+         "template": "step"
+        },
+        {
+         "name": "x176",
+         "template": "step"
+        },
+        {
+         "name": "x177",
+         "template": "step"
+        },
+        {
+         "name": "x178",
+         "template": "step"
+        },
+        {
+         "name": "x179",
+         "template": "step"
+        },
+        {
+         "name": "x180",
+         "template": "step"
+        },
+        {
+         "name": "x181",
+         "template": "step"
+        },
+        {
+         "name": "x182",
+         "template": "step"
+        },
+        {
+         "name": "x183",
+         "template": "step"
+        },
+        {
+         "name": "x184",
+         "template": "step"
+        },
+        {
+         "name": "x185",
+         "template": "step"
+        },
+        {
+         "name": "x186",
+         "template": "step"
+        },
+        {
+         "name": "x187",
+         "template": "step"
+        },
+        {
+         "name": "x188",
+         "template": "step"
+        },
+        {
+         "name": "x189",
+         "template": "step"
+        },
+        {
+         "name": "x190",
+         "template": "step"
+        },
+        {
+         "name": "x191",
+         "template": "step"
+        },
+        {
+         "name": "x192",
+         "template": "step"
+        },
+        {
+         "name": "x193",
+         "template": "step"
+        },
+        {
+         "name": "x194",
+         "template": "step"
+        },
+        {
+         "name": "x195",
+         "template": "step"
+        },
+        {
+         "name": "x196",
+         "template": "step"
+        },
+        {
+         "name": "x197",
+         "template": "step"
+        },
+        {
+         "name": "x198",
+         "template": "step"
+        },
+        {
+         "name": "x199",
+         "template": "step"
+        },
+        {
+         "name": "x200",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "the cap per DAG is 200"
+   ]
+  },
+  {
+   "name": "empty DAG",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": []
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "at least one task"
+   ]
+  },
+  {
+   "name": "nesting too deep",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "d1"
+        }
+       ]
+      }
+     },
+     {
+      "name": "d1",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "d2"
+        }
+       ]
+      }
+     },
+     {
+      "name": "d2",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "d3"
+        }
+       ]
+      }
+     },
+     {
+      "name": "d3",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "d4"
+        }
+       ]
+      }
+     },
+     {
+      "name": "d4",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "d5"
+        }
+       ]
+      }
+     },
+     {
+      "name": "d5",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "d6"
+        }
+       ]
+      }
+     },
+     {
+      "name": "d6",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "templates nest deeper than 5"
+   ]
+  },
+  {
+   "name": "indirect recursion",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "loop1"
+        }
+       ]
+      }
+     },
+     {
+      "name": "loop1",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "loop2"
+        }
+       ]
+      }
+     },
+     {
+      "name": "loop2",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "loop1"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "runs itself"
+   ]
+  },
+  {
+   "name": "a DAG runs itself",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "main"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "a DAG cannot run itself"
+   ]
+  },
+  {
+   "name": "container without image",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "an image is required"
+   ]
+  },
+  {
+   "name": "outputs without command",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "outputs": {
+       "parameters": [
+        {
+         "name": "v",
+         "valueFrom": {
+          "path": "/tmp/v"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "names its command"
+   ]
+  },
+  {
+   "name": "script without image",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "script": {
+       "source": "echo hi",
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "script.image: an image is required"
+   ]
+  },
+  {
+   "name": "script source over cap",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "script": {
+       "image": "busybox:1.36",
+       "source": "#################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################",
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "the cap is 65536"
+   ]
+  },
+  {
+   "name": "output without a path",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "outputs": {
+       "parameters": [
+        {
+         "name": "v"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "reads valueFrom.path"
+   ]
+  },
+  {
+   "name": "http step with outputs.parameters",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "http": {
+       "url": "https://example.com"
+      },
+      "outputs": {
+       "parameters": [
+        {
+         "name": "v",
+         "valueFrom": {
+          "path": "/tmp/v"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "only container and script steps declare output parameters"
+   ]
+  },
+  {
+   "name": "invalid env name",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       },
+       "env": [
+        {
+         "name": "1BAD",
+         "value": "x"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "is not a valid environment variable name"
+   ]
+  },
+  {
+   "name": "platform env name",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       },
+       "env": [
+        {
+         "name": "ADHAR_RUN",
+         "value": "x"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "ADHAR_* variables are the platform's"
+   ]
+  },
+  {
+   "name": "env value and valueFrom",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       },
+       "env": [
+        {
+         "name": "MODE",
+         "value": "x",
+         "valueFrom": {
+          "configMapKeyRef": {
+           "name": "c",
+           "key": "k"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "value and valueFrom are exclusive"
+   ]
+  },
+  {
+   "name": "env valueFrom names two sources",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       },
+       "env": [
+        {
+         "name": "MODE",
+         "valueFrom": {
+          "configMapKeyRef": {
+           "name": "c",
+           "key": "k"
+          },
+          "secretKeyRef": {
+           "name": "s",
+           "key": "k"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "exactly one of secretKeyRef or configMapKeyRef"
+   ]
+  },
+  {
+   "name": "secret from secretKeyRef",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       },
+       "env": [
+        {
+         "name": "API_TOKEN",
+         "valueFrom": {
+          "secretKeyRef": {
+           "name": "s",
+           "key": "token"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "http without url",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "http": {
+       "method": "GET"
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "a url is required"
+   ]
+  },
+  {
+   "name": "http url not http(s)",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "http": {
+       "url": "ftp://example.com/x"
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "the url must be http(s)"
+   ]
+  },
+  {
+   "name": "http method not supported",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "http": {
+       "url": "https://example.com",
+       "method": "CONNECT"
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "method \"CONNECT\" is not supported"
+   ]
+  },
+  {
+   "name": "http timeout out of range",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "http": {
+       "url": "https://example.com",
+       "timeoutSeconds": 301
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "must be between 1 and 300"
+   ]
+  },
+  {
+   "name": "http jsonPath output name",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "http": {
+       "url": "https://example.com",
+       "outputs": {
+        "jsonPath": {
+         "bad name": "$.x"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "output name \"bad name\" is not valid"
+   ]
+  },
+  {
+   "name": "http successCondition is not CEL",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "http": {
+       "url": "https://example.com",
+       "successCondition": "response.status =="
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "successCondition"
+   ]
+  },
+  {
+   "name": "http step",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "http": {
+       "url": "https://example.com/{{workflow.parameters.env}}",
+       "method": "POST",
+       "timeoutSeconds": 30,
+       "successCondition": "response.status == 200"
+      }
+     }
+    ],
+    "arguments": {
+     "parameters": [
+      {
+       "name": "env",
+       "value": "dev"
+      }
+     ]
+    }
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "suspend without duration",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "suspend": {}
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "a positive duration is required"
+   ]
+  },
+  {
+   "name": "suspend with duration",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "suspend": {
+       "duration": "10m"
+      }
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "undeclared input",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "echo",
+        "{{inputs.parameters.who}}"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "template \"step\" declares no such input"
+   ]
+  },
+  {
+   "name": "unknown workflow parameter in a step",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "echo",
+        "{{workflow.parameters.env}}"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "{{workflow.parameters.env}}: no such workflow parameter"
+   ]
+  },
+  {
+   "name": "step reads a task output",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "echo",
+        "{{tasks.a.outputs.result}}"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "a step template reads only its inputs and workflow.parameters"
+   ]
+  },
+  {
+   "name": "missing input argument",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "echo",
+        "{{inputs.parameters.who}}"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "inputs": {
+       "parameters": [
+        {
+         "name": "who"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "needs input \"who\""
+   ]
+  },
+  {
+   "name": "input with a default needs no argument",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "echo",
+        "{{inputs.parameters.who}}"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "inputs": {
+       "parameters": [
+        {
+         "name": "who",
+         "default": "me"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "invalid task name",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "bad name",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "task name \"bad name\" is not valid"
+   ]
+  },
+  {
+   "name": "duplicate task",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        },
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "duplicate task \"a\""
+   ]
+  },
+  {
+   "name": "task names two targets",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step",
+         "workflowRef": {
+          "name": "other"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "names exactly one of template, templateRef, workflow or workflowRef"
+   ]
+  },
+  {
+   "name": "task template does not exist",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "nope"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "template \"nope\" does not exist"
+   ]
+  },
+  {
+   "name": "code workflow without type",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "workflow": {
+          "taskQueue": "q"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "a code workflow names its type"
+   ]
+  },
+  {
+   "name": "code workflow timeout not a duration",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "workflow": {
+          "type": "T",
+          "taskQueue": "q",
+          "timeout": "later"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "workflow.timeout"
+   ]
+  },
+  {
+   "name": "workflowRef name invalid",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "workflowRef": {
+          "name": "-other"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "is not a DurableWorkflow name"
+   ]
+  },
+  {
+   "name": "compensation template does not exist",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step",
+         "compensate": {
+          "template": "undo"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "compensate.template",
+    "\"undo\" does not exist"
+   ]
+  },
+  {
+   "name": "compensation is a step",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step",
+         "compensate": {
+          "template": "main"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "a compensation is a container, script or http step"
+   ]
+  },
+  {
+   "name": "task depends on itself",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step",
+         "depends": "a"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "a task cannot depend on itself"
+   ]
+  },
+  {
+   "name": "item outside withItems",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "echo",
+         "arguments": {
+          "parameters": [
+           {
+            "name": "who",
+            "value": "{{item}}"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "echo",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "echo",
+        "{{inputs.parameters.who}}"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "inputs": {
+       "parameters": [
+        {
+         "name": "who"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "{{item}} outside a withItems task"
+   ]
+  },
+  {
+   "name": "unknown workflow parameter in arguments",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "echo",
+         "arguments": {
+          "parameters": [
+           {
+            "name": "who",
+            "value": "{{workflow.parameters.who}}"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "echo",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "echo",
+        "{{inputs.parameters.who}}"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "inputs": {
+       "parameters": [
+        {
+         "name": "who"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "{{workflow.parameters.who}}: no such workflow parameter"
+   ]
+  },
+  {
+   "name": "approval forbidSelfApproval not boolean",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "gate",
+         "templateRef": {
+          "name": "adhar-steps",
+          "template": "approval",
+          "clusterScope": true
+         },
+         "arguments": {
+          "parameters": [
+           {
+            "name": "approvers",
+            "value": "release-managers"
+           },
+           {
+            "name": "forbidSelfApproval",
+            "value": "yes"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "forbidSelfApproval is true or false"
+   ]
+  },
+  {
+   "name": "approval timeout not a duration",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "gate",
+         "templateRef": {
+          "name": "adhar-steps",
+          "template": "approval",
+          "clusterScope": true
+         },
+         "arguments": {
+          "parameters": [
+           {
+            "name": "approvers",
+            "value": "release-managers"
+           },
+           {
+            "name": "timeout",
+            "value": "never"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "timeout \"never\" is not a positive duration"
+   ]
+  },
+  {
+   "name": "approval",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "gate",
+         "templateRef": {
+          "name": "adhar-steps",
+          "template": "approval",
+          "clusterScope": true
+         },
+         "arguments": {
+          "parameters": [
+           {
+            "name": "approvers",
+            "value": "release-managers"
+           },
+           {
+            "name": "forbidSelfApproval",
+            "value": "true"
+           },
+           {
+            "name": "timeout",
+            "value": "24h"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "argo only: containerSet",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "containerSet": {}
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: daemon",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "daemon": true
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: sidecars",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "sidecars": []
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: volumes",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "volumes": []
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: podSpecPatch",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "podSpecPatch": "{}"
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: synchronization",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "synchronization": {}
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: memoize",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "memoize": {}
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: plugin",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "plugin": {}
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: data",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "data": {}
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: hooks",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "hooks": {}
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: artifacts",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "artifacts": []
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: resource",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "resource": {
+       "action": "create"
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: initContainers",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "initContainers": []
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: securityContext",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "securityContext": {}
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: metadata",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "metadata": {}
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only"
+   ]
+  },
+  {
+   "name": "argo only: withParam",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step",
+         "withParam": "{{tasks.x.outputs.result}}"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only: withParam"
+   ]
+  },
+  {
+   "name": "argo only: continueOn",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step",
+         "continueOn": {
+          "failed": true
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only: continueOn"
+   ]
+  },
+  {
+   "name": "argo only: retryStrategy.expression",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "retryStrategy": {
+       "limit": 2,
+       "expression": "true"
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only: retryStrategy.expression"
+   ]
+  },
+  {
+   "name": "argo only: retryStrategy.affinity",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      },
+      "retryStrategy": {
+       "limit": 2,
+       "affinity": {}
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only: retryStrategy.affinity"
+   ]
+  },
+  {
+   "name": "argo only: volumeMounts",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       },
+       "volumeMounts": []
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "Argo only: volumes"
+   ]
+  },
+  {
+   "name": "schedules: calendar, cron and interval",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "calendar": [
+       {
+        "hour": "2",
+        "minute": "0",
+        "dayOfWeek": "1-5"
+       }
+      ],
+      "timezone": "Asia/Singapore",
+      "overlap": "Skip",
+      "catchupWindow": "1h",
+      "parameters": {
+       "env": "prod"
+      }
+     },
+     {
+      "name": "weekly",
+      "cron": [
+       "0 3 * * 0"
+      ],
+      "overlap": "BufferOne"
+     },
+     {
+      "name": "hourly",
+      "interval": [
+       {
+        "every": "1h",
+        "offset": "5m"
+       }
+      ],
+      "jitter": "30s",
+      "paused": true
+     }
+    ],
+    "arguments": {
+     "parameters": [
+      {
+       "name": "env",
+       "value": "dev"
+      }
+     ]
+    }
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "schedule name not a DNS label",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "Nightly_1",
+      "calendar": [
+       {
+        "hour": "2",
+        "minute": "0"
+       }
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "is not a DNS label"
+   ]
+  },
+  {
+   "name": "duplicate schedule",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "calendar": [
+       {
+        "hour": "2",
+        "minute": "0"
+       }
+      ]
+     },
+     {
+      "name": "nightly",
+      "calendar": [
+       {
+        "hour": "2",
+        "minute": "0"
+       }
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "duplicate schedule \"nightly\""
+   ]
+  },
+  {
+   "name": "schedule without a spec",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly"
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "at least one of calendar, cron or interval"
+   ]
+  },
+  {
+   "name": "schedule cron field count",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "cron": [
+       "0 2 *"
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "has 3 fields"
+   ]
+  },
+  {
+   "name": "schedule calendar out of range",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "calendar": [
+       {
+        "hour": "24"
+       }
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "calendar hour",
+    "outside 0-23"
+   ]
+  },
+  {
+   "name": "schedule interval not a duration",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "interval": [
+       {
+        "every": "daily"
+       }
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "interval every"
+   ]
+  },
+  {
+   "name": "schedule interval offset not below every",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "interval": [
+       {
+        "every": "1h",
+        "offset": "2h"
+       }
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "must be a duration below every"
+   ]
+  },
+  {
+   "name": "schedule unknown timezone",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "calendar": [
+       {
+        "hour": "2",
+        "minute": "0"
+       }
+      ],
+      "timezone": "Mars/Olympus"
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "is not an IANA time zone"
+   ]
+  },
+  {
+   "name": "schedule unknown overlap",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "calendar": [
+       {
+        "hour": "2",
+        "minute": "0"
+       }
+      ],
+      "overlap": "Queue"
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "overlap \"Queue\" is not one of"
+   ]
+  },
+  {
+   "name": "schedule catchupWindow too short",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "calendar": [
+       {
+        "hour": "2",
+        "minute": "0"
+       }
+      ],
+      "catchupWindow": "1s"
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "at least 10s"
+   ]
+  },
+  {
+   "name": "schedule parameter not declared",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "calendar": [
+       {
+        "hour": "2",
+        "minute": "0"
+       }
+      ],
+      "parameters": {
+       "region": "eu"
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "parameter \"region\" is not a workflow parameter"
+   ]
+  },
+  {
+   "name": "schedule unknown field",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "a",
+         "template": "step"
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ],
+    "schedules": [
+     {
+      "name": "nightly",
+      "calendar": [
+       {
+        "hour": "2",
+        "minute": "0"
+       }
+      ],
+      "timeZone": "UTC"
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "not a schedule",
+    "timeZone"
+   ]
+  },
+  {
+   "name": "argo delegation",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "load",
+         "templateRef": {
+          "name": "release-checks",
+          "template": "smoke"
+         },
+         "arguments": {
+          "parameters": [
+           {
+            "name": "url",
+            "value": "https://shop.dev.example.com"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "argo delegation to a cluster template",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "load",
+         "templateRef": {
+          "name": "adhar-gameday-steps",
+          "template": "pod-delete",
+          "clusterScope": true
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "argo delegation with a compensation",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "load",
+         "templateRef": {
+          "name": "release-checks",
+          "template": "smoke"
+         },
+         "compensate": {
+          "template": "step"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": true,
+   "errors": []
+  },
+  {
+   "name": "argo delegation template name",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "load",
+         "templateRef": {
+          "name": "Release_Checks",
+          "template": "smoke"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "is not a WorkflowTemplate name"
+   ]
+  },
+  {
+   "name": "argo delegation without its entrypoint",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "load",
+         "templateRef": {
+          "name": "release-checks"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "names the template it starts at"
+   ]
+  },
+  {
+   "name": "argo delegation entrypoint name",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "load",
+         "templateRef": {
+          "name": "release-checks",
+          "template": "bad name"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "is not a template name"
+   ]
+  },
+  {
+   "name": "argo delegation argument without a value",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "load",
+         "templateRef": {
+          "name": "release-checks",
+          "template": "smoke"
+         },
+         "arguments": {
+          "parameters": [
+           {
+            "name": "url",
+            "default": "x"
+           }
+          ]
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "has no value"
+   ]
+  },
+  {
+   "name": "catalogue durable-run is not delegated",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "load",
+         "templateRef": {
+          "name": "adhar-steps",
+          "template": "durable-run",
+          "clusterScope": true
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "one catalogue step"
+   ]
+  },
+  {
+   "name": "compensation on an approval",
+   "spec": {
+    "contract": 1,
+    "entrypoint": "main",
+    "templates": [
+     {
+      "name": "main",
+      "dag": {
+       "tasks": [
+        {
+         "name": "gate",
+         "templateRef": {
+          "name": "adhar-steps",
+          "template": "approval",
+          "clusterScope": true
+         },
+         "arguments": {
+          "parameters": [
+           {
+            "name": "approvers",
+            "value": "release-managers"
+           }
+          ]
+         },
+         "compensate": {
+          "template": "step"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "name": "step",
+      "container": {
+       "image": "busybox:1.36",
+       "command": [
+        "true"
+       ],
+       "resources": {
+        "requests": {
+         "cpu": "10m"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "errors": [
+    "has something to compensate"
+   ]
   }
  ],
  "specHash": [

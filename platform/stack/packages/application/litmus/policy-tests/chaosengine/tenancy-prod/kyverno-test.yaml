@@ -1,0 +1,20 @@
+# D-14: with production game days allowed, the project's own prod environment is
+# admitted; other projects stay out.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: chaosengine-tenancy-prod}
+policies: [../../../manifests/policies.yaml]
+resources: [../tenancy-resources.yaml]
+context: ../tenancy-namespaces-prod.yaml
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [own-test, own-prod]
+  result: pass
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [other-project, other-organisation]
+  result: fail

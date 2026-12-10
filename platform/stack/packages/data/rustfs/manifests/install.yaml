@@ -215,11 +215,13 @@ spec:
               port: s3
             initialDelaySeconds: 10
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             tcpSocket:
               port: s3
             initialDelaySeconds: 20
             periodSeconds: 20
+            timeoutSeconds: 5
           # The whole platform writes through this one process (Loki chunks,
           # Mimir blocks, CNPG barman, Velero, artifacts, the Iceberg catalog).
           # At 512Mi it was OOM-killed (exit 137) within two hours of the

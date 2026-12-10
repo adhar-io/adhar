@@ -1,0 +1,13 @@
+# The GameDay composition's template takes the platform's chaos mutex (§8.4).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: locks-stay-home-crossplane}
+policies: [../../../manifests/platform/policies.yaml]
+resources: [../resources.yaml]
+variables: ../values.yaml
+userinfo: user.yaml
+results:
+- policy: adhar-workflow-locks-stay-home
+  kind: WorkflowTemplate
+  resources: [shop/gameday-checkout, shop-dev/platform-mutex]
+  result: skip

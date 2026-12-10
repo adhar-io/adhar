@@ -1,0 +1,7 @@
+# The chaos operator updating an engine it runs.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata: {name: chaosengine-litmus-operator}
+userInfo:
+  username: system:serviceaccount:adhar-system:litmus
+  groups: [system:serviceaccounts, system:serviceaccounts:adhar-system, system:authenticated]

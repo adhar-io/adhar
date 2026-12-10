@@ -1,0 +1,2 @@
+adhar-chaosengine-guardrails:
+  other-runner-identity: ChaosEngine other-runner-identity runs as chaosServiceAccount default

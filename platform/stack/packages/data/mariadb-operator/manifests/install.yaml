@@ -15559,6 +15559,7 @@ spec:
             port: 8081
           initialDelaySeconds: 20
           periodSeconds: 5
+          timeoutSeconds: 3
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -15686,6 +15687,7 @@ spec:
             port: 8081
           initialDelaySeconds: 20
           periodSeconds: 5
+          timeoutSeconds: 3
       volumes:
       - name: ca
         secret:

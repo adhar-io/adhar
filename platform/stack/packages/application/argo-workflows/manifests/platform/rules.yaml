@@ -72,3 +72,65 @@ spec:
           annotations:
             summary: "The Argo Workflows archive is {{ $value | humanizePercentage }} of its volume"
             description: "Databases plus WAL against the volume the archive database asked for. Measured from Postgres rather than kubelet volume stats, which node-local volumes do not report. Shorten persistence.archiveTTL, or raise storageSize on Database/argo-workflows-db (archive-db.yaml) before it fills: a full volume stops Postgres, and then the controller."
+    # Per-template service levels (W5). Every run that starts from a saved
+    # template is counted per template as it enters each phase
+    # (argo_workflows_workflowtemplate_triggered_total{name, namespace,
+    # cluster_scope, phase}; docs/metrics.md at v4.1.6). The PodMonitor honours
+    # labels, so `namespace` is the TEMPLATE's namespace, and the Notification
+    # Center routes the alert to the team that owns it rather than to platform
+    # staff. Platform templates (cluster_scope true, or adhar-system) stay with
+    # the engine group above.
+    - name: adhar.delivery.argo-workflows.templates
+      rules:
+        - record: adhar:workflowtemplate_runs:increase1h
+          expr: sum by (namespace, name, phase) (increase(argo_workflows_workflowtemplate_triggered_total{job="workflow-controller", cluster_scope="false", phase=~"Succeeded|Failed|Error"}[1h]))
+        - alert: ArgoWorkflowTemplateFailing
+          # More than half of the last hour's finished runs of one template
+          # failed, over at least three runs: one flaky run is noise, a
+          # template that fails most of the time is broken.
+          expr: |-
+            (
+              sum by (namespace, name) (adhar:workflowtemplate_runs:increase1h{phase=~"Failed|Error", namespace!="adhar-system"})
+              / sum by (namespace, name) (adhar:workflowtemplate_runs:increase1h{namespace!="adhar-system"})
+            ) > 0.5
+            and sum by (namespace, name) (adhar:workflowtemplate_runs:increase1h{namespace!="adhar-system"}) >= 3
+          for: 10m
+          labels: {severity: warning, source: argo-workflows}
+          annotations:
+            summary: "Workflow template {{ $labels.namespace }}/{{ $labels.name }} failed {{ $value | humanizePercentage }} of its runs in the last hour"
+            description: "Most runs of this template end Failed or Error. `adhar workflow list -n {{ $labels.namespace }} --template {{ $labels.name }} --phase Failed` lists them and `adhar workflow get <run> -o tree` shows which step failed. A schedule that keeps failing stops itself when its CronWorkflow sets stopStrategy (docs/WORKFLOWS.md#schedules)."
+        - alert: ArgoWorkflowTemplateSlow
+          # The template's p95 runtime over a day is above its six-hour default
+          # deadline's half: runs are drifting toward being killed by it.
+          expr: |-
+            histogram_quantile(0.95, sum by (namespace, name, le) (rate(argo_workflows_workflowtemplate_runtime_bucket{job="workflow-controller", cluster_scope="false", namespace!="adhar-system"}[1d]))) > 10800
+          for: 1h
+          labels: {severity: info, source: argo-workflows}
+          annotations:
+            summary: "Runs of {{ $labels.namespace }}/{{ $labels.name }} take {{ $value | humanizeDuration }} at p95"
+            description: "Half the default run deadline (6 h, workflowDefaults.activeDeadlineSeconds). A run that reaches the deadline is stopped and reported Failed. Raise the template's activeDeadlineSeconds (at most 24 h) or split the work."
+    # argo-server's API (W5; metrics.yaml scrapes it as argo-server-metrics).
+    # Series from go-grpc-prometheus v1.2.0: grpc_server_handled_total{grpc_code}
+    # and grpc_server_handling_seconds_bucket, per grpc_service/grpc_method.
+    # Watches (grpc_type server_stream) stay open for minutes by design and are
+    # left out of the latency.
+    - name: adhar.delivery.argo-workflows.server
+      rules:
+        - record: adhar:argo_server_unary_latency_seconds:p95_5m
+          expr: histogram_quantile(0.95, sum by (grpc_service, grpc_method, le) (rate(grpc_server_handling_seconds_bucket{job="argo-server", namespace="adhar-system", grpc_type="unary"}[5m])))
+        - alert: ArgoServerMetricsUnreadable
+          # A 403 from /metrics reads as up == 0: the scrape identity's token
+          # was deleted or no longer authenticates.
+          expr: max(up{job="argo-server", namespace="adhar-system"}) == 0
+          for: 15m
+          labels: {severity: warning, source: argo-workflows}
+          annotations:
+            summary: "Prometheus cannot read argo-server's metrics"
+            description: "argo-server answers /metrics only to an authenticated caller (ARGO_SERVER_METRICS_AUTH). The scrape presents Secret adhar-system/argo-server-metrics-token; if argo-server is Ready, check that the Secret exists and holds a token for ServiceAccount argo-server-metrics."
+        - alert: ArgoServerAPISlow
+          expr: max by (grpc_service, grpc_method) (adhar:argo_server_unary_latency_seconds:p95_5m) > 5
+          for: 15m
+          labels: {severity: warning, source: argo-workflows}
+          annotations:
+            summary: "argo-server {{ $labels.grpc_method }} takes {{ $value | humanizeDuration }} at p95"
+            description: "The console's workflow pages and `adhar workflow` wait on this call. Archive queries (ArchivedWorkflowService) are slow when the archive database is; anything else is usually the API server answering slowly — read kube-apiserver before argo-server."

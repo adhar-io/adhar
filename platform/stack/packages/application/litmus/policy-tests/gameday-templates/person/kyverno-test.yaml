@@ -1,0 +1,33 @@
+# #9: a person cannot write a plan's template or CronWorkflow (they would run
+# unvetted steps as the project's adhar-gameday account); an ordinary template
+# is not this policy's business (the matchCondition leaves it unevaluated,
+# so the CLI reports no row for nightly-report).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: gameday-templates-person}
+policies: [../../../manifests/policies.yaml]
+resources: [../resources.yaml]
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-gameday-templates-crossplane-only
+  kind: WorkflowTemplate
+  resources: [gameday-checkout-basics]
+  result: fail
+- isValidatingPolicy: true
+  policy: adhar-gameday-templates-crossplane-only
+  kind: CronWorkflow
+  resources: [gameday-monthly-resilience]
+  result: fail
+- isValidatingPolicy: true
+  policy: adhar-gameday-templates-crossplane-only
+  kind: WorkflowTemplate
+  resources: [gameday-checkout-basics]
+  operation: UPDATE
+  result: fail
+- isValidatingPolicy: true
+  policy: adhar-gameday-templates-crossplane-only
+  kind: CronWorkflow
+  resources: [gameday-monthly-resilience]
+  operation: DELETE
+  result: fail

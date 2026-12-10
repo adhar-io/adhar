@@ -76,8 +76,8 @@ spec:
             - secretRef: {name: mlflow-s3-credentials}
           ports: [{name: http, containerPort: 5000}]
           volumeMounts: [{name: deps, mountPath: /deps}]
-          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10}
-          livenessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 20, initialDelaySeconds: 30}
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 20, initialDelaySeconds: 30, timeoutSeconds: 5}
           resources:
             requests: {cpu: 100m, memory: 512Mi}
             limits: {memory: 2Gi}

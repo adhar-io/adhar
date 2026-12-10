@@ -1,0 +1,528 @@
+---
+# GameDay (docs/design/0026 §8.3–§8.4, docs/GAMEDAYS.md): a team's game-day plan,
+# validated server-side and rendered into an Argo Workflows template built ONLY
+# from the vetted step library (ClusterWorkflowTemplate adhar-gameday-steps).
+#
+# What one GameDay produces, in the XR's own namespace (the project's home
+# namespace) and composed directly — nothing leaves the namespace:
+#   WorkflowTemplate gameday-<plan>   only when no validation BLOCKS
+#   CronWorkflow     gameday-<plan>   unattended + schedule.cron + non-production
+#   status           namespace, tier, targets, validation[], estimate, template
+#   condition        PlanValid (what the console's designer and Argo CD read)
+#
+# What it reads (required resources, resolved in up to three passes):
+#   the XR's namespace          → the project (adhar.io/project), organisation, team
+#   the project's namespaces    → the environment's namespace and tier. The target
+#                                 namespace is NEVER a parameter, so a plan cannot
+#                                 aim at another project's workloads
+#   adhar-gameday-catalogue     → scenarios, their faults, knobs and blast radius
+#   adhar-chaos-settings        → allowProductionGameDays, maxRunMinutes, the lever
+#
+# Deviation from the §8.4 sketch (recorded in §18): the environment is resolved
+# from the namespaces labelled with the project, not from the Project XR (which
+# lives in a team namespace a plan cannot name), and applications are resolved to
+# workloads by the `preflight` step at run time, so status.targets carries the
+# selector each fault will use rather than a pod list that would be stale by then.
+#
+# Every run carries an immutable snapshot of the plan: the `plan` argument has
+# exactly one allowed value (`enum`), so `argo submit -p plan=…` cannot replace it.
+# The cross-project boundary does not rest on that: Kyverno's
+# adhar-chaosengine-guardrails refuses an engine from a project's adhar-gameday
+# identity whose target namespace is not that project's (#8 tenancy rule).
+#
+# WorkflowTemplate and CronWorkflow publish no Ready condition, so each carries
+# the ready annotation once observed (function-auto-ready would otherwise hold
+# the XR unready forever).
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: gameday-argo
+  labels:
+    feature: gameday
+    provider: argo
+spec:
+  compositeTypeRef:
+    apiVersion: platform.adhar.io/v1alpha1
+    kind: GameDay
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource -}}
+            {{- $name := $xr.metadata.name -}}
+            {{- $ns := $xr.metadata.namespace -}}
+            {{- $generation := int64 (default 1 $xr.metadata.generation) -}}
+            {{- $p := dig "spec" "parameters" dict $xr -}}
+            {{- $observed := default (dict) .observed.resources -}}
+            {{- $platformNS := "adhar-system" -}}
+            {{- $plan := printf "gameday-%s" $name | trunc 63 | trimSuffix "-" -}}
+            {{- $v := list -}}
+            {{- /* ── The project, from the XR's namespace ─────────────────────────
+                   A plan lives in the project's HOME namespace: labelled
+                   adhar.io/project, not an environment namespace. */ -}}
+            {{- $homeL := dict -}}
+            {{- $homeFound := false -}}
+            {{- range (default (list) (getExtraResources . "homeNamespace")) }}{{ $homeL = dig "resource" "metadata" "labels" (dict) . }}{{ $homeFound = true }}{{ end -}}
+            {{- $project := toString (get $homeL "adhar.io/project") -}}
+            {{- $org := toString (get $homeL "adhar.io/organisation") -}}
+            {{- $team := toString (get $homeL "adhar.io/team") -}}
+            {{- if not $homeFound -}}
+            {{-   $v = append $v (dict "level" "block" "path" "metadata.namespace" "message" (printf "namespace %s is not readable yet" $ns)) -}}
+            {{- else if not $project -}}
+            {{-   $v = append $v (dict "level" "block" "path" "metadata.namespace" "message" (printf "namespace %s is not a project's home namespace (no adhar.io/project label); declare the plan in the project's namespace" $ns)) -}}
+            {{- else if hasKey $homeL "adhar.io/environment" -}}
+            {{-   $v = append $v (dict "level" "block" "path" "metadata.namespace" "message" (printf "namespace %s is an environment of project %s; declare the plan in the project's home namespace %s" $ns $project $project)) -}}
+            {{- end -}}
+            {{- /* ── The environment, from the project's own namespaces ─────────── */ -}}
+            {{- $environment := toString (get $p "environment") -}}
+            {{- $envNS := "" -}}
+            {{- $tier := "" -}}
+            {{- $envL := dict -}}
+            {{- range (default (list) (getExtraResources . "projectNamespaces")) -}}
+            {{-   $l := dig "resource" "metadata" "labels" (dict) . -}}
+            {{-   if and (eq (toString (get $l "adhar.io/project")) $project) (eq (toString (get $l "adhar.io/environment")) $environment) (or (not $org) (eq (toString (get $l "adhar.io/organisation")) $org)) -}}
+            {{-     $envNS = toString (dig "resource" "metadata" "name" "" .) -}}
+            {{-     $tier = toString (get $l "adhar.io/tier") | default (ternary "prod" "nonprod" (eq $environment "prod")) -}}
+            {{-     $envL = $l -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- $prod := or (eq $environment "prod") (eq $tier "prod") (eq $tier "production") -}}
+            {{- if and $project (not $envNS) -}}
+            {{-   $v = append $v (dict "level" "block" "path" "spec.parameters.environment" "message" (printf "project %s has no %s environment (no namespace labelled adhar.io/project=%s, adhar.io/environment=%s)" $project $environment $project $environment)) -}}
+            {{- end -}}
+            {{- /* ── The catalogue and the chaos settings ──────────────────────── */ -}}
+            {{- $catalogue := dict -}}
+            {{- range (default (list) (getExtraResources . "catalogue")) }}{{ $catalogue = fromJson (dig "resource" "data" "catalogue.json" "{}" .) }}{{ end -}}
+            {{- $scenarios := dict -}}
+            {{- range (default (list) (get $catalogue "scenarios")) }}{{ $_ := set $scenarios (toString .id) . }}{{ end -}}
+            {{- $faults := dict -}}
+            {{- range (default (list) (get $catalogue "faults")) }}{{ $_ := set $faults (toString .id) . }}{{ end -}}
+            {{- if eq (len $scenarios) 0 -}}
+            {{-   $v = append $v (dict "level" "block" "path" "" "message" "the scenario catalogue (ConfigMap adhar-system/adhar-gameday-catalogue) is missing or empty; the litmus package ships it") -}}
+            {{- end -}}
+            {{- $settingsFound := false -}}
+            {{- $settings := dict -}}
+            {{- range (default (list) (getExtraResources . "settings")) }}{{ $settings = dig "resource" "data" (dict) . }}{{ $settingsFound = true }}{{ end -}}
+            {{- $maxRunMinutes := atoi (toString (get $settings "maxRunMinutes" | default "240")) -}}
+            {{- $allowProd := eq (toString (get $settings "allowProductionGameDays")) "true" -}}
+            {{- if not $settingsFound -}}
+            {{-   $v = append $v (dict "level" "warn" "path" "" "message" "ConfigMap adhar-system/adhar-chaos-settings is missing, which reads as the safety lever ENGAGED: no run can start until it exists") -}}
+            {{- else if ne (toString (get $settings "safetyLever")) "released" -}}
+            {{-   $v = append $v (dict "level" "warn" "path" "" "message" (printf "the chaos safety lever is engaged (%s): runs are refused until a platform engineer releases it" (toString (get $settings "reason") | default "no reason given"))) -}}
+            {{- end -}}
+            {{- /* ── Mode, schedule, production (D-14) ─────────────────────────── */ -}}
+            {{- $mode := toString (get $p "mode" | default "attended") -}}
+            {{- $attended := eq $mode "attended" -}}
+            {{- $dryRun := eq (toString (get $p "dryRun" | default false)) "true" -}}
+            {{- $cron := default (list) (dig "schedule" "cron" (list) $p) -}}
+            {{- $stages := default (list) (get $p "stages") -}}
+            {{- $abortWhen := default (list) (get $p "abortWhen") -}}
+            {{- if and (gt (len $cron) 0) $attended -}}
+            {{-   $v = append $v (dict "level" "block" "path" "spec.parameters.schedule.cron" "message" "a cron schedule needs mode: unattended (an attended game day is started by its coordinator)") -}}
+            {{- end -}}
+            {{- if $prod -}}
+            {{-   if not $allowProd -}}
+            {{-     $v = append $v (dict "level" "block" "path" "spec.parameters.environment" "message" "production game days are disabled on this platform (adhar-chaos-settings allowProductionGameDays is not \"true\"; D-14)") -}}
+            {{-   end -}}
+            {{-   if not $attended -}}
+            {{-     $v = append $v (dict "level" "block" "path" "spec.parameters.mode" "message" "a production game day must be attended") -}}
+            {{-   end -}}
+            {{-   if gt (len $cron) 0 -}}
+            {{-     $v = append $v (dict "level" "block" "path" "spec.parameters.schedule.cron" "message" "a production game day cannot be scheduled by cron") -}}
+            {{-   end -}}
+            {{-   if eq (len $abortWhen) 0 -}}
+            {{-     $v = append $v (dict "level" "block" "path" "spec.parameters.abortWhen" "message" "a production game day needs at least one abortWhen condition") -}}
+            {{-   end -}}
+            {{-   range $i, $s := $stages -}}
+            {{-     if and (gt $i 0) (not (hasKey $s "checkpoint")) -}}
+            {{-       $v = append $v (dict "level" "block" "path" (printf "spec.parameters.stages[%d].checkpoint" $i) "message" "in production every stage after the first needs a checkpoint") -}}
+            {{-     end -}}
+            {{-   end -}}
+            {{-   $approvedGen := int64 (dig "status" "productionApproved" "generation" 0 $xr) -}}
+            {{-   if ne $approvedGen $generation -}}
+            {{-     $v = append $v (dict "level" "block" "path" "status.productionApproved" "message" (printf "a production game day needs a platform approver's sign-off of THIS version of the plan (generation %d; approved: %s)" $generation (ternary (printf "generation %d" $approvedGen) "none" (gt $approvedGen 0)))) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- if and (not $attended) (not $prod) -}}
+            {{-   range $i, $s := $stages -}}
+            {{-     if hasKey $s "checkpoint" -}}
+            {{-       $v = append $v (dict "level" "block" "path" (printf "spec.parameters.stages[%d].checkpoint" $i) "message" "an unattended game day cannot have checkpoints: nobody would answer them") -}}
+            {{-     end -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- /* ── Durations (seconds) ──────────────────────────────────────── */ -}}
+            {{- $durs := list (dig "steadyState" "holdFor" "5m" $p) (dig "recovery" "between" "60s" $p) (dig "recovery" "steadyStateFor" "2m" $p) -}}
+            {{- range $s := $stages -}}
+            {{-   $durs = append $durs (dig "checkpoint" "timeout" "15m" $s) -}}
+            {{-   range $f := (default (list) (get $s "faults")) }}{{ $durs = append $durs (toString (get $f "duration" | default "60s")) }}{{ end -}}
+            {{- end -}}
+            {{- $sec := dict -}}
+            {{- range $d := $durs -}}
+            {{-   $n := 0 -}}
+            {{-   range (regexFindAll "[0-9]+[smh]" $d -1) -}}
+            {{-     $k := atoi (trimAll "smh" .) -}}
+            {{-     if hasSuffix "h" . }}{{ $n = add $n (mul $k 3600) }}{{ else if hasSuffix "m" . }}{{ $n = add $n (mul $k 60) }}{{ else }}{{ $n = add $n $k }}{{ end -}}
+            {{-   end -}}
+            {{-   $_ := set $sec $d $n -}}
+            {{- end -}}
+            {{- /* ── Stages and faults against the catalogue ───────────────────── */ -}}
+            {{- $targets := list -}}
+            {{- $used := dict -}}
+            {{- $estimate := add (get $sec (dig "steadyState" "holdFor" "5m" $p)) 120 -}}
+            {{- $checkpointBudget := 0 -}}
+            {{- range $i, $s := $stages -}}
+            {{-   $longest := 0 -}}
+            {{-   range $k, $f := (default (list) (get $s "faults")) -}}
+            {{-     $path := printf "spec.parameters.stages[%d].faults[%d]" $i $k -}}
+            {{-     $sid := toString (get $f "scenario") -}}
+            {{-     $sc := get $scenarios $sid -}}
+            {{-     $fs := toString (get $f "duration" | default "60s") -}}
+            {{-     $fsec := get $sec $fs -}}
+            {{-     if gt $fsec $longest }}{{ $longest = $fsec }}{{ end -}}
+            {{-     if gt $fsec 600 -}}
+            {{-       $v = append $v (dict "level" "block" "path" (printf "%s.duration" $path) "message" (printf "fault duration %s is longer than 10 minutes" $fs)) -}}
+            {{-     end -}}
+            {{-     if and (gt (len $scenarios) 0) (not $sc) -}}
+            {{-       $v = append $v (dict "level" "block" "path" (printf "%s.scenario" $path) "message" (printf "unknown scenario %q (not in the catalogue)" $sid)) -}}
+            {{-     else if $sc -}}
+            {{-       $_ := set $used $sid $sc -}}
+            {{-       $fault := toString (get $sc "fault") -}}
+            {{-       $target := toString (get $sc "target" | default "app") -}}
+            {{-       if get $sc "nodeLevel" -}}
+            {{-         $v = append $v (dict "level" "block" "path" (printf "%s.scenario" $path) "message" (printf "scenario %s is a node fault; node faults are platform game days only" $sid)) -}}
+            {{-       end -}}
+            {{-       if and (eq $target "database") (not (get $f "database")) -}}
+            {{-         $v = append $v (dict "level" "block" "path" (printf "%s.database" $path) "message" (printf "scenario %s needs `database`: the Database (CNPG cluster) in the environment" $sid)) -}}
+            {{-       end -}}
+            {{-       if and (eq $target "batchjob") (not (get $f "batchJob")) -}}
+            {{-         $v = append $v (dict "level" "block" "path" (printf "%s.batchJob" $path) "message" (printf "scenario %s needs `batchJob`: the BatchJob whose run pods it targets" $sid)) -}}
+            {{-       end -}}
+            {{-       $knobs := list -}}
+            {{-       range (default (list) (dig "knobs" (list) (default (dict) (get $faults $fault)))) }}{{ $knobs = append $knobs (toString .env) }}{{ end -}}
+            {{-       range $pk, $_ := (default (dict) (get $f "params")) -}}
+            {{-         if not (has $pk $knobs) -}}
+            {{-           $v = append $v (dict "level" "block" "path" (printf "%s.params.%s" $path $pk) "message" (printf "%s is not a knob of fault %s (knobs: %s)" $pk $fault (join ", " $knobs))) -}}
+            {{-         end -}}
+            {{-       end -}}
+            {{-       $fmode := toString (get $f "mode" | default "one") -}}
+            {{-       if and (eq $fmode "percent") (not (get $f "percent")) -}}
+            {{-         $v = append $v (dict "level" "block" "path" (printf "%s.percent" $path) "message" "mode percent needs `percent`") -}}
+            {{-       end -}}
+            {{-       if and (eq $fmode "all") $prod -}}
+            {{-         $v = append $v (dict "level" "block" "path" (printf "%s.mode" $path) "message" "mode all is not allowed in production") -}}
+            {{-       end -}}
+            {{-       if eq (toString (get $sc "blast")) "high" -}}
+            {{-         $v = append $v (dict "level" "confirm" "path" (printf "%s.scenario" $path) "message" (printf "scenario %s has a high blast radius" $sid)) -}}
+            {{-       end -}}
+            {{-       $selector := printf "adhar.io/application=%s" (toString (get $f "app")) -}}
+            {{-       if eq $target "database" }}{{ $selector = printf "cnpg.io/cluster=%s,cnpg.io/instanceRole=primary" (toString (get $f "database")) }}{{ end -}}
+            {{-       if eq $target "batchjob" }}{{ $selector = printf "adhar.io/batch-job=%s" (toString (get $f "batchJob")) }}{{ end -}}
+            {{-       $t := dict "stage" (toString (get $s "name")) "index" $k "scenario" $sid "fault" $fault "app" (toString (get $f "app")) "namespace" $envNS "selector" $selector "kind" $target "blast" (toString (get $sc "blast")) -}}
+            {{-       if get $f "database" }}{{ $_ := set $t "database" (toString (get $f "database")) }}{{ end -}}
+            {{-       if get $f "batchJob" }}{{ $_ := set $t "batchJob" (toString (get $f "batchJob")) }}{{ end -}}
+            {{-       $targets = append $targets $t -}}
+            {{-     end -}}
+            {{-   end -}}
+            {{-   $estimate = add $estimate $longest (get $sec (dig "recovery" "between" "60s" $p)) (get $sec (dig "recovery" "steadyStateFor" "2m" $p)) -}}
+            {{-   if hasKey $s "checkpoint" }}{{ $checkpointBudget = add $checkpointBudget (get $sec (dig "checkpoint" "timeout" "15m" $s)) }}{{ end -}}
+            {{-   if and $attended (gt $i 0) (not (hasKey $s "checkpoint")) (eq (toString (get (index $stages (sub $i 1)) "onHypothesisFailure" | default "ask")) "ask") }}{{ $checkpointBudget = add $checkpointBudget 900 }}{{ end -}}
+            {{- end -}}
+            {{- if gt $estimate (mul $maxRunMinutes 60) -}}
+            {{-   $v = append $v (dict "level" "block" "path" "spec.parameters.stages" "message" (printf "the plan is estimated at %d minutes, longer than this platform's maxRunMinutes (%d)" (div (add $estimate 59) 60) $maxRunMinutes)) -}}
+            {{- end -}}
+            {{- /* ── Warnings ─────────────────────────────────────────────────── */ -}}
+            {{- if eq (len $abortWhen) 0 -}}
+            {{-   $v = append $v (dict "level" "warn" "path" "spec.parameters.abortWhen" "message" "no abortWhen: only the hypothesis probes, a person and the safety lever can stop this run") -}}
+            {{- end -}}
+            {{- $owner := false -}}
+            {{- range (default (list) (get $p "participants")) }}{{ if eq (toString .role) "owner" }}{{ $owner = true }}{{ end }}{{ end -}}
+            {{- if not $owner -}}
+            {{-   $v = append $v (dict "level" "warn" "path" "spec.parameters.participants" "message" "no owner: nobody is accountable for the action items") -}}
+            {{- end -}}
+            {{- if $dryRun -}}
+            {{-   $v = append $v (dict "level" "warn" "path" "spec.parameters.dryRun" "message" "dry run: every step runs except the injection") -}}
+            {{- end -}}
+            {{- range $l := (default (list) (get $p "load")) -}}
+            {{-   if get $l "test" -}}
+            {{-     $v = append $v (dict "level" "warn" "path" "spec.parameters.load" "message" (printf "load test %q is recorded in the report; this release drives the generic constant-rate load against %s" (toString (get $l "test")) (toString (get $l "path" | default "/")))) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- $blocked := false -}}
+            {{- range $v }}{{ if eq .level "block" }}{{ $blocked = true }}{{ end }}{{ end -}}
+            {{- /* ── The snapshot every run carries ─────────────────────────────── */ -}}
+            {{- $snapshot := dict "plan" $name "namespace" $ns "generation" $generation "project" $project "organisation" $org "team" $team "environment" $environment "environmentNamespace" $envNS "tier" $tier "parameters" $p "scenarios" $used "targets" $targets -}}
+            {{- $snapshotJSON := toJson $snapshot -}}
+            {{- $hierarchy := dict "adhar.io/gameday-plan" $name "adhar.io/project" $project "adhar.io/environment" $environment "adhar.io/plane" "workload" -}}
+            {{- if $org }}{{ $_ := set $hierarchy "adhar.io/organisation" $org }}{{ end -}}
+            {{- if $team }}{{ $_ := set $hierarchy "adhar.io/team" $team }}{{ end -}}
+            {{- $hasApprovals := false -}}
+            {{- range $i, $s := $stages }}{{ if or (hasKey $s "checkpoint") (and $attended (gt $i 0) (eq (toString (get (index $stages (sub $i 1)) "onHypothesisFailure" | default "ask")) "ask")) }}{{ $hasApprovals = true }}{{ end }}{{ end -}}
+            {{- $seen := dict -}}
+            {{- range $r := list "workflow-template" "cron-workflow" -}}
+            {{-   $_ := set $seen $r (ne (toString (dig $r "resource" "metadata" "uid" "" $observed)) "") -}}
+            {{- end -}}
+            ---
+            # What the plan is checked against. projectNamespaces is asked for only
+            # once the project is known (a second pass).
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              homeNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $ns | quote }}
+              catalogue:
+                apiVersion: v1
+                kind: ConfigMap
+                matchName: adhar-gameday-catalogue
+                namespace: {{ $platformNS }}
+              settings:
+                apiVersion: v1
+                kind: ConfigMap
+                matchName: adhar-chaos-settings
+                namespace: {{ $platformNS }}
+              {{- if $project }}
+              projectNamespaces:
+                apiVersion: v1
+                kind: Namespace
+                matchLabels:
+                  adhar.io/project: {{ $project | quote }}
+              {{- end }}
+            {{- if not $blocked }}
+            ---
+            apiVersion: argoproj.io/v1alpha1
+            kind: WorkflowTemplate
+            metadata:
+              name: {{ $plan }}
+              namespace: {{ $ns }}
+              labels: {{ $hierarchy | toJson }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-template
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" (get $seen "workflow-template") | quote }}
+                adhar.io/plan-generation: {{ $generation | toString | quote }}
+                workflows.argoproj.io/title: {{ toString (get $p "displayName" | default $name) | quote }}
+                workflows.argoproj.io/description: {{ toString (get $p "objective") | quote }}
+            spec:
+              serviceAccountName: adhar-gameday
+              entrypoint: gameday
+              # Runs on Stop (the guard, a person, the sweeper) and on failure;
+              # NOT on Terminate [S23] — every abort path uses Stop.
+              onExit: finalize
+              activeDeadlineSeconds: {{ add $estimate $checkpointBudget 600 }}
+              arguments:
+                parameters:
+                  # One allowed value: a run cannot be handed a different plan.
+                  - name: plan
+                    value: {{ $snapshotJSON | quote }}
+                    enum: [{{ $snapshotJSON | quote }}]
+                  - name: dry-run
+                    value: {{ ternary "true" "false" $dryRun | quote }}
+                    enum: {{ ternary (list "true") (list "true" "false") $dryRun | toJson }}
+              synchronization:
+                # One game day per environment, whichever project or platform
+                # starts it [S21]; the chaos Lease covers the runner and the gate.
+                mutexes:
+                  - name: {{ printf "chaos-%s" $envNS | quote }}
+                    namespace: {{ $platformNS }}
+              ttlStrategy:
+                secondsAfterCompletion: 604800
+                secondsAfterSuccess: 604800
+                secondsAfterFailure: 604800
+              podGC:
+                strategy: OnPodSuccess
+                deleteDelayDuration: 60s
+              workflowMetadata:
+                labels:
+                  adhar.io/chaos-gameday: {{ $name | quote }}
+                  adhar.io/gameday-plan: {{ $name | quote }}
+                  adhar.io/environment: {{ $environment | quote }}
+                  adhar.io/has-approvals: {{ ternary "true" "false" $hasApprovals | quote }}
+                  {{- if get $p "program" }}
+                  adhar.io/gameday-program: {{ toString (get $p "program") | quote }}
+                  {{- end }}
+              metrics:
+                prometheus:
+                  - name: gameday_runs
+                    help: Game day runs by final status
+                    labels:
+                      - {key: plan, value: {{ $name | quote }}}
+                      - {key: environment, value: {{ $environment | quote }}}
+                      - {key: status, value: "{{`{{status}}`}}"}
+                    counter: {value: "1"}
+                    when: "{{`{{status}}`}} != Running"
+                  - name: gameday_duration_seconds
+                    help: Game day wall-clock duration
+                    labels:
+                      - {key: plan, value: {{ $name | quote }}}
+                    histogram:
+                      value: "{{`{{workflow.duration}}`}}"
+                      buckets: [600, 1800, 3600, 7200, 14400]
+              templates:
+                - name: gameday
+                  dag:
+                    tasks:
+                      - name: guard
+                        templateRef: {name: adhar-gameday-steps, template: guard, clusterScope: true}
+                      - name: preflight
+                        depends: guard.Daemoned
+                        templateRef: {name: adhar-gameday-steps, template: preflight, clusterScope: true}
+                      {{- $prev := "preflight" }}
+                      {{- $prevPolicy := "" }}
+                      {{- range $i, $s := $stages }}
+                      {{- $stage := printf "s%d" (add $i 1) }}
+                      {{- $gate := $prev }}
+                      {{- $when := "" }}
+                      {{- $declared := hasKey $s "checkpoint" }}
+                      {{- $policy := $prevPolicy }}
+                      {{- if and (eq $policy "ask") (not $attended) }}{{ $policy = "stop" }}{{ end }}
+                      {{- $auto := and (gt $i 0) (eq $policy "ask") (not $declared) }}
+                      {{- if or $declared $auto }}
+                      {{- $question := dig "checkpoint" "question" "" $s }}
+                      {{- if not $question }}{{ $question = printf "Stage %s finished. Proceed to %s?" (toString (get (index $stages (sub $i 1)) "name")) (toString (get $s "name")) }}{{ end }}
+                      {{- if and (gt $i 0) (not $declared) }}{{ $question = printf "Read stage %s's verdict before you answer. Proceed to %s?" (toString (get (index $stages (sub $i 1)) "name")) (toString (get $s "name")) }}{{ end }}
+                      - name: {{ printf "cp%d" (add $i 1) }}
+                        depends: {{ printf "%s.Succeeded" $prev }}
+                        templateRef: {name: adhar-gameday-steps, template: checkpoint, clusterScope: true}
+                        arguments:
+                          parameters:
+                            - {name: stage, value: {{ $stage | quote }}}
+                            - {name: question, value: {{ $question | quote }}}
+                            - {name: timeout, value: {{ dig "checkpoint" "timeout" "15m" $s | quote }}}
+                            {{- if gt $i 0 }}
+                            - {name: previous-verdict, value: "{{`{{tasks.`}}{{ $prev }}{{`.outputs.parameters.verdict}}`}}"}
+                            {{- end }}
+                      {{- $gate = printf "cp%d" (add $i 1) }}
+                      {{- $when = printf "'{{tasks.%s.outputs.parameters.decision}}' == 'proceed'" $gate }}
+                      {{- else if and (gt $i 0) (eq $policy "stop") }}
+                      {{- $when = printf "'{{tasks.%s.outputs.parameters.verdict}}' == 'Pass'" $prev }}
+                      {{- end }}
+                      {{- $deps := list }}
+                      {{- range $k, $f := (default (list) (get $s "faults")) }}
+                      {{- $task := printf "%s-f%d" $stage $k }}
+                      {{- $deps = append $deps $task }}
+                      - name: {{ $task }}
+                        depends: {{ printf "%s.Succeeded" $gate }}
+                        {{- if $when }}
+                        when: {{ $when | quote }}
+                        {{- end }}
+                        templateRef: {name: adhar-gameday-steps, template: fault, clusterScope: true}
+                        arguments:
+                          parameters:
+                            - {name: stage, value: {{ $stage | quote }}}
+                            - {name: stage-index, value: {{ $i | toString | quote }}}
+                            - {name: index, value: {{ $k | toString | quote }}}
+                      {{- end }}
+                      {{- range $k, $l := (default (list) (get $p "load")) }}
+                      {{- $task := printf "%s-load%d" $stage $k }}
+                      {{- $deps = append $deps $task }}
+                      - name: {{ $task }}
+                        depends: {{ printf "%s.Succeeded" $gate }}
+                        {{- if $when }}
+                        when: {{ $when | quote }}
+                        {{- end }}
+                        templateRef: {name: adhar-gameday-steps, template: load, clusterScope: true}
+                        arguments:
+                          parameters:
+                            - {name: stage, value: {{ $stage | quote }}}
+                            - {name: stage-index, value: {{ $i | toString | quote }}}
+                            - {name: index, value: {{ $k | toString | quote }}}
+                      {{- end }}
+                      {{- $verdicts := list }}
+                      {{- range $deps }}{{ if not (contains "-load" .) }}{{ $verdicts = append $verdicts (printf "{{tasks.%s.outputs.parameters.verdict}}" .) }}{{ end }}{{ end }}
+                      - name: {{ printf "%s-recover" $stage }}
+                        depends: {{ $deps | join ".Succeeded && " | printf "%s.Succeeded" | quote }}
+                        templateRef: {name: adhar-gameday-steps, template: recover, clusterScope: true}
+                        arguments:
+                          parameters:
+                            - {name: stage, value: {{ $stage | quote }}}
+                            - {name: stage-index, value: {{ $i | toString | quote }}}
+                            - {name: verdicts, value: {{ $verdicts | join "," | quote }}}
+                      {{- $prev = printf "%s-recover" $stage }}
+                      {{- $prevPolicy = toString (get $s "onHypothesisFailure" | default "ask") }}
+                      {{- end }}
+                - name: finalize
+                  steps:
+                    - - name: revert
+                        templateRef: {name: adhar-gameday-steps, template: revert, clusterScope: true}
+                    - - name: collect
+                        templateRef: {name: adhar-gameday-steps, template: collect, clusterScope: true}
+            {{- if and (gt (len $cron) 0) (not $attended) (not $prod) }}
+            ---
+            apiVersion: argoproj.io/v1alpha1
+            kind: CronWorkflow
+            metadata:
+              name: {{ $plan }}
+              namespace: {{ $ns }}
+              labels: {{ $hierarchy | toJson }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: cron-workflow
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" (get $seen "cron-workflow") | quote }}
+                adhar.io/plan-generation: {{ $generation | toString | quote }}
+            spec:
+              schedules: {{ $cron | toJson }}
+              {{- with dig "schedule" "timezone" "" $p }}
+              timezone: {{ . | quote }}
+              {{- end }}
+              concurrencyPolicy: Forbid
+              startingDeadlineSeconds: 600
+              # Three failed runs in a row stop the program until someone looks [S24].
+              stopStrategy:
+                expression: "cronworkflow.failed >= 3"
+              workflowMetadata:
+                labels:
+                  adhar.io/chaos-gameday: {{ $name | quote }}
+                  adhar.io/gameday-plan: {{ $name | quote }}
+                  adhar.io/gameday-trigger: cron
+              workflowSpec:
+                workflowTemplateRef:
+                  name: {{ $plan }}
+            {{- end }}
+            {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ClaimConditions
+            conditions:
+              - type: PlanValid
+                target: Composite
+                {{- if $blocked }}
+                status: "False"
+                reason: Blocked
+                {{- $first := "" }}{{ range $v }}{{ if and (eq .level "block") (not $first) }}{{ $first = .message }}{{ end }}{{ end }}
+                message: {{ $first | quote }}
+                {{- else }}
+                status: "True"
+                reason: Rendered
+                message: {{ printf "WorkflowTemplate %s targets %s (%s), estimated %dm" $plan $envNS (default "nonprod" $tier) (div (add $estimate 59) 60) | quote }}
+                {{- end }}
+            ---
+            apiVersion: platform.adhar.io/v1alpha1
+            kind: GameDay
+            status:
+              template: {{ ternary $plan "" (not $blocked) | quote }}
+              cronWorkflow: {{ ternary $plan "" (and (not $blocked) (gt (len $cron) 0) (not $attended) (not $prod)) | quote }}
+              namespace: {{ $envNS | quote }}
+              tier: {{ $tier | quote }}
+              targets: {{ $targets | toJson }}
+              validation: {{ $v | toJson }}
+              estimatedSeconds: {{ $estimate }}
+              estimatedDuration: {{ printf "%dm" (div (add $estimate 59) 60) | quote }}
+              ready: {{ and (not $blocked) (get $seen "workflow-template") }}
+              message: {{ ternary "the plan is valid" "the plan is blocked; see status.validation" (not $blocked) | quote }}
+              {{- /* The production approval is written by the console/CLI as a
+                     platform approver, never by this composition: echo the
+                     observed value so a status write from the pipeline can
+                     never drop it (an approval is checked against
+                     metadata.generation above, so an edit still needs a new one). */}}
+              {{- with (dig "status" "productionApproved" nil $xr) }}
+              productionApproved: {{ toJson . }}
+              {{- end }}
+    - step: automatically-detect-ready-composed-resources
+      functionRef:
+        name: function-auto-ready

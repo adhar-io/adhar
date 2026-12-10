@@ -349,6 +349,7 @@ rules:
   - durableworkers
   - environments
   - functions
+  - gamedays
   - gitops
   - graphdatabases
   - healths
@@ -394,6 +395,87 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: console-event-watcher
+subjects:
+- kind: ServiceAccount
+  name: console
+  namespace: adhar-system
+---
+# Game days (design 0026 §8.5, §6.4). Two writes the console makes as THIS
+# ServiceAccount, after it has asked as the person (console permissions
+# chaosSafetyLever / chaosSettingsUpdate / gamedaysApprovePlan):
+#
+#   - the safety lever, limits and blackouts live in ONE ConfigMap,
+#     adhar-system/adhar-chaos-settings (litmus package). `by` and `at` are set
+#     from the session, never typed, so the person never holds the write.
+#     resourceNames pins it to that ConfigMap; nothing else in adhar-system.
+#   - a production plan's approval is `status.productionApproved` on the
+#     GameDay, written through the status subresource so the plan's owner —
+#     who may edit its spec — cannot approve it themselves. The GameDay
+#     composition echoes it back and renders a production template only for
+#     an approval of the CURRENT generation.
+#
+# Reading both is `read-all`. Without these grants the lever answers 502
+# "service_forbidden" and approving answers "approve_failed".
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-chaos-settings
+  namespace: adhar-system
+  labels:
+    adhar.io/component: rbac
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  resourceNames:
+  - adhar-chaos-settings
+  verbs:
+  - get
+  - update
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-chaos-settings
+  namespace: adhar-system
+  labels:
+    adhar.io/component: rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-chaos-settings
+subjects:
+- kind: ServiceAccount
+  name: console
+  namespace: adhar-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: console-gameday-approvals
+  labels:
+    adhar.io/component: rbac
+rules:
+- apiGroups:
+  - platform.adhar.io
+  resources:
+  - gamedays/status
+  verbs:
+  - get
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: console-gameday-approvals
+  labels:
+    adhar.io/component: rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: console-gameday-approvals
 subjects:
 - kind: ServiceAccount
   name: console
@@ -682,7 +764,7 @@ spec:
           readOnly: true
       containers:
       - name: adhar-console
-        image: ghcr.io/adhar-io/adhar-console:0.1.201
+        image: ghcr.io/adhar-io/adhar-console:0.1.202
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 3000
@@ -850,6 +932,23 @@ spec:
         # does not answer.
         - name: ARGO_SERVER_URL
           value: http://argo-server.adhar-system.svc.cluster.local:2746
+        # The Temporal frontend's HTTP API (design 0029 §8.9, T2): the BFF's
+        # durable-run reads, each with the user's own token exchanged for
+        # audience `temporal` — the console holds no Temporal credential of
+        # its own. The descriptor's `httpAddress` (temporal package,
+        # platform/descriptor.yaml); TLS from the package's own CA, mounted
+        # below. Set even where the temporal package is off: the capability
+        # probe then finds no DurableRun API and hides every durable view.
+        # Guard: TestTheConsoleReachesTheTemporalFrontend.
+        - name: TEMPORAL_HTTP_URL
+          value: https://temporal-frontend.adhar-system.svc.cluster.local:7243
+        - name: TEMPORAL_CA_FILE
+          value: /etc/adhar/temporal-ca/ca.crt
+        # The level-C lint endpoint the designer validates drafts with (temporal
+        # package, interpreter-lint.yaml.tmpl). Plain HTTP inside the cluster: it
+        # carries no credential, only the definition being drafted.
+        - name: TEMPORAL_LINT_URL
+          value: http://adhar-interpreter-lint.adhar-system.svc.cluster.local
         - name: KYVERNO_URL
           value: https://kyverno-svc.adhar-system.svc.cluster.local:443
         - name: CROSSPLANE_URL
@@ -1062,6 +1161,9 @@ spec:
         - name: ca-bundle
           mountPath: /shared
           readOnly: true
+        - name: temporal-ca
+          mountPath: /etc/adhar/temporal-ca
+          readOnly: true
       serviceAccountName: console
       volumes:
       - name: ca-bundle
@@ -1069,6 +1171,18 @@ spec:
       - name: adhar-cert
         secret:
           secretName: adhar-cert
+      # The Temporal frontend's CA, ca.crt ALONE (the temporal package's
+      # ExternalSecret copies it out of the serving Secret, so nothing here
+      # names a Secret holding a private key). Optional: the console starts
+      # without Temporal, and the kubelet fills the volume once the package is
+      # enabled; the BFF re-reads a missing CA rather than caching its absence.
+      - name: temporal-ca
+        secret:
+          secretName: temporal-frontend-ca
+          optional: true
+          items:
+          - key: ca.crt
+            path: ca.crt
 ---
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: Password

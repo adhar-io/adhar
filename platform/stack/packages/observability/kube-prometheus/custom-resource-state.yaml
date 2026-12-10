@@ -22,6 +22,14 @@
 # number (cpu in cores, memory in bytes), a timestamp becomes Unix seconds.
 # Guards: TestKubeStateMetricsPublishesVolcanoState,
 # TestVolcanoAlertsReadOnlySeriesKubeStateMetricsPublishes.
+#
+# Durable workflows (design 0029 §4.4, D-40). A DurableRun, DurableApproval or
+# DurableRunAction is a REQUEST the namespace's interpreter carries out; while it
+# is not yet carried out (phase empty or Pending) the interpreter must be awake.
+# The temporal package's recording rule adhar_durable_requests_pending reads
+# kube_durable(run|approval|runaction)_info{phase=~"|Pending"} and KEDA scales a
+# sleeping interpreter from it. Same CRD discovery as Volcano: no temporal
+# package, nothing published. Guard: TestKubeStateMetricsPublishesDurableRequests.
 kube-state-metrics:
   rbac:
     # The chart adds list/watch on CustomResourceDefinitions itself
@@ -32,6 +40,10 @@ kube-state-metrics:
         verbs: ["list", "watch"]
       - apiGroups: ["scheduling.volcano.sh"]
         resources: ["podgroups", "queues"]
+        verbs: ["list", "watch"]
+      # Durable workflow request objects (design 0029 §4.4, D-40).
+      - apiGroups: ["workflows.adhar.io"]
+        resources: ["durableruns", "durableapprovals", "durablerunactions"]
         verbs: ["list", "watch"]
   customResourceState:
     enabled: true
@@ -257,3 +269,56 @@ kube-state-metrics:
                   gauge:
                     path: [status, running]
                     nilIsZero: true
+          # Durable workflow requests (design 0029 §4.4, D-40): one series per
+          # object, `phase` empty until the interpreter first acts on it.
+          - groupVersionKind:
+              group: workflows.adhar.io
+              version: v1alpha1
+              kind: DurableRun
+            metricNamePrefix: kube_durablerun
+            labelsFromPath:
+              namespace: [metadata, namespace]
+              name: [metadata, name]
+              phase: [status, phase]
+            metrics:
+              - name: info
+                help: "One series per DurableRun; phase is empty until the interpreter acts on it (D-40)."
+                each:
+                  type: Info
+                  info:
+                    labelsFromPath:
+                      uid: [metadata, uid]
+          - groupVersionKind:
+              group: workflows.adhar.io
+              version: v1alpha1
+              kind: DurableApproval
+            metricNamePrefix: kube_durableapproval
+            labelsFromPath:
+              namespace: [metadata, namespace]
+              name: [metadata, name]
+              phase: [status, phase]
+            metrics:
+              - name: info
+                help: "One series per DurableApproval; phase empty or Pending = not yet carried out."
+                each:
+                  type: Info
+                  info:
+                    labelsFromPath:
+                      uid: [metadata, uid]
+          - groupVersionKind:
+              group: workflows.adhar.io
+              version: v1alpha1
+              kind: DurableRunAction
+            metricNamePrefix: kube_durablerunaction
+            labelsFromPath:
+              namespace: [metadata, namespace]
+              name: [metadata, name]
+              phase: [status, phase]
+            metrics:
+              - name: info
+                help: "One series per DurableRunAction; phase empty or Pending = not yet carried out."
+                each:
+                  type: Info
+                  info:
+                    labelsFromPath:
+                      uid: [metadata, uid]

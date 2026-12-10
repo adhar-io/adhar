@@ -116,7 +116,7 @@ var domainDescription = map[string]string{
 func init() {
 	for _, c := range []*cobra.Command{tailCmd, listCmd} {
 		c.Flags().StringVar(&flagBridge, "bridge", "", "Kafka bridge base URL (default: port-forward to the adhar-controlplane bridge)")
-		c.Flags().StringSliceVar(&flagDomains, "domain", nil, "Only these domains (platform, cluster, tenancy, delivery, ai)")
+		c.Flags().StringSliceVar(&flagDomains, "domain", nil, "Only these domains (platform, cluster, tenancy, delivery, ai, batch, workflow, resilience)")
 		c.Flags().StringSliceVar(&flagTypes, "type", nil, "Only these exact CloudEvents types")
 		c.Flags().StringVar(&flagSubject, "subject", "", "Only events whose subject contains this string")
 		c.Flags().StringVarP(&flagOutput, "output", "o", "table", "Output format: table or json")

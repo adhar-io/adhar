@@ -307,6 +307,7 @@ spec:
               path: /ready
               port: http2
               scheme: HTTP
+            timeoutSeconds: 5
           volumeMounts:
             - name: config
               mountPath: /etc/pyroscope/config.yaml

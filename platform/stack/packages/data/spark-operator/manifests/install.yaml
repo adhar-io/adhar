@@ -26325,11 +26325,13 @@ spec:
             port: 8081
             scheme: HTTP
             path: /healthz
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             port: 8081
             scheme: HTTP
             path: /readyz
+          timeoutSeconds: 3
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -26419,11 +26421,13 @@ spec:
             port: 8081
             scheme: HTTP
             path: /healthz
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             port: 8081
             scheme: HTTP
             path: /readyz
+          timeoutSeconds: 3
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

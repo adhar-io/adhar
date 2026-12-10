@@ -18,3 +18,8 @@ helm template --namespace adhar-system dapr dapr/dapr -f values.yaml --version $
 # the edit and nothing noticed. Keep last; it exits non-zero if the chart's
 # shape changed under it. Pinned by TestDaprSchedulerIsASingleMemberEtcd.
 python3 post-render.py "${INSTALL_YAML}"
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

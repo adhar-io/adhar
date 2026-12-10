@@ -404,6 +404,17 @@ def ci():
                [T(f'sum by (status_code) (rate(argo_workflows_k8s_request_total{{{AW}, status_code=~"4..|5.."}}[$__rate_interval])) > 0',
                   "{{status_code}}")],
                unit="reqps", overrides=[ov_color("5.*", RED), ov_color("429", AMBER)]), 8))
+    # argo-server's API (W5): the recording rule in argo-workflows' rules.yaml
+    # (unary calls only; watches stay open by design), and its scrape, which
+    # needs its scrape identity's token (ArgoServerMetricsUnreadable).
+    d.line(8,
+           (ts("argo-server API latency p95", "95th percentile time argo-server takes to answer a unary API call, by "
+               "method — what the console and `adhar workflow` wait for. Watches are left out: they stay open by "
+               "design. ArgoServerAPISlow fires above 5 s for 15 minutes.",
+               [T('max by (grpc_method) (adhar:argo_server_unary_latency_seconds:p95_5m)', "{{grpc_method}}")],
+               unit="s"), 16),
+           (up_stat("argo-server metrics", "argo-server's /metrics, read with its scrape identity's token (ArgoServerMetricsUnreadable).",
+                    "argo-server"), 8))
     d.line(8, *[(p, 8) for p in pods_resources("workflow-controller-.+|argo-server-.+")])
 
     d.row("Argo Events")

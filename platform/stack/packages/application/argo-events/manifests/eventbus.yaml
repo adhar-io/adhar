@@ -1,0 +1,112 @@
+# The platform's Argo Events bus (docs/design/0026 §7.3): ONE EventBus, owned by
+# this package, because the platform-event relay (argo-workflows-triggers) and
+# 0025's batch `dependsOn` Sensors both need it.
+#
+# KAFKA ON adhar-kafka, NOT JETSTREAM. The platform already runs a Kafka cluster
+# with authentication, retention and monitoring; a JetStream bus would be a
+# second broker (three StatefulSet pods, their volumes and their own
+# credentials) holding the same kind of data. Argo Events v1.9.11 speaks
+# SCRAM-SHA-512 on both the bus and its Kafka EventSource
+# (pkg/apis/events/v1alpha1/sasl.go, pkg/eventbus/kafka/base/kafka.go), and the
+# cluster's `scram` listener (9094) is exactly that.
+#
+# What the bus needs from Kafka, all declared here or in
+# data/kafka-operator/manifests/users.yaml (KafkaUser adhar-argo-events):
+#   - the event topic `_adhar-argo-events` (below), and per Sensor the
+#     `_adhar-argo-events-<sensor>-trigger` / `-action` topics, declared next to
+#     each Sensor. The cluster auto-creates topics, but with one partition and
+#     the broker's retention, and a Sensor whose topics are missing exits;
+#   - a consumer group `adhar-system-<sensor>` and a transactionalId prefix
+#     `<sensor>-sensor-` per Sensor (its pods' hostnames).
+#
+# The leading underscore keeps every tenant out: tenants reach topics only by
+# the prefix `<org>.` and their environments' namespace names, and no
+# organisation slug or namespace name starts with `_` (users.yaml explains).
+#
+# Production only, like kafka-operator: enabling this package on a cluster
+# without adhar-kafka leaves the bus unready and every Sensor waiting for it.
+---
+apiVersion: argoproj.io/v1alpha1
+kind: EventBus
+metadata:
+  name: default
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: argo-events
+  annotations:
+    # How this client authenticates to adhar-kafka (users.yaml); Argo Events
+    # spells the mechanism in capitals below.
+    adhar.io/kafka-authentication: scram-sha-512
+    argocd.argoproj.io/sync-wave: "10"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  kafka:
+    url: adhar-kafka-kafka-bootstrap.adhar-system.svc.cluster.local:9094
+    topic: _adhar-argo-events
+    # Hash, not the default random partitioner: events about one object (the
+    # key is `<source>.<subject>`) stay on one partition and therefore in order.
+    partitioner: hash
+    sasl:
+      mechanism: SCRAM-SHA-512
+      userSecret:
+        name: adhar-argo-events-kafka
+        key: user
+      passwordSecret:
+        name: adhar-argo-events-kafka
+        key: password
+---
+# The bus credential. The User Operator writes the KafkaUser's password into
+# Secret adhar-argo-events (keys `password`, `sasl.jaas.config`); Argo Events
+# also wants the USER NAME from a Secret, so both are put into one.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: adhar-argo-events-kafka
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: argo-events
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  secretStoreRef:
+    name: platform
+    kind: ClusterSecretStore
+  # The KafkaUser is in another Argo CD application and may not exist yet;
+  # a short interval lets the bus start soon after it does.
+  refreshInterval: 1m
+  target:
+    name: adhar-argo-events-kafka
+    template:
+      engineVersion: v2
+      data:
+        user: adhar-argo-events
+        password: '{{ .password }}'
+  data:
+    - secretKey: password
+      remoteRef:
+        key: adhar-argo-events
+        property: password
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: adhar-argo-events
+  namespace: adhar-system
+  labels:
+    strimzi.io/cluster: adhar-kafka
+    app.kubernetes.io/part-of: argo-events
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  topicName: _adhar-argo-events
+  # The most Sensor replicas that can share the work (Argo Events docs,
+  # "Partitioning Recommendations").
+  partitions: 3
+  replicas: 1
+  config:
+    # One day: the bus is a hand-off between an EventSource and its Sensors,
+    # not a history. The history is the adhar.* topics themselves.
+    retention.ms: "86400000"
+    cleanup.policy: delete

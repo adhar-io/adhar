@@ -105,7 +105,7 @@ data:
           claimMapper: default
           jwtKeyProvider:
             keySourceURIs:
-            - http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/certs
+            - https://keycloak.adhar-system.svc.cluster.local:8443/realms/adhar/protocol/openid-connect/certs
             refreshInterval: 1m
           permissionsClaimName: permissions
           permissionsRegex: ^(?P<namespace>temporal-system|[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.adhar)?):(?P<role>read|write|admin)$
@@ -555,7 +555,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 4f09518fca3718a077280093093e5c45a4fb1b875c92bad4f63c2209469170a7
+        checksum/config: bc576020dd3ac413ebfe8a01e99a4acd467f324793693a1d7c257e6c366cfcd4
         prometheus.io/job: temporal-frontend
         prometheus.io/scrape: 'true'
         prometheus.io/scheme: http
@@ -603,6 +603,8 @@ spec:
               key: password
         - name: USE_INTERNAL_FRONTEND
           value: '1'
+        - name: SSL_CERT_DIR
+          value: /etc/ssl/certs:/etc/adhar/keycloak-ca
         - name: OTEL_TRACES_EXPORTER
           value: otlp
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -656,6 +658,9 @@ spec:
         - mountPath: /etc/temporal/db-ca
           name: db-ca
           readOnly: true
+        - mountPath: /etc/adhar/keycloak-ca
+          name: keycloak-ca
+          readOnly: true
         - mountPath: /etc/temporal/tls/internode
           name: internode-tls
           readOnly: true
@@ -689,6 +694,12 @@ spec:
           - key: ca.crt
             path: ca.crt
           secretName: temporal-db-ca
+      - name: keycloak-ca
+        secret:
+          items:
+          - key: ca.crt
+            path: ca.crt
+          secretName: keycloak-internal-ca
       - name: internode-tls
         secret:
           secretName: temporal-internode-tls
@@ -724,7 +735,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 4f09518fca3718a077280093093e5c45a4fb1b875c92bad4f63c2209469170a7
+        checksum/config: bc576020dd3ac413ebfe8a01e99a4acd467f324793693a1d7c257e6c366cfcd4
         prometheus.io/job: temporal-internal-frontend
         prometheus.io/scrape: 'true'
         prometheus.io/scheme: http
@@ -772,6 +783,8 @@ spec:
               key: password
         - name: USE_INTERNAL_FRONTEND
           value: '1'
+        - name: SSL_CERT_DIR
+          value: /etc/ssl/certs:/etc/adhar/keycloak-ca
         - name: OTEL_TRACES_EXPORTER
           value: otlp
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -825,6 +838,9 @@ spec:
         - mountPath: /etc/temporal/db-ca
           name: db-ca
           readOnly: true
+        - mountPath: /etc/adhar/keycloak-ca
+          name: keycloak-ca
+          readOnly: true
         - mountPath: /etc/temporal/tls/internode
           name: internode-tls
           readOnly: true
@@ -858,6 +874,12 @@ spec:
           - key: ca.crt
             path: ca.crt
           secretName: temporal-db-ca
+      - name: keycloak-ca
+        secret:
+          items:
+          - key: ca.crt
+            path: ca.crt
+          secretName: keycloak-internal-ca
       - name: internode-tls
         secret:
           secretName: temporal-internode-tls
@@ -893,7 +915,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 4f09518fca3718a077280093093e5c45a4fb1b875c92bad4f63c2209469170a7
+        checksum/config: bc576020dd3ac413ebfe8a01e99a4acd467f324793693a1d7c257e6c366cfcd4
         prometheus.io/job: temporal-history
         prometheus.io/scrape: 'true'
         prometheus.io/scheme: http
@@ -941,6 +963,8 @@ spec:
               key: password
         - name: USE_INTERNAL_FRONTEND
           value: '1'
+        - name: SSL_CERT_DIR
+          value: /etc/ssl/certs:/etc/adhar/keycloak-ca
         - name: OTEL_TRACES_EXPORTER
           value: otlp
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -991,6 +1015,9 @@ spec:
         - mountPath: /etc/temporal/db-ca
           name: db-ca
           readOnly: true
+        - mountPath: /etc/adhar/keycloak-ca
+          name: keycloak-ca
+          readOnly: true
         - mountPath: /etc/temporal/tls/internode
           name: internode-tls
           readOnly: true
@@ -1024,6 +1051,12 @@ spec:
           - key: ca.crt
             path: ca.crt
           secretName: temporal-db-ca
+      - name: keycloak-ca
+        secret:
+          items:
+          - key: ca.crt
+            path: ca.crt
+          secretName: keycloak-internal-ca
       - name: internode-tls
         secret:
           secretName: temporal-internode-tls
@@ -1059,7 +1092,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 4f09518fca3718a077280093093e5c45a4fb1b875c92bad4f63c2209469170a7
+        checksum/config: bc576020dd3ac413ebfe8a01e99a4acd467f324793693a1d7c257e6c366cfcd4
         prometheus.io/job: temporal-matching
         prometheus.io/scrape: 'true'
         prometheus.io/scheme: http
@@ -1107,6 +1140,8 @@ spec:
               key: password
         - name: USE_INTERNAL_FRONTEND
           value: '1'
+        - name: SSL_CERT_DIR
+          value: /etc/ssl/certs:/etc/adhar/keycloak-ca
         - name: OTEL_TRACES_EXPORTER
           value: otlp
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -1145,6 +1180,9 @@ spec:
         - mountPath: /etc/temporal/db-ca
           name: db-ca
           readOnly: true
+        - mountPath: /etc/adhar/keycloak-ca
+          name: keycloak-ca
+          readOnly: true
         - mountPath: /etc/temporal/tls/internode
           name: internode-tls
           readOnly: true
@@ -1178,6 +1216,12 @@ spec:
           - key: ca.crt
             path: ca.crt
           secretName: temporal-db-ca
+      - name: keycloak-ca
+        secret:
+          items:
+          - key: ca.crt
+            path: ca.crt
+          secretName: keycloak-internal-ca
       - name: internode-tls
         secret:
           secretName: temporal-internode-tls
@@ -1213,7 +1257,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 4f09518fca3718a077280093093e5c45a4fb1b875c92bad4f63c2209469170a7
+        checksum/config: bc576020dd3ac413ebfe8a01e99a4acd467f324793693a1d7c257e6c366cfcd4
         prometheus.io/job: temporal-worker
         prometheus.io/scrape: 'true'
         prometheus.io/scheme: http
@@ -1261,6 +1305,8 @@ spec:
               key: password
         - name: USE_INTERNAL_FRONTEND
           value: '1'
+        - name: SSL_CERT_DIR
+          value: /etc/ssl/certs:/etc/adhar/keycloak-ca
         - name: OTEL_TRACES_EXPORTER
           value: otlp
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -1308,6 +1354,9 @@ spec:
         - mountPath: /etc/temporal/db-ca
           name: db-ca
           readOnly: true
+        - mountPath: /etc/adhar/keycloak-ca
+          name: keycloak-ca
+          readOnly: true
         - mountPath: /etc/temporal/tls/internode
           name: internode-tls
           readOnly: true
@@ -1341,6 +1390,12 @@ spec:
           - key: ca.crt
             path: ca.crt
           secretName: temporal-db-ca
+      - name: keycloak-ca
+        secret:
+          items:
+          - key: ca.crt
+            path: ca.crt
+          secretName: keycloak-internal-ca
       - name: internode-tls
         secret:
           secretName: temporal-internode-tls

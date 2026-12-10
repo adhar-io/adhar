@@ -132,6 +132,7 @@ spec:
               httpHeaders:
                 - name: k-kubelet-probe
                   value: "webhook"
+            timeoutSeconds: 3
           livenessProbe:
             periodSeconds: 1
             httpGet:
@@ -142,6 +143,7 @@ spec:
                   value: "webhook"
             failureThreshold: 6
             initialDelaySeconds: 120
+            timeoutSeconds: 3
       # Our webhook should gracefully terminate by lame ducking first, set this to a sufficiently
       # high value that we respect whatever value it has configured for the lame duck grace period.
       terminationGracePeriodSeconds: 300

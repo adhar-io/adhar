@@ -27,3 +27,8 @@ echo "# REDUNDANT with the bootstrap Crossplane install; kept only for GitOps pa
 helm repo add crossplane https://charts.crossplane.io/stable --force-update
 helm repo update crossplane
 helm template --namespace adhar-system crossplane crossplane/crossplane -f values.yaml --version ${CHART_VERSION} --include-crds >>${INSTALL_YAML}
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 3 "${INSTALL_YAML}"

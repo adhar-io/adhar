@@ -51,6 +51,16 @@ func TestVolcanoCanaryIsOptInAndReadsItsKnobs(t *testing.T) {
 			t.Errorf("%s=%q was accepted (%v)", k, v, err)
 		}
 	}
+	if c.Reuse {
+		t.Error("a partitioned app the run scaffolds itself was marked for reuse")
+	}
+	reuse, _ := LoadConfig(envOf(map[string]string{"ADHAR_E2E_SKIP_UP": "1", "ADHAR_E2E_BATCH_REUSE": "1", "ADHAR_E2E_BATCH_APP": "orders"}), configNow)
+	if r, _ := LoadVolcanoConfig(envOf(nil), reuse); r.Reuse {
+		t.Error("BATCH_REUSE alone reused a partitioned app it never named: its name carries this run's tag, so it cannot exist")
+	}
+	if r, err := LoadVolcanoConfig(envOf(map[string]string{"ADHAR_E2E_VOLCANO_APP": "orders-part"}), reuse); err != nil || !r.Reuse {
+		t.Errorf("BATCH_REUSE with ADHAR_E2E_VOLCANO_APP did not reuse it (%v)", err)
+	}
 	if _, err := LoadVolcanoConfig(envOf(map[string]string{"ADHAR_E2E_VOLCANO_APP": base.App}), base); err == nil {
 		t.Error("the partitioned app may not be the Phase-1 app")
 	}
@@ -400,6 +410,18 @@ func TestVolcanoObjectsAreReadAsVolcanoWritesThem(t *testing.T) {
 	if pg.OwnerUID != "u-1" || pg.MinMember != 5 || !pg.Unstarted() || !unsched || !MentionsCapacity(msg) {
 		t.Errorf("podgroup %+v", pg)
 	}
+	deadline, grace := metav1.NewTime(time.Date(2026, 12, 10, 10, 2, 2, 0, time.UTC)), int64(120)
+	if at, ok := DeletionRequestedAt(corev1.Pod{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deadline, DeletionGracePeriodSeconds: &grace}}); !ok || !at.Equal(deadline.Add(-120*time.Second)) {
+		t.Errorf("a pod deleted with a 120 s grace was told to end at %v (ok %v), want %v: deletionTimestamp is the end of the grace period", at, ok, deadline.Add(-120*time.Second))
+	}
+	if _, ok := DeletionRequestedAt(corev1.Pod{}); ok {
+		t.Error("a pod nobody deleted has a deletion time")
+	}
+	for phase, want := range map[string]bool{"": true, "Pending": true, "Inqueue": true, "Running": false, "Completed": false, "Unknown": false} {
+		if got := (PodGroup{Phase: phase}).Unstarted(); got != want {
+			t.Errorf("a PodGroup in phase %q: Unstarted() = %v, want %v (a fresh PodGroup has no status yet)", phase, got, want)
+		}
+	}
 	j := ParseVolcanoJob(obj(t, `{apiVersion: batch.volcano.sh/v1alpha1, kind: Job, metadata: {name: settlement-0a1b, namespace: prod, uid: u-1},
 	  spec: {minAvailable: 5, queue: adhar-platform-prod}, status: {state: {phase: Restarting}, retryCount: 1, running: 2}}`))
 	if j.RetryCount != 1 || j.Phase != "Restarting" || j.Finished() {
@@ -717,6 +739,34 @@ func TestTheDescriptorIsRemovedThroughItsOwnElement(t *testing.T) {
 	appset := &unstructured.Unstructured{Object: doc}
 	if _, err := ElementForApplication(appset, "volcano"); err != nil {
 		t.Error(err)
+	}
+	bj := func(job string, refs ...string) *unstructured.Unstructured {
+		r := []interface{}{}
+		for _, n := range refs {
+			r = append(r, map[string]interface{}{"kind": "Job", "name": n})
+		}
+		return &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{
+			"parameters": map[string]interface{}{"job": job}, "crossplane": map[string]interface{}{"resourceRefs": r}}}}
+	}
+	if DeclaredSpec(bj("importJob", "volcano-job")) != DeclaredSpec(bj("importJob", "indexed-job")) {
+		t.Error("Crossplane's own resourceRefs read as an edit of the BatchJob")
+	}
+	if DeclaredSpec(bj("importJob")) == DeclaredSpec(bj("otherJob")) {
+		t.Error("a changed parameter was not seen as an edit")
+	}
+	if RemovalUnsafe("volcano", true) == "" {
+		t.Error("A2.10 may switch off the whole Volcano engine on a cluster it was pointed at")
+	}
+	if RemovalUnsafe("volcano", false) != "" || RemovalUnsafe("adhar-batch-volcano", true) != "" {
+		t.Error("A2.10 refused a removal it can undo")
+	}
+	owned := &unstructured.Unstructured{Object: map[string]interface{}{"metadata": map[string]interface{}{"name": "adhar-batch-volcano",
+		"ownerReferences": []interface{}{map[string]interface{}{"apiVersion": "argoproj.io/v1alpha1", "kind": "ApplicationSet", "name": "helm-charts-production", "uid": "u", "controller": true}}}}}
+	if got, err := OwningAppSet(owned); err != nil || got != "helm-charts-production" {
+		t.Errorf("the owning ApplicationSet is %q (%v), want helm-charts-production", got, err)
+	}
+	if got, err := OwningAppSet(&unstructured.Unstructured{Object: map[string]interface{}{"metadata": map[string]interface{}{"name": "hand-made"}}}); err == nil {
+		t.Errorf("an Application with no ApplicationSet owner resolved to %q", got)
 	}
 	if _, err := ElementForApplication(appset, "argocd-not-an-element"); err == nil {
 		t.Error("an Application that is no element was resolved")

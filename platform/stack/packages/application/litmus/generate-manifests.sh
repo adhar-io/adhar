@@ -27,6 +27,16 @@ set -e
 CHART_VERSION="3.30.0"
 CORE_VERSION="3.31.1"
 EXPERIMENTS_VERSION="3.31.0"
+# The execution plane's IMAGES run 3.33.0 although its charts stop at 3.31
+# (game days G0-3, 2026-12-10). Upstream published chaos-operator, chaos-runner,
+# chaos-exporter and go-runner 3.33.0 on Docker Hub on 2026-10-27 (multi-arch
+# OCI indexes, amd64 + arm64), and the chaos-charts hub branch v3.33.x differs
+# from v3.31.x in the fault definitions ONLY by those image tags (GitHub compare
+# v3.31.x...v3.33.x, checked 2026-12-10), so the 3.31.0 kubernetes-chaos
+# definitions are correct for 3.33.0 binaries. ansible-runner has NO 3.33.0 tag
+# (404 on 2026-12-10): disk-loss, its one fault, a node fault only platform
+# staff may run, stays on ansible-runner 3.31.0.
+EXECUTION_PLANE_VERSION="3.33.0"
 
 helm repo add litmuschaos https://litmuschaos.github.io/litmus-helm/ --force-update
 helm repo update litmuschaos
@@ -87,9 +97,14 @@ PYEOF
 }
 
 # Wave 0: CRDs + the chaos operator. Everything else is an instance of these.
-render manifests/core.yaml         litmus-core      "${CORE_VERSION}"        0
+render manifests/core.yaml         litmus-core      "${CORE_VERSION}"        0 \
+  --set "operator.image.tag=${EXECUTION_PLANE_VERSION}" \
+  --set "runner.image.tag=${EXECUTION_PLANE_VERSION}" \
+  --set "exporter.image.tag=${EXECUTION_PLANE_VERSION}"
 # Wave 2: the fault catalogue, after the CRDs are established.
-DROP_CRDS=1 render manifests/experiments.yaml  kubernetes-chaos "${EXPERIMENTS_VERSION}" 2
+DROP_CRDS=1 render manifests/experiments.yaml  kubernetes-chaos "${EXPERIMENTS_VERSION}" 2 \
+  --set "image.litmusGO.tag=${EXECUTION_PLANE_VERSION}" \
+  --set "image.litmusLIBImage.tag=${EXECUTION_PLANE_VERSION}"
 # Wave 3: ChaosCenter, after manifests/platform-mongodb.yaml (waves 0-1).
 render manifests/install.yaml      litmus           "${CHART_VERSION}"       3 -f values.yaml
 

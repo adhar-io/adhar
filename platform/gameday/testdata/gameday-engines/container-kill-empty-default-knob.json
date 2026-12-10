@@ -1,0 +1,61 @@
+{
+  "name": "container-kill-empty-default-knob",
+  "input": {
+    "fault": "container-kill",
+    "name": "container-kill-empty-default-knob",
+    "targetNamespace": "shop-test",
+    "label": "app=checkout",
+    "appKind": "rollout",
+    "mode": "one",
+    "env": {
+      "TARGET_CONTAINER": "app"
+    }
+  },
+  "engine": {
+    "apiVersion": "litmuschaos.io/v1alpha1",
+    "kind": "ChaosEngine",
+    "metadata": {
+      "name": "container-kill-empty-default-knob",
+      "namespace": "adhar-system",
+      "labels": {
+        "app.kubernetes.io/managed-by": "adhar-console",
+        "adhar.io/chaos-fault": "container-kill",
+        "adhar.io/chaos-target": "shop-test"
+      }
+    },
+    "spec": {
+      "engineState": "active",
+      "annotationCheck": "false",
+      "chaosServiceAccount": "k8s-chaos-admin",
+      "jobCleanUpPolicy": "retain",
+      "appinfo": {
+        "appns": "shop-test",
+        "applabel": "app=checkout",
+        "appkind": "rollout"
+      },
+      "experiments": [
+        {
+          "name": "container-kill",
+          "spec": {
+            "components": {
+              "env": [
+                {
+                  "name": "TOTAL_CHAOS_DURATION",
+                  "value": "30"
+                },
+                {
+                  "name": "CHAOS_INTERVAL",
+                  "value": "10"
+                },
+                {
+                  "name": "TARGET_CONTAINER",
+                  "value": "app"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

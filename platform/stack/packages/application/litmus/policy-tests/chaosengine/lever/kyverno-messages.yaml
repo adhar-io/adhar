@@ -1,0 +1,3 @@
+adhar-chaosengine-guardrails:
+  ok-gameday: "ChaosEngine ok-gameday refused: the chaos safety lever is engaged (payments incident INC-42)"
+  ok-resilience: "ChaosEngine ok-resilience refused: the chaos safety lever is engaged (payments incident INC-42)"

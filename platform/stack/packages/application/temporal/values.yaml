@@ -43,13 +43,34 @@ server:
         items:
           - key: ca.crt
             path: ca.crt
+    # Keycloak's in-cluster CA (keycloak package internal-tls.yaml: ca.crt
+    # ALONE), for the JWKS fetched over HTTPS (T6-8, R-12). NOT optional: Go
+    # loads its roots ONCE, at the first TLS dial, so a pod that started before
+    # the CA existed would distrust Keycloak until restarted. A pod that waits
+    # in ContainerCreating for the keycloak package is the honest failure.
+    - name: keycloak-ca
+      secret:
+        secretName: keycloak-internal-ca
+        items:
+          - key: ca.crt
+            path: ca.crt
   additionalVolumeMounts:
     - name: db-ca
       mountPath: /etc/temporal/db-ca
       readOnly: true
+    - name: keycloak-ca
+      mountPath: /etc/adhar/keycloak-ca
+      readOnly: true
   # Tracing: the chart has no `otel:` slot, the server reads the standard OTEL_*
   # environment. Non-archival services get exactly this list.
+  #
+  # SSL_CERT_DIR ADDS Keycloak's CA to the image's roots: Go reads the default
+  # bundle (/etc/ssl/certs/ca-certificates.crt) and then every PEM in each
+  # directory listed — SSL_CERT_FILE would REPLACE the bundle. The JWKS client is
+  # Go's default transport (default_token_key_provider.go@v1.32.2, http.Get).
   additionalEnv: &tracingEnv
+    - name: SSL_CERT_DIR
+      value: /etc/ssl/certs:/etc/adhar/keycloak-ca
     - name: OTEL_TRACES_EXPORTER
       value: otlp
     - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -126,11 +147,12 @@ server:
     namespaces:
       create: false
     # D-10. iss is never checked by the default claim mapper, so the JWKS URI is
-    # the only trust anchor: the in-cluster realm and nothing else.
+    # the only trust anchor: the in-cluster realm and nothing else — over HTTPS
+    # since T6-8 (R-12), verified against Keycloak's own in-cluster CA.
     authorization:
       jwtKeyProvider:
         keySourceURIs:
-          - http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/certs
+          - https://keycloak.adhar-system.svc.cluster.local:8443/realms/adhar/protocol/openid-connect/certs
         refreshInterval: 1m
       permissionsClaimName: permissions
       permissionsRegex: '^(?P<namespace>temporal-system|[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.adhar)?):(?P<role>read|write|admin)$'
@@ -207,6 +229,8 @@ server:
       requests: { cpu: 100m, memory: 256Mi }
       limits: { memory: 768Mi }
     additionalEnv: &archiveEnv
+      - name: SSL_CERT_DIR
+        value: /etc/ssl/certs:/etc/adhar/keycloak-ca
       - name: OTEL_TRACES_EXPORTER
         value: otlp
       - name: OTEL_EXPORTER_OTLP_ENDPOINT

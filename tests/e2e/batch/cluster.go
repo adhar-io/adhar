@@ -334,6 +334,9 @@ func (c *Cluster) KillBatchContainer(ctx context.Context, pod corev1.Pod) error 
 			id = s.ContainerID
 		}
 	}
+	if !e2e.OnKind() {
+		return c.killFromNodePod(ctx, pod, id)
+	}
 	args, err := NodeKillCommand(os.Getenv("KIND_EXPERIMENTAL_PROVIDER"), pod.Spec.NodeName, id)
 	if err != nil {
 		return fmt.Errorf("pod %s: %w", pod.Name, err)
@@ -344,6 +347,58 @@ func (c *Cluster) KillBatchContainer(ctx context.Context, pod corev1.Pod) error 
 		return fmt.Errorf("SIGKILL %s on node %s: %w: %s", pod.Name, pod.Spec.NodeName, err, out)
 	}
 	return nil
+}
+
+// killFromNodePod SIGKILLs the container from a privileged hostPID pod on
+// its node: the cloud equivalent of `docker exec <kind node>`.
+func (c *Cluster) killFromNodePod(ctx context.Context, pod corev1.Pod, containerID string) error {
+	script, err := NodePodKillScript(containerID)
+	if err != nil {
+		return fmt.Errorf("pod %s: %w", pod.Name, err)
+	}
+	privileged, zero := true, int64(0)
+	killer := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{GenerateName: "batch-e2e-node-kill-", Namespace: e2e.PlatformNamespace,
+			Labels: map[string]string{"app.kubernetes.io/name": "batch-e2e-node-kill"}},
+		Spec: corev1.PodSpec{
+			NodeName: pod.Spec.NodeName, HostPID: true, RestartPolicy: corev1.RestartPolicyNever,
+			TerminationGracePeriodSeconds: &zero,
+			Tolerations:                   []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
+			Containers: []corev1.Container{{
+				Name: "kill", Image: "busybox:1.36", Command: []string{"sh", "-c", script},
+				SecurityContext: &corev1.SecurityContext{Privileged: &privileged, RunAsUser: &zero},
+			}},
+		},
+	}
+	created, err := c.CS.CoreV1().Pods(e2e.PlatformNamespace).Create(ctx, killer, metav1.CreateOptions{})
+	if err != nil {
+		return fmt.Errorf("SIGKILL %s: creating the node pod on %s: %w", pod.Name, pod.Spec.NodeName, err)
+	}
+	defer func() {
+		_ = c.CS.CoreV1().Pods(e2e.PlatformNamespace).Delete(context.Background(), created.Name, metav1.DeleteOptions{GracePeriodSeconds: &zero})
+	}()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		p, err := c.CS.CoreV1().Pods(e2e.PlatformNamespace).Get(ctx, created.Name, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		switch p.Status.Phase {
+		case corev1.PodSucceeded:
+			return nil
+		case corev1.PodFailed:
+			logs, _ := c.CS.CoreV1().Pods(e2e.PlatformNamespace).GetLogs(created.Name, &corev1.PodLogOptions{}).DoRaw(ctx)
+			return fmt.Errorf("SIGKILL %s on node %s failed: %s", pod.Name, pod.Spec.NodeName, logs)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("SIGKILL %s on node %s: the node pod %s is still %s", pod.Name, pod.Spec.NodeName, created.Name, p.Status.Phase)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // DescribeRun is what a failed assertion prints: the Job's state, each pod's

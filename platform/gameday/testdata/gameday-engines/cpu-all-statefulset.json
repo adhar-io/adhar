@@ -1,0 +1,58 @@
+{
+  "name": "cpu-all-statefulset",
+  "input": {
+    "fault": "pod-cpu-hog",
+    "name": "cpu-all-statefulset",
+    "targetNamespace": "data-dev",
+    "label": "app=ledger",
+    "appKind": "statefulset",
+    "mode": "all"
+  },
+  "engine": {
+    "apiVersion": "litmuschaos.io/v1alpha1",
+    "kind": "ChaosEngine",
+    "metadata": {
+      "name": "cpu-all-statefulset",
+      "namespace": "adhar-system",
+      "labels": {
+        "app.kubernetes.io/managed-by": "adhar-console",
+        "adhar.io/chaos-fault": "pod-cpu-hog",
+        "adhar.io/chaos-target": "data-dev"
+      }
+    },
+    "spec": {
+      "engineState": "active",
+      "annotationCheck": "false",
+      "chaosServiceAccount": "k8s-chaos-admin",
+      "jobCleanUpPolicy": "retain",
+      "appinfo": {
+        "appns": "data-dev",
+        "applabel": "app=ledger",
+        "appkind": "statefulset"
+      },
+      "experiments": [
+        {
+          "name": "pod-cpu-hog",
+          "spec": {
+            "components": {
+              "env": [
+                {
+                  "name": "TOTAL_CHAOS_DURATION",
+                  "value": "60"
+                },
+                {
+                  "name": "CPU_CORES",
+                  "value": "1"
+                },
+                {
+                  "name": "PODS_AFFECTED_PERC",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

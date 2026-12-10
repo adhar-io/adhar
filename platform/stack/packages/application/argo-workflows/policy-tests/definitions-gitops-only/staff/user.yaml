@@ -1,0 +1,10 @@
+# A platform engineer using the Engine page's "suspend all schedules".
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: definitions-gitops-only-staff
+userInfo:
+  username: oidc:pat@example.com
+  groups:
+    - oidc:platform-engineer
+    - system:authenticated

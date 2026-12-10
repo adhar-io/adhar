@@ -9,6 +9,12 @@ spec:
   - name: http
     port: 8080
     targetPort: 8080
+  # In-cluster HTTPS (T6-8, internal-tls.yaml): the same server, for clients
+  # whose trust must not rest on the pod network (the Temporal JWKS first). The
+  # edge Gateway keeps using http.
+  - name: https
+    port: 8443
+    targetPort: 8443
   # Keycloak 25+ serves health (/health/*) and Prometheus metrics (/metrics) on a
   # dedicated management interface (port 9000), scraped by the ServiceMonitor.
   - name: management
@@ -17,6 +23,35 @@ spec:
   selector:
     app: keycloak
   type: ClusterIP
+---
+# Keycloak's own identity (T6-15). Federated client authentication: Keycloak
+# reads the cluster's ServiceAccount issuer discovery document and JWKS with THIS
+# ServiceAccount's token (KubernetesUtils, Keycloak 26.8.2), and trusts the
+# cluster CA through truststore-kubernetes-enabled (default true). It holds no
+# other permission: the one binding below is the read-only discovery role, which
+# kubeadm and Kind bind to every ServiceAccount but a managed cluster may not.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keycloak
+  namespace: adhar-system
+  labels:
+    app: keycloak
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: adhar-keycloak-issuer-discovery
+  labels:
+    app: keycloak
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:service-account-issuer-discovery
+subjects:
+  - kind: ServiceAccount
+    name: keycloak
+    namespace: adhar-system
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -39,6 +74,7 @@ spec:
     spec:
       # Head of the identity path — see manifests/priorityclass.yaml.
       priorityClassName: adhar-critical-path
+      serviceAccountName: keycloak
       containers:
       - args:
         - start-dev
@@ -75,6 +111,8 @@ spec:
         ports:
         - containerPort: 8080
           name: http
+        - containerPort: 8443
+          name: https
         - containerPort: 9000
           name: management
         # A startupProbe is a DEADLINE, not just a shield: when its budget runs
@@ -157,6 +195,13 @@ spec:
         - mountPath: /opt/keycloak/themes/adhar
           name: theme-adhar
           readOnly: true
+        # The in-cluster serving certificate (internal-tls.yaml, wave 8: Ready
+        # before this wave-10 Deployment). Required, not optional: Keycloak with
+        # an https-certificate-file it cannot read does not start, which is
+        # louder than an HTTPS listener that silently is not there.
+        - mountPath: /etc/adhar/keycloak-tls
+          name: internal-tls
+          readOnly: true
       volumes:
       - configMap:
           name: keycloak-config
@@ -167,6 +212,14 @@ spec:
       # cannot contain '/'. Every key the ConfigMap generator emits
       # (hack/gen-keycloak-theme-configmap.sh) must be listed here, or the file
       # simply will not exist in the pod.
+      - name: internal-tls
+        secret:
+          secretName: keycloak-internal-tls
+          items:
+          - key: tls.crt
+            path: tls.crt
+          - key: tls.key
+            path: tls.key
       - name: theme-adhar
         configMap:
           name: keycloak-theme-adhar
@@ -195,6 +248,19 @@ data:
     # adhar-controlplane gateway and listen plain HTTP.
     proxy-headers=xforwarded
     http-enabled=true
+
+    # In-cluster HTTPS (T6-8, R-12) BESIDE the http listener above: the edge and
+    # every client that has not moved keep http 8080. Keycloak re-reads the
+    # files hourly, inside cert-manager's 30-day renewal window.
+    https-port=8443
+    https-certificate-file=/etc/adhar/keycloak-tls/tls.crt
+    https-certificate-key-file=/etc/adhar/keycloak-tls/tls.key
+    https-certificates-reload-period=1h
+    # The management interface (9000: probes and the ServiceMonitor, all plain
+    # http) INHERITS the main interface's HTTPS by default once HTTPS is
+    # configured (http-management-scheme=inherited, Keycloak 26.8.2) — and every
+    # probe would then fail on a TLS port. Keep it http.
+    http-management-scheme=http
 
     # Hostname v2 (Keycloak 26): a single absolute frontend URL (replaces the v1
     # hostname/hostname-port/hostname-strict keys). Keycloak owns its subdomain,

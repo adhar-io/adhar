@@ -97,6 +97,10 @@ type Event struct {
 	// this event. Not a CloudEvents attribute by name, but an extension, so it
 	// survives a round trip through any conformant consumer.
 	Correlation string `json:"adharcorrelationid,omitempty"`
+
+	// The workflow engine of an `io.adhar.workflow.*` event — EngineArgo or
+	// EngineTemporal (design 0029 §11.6). Empty on every other domain.
+	Engine string `json:"engine,omitempty"`
 }
 
 // Validate reports whether the event carries what the specification REQUIRES.

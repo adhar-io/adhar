@@ -50,6 +50,7 @@ spec:
               command: ["sh", "-c", "pg_isready -U penpot -d penpot"]
             initialDelaySeconds: 10
             periodSeconds: 10
+            timeoutSeconds: 5
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
@@ -109,6 +110,7 @@ spec:
               command: ["sh", "-c", "valkey-cli ping"]
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 5
           volumeMounts:
             - name: data
               mountPath: /data

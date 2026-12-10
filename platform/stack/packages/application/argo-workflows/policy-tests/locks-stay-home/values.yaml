@@ -1,0 +1,20 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: locks-stay-home
+namespaceSelector:
+  - name: shop-dev
+    labels:
+      kubernetes.io/metadata.name: shop-dev
+      adhar.io/plane: workload
+      adhar.io/tier: dev
+  - name: shop
+    labels:
+      kubernetes.io/metadata.name: shop
+      adhar.io/plane: workload
+  - name: sandbox
+    labels:
+      kubernetes.io/metadata.name: sandbox
+  - name: adhar-system
+    labels:
+      kubernetes.io/metadata.name: adhar-system

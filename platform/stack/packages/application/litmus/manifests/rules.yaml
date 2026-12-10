@@ -1,0 +1,48 @@
+# Game-day alerts on the chaos sweeper (design 0026 §8.5, G1-6).
+#
+# The sweeper runs in the adhar controller manager (platform/controllers/chaos)
+# and counts what it stopped in adhar_chaos_sweeper_stopped_total{kind, by}:
+#   kind  engine | workflow
+#   by    sweeper  an engine whose run was gone, finished, or had outlived its
+#                  fault + 5 min (a STRANDED fault: something that should have
+#                  reverted it did not)
+#         lever    the safety lever was engaged (expected; not alerted on)
+# The manager's metrics reach Mimir through Alloy's annotated_pods scrape and
+# the in-cluster Prometheus never sees them (see the manager Deployment), so
+# this rule is labelled for the Mimir ruler like the batch observer's gauges
+# (observability/mimir/manifests/batch-app-alerts.yaml). Platform tenant only:
+# the sweeper is a platform component, not an organisation's.
+# Every aggregation keeps `cluster`, which the loader pins every selector to.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: adhar-chaos-sweeper
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  labels:
+    adhar.io/rules-target: mimir
+    adhar.io/component: gameday
+    app.kubernetes.io/name: litmus
+    app.kubernetes.io/part-of: adhar
+spec:
+  groups:
+    - name: adhar.gameday.sweeper
+      rules:
+        - alert: GameDayStrandedFaultStopped
+          expr: |
+            sum by (cluster) (increase(adhar_chaos_sweeper_stopped_total{kind="engine", by="sweeper"}[10m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: The chaos sweeper stopped a stranded game-day fault
+            description: >-
+              The controller manager's chaos sweeper stopped {{ $value | humanize }}
+              game-day ChaosEngine(s) in the last 10 minutes whose run was gone,
+              had finished, or had outlived its fault. Something that should have
+              reverted the fault (the run's guard, its revert step or its exit
+              handler) did not. Read the io.adhar.resilience.fault.reverted events
+              (`adhar events tail --topic adhar.resilience`, by=sweeper) and the
+              run's report (`adhar gameday status`).
+            runbook_url: https://github.com/adhar-io/adhar/blob/main/docs/GAMEDAYS.md#the-sweeper

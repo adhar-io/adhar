@@ -7,8 +7,8 @@
 #
 # Phases add their files here as `<name>.yaml.tmpl` (rendered at seed time with
 # the platform image, so step code and control plane are one release):
-#   adhar-steps          approval, http-check, wait-healthy, k6-load, run-gameday (W2/G2)
-#   adhar-gameday-steps  the vetted game-day step library (G1)
+#   adhar-steps          approval, http-check, wait-healthy, k6-load (W2), durable-run (T5)
+#   adhar-gameday-steps  the vetted game-day step library (G1) and run-gameday (G2)
 #   adhar-batch-steps    start a BatchJob run and wait for it (0025 D10)
 # and list the RENDERED name below. Only Argo CD writes ClusterWorkflowTemplates
 # (policy adhar-cwt-platform-only).
@@ -17,3 +17,4 @@ kind: Kustomization
 resources:
   - adhar-steps.yaml
   - adhar-batch-steps.yaml
+  - adhar-gameday-steps.yaml

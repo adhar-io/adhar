@@ -1,0 +1,38 @@
+# The platform's chaos settings: the SAFETY LEVER and the game-day caps
+# (docs/design/0026 §8.5, docs/GAMEDAYS.md#the-safety-lever).
+#
+# Git ships the defaults; the DATA is runtime state. The console
+# (PUT /api/gamedays/safety, permission chaosSafetyLever) and
+# `adhar gameday safety engage|release` write it as the person, so it is in the
+# litmus Application's ignoreDifferences (/data, both ApplicationSets) and Argo
+# CD's self-heal never releases an engaged lever
+# (TestChaosSettingsAreNotSelfHealed).
+#
+# Readers, every one of which treats a missing or unreadable ConfigMap as
+# ENGAGED (fail closed): the Kyverno policy adhar-chaosengine-guardrails (no new
+# engines from non-platform identities), every game-day guard (aborts its run
+# within 5 s), the preflight and fault steps (refuse), the manager's chaos
+# sweeper (stops every game-day engine and Workflow within 60 s), and the
+# resilience runner (skips chaos). Keys:
+#   safetyLever              engaged | released
+#   reason, by, at           why, who (set by the console/CLI, never typed), RFC 3339
+#   allowProductionGameDays  "true" lets an APPROVED, attended plan aim at a prod tier (D-14)
+#   maxRunMinutes            the longest plan the composition renders
+#   maxConcurrentGameDays    running game-day Workflows per cluster (preflight)
+#   blackouts                JSON [{"from","to","reason"}], RFC 3339 with an offset
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adhar-chaos-settings
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: litmus, adhar.io/component: chaos}
+  annotations: {argocd.argoproj.io/sync-wave: "2"}
+data:
+  safetyLever: released
+  reason: ""
+  by: ""
+  at: ""
+  allowProductionGameDays: "false"
+  maxRunMinutes: "240"
+  maxConcurrentGameDays: "3"
+  blackouts: "[]"

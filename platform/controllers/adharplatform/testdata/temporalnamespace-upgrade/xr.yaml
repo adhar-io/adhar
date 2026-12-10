@@ -1,0 +1,27 @@
+# A TemporalNamespace as the Project composition composes it for shop's dev
+# environment (crossplane render fixture; temporal_interpreter_versioning_test.go, the release 0.1.76 upgrading an interpreter of 0.1.75).
+apiVersion: platform.adhar.io/v1alpha1
+kind: TemporalNamespace
+metadata:
+  name: shop-temporal-dev
+  namespace: adhar-system
+  uid: 7d2c0c1e-0000-4000-8000-00000000tn01
+  ownerReferences:
+    - apiVersion: platform.adhar.io/v1alpha1
+      kind: Project
+      name: shop
+      uid: 1f0e5a2b-1111-4222-8333-444455556666
+      controller: true
+      blockOwnerDeletion: true
+spec:
+  parameters:
+    namespace: shop-dev
+    project: shop
+    projectUID: 1f0e5a2b-1111-4222-8333-444455556666
+    organisation: acme
+    team: web
+    environment: dev
+    tier: dev
+    access: admin
+    approverGroups: []
+    interpreter: auto

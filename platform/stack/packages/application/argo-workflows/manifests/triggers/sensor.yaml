@@ -1,0 +1,302 @@
+# The platform-event relay, part 2: hand every event to argo-server's event
+# API IN THE NAMESPACE IT CONCERNS (docs/design/0026 §7.3), where a team's
+# WorkflowEventBindings with discriminator `adhar-bus` decide what it starts:
+#
+#   POST http://argo-server.adhar-system.svc:2746/api/v1/events/<ns>/adhar-bus
+#     <ns>   the CloudEvent extension `adharproject` — the project's home
+#            namespace — when it is a valid namespace name; otherwise
+#            adhar-system, where only the platform's own bindings live
+#     body   the CloudEvent, untouched, so a binding selects on `payload.type`,
+#            `payload.subject`, `payload.data.…`
+#     X-Adhar-Event-Id   the CloudEvent id; argo-server passes `X-` headers to
+#            bindings as metadata, so a template that must not run twice keys
+#            on `metadata["x-adhar-event-id"][0]`
+#     Authorization      the relay ServiceAccount's token (rbac.yaml)
+#
+# The URL is set per event by a trigger PARAMETER (`dest: url`), which an HTTP
+# trigger applies to its own spec before sending (argo-events v1.9.11
+# pkg/sensors/triggers/http/http.go ApplyResourceParameters). The namespace is
+# checked against the DNS-label alphabet in the template itself, so no event
+# can steer the path anywhere but a namespace's event endpoint.
+#
+# A tenant never sees an event about another project: the path is the event's
+# own project, and tenants own no Sensors (D-18). Delivery is at least once
+# (consumer groups, the bus's transactions and the retry below); argo-server
+# answers 503 when its queue is full, which the retry absorbs.
+#
+# One trigger per dependency, because a trigger's parameters name the
+# dependency they read and an OR condition leaves the others empty.
+# TestTheRelayForwardsEveryTopicTheSameWay keeps the six identical.
+apiVersion: argoproj.io/v1alpha1
+kind: Sensor
+metadata:
+  name: adhar-workflow-relay
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: triggers
+  annotations:
+    argocd.argoproj.io/sync-wave: "20"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  eventBusName: default
+  replicas: 1
+  template:
+    container:
+      resources:
+        requests: {cpu: 10m, memory: 64Mi}
+        limits: {memory: 256Mi}
+  dependencies:
+    - name: delivery
+      eventSourceName: adhar-platform-bus
+      eventName: delivery
+      filters:
+        # Only the platform's CloudEvents: anything else on the topic is not an
+        # event a binding was written against.
+        data:
+          - path: body.type
+            type: string
+            value: ['^io\.adhar\.[a-z]+\..+$']
+    - name: platform
+      eventSourceName: adhar-platform-bus
+      eventName: platform
+      filters:
+        # Only the platform's CloudEvents: anything else on the topic is not an
+        # event a binding was written against.
+        data:
+          - path: body.type
+            type: string
+            value: ['^io\.adhar\.[a-z]+\..+$']
+    - name: tenancy
+      eventSourceName: adhar-platform-bus
+      eventName: tenancy
+      filters:
+        # Only the platform's CloudEvents: anything else on the topic is not an
+        # event a binding was written against.
+        data:
+          - path: body.type
+            type: string
+            value: ['^io\.adhar\.[a-z]+\..+$']
+    - name: workflow
+      eventSourceName: adhar-platform-bus
+      eventName: workflow
+      filters:
+        # Only the platform's CloudEvents: anything else on the topic is not an
+        # event a binding was written against.
+        data:
+          - path: body.type
+            type: string
+            value: ['^io\.adhar\.[a-z]+\..+$']
+    - name: resilience
+      eventSourceName: adhar-platform-bus
+      eventName: resilience
+      filters:
+        # Only the platform's CloudEvents: anything else on the topic is not an
+        # event a binding was written against.
+        data:
+          - path: body.type
+            type: string
+            value: ['^io\.adhar\.[a-z]+\..+$']
+    - name: batch
+      eventSourceName: adhar-platform-bus
+      eventName: batch
+      filters:
+        # Only the platform's CloudEvents: anything else on the topic is not an
+        # event a binding was written against.
+        data:
+          - path: body.type
+            type: string
+            value: ['^io\.adhar\.[a-z]+\..+$']
+  triggers:
+    - template:
+        name: forward-delivery
+        conditions: delivery
+        http:
+          url: http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/adhar-system/adhar-bus
+          method: POST
+          timeout: 10
+          headers:
+            Content-Type: application/json
+          secureHeaders:
+            - name: Authorization
+              valueFrom:
+                secretKeyRef: {name: adhar-workflow-relay-bearer, key: authorization}
+          dynamicHeaders:
+            - src: {dependencyName: delivery, dataKey: body.id}
+              dest: X-Adhar-Event-Id
+          payload:
+            - src: {dependencyName: delivery, dataKey: body}
+              dest: ""
+          parameters:
+            - src:
+                dependencyName: delivery
+                dataTemplate: '{{ $ns := "" }}{{ if kindIs "map" .Input.body }}{{ if kindIs "string" .Input.body.adharproject }}{{ $ns = .Input.body.adharproject }}{{ end }}{{ end }}http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/{{ if regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ns }}{{ $ns }}{{ else }}adhar-system{{ end }}/adhar-bus'
+              dest: url
+      retryStrategy:
+        steps: 6
+        duration: 2s
+        factor: 2
+        jitter: 0.2
+      policy:
+        status:
+          allow: [200]
+    - template:
+        name: forward-platform
+        conditions: platform
+        http:
+          url: http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/adhar-system/adhar-bus
+          method: POST
+          timeout: 10
+          headers:
+            Content-Type: application/json
+          secureHeaders:
+            - name: Authorization
+              valueFrom:
+                secretKeyRef: {name: adhar-workflow-relay-bearer, key: authorization}
+          dynamicHeaders:
+            - src: {dependencyName: platform, dataKey: body.id}
+              dest: X-Adhar-Event-Id
+          payload:
+            - src: {dependencyName: platform, dataKey: body}
+              dest: ""
+          parameters:
+            - src:
+                dependencyName: platform
+                dataTemplate: '{{ $ns := "" }}{{ if kindIs "map" .Input.body }}{{ if kindIs "string" .Input.body.adharproject }}{{ $ns = .Input.body.adharproject }}{{ end }}{{ end }}http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/{{ if regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ns }}{{ $ns }}{{ else }}adhar-system{{ end }}/adhar-bus'
+              dest: url
+      retryStrategy:
+        steps: 6
+        duration: 2s
+        factor: 2
+        jitter: 0.2
+      policy:
+        status:
+          allow: [200]
+    - template:
+        name: forward-tenancy
+        conditions: tenancy
+        http:
+          url: http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/adhar-system/adhar-bus
+          method: POST
+          timeout: 10
+          headers:
+            Content-Type: application/json
+          secureHeaders:
+            - name: Authorization
+              valueFrom:
+                secretKeyRef: {name: adhar-workflow-relay-bearer, key: authorization}
+          dynamicHeaders:
+            - src: {dependencyName: tenancy, dataKey: body.id}
+              dest: X-Adhar-Event-Id
+          payload:
+            - src: {dependencyName: tenancy, dataKey: body}
+              dest: ""
+          parameters:
+            - src:
+                dependencyName: tenancy
+                dataTemplate: '{{ $ns := "" }}{{ if kindIs "map" .Input.body }}{{ if kindIs "string" .Input.body.adharproject }}{{ $ns = .Input.body.adharproject }}{{ end }}{{ end }}http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/{{ if regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ns }}{{ $ns }}{{ else }}adhar-system{{ end }}/adhar-bus'
+              dest: url
+      retryStrategy:
+        steps: 6
+        duration: 2s
+        factor: 2
+        jitter: 0.2
+      policy:
+        status:
+          allow: [200]
+    - template:
+        name: forward-workflow
+        conditions: workflow
+        http:
+          url: http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/adhar-system/adhar-bus
+          method: POST
+          timeout: 10
+          headers:
+            Content-Type: application/json
+          secureHeaders:
+            - name: Authorization
+              valueFrom:
+                secretKeyRef: {name: adhar-workflow-relay-bearer, key: authorization}
+          dynamicHeaders:
+            - src: {dependencyName: workflow, dataKey: body.id}
+              dest: X-Adhar-Event-Id
+          payload:
+            - src: {dependencyName: workflow, dataKey: body}
+              dest: ""
+          parameters:
+            - src:
+                dependencyName: workflow
+                dataTemplate: '{{ $ns := "" }}{{ if kindIs "map" .Input.body }}{{ if kindIs "string" .Input.body.adharproject }}{{ $ns = .Input.body.adharproject }}{{ end }}{{ end }}http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/{{ if regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ns }}{{ $ns }}{{ else }}adhar-system{{ end }}/adhar-bus'
+              dest: url
+      retryStrategy:
+        steps: 6
+        duration: 2s
+        factor: 2
+        jitter: 0.2
+      policy:
+        status:
+          allow: [200]
+    - template:
+        name: forward-resilience
+        conditions: resilience
+        http:
+          url: http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/adhar-system/adhar-bus
+          method: POST
+          timeout: 10
+          headers:
+            Content-Type: application/json
+          secureHeaders:
+            - name: Authorization
+              valueFrom:
+                secretKeyRef: {name: adhar-workflow-relay-bearer, key: authorization}
+          dynamicHeaders:
+            - src: {dependencyName: resilience, dataKey: body.id}
+              dest: X-Adhar-Event-Id
+          payload:
+            - src: {dependencyName: resilience, dataKey: body}
+              dest: ""
+          parameters:
+            - src:
+                dependencyName: resilience
+                dataTemplate: '{{ $ns := "" }}{{ if kindIs "map" .Input.body }}{{ if kindIs "string" .Input.body.adharproject }}{{ $ns = .Input.body.adharproject }}{{ end }}{{ end }}http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/{{ if regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ns }}{{ $ns }}{{ else }}adhar-system{{ end }}/adhar-bus'
+              dest: url
+      retryStrategy:
+        steps: 6
+        duration: 2s
+        factor: 2
+        jitter: 0.2
+      policy:
+        status:
+          allow: [200]
+    - template:
+        name: forward-batch
+        conditions: batch
+        http:
+          url: http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/adhar-system/adhar-bus
+          method: POST
+          timeout: 10
+          headers:
+            Content-Type: application/json
+          secureHeaders:
+            - name: Authorization
+              valueFrom:
+                secretKeyRef: {name: adhar-workflow-relay-bearer, key: authorization}
+          dynamicHeaders:
+            - src: {dependencyName: batch, dataKey: body.id}
+              dest: X-Adhar-Event-Id
+          payload:
+            - src: {dependencyName: batch, dataKey: body}
+              dest: ""
+          parameters:
+            - src:
+                dependencyName: batch
+                dataTemplate: '{{ $ns := "" }}{{ if kindIs "map" .Input.body }}{{ if kindIs "string" .Input.body.adharproject }}{{ $ns = .Input.body.adharproject }}{{ end }}{{ end }}http://argo-server.adhar-system.svc.cluster.local:2746/api/v1/events/{{ if regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ns }}{{ $ns }}{{ else }}adhar-system{{ end }}/adhar-bus'
+              dest: url
+      retryStrategy:
+        steps: 6
+        duration: 2s
+        factor: 2
+        jitter: 0.2
+      policy:
+        status:
+          allow: [200]

@@ -202,7 +202,8 @@ spec:
                {"builtIn":1,"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"hide":true,"iconColor":"rgba(0, 211, 255, 1)","name":"Annotations & Alerts","type":"dashboard"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"blue","name":"Deploys","expr":"(time() - max(kube_replicaset_created{namespace=\"$env\",replicaset=~\"__APP__-[a-z0-9]{6,10}\"})) < 60","step":"30s","titleFormat":"New version rolled out","textFormat":"A new ReplicaSet of __APP__ (Kargo promotion or rollout)"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"purple","name":"Argo CD syncs","expr":"sum by (phase) (increase(argocd_app_sync_total{name=\"__ARGO_APP__${env:text}\"}[2m])) > 0","step":"1m","titleFormat":"Argo CD sync","textFormat":"{{phase}}"},
-               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""}
+               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""},
+               {"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"iconColor":"orange","name":"Game days","target":{"type":"tags","tags":["gameday","__APP__"],"matchAny":false,"limit":100}}
               ]
              },
              "templating":{
@@ -319,7 +320,8 @@ spec:
                {"builtIn":1,"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"hide":true,"iconColor":"rgba(0, 211, 255, 1)","name":"Annotations & Alerts","type":"dashboard"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"blue","name":"Deploys","expr":"(time() - max(kube_replicaset_created{namespace=\"$env\",replicaset=~\"__APP__-[a-z0-9]{6,10}\"})) < 60","step":"30s","titleFormat":"New version rolled out","textFormat":"A new ReplicaSet of __APP__ (Kargo promotion or rollout)"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"purple","name":"Argo CD syncs","expr":"sum by (phase) (increase(argocd_app_sync_total{name=\"__ARGO_APP__${env:text}\"}[2m])) > 0","step":"1m","titleFormat":"Argo CD sync","textFormat":"{{phase}}"},
-               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""}
+               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""},
+               {"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"iconColor":"orange","name":"Game days","target":{"type":"tags","tags":["gameday","__APP__"],"matchAny":false,"limit":100}}
               ]
              },
              "templating":{
@@ -413,7 +415,8 @@ spec:
                {"builtIn":1,"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"hide":true,"iconColor":"rgba(0, 211, 255, 1)","name":"Annotations & Alerts","type":"dashboard"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"blue","name":"Deploys","expr":"(time() - max(kube_replicaset_created{namespace=\"$env\",replicaset=~\"__APP__-[a-z0-9]{6,10}\"})) < 60","step":"30s","titleFormat":"New version rolled out","textFormat":"A new ReplicaSet of __APP__ (Kargo promotion or rollout)"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"purple","name":"Argo CD syncs","expr":"sum by (phase) (increase(argocd_app_sync_total{name=\"__ARGO_APP__${env:text}\"}[2m])) > 0","step":"1m","titleFormat":"Argo CD sync","textFormat":"{{phase}}"},
-               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""}
+               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""},
+               {"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"iconColor":"orange","name":"Game days","target":{"type":"tags","tags":["gameday","__APP__"],"matchAny":false,"limit":100}}
               ]
              },
              "templating":{
@@ -525,7 +528,8 @@ spec:
                {"builtIn":1,"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"hide":true,"iconColor":"rgba(0, 211, 255, 1)","name":"Annotations & Alerts","type":"dashboard"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"blue","name":"Deploys","expr":"(time() - max(kube_replicaset_created{namespace=\"$env\",replicaset=~\"__APP__-[a-z0-9]{6,10}\"})) < 60","step":"30s","titleFormat":"New version rolled out","textFormat":"A new ReplicaSet of __APP__ (Kargo promotion or rollout)"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"purple","name":"Argo CD syncs","expr":"sum by (phase) (increase(argocd_app_sync_total{name=\"__ARGO_APP__${env:text}\"}[2m])) > 0","step":"1m","titleFormat":"Argo CD sync","textFormat":"{{phase}}"},
-               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""}
+               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""},
+               {"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"iconColor":"orange","name":"Game days","target":{"type":"tags","tags":["gameday","__APP__"],"matchAny":false,"limit":100}}
               ]
              },
              "templating":{
@@ -663,7 +667,8 @@ spec:
                {"builtIn":1,"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"hide":true,"iconColor":"rgba(0, 211, 255, 1)","name":"Annotations & Alerts","type":"dashboard"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"blue","name":"Deploys","expr":"(time() - max(kube_replicaset_created{namespace=\"$env\",replicaset=~\"__APP__-[a-z0-9]{6,10}\"})) < 60","step":"30s","titleFormat":"New version rolled out","textFormat":"A new ReplicaSet of __APP__ (Kargo promotion or rollout)"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"purple","name":"Argo CD syncs","expr":"sum by (phase) (increase(argocd_app_sync_total{name=\"__ARGO_APP__${env:text}\"}[2m])) > 0","step":"1m","titleFormat":"Argo CD sync","textFormat":"{{phase}}"},
-               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""}
+               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""},
+               {"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"iconColor":"orange","name":"Game days","target":{"type":"tags","tags":["gameday","__APP__"],"matchAny":false,"limit":100}}
               ]
              },
              "templating":{
@@ -735,7 +740,8 @@ spec:
                {"builtIn":1,"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"hide":true,"iconColor":"rgba(0, 211, 255, 1)","name":"Annotations & Alerts","type":"dashboard"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"blue","name":"Deploys","expr":"(time() - max(kube_replicaset_created{namespace=\"$env\",replicaset=~\"__APP__-[a-z0-9]{6,10}\"})) < 60","step":"30s","titleFormat":"New version rolled out","textFormat":"A new ReplicaSet of __APP__ (Kargo promotion or rollout)"},
                {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"purple","name":"Argo CD syncs","expr":"sum by (phase) (increase(argocd_app_sync_total{name=\"__ARGO_APP__${env:text}\"}[2m])) > 0","step":"1m","titleFormat":"Argo CD sync","textFormat":"{{phase}}"},
-               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""}
+               {"datasource":{"type":"prometheus","uid":"prometheus"},"enable":true,"iconColor":"red","name":"Restarts","expr":"sum(increase(kube_pod_container_status_restarts_total{namespace=\"$env\",pod=~\"__POD_RE__\",container!=\"\"}[2m])) > 0","step":"1m","titleFormat":"Container restarted","textFormat":""},
+               {"datasource":{"type":"grafana","uid":"-- Grafana --"},"enable":true,"iconColor":"orange","name":"Game days","target":{"type":"tags","tags":["gameday","__APP__"],"matchAny":false,"limit":100}}
               ]
              },
              "templating":{

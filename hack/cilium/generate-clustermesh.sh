@@ -72,4 +72,9 @@ header = re.sub(r'the Cilium \d+\.\d+\.\d+ Helm chart', f'the Cilium {version} H
 open(out, 'w').write(header + ('\n---\n'.join(keep)) + '\n')
 print(f"wrote {out}: {len(keep)} clustermesh-apiserver objects")
 PY
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoBootstrapProbeShipsAOneSecondTimeout). Idempotent.
+python3 "$HACK_DIR/../probe-timeouts.py" --seconds 5 "$OUT"
 echo "Cluster Mesh apiserver manifest regenerated ($CILIUM_VERSION)."

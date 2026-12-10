@@ -336,6 +336,119 @@ configs:
     # (Ported into values for v3.6.1: until then the checks below existed only as
     # hand-edits of the generated install manifests, and every regeneration
     # would have dropped them.)
+    # Health for resource kinds ArgoCD cannot assess on its own.
+    #
+    # A sync wave does not complete until every resource in it reports Healthy, and
+    # for a custom resource with no built-in check ArgoCD reports Unknown — which
+    # never becomes Healthy. The wave then blocks FOREVER, and every later wave with
+    # it, on a resource that is perfectly fine.
+    #
+    # Measured on Azure, 2026-10-04: the keycloak Application sat at
+    #   waiting for healthy state of gateway.networking.k8s.io/HTTPRoute/keycloak
+    # while that route was Accepted=True, ResolvedRefs=True, resolving to the live
+    # gateway and answering HTTP 302 over a valid certificate. Because the wave never
+    # completed, Keycloak's wave-20 config Job was never created, so the
+    # `keycloak-clients` Secret was never written — and that Secret gates ~12
+    # consumer ExternalSecrets and 9 oauth2-proxy rollouts. One unassessable route
+    # held the platform's entire SSO estate Degraded.
+    #
+    # Each check below asserts what the resource itself considers correct, never a
+    # blanket "Healthy": a real failure must still surface.
+
+    # HTTPRoute is healthy once the gateway has Accepted it and its backendRefs
+    # resolve. Both are reported per parent gateway, so every parent must agree.
+    resource.customizations.health.gateway.networking.k8s.io_HTTPRoute: |
+      local hs = {}
+      if obj.status == nil or obj.status.parents == nil or #obj.status.parents == 0 then
+        hs.status = "Progressing"
+        hs.message = "Waiting for a gateway to report on this route"
+        return hs
+      end
+      for _, parent in ipairs(obj.status.parents) do
+        if parent.conditions == nil then
+          hs.status = "Progressing"
+          hs.message = "Waiting for parent conditions"
+          return hs
+        end
+        local accepted, resolved = false, false
+        for _, c in ipairs(parent.conditions) do
+          if c.type == "Accepted" then
+            if c.status == "False" then
+              hs.status = "Degraded"
+              hs.message = "Not accepted: " .. (c.message or c.reason or "")
+              return hs
+            end
+            accepted = c.status == "True"
+          end
+          if c.type == "ResolvedRefs" then
+            if c.status == "False" then
+              hs.status = "Degraded"
+              hs.message = "Unresolved backendRefs: " .. (c.message or c.reason or "")
+              return hs
+            end
+            resolved = c.status == "True"
+          end
+        end
+        if not (accepted and resolved) then
+          hs.status = "Progressing"
+          hs.message = "Waiting to be accepted and resolved"
+          return hs
+        end
+      end
+      hs.status = "Healthy"
+      hs.message = "Accepted and backendRefs resolved"
+      return hs
+
+    # Grant/GRPCRoute/TLSRoute/TCPRoute share HTTPRoute's status shape; Gateway
+    # itself reports Programmed rather than Accepted (see the separate check).
+    resource.customizations.health.gateway.networking.k8s.io_Gateway: |
+      local hs = {}
+      if obj.status == nil or obj.status.conditions == nil then
+        hs.status = "Progressing"
+        hs.message = "Waiting for the gateway controller"
+        return hs
+      end
+      for _, c in ipairs(obj.status.conditions) do
+        if c.type == "Programmed" then
+          if c.status == "True" then
+            hs.status = "Healthy"
+            hs.message = "Programmed"
+            return hs
+          end
+          hs.status = "Progressing"
+          hs.message = c.message or c.reason or "Not programmed"
+          return hs
+        end
+      end
+      hs.status = "Progressing"
+      hs.message = "No Programmed condition yet"
+      return hs
+
+    # External Secrets generators are declarative inputs, not workloads: they have
+    # no status subresource at all and nothing about them ever becomes ready. A
+    # generator that is malformed fails at the ExternalSecret that references it,
+    # which IS assessed, so reporting Healthy here loses no signal.
+    resource.customizations.health.generators.external-secrets.io_Password: |
+      local hs = {}
+      hs.status = "Healthy"
+      hs.message = "Generator configuration (no runtime state)"
+      return hs
+    resource.customizations.health.generators.external-secrets.io_UUID: |
+      local hs = {}
+      hs.status = "Healthy"
+      hs.message = "Generator configuration (no runtime state)"
+      return hs
+    resource.customizations.health.generators.external-secrets.io_Webhook: |
+      local hs = {}
+      hs.status = "Healthy"
+      hs.message = "Generator configuration (no runtime state)"
+      return hs
+    resource.customizations.health.generators.external-secrets.io_Grafana: |
+      local hs = {}
+      hs.status = "Healthy"
+      hs.message = "Generator configuration (no runtime state)"
+      return hs
+
     # Tekton PipelineRun health: without it ArgoCD treats a PipelineRun as Healthy
     # the moment it is created, so hook waves cannot sequence releases and the
     # UI cannot show a running/failed pipeline.
@@ -874,6 +987,50 @@ configs:
       health_status.status = "Progressing"
       if ready ~= nil then
         health_status.message = obj.status.message or ready.message or ready.reason or "downloading or loading the model"
+      else
+        health_status.message = "Waiting for a Ready condition"
+      end
+      return health_status
+    resource.customizations.health.platform.adhar.io_GameDay: |
+      health_status = {}
+      -- Crossplane composite (compositions/gameday/argo.yaml, design 0026 §8):
+      -- the Database check, plus the plan's own verdict. PlanValid=False means
+      -- validation BLOCKED the plan (a scenario the catalogue does not offer,
+      -- production without approval, a blast radius over the limit), so no
+      -- WorkflowTemplate is composed and the XR can still read Ready. That will
+      -- not resolve on its own, so it is Degraded with the first blocking reason,
+      -- not Healthy and not Progressing.
+      if obj.status == nil or obj.status.conditions == nil then
+        health_status.status = "Progressing"
+        health_status.message = "Waiting for Crossplane to reconcile the composite"
+        return health_status
+      end
+      local ready = nil
+      local synced = nil
+      local plan = nil
+      for _, c in ipairs(obj.status.conditions) do
+        if c.type == "Ready" then ready = c end
+        if c.type == "Synced" then synced = c end
+        if c.type == "PlanValid" then plan = c end
+      end
+      if synced ~= nil and synced.status == "False" and synced.reason == "ReconcileError" then
+        health_status.status = "Degraded"
+        health_status.message = synced.message or "composition failed to reconcile"
+        return health_status
+      end
+      if plan ~= nil and plan.status == "False" then
+        health_status.status = "Degraded"
+        health_status.message = plan.message or plan.reason or "the game-day plan is blocked"
+        return health_status
+      end
+      if ready ~= nil and ready.status == "True" then
+        health_status.status = "Healthy"
+        health_status.message = (plan ~= nil and plan.message) or obj.status.message or "composed resources are ready"
+        return health_status
+      end
+      health_status.status = "Progressing"
+      if ready ~= nil then
+        health_status.message = obj.status.message or ready.message or ready.reason or "composing"
       else
         health_status.message = "Waiting for a Ready condition"
       end

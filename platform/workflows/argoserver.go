@@ -352,7 +352,30 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("argo-server answered %d: %s", e.Status, e.Message)
 }
 
+// SendEvent posts payload to argo-server's event endpoint for namespace and
+// discriminator, exactly as a webhook sender or the platform relay would:
+// argo-server evaluates the namespace's WorkflowEventBindings and submits what
+// matches AS THE BEARER (the client's token). headers are sent as given; only
+// `X-` headers reach a binding, as metadata. The endpoint is asynchronous: 200
+// means queued, and a full queue answers 503.
+func (a *ArgoServer) SendEvent(ctx context.Context, namespace, discriminator string, payload []byte, headers map[string]string) error {
+	if errs := validation.IsDNS1123Label(namespace); len(errs) > 0 {
+		return fmt.Errorf("namespace %q: %s", namespace, strings.Join(errs, "; "))
+	}
+	if discriminator == "" || strings.ContainsAny(discriminator, "/?#%") {
+		return fmt.Errorf("discriminator %q is not a path segment", discriminator)
+	}
+	if !json.Valid(payload) {
+		return errors.New("the event payload is not JSON")
+	}
+	return a.doHeaders(ctx, http.MethodPost, EventPath(namespace, discriminator), json.RawMessage(payload), nil, headers)
+}
+
 func (a *ArgoServer) do(ctx context.Context, method, path string, body, out interface{}) error {
+	return a.doHeaders(ctx, method, path, body, out, nil)
+}
+
+func (a *ArgoServer) doHeaders(ctx context.Context, method, path string, body, out interface{}, headers map[string]string) error {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -368,6 +391,9 @@ func (a *ArgoServer) do(ctx context.Context, method, path string, body, out inte
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	resp, err := a.http.Do(req)
 	if err != nil {

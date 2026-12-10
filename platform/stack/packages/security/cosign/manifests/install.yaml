@@ -1367,6 +1367,7 @@ spec:
             httpHeaders:
             - name: k-kubelet-probe
               value: "webhook"
+          timeoutSeconds: 3
         readinessProbe:
           failureThreshold: 6
           initialDelaySeconds: 20
@@ -1378,6 +1379,7 @@ spec:
             httpHeaders:
             - name: k-kubelet-probe
               value: "webhook"
+          timeoutSeconds: 3
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

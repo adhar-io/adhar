@@ -131,3 +131,22 @@ func TestBatchLedgerStatusOfNamesOneExecution(t *testing.T) {
 		t.Errorf("StatusOf: %q %q %q", l.StatusOf(3), l.StatusOf(4), l.StatusOf(5))
 	}
 }
+
+// On a cloud node the kill runs from a node pod and finds the process from
+// /proc; it must name the container, refuse anything but containerd, and
+// signal only when exactly one process matches.
+func TestTheNodePodKillTargetsExactlyTheContainersProcess(t *testing.T) {
+	id := strings.Repeat("ab12", 16)
+	script, err := NodePodKillScript("containerd://" + id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{id, "containerd-shim", `[ "$#" -eq 1 ]`, `[ "$1" -gt 1 ]`, `kill -9 "$1"`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the node-pod kill script lacks %q:\n%s", want, script)
+		}
+	}
+	if _, err := NodePodKillScript("docker://" + id); err == nil {
+		t.Error("a non-containerd container id was accepted")
+	}
+}

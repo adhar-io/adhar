@@ -56,6 +56,14 @@ rules:
   - apiGroups: ["argoproj.io"]
     resources: ["applications", "appprojects"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Game days (design 0026 §5.6, G1): the GameDay composition emits the plan's
+  # WorkflowTemplate and, for an unattended schedule, its CronWorkflow directly in
+  # the XR's namespace (W4 trigger bindings ride the same grant). Kyverno #9
+  # (adhar-gameday-templates-crossplane-only) makes Crossplane the ONLY writer of
+  # a game-day template, so this grant is what lets a plan run at all.
+  - apiGroups: ["argoproj.io"]
+    resources: ["workflowtemplates", "cronworkflows", "workfloweventbindings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["kafka.strimzi.io"]
     resources: ["kafkas", "kafkas/status", "kafkatopics", "kafkanodepools"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

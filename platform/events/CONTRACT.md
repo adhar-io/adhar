@@ -48,8 +48,10 @@ The bridge has no authentication of its own, so its reach is its boundary:
   RBAC-gated on `services/proxy`) — no tenant pod.
 - **Kafka.** The bridge is KafkaUser `adhar-events-bridge` on the authenticated
   `scram` listener (9094). Its ACLs name the topics of `Topics` (taxonomy.go)
-  LITERALLY, plus consumer groups `adhar-` (readers name theirs `adhar-cli-<n>`
-  and `adhar-console-<n>`); a request for any other topic — a tenant's — is
+  LITERALLY, plus the consumer-group prefixes `adhar-cli-` and `adhar-console-`
+  (readers name theirs `adhar-cli-<n>` and `adhar-console-<n>`; a group named
+  anything else is refused, which keeps bridge readers out of the Argo Events
+  Sensors' `adhar-system-<sensor>` groups); a request for any other topic — a tenant's — is
   refused by the broker (`Not authorized to access topics`). A new domain topic
   must therefore be declared in `events-bus.yaml` AND granted in `users.yaml`;
   `TestThePlatformKafkaUsersHoldOnlyTheirOwnGrants` fails until both name it.
@@ -79,6 +81,10 @@ validating consumer would reject the whole event):
 `adharorganisation`, `adharteam`, `adharproject`, `adharenvironment`,
 `adharplane`, `adharcorrelationid`.
 
+`engine` (`argo` or `temporal`) is carried by `adhar.workflow` events only and
+names the workflow engine that ran the thing the event is about; it sits beside
+the `adhar*` extensions as a top-level attribute, not inside `data`.
+
 `adharcorrelationid` is what makes the stream answerable: every event from one
 reconcile, request or agent run carries the same one, so "what happened during
 the reconcile that failed at 10:04" is a filter rather than a guess from
@@ -99,6 +105,8 @@ ordering — splitting a domain across topics throws away the order between
 | `adhar.delivery` | GitOps, packages, pipelines | 14 days |
 | `adhar.ai` | agent runs | 3 days |
 | `adhar.batch` | the runs of BatchJobs: requested, started, ended, lost; holds, missed slots, deadlines | 90 days |
+| `adhar.workflow` | workflow runs, approvals and published templates, for both engines | 14 days |
+| `adhar.resilience` | game days, checkpoints, faults, reports and the safety lever — evidence, so kept long | 90 days |
 
 Retention is declared per topic rather than inherited. The cluster has
 `auto.create.topics.enable: true`, so publishing to an undeclared topic
@@ -166,6 +174,30 @@ not yet succeeded; negative once passed) and
 for the deadline being forecast). Both are labelled `k8s_namespace_name`,
 `adhar_batch_job`, `adhar_application`, `adhar_environment`, `adhar_team` and
 `business_date`, the hierarchy again from the namespace.
+
+## The `adhar.workflow` and `adhar.resilience` domains
+
+Declared on 2026-12-10 (design 0026 §7.5). The console publishes most of them;
+the taxonomy in `taxonomy.go` is still the contract.
+
+| Type | Subject | `data` |
+|---|---|---|
+| `io.adhar.workflow.run.{started,succeeded,failed,errored,stopped,cancelled,terminated}` | `<ns>/<workflow>` | `{template, trigger: manual\|cron\|event\|resubmit, submitter, durationSeconds?}` |
+| `io.adhar.workflow.approval.{requested,decided}` | `<ns>/<workflow>/<nodeId>` | `{question, approvers}` / `{decision, approver}` |
+| `io.adhar.workflow.template.published` | `<repo>:<path>` | `{home, pr?, commit?, publisher}` |
+| `io.adhar.resilience.gameday.{scheduled,started,aborted,completed}` | `<ns>/<plan>` | `{run, environment, verdict?, reason?}` |
+| `io.adhar.resilience.checkpoint.{requested,decided}` | `<ns>/<run>/<checkpoint>` | `{question}` / `{decision, by}` |
+| `io.adhar.resilience.fault.{injected,reverted}` | `<env-ns>/<engine>` | `{scenario, app, by: step\|sweeper\|lever}` |
+| `io.adhar.resilience.report.finalized` | `<ns>/<run>` | `{verdict, score}` |
+| `io.adhar.resilience.safetylever.{engaged,released}` | `platform` | `{reason, by}` |
+
+**Events start workflows.** The `argo-workflows-triggers` element relays the
+`delivery`, `platform`, `tenancy`, `workflow`, `resilience` and `batch` topics
+to argo-server's event endpoint (`/api/v1/events/<adharproject>/adhar-bus`), so
+a team's `WorkflowEventBinding` with discriminator `adhar-bus` starts a run
+from an event about its own project; an event with no valid `adharproject`
+reaches only `adhar-system`. Delivery is at least once: a template that must not
+run twice keys on `X-Adhar-Event-Id`, the event's `id`. See docs/WORKFLOWS.md.
 
 ## The rule that matters most
 

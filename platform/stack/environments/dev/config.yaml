@@ -114,6 +114,14 @@ packages:
     namespace: adhar-system
     category: application
     manifestPath: application/argo-events
+  # The Argo Events bus is the shared `adhar-kafka` (SCRAM KafkaUser
+  # adhar-argo-events, topics `_adhar-argo-events*`): without kafka-operator
+  # the EventBus never connects and argo-events stays Degraded.
+  - name: kafka-operator
+    enabled: true
+    namespace: adhar-system
+    category: data
+    manifestPath: data/kafka-operator/manifests
   - name: harbor
     enabled: true
     namespace: adhar-system

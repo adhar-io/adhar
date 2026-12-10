@@ -69,7 +69,7 @@ spec:
             {{- $prefix := printf "%s." $org -}}
             {{- $asked := toString (dig "topicName" $name $p) -}}
             {{- $cluster := dig "cluster" "adhar-kafka" $p -}}
-            {{- $eventTopics := list "adhar.platform" "adhar.cluster" "adhar.tenancy" "adhar.delivery" "adhar.ai" "adhar.batch" -}}
+            {{- $eventTopics := list "adhar.platform" "adhar.cluster" "adhar.tenancy" "adhar.delivery" "adhar.ai" "adhar.batch" "adhar.workflow" "adhar.resilience" -}}
             {{- $topic := $asked -}}
             {{- /* Judged only once the namespace is known (the function's second call): on
                    the first the organisation is still the parameter's, and refusing then

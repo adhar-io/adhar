@@ -173,6 +173,7 @@ spec:
               port: http
             periodSeconds: 15
             failureThreshold: 120     # up to 30 minutes for a cold model pull
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /health

@@ -1,0 +1,98 @@
+{
+  "run": "gameday-checkout-dependency-failures-x7k2p",
+  "plan": "checkout-dependency-failures",
+  "project": "shop",
+  "organisation": "acme",
+  "team": "payments",
+  "environment": "test",
+  "namespace": "shop-test",
+  "generation": 3,
+  "verdict": "Failed",
+  "score": 67,
+  "scoreParts": [
+    {
+      "name": "hypotheses",
+      "weight": 40,
+      "value": 0.5,
+      "applies": true,
+      "why": "blast-weighted share of hypotheses that held"
+    },
+    {
+      "name": "detection",
+      "weight": 20,
+      "value": 0,
+      "applies": false,
+      "why": "expected alerts fired in their window, -0.1 per unexpected critical page"
+    },
+    {
+      "name": "recovery",
+      "weight": 20,
+      "value": 1,
+      "applies": true,
+      "why": "share of faults recovered within their objective"
+    },
+    {
+      "name": "slo-impact",
+      "weight": 10,
+      "value": 0,
+      "applies": false,
+      "why": "1 when the error budget consumed is within the allowance, linear to 0 at twice it"
+    },
+    {
+      "name": "process",
+      "weight": 10,
+      "value": 0,
+      "applies": false,
+      "why": "decided by the console at finalize"
+    }
+  ],
+  "startedAt": "2026-12-10T10:00:00Z",
+  "finishedAt": "2026-12-10T10:20:00Z",
+  "stages": [
+    {
+      "name": "lose-a-replica",
+      "verdict": "Pass",
+      "recoverySeconds": 42
+    },
+    {
+      "name": "slow-network",
+      "verdict": "Fail",
+      "recoverySeconds": 180
+    }
+  ],
+  "faults": [
+    {
+      "stage": "lose-a-replica",
+      "index": 0,
+      "scenario": "pod-delete-one",
+      "fault": "pod-delete",
+      "app": "checkout",
+      "blast": "low",
+      "engine": "e1",
+      "verdict": "Pass",
+      "probeSuccess": "100",
+      "recoverySeconds": 42,
+      "recoveryWithin": 60
+    },
+    {
+      "stage": "slow-network",
+      "index": 0,
+      "scenario": "net-latency",
+      "fault": "pod-network-latency",
+      "app": "checkout",
+      "blast": "low",
+      "engine": "e2",
+      "verdict": "Fail",
+      "probeSuccess": "40",
+      "recoverySeconds": 180
+    }
+  ],
+  "checkpoints": [
+    {
+      "stage": "slow-network",
+      "decision": "proceed",
+      "approver": "bob",
+      "note": "held"
+    }
+  ]
+}

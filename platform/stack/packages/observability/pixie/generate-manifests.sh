@@ -25,3 +25,8 @@ helm template --namespace adhar-system pixie pixie/pixie-chart \
   --set deployKey="" \
   --set clusterName="adhar" \
   --set cloudAddr="withpixie.ai:443" >>${INSTALL_YAML}
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 5 "${INSTALL_YAML}"

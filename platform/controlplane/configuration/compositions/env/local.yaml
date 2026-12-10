@@ -432,6 +432,305 @@ spec:
                       {{- range $k, $v := $wfLabels }}
                       {{ $k }}: {{ $v | quote }}
                       {{- end }}
+            {{- /* Memoization (design 0026 W5). A step with
+                   `memoize: {key: …, cache: {configMap: {name: adhar-workflow-memo}}}`
+                   reuses an earlier result instead of running again. The controller
+                   keeps the cache in a ConfigMap of the workflow's namespace, but its
+                   ClusterRole only READS ConfigMaps, so each namespace gets the one
+                   cache ConfigMap (labelled configmap-type Cache, which v4 requires
+                   before it trusts an entry) and a Role that lets the controller
+                   update exactly that ConfigMap. Created once and never updated
+                   (managementPolicies without Update): the controller writes its
+                   entries into it, and a reconcile must not wipe them. */}}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-memo-cache
+            spec:
+              managementPolicies: ["Observe", "Create", "Delete"]
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: adhar-workflow-memo
+                    namespace: {{ $name }}
+                    labels:
+                      workflows.argoproj.io/configmap-type: Cache
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-memo-role
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: Role
+                  metadata:
+                    name: adhar-workflow-memo
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  rules:
+                    - apiGroups: [""]
+                      resources: [configmaps]
+                      resourceNames: [adhar-workflow-memo]
+                      verbs: [get, update, patch]
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-memo-rolebinding
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: adhar-workflow-memo
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-workflow-memo }
+                  subjects:
+                    - { kind: ServiceAccount, name: argo, namespace: adhar-system }
+            {{- /* Artifacts (design 0026 W5, D-12). A step's output artifacts go to this
+                   environment's OWN bucket, `<org>.<namespace>.workflows` on RustFS, as
+                   the ORGANISATION's object-store identity — RustFS user `org-<org>`,
+                   whose policy reaches only buckets `<org>.*` (compositions/organisation)
+                   — never the store's root. So another organisation's workflows cannot
+                   read these artifacts, and this one's cannot read theirs. (Inside one
+                   organisation every team holds the same identity: the boundary is the
+                   organisation, as for every other tenant credential.)
+                     Bucket                 an XR, composed beside this Environment, so
+                                            the Bucket composition creates it (its Job
+                                            runs in adhar-system) with a quota and an
+                                            expiry; Orphan on delete, as every bucket.
+                                            It never holds the Environment's readiness.
+                     ExternalSecret         the organisation's keys, through ITS store
+                                            tenant-<org>, into this namespace;
+                     artifact-repositories  the namespace's default repository, which
+                                            Argo resolves before the controller-wide one
+                                            (there is none, D-12). The keys are mounted
+                                            into the step pod as volumes; nothing in the
+                                            namespace needs RBAC on Secrets. */}}
+            {{- $artBucket := printf "%s.%s.workflows" $org $name -}}
+            {{- if gt (len $artBucket) 63 }}{{ $artBucket = printf "%s.wf-%s" $org (trunc 16 (sha256sum $name)) }}{{ end -}}
+            {{- $artXR := printf "%s-workflow-artifacts" $name -}}
+            {{- if gt (len $artXR) 63 }}{{ $artXR = printf "wf-artifacts-%s" (trunc 16 (sha256sum $name)) }}{{ end -}}
+            {{- $artCreds := "adhar-workflow-artifacts" }}
+            ---
+            apiVersion: platform.adhar.io/v1alpha1
+            kind: Bucket
+            metadata:
+              name: {{ $artXR | quote }}
+              namespace: {{ $xr.metadata.namespace | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-artifacts-bucket
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $wfLabels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            spec:
+              parameters:
+                bucketName: {{ $artBucket | quote }}
+                quotaGB: 10
+                expireAfterDays: 30
+                versioning: false
+                organisation: {{ $org | quote }}
+                team: {{ $team | quote }}
+                {{- if $project }}
+                project: {{ $project | quote }}
+                {{- end }}
+                environment: {{ $env | quote }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-artifacts-credentials
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: external-secrets.io/v1
+                  kind: ExternalSecret
+                  metadata:
+                    name: {{ $artCreds }}
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  spec:
+                    refreshInterval: 1h
+                    secretStoreRef: { kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }} }
+                    target:
+                      name: {{ $artCreds }}
+                      creationPolicy: Owner
+                    data:
+                      - secretKey: accessKey
+                        remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: s3AccessKey }
+                      - secretKey: secretKey
+                        remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: s3SecretKey }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-artifact-repositories
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: artifact-repositories
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                    annotations:
+                      workflows.argoproj.io/default-artifact-repository: workflow-artifacts
+                  data:
+                    workflow-artifacts: |
+                      archiveLogs: false
+                      s3:
+                        endpoint: rustfs.adhar-system.svc.cluster.local:9000
+                        bucket: {{ $artBucket }}
+                        region: us-east-1
+                        insecure: true
+                        addressingStyle: path
+                        accessKeySecret:
+                          name: {{ $artCreds }}
+                          key: accessKey
+                        secretKeySecret:
+                          name: {{ $artCreds }}
+                          key: secretKey
+                        keyFormat: {{ "{{workflow.name}}/{{pod.name}}" | quote }}
+            {{- /* The native Argo UI for the team, in THIS namespace (design 0026 W5, SSO
+                   namespace delegation; application/argo-workflows sso.yaml has the whole
+                   picture). argo-server, signed in through Keycloak, acts with the token of
+                   the highest-precedence account here whose rule matches the person's
+                   groups, when it beats their platform-wide account:
+                     argo-sso-team-operator  org admins, and the team where its access is
+                                             admin or edit; Argo kinds, pods, logs and
+                                             the artifact Secret (adhar-argo-team-operator)
+                     argo-sso-team-viewer    the team; read only (adhar-argo-viewer)
+                   Never more than the Kubernetes access the same groups already hold
+                   here. The rules are expr over the session's groups; org and team are
+                   checked to be plain slugs before they are written into one. */}}
+            {{- $slug := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" -}}
+            {{- if and (regexMatch $slug (toString $org)) (regexMatch $slug (toString $team)) -}}
+            {{- $teamGroup := printf "ws-team-%s.%s" $org $team -}}
+            {{- $opRule := printf "'org-%s-admin' in groups" $org -}}
+            {{- if or (eq $access "admin") (eq $access "edit") }}{{ $opRule = printf "%s || '%s' in groups" $opRule $teamGroup }}{{ end -}}
+            {{- range $sso := list (dict "sa" "argo-sso-team-operator" "rule" $opRule "precedence" "6" "role" "adhar-argo-team-operator") (dict "sa" "argo-sso-team-viewer" "rule" (printf "'%s' in groups" $teamGroup) "precedence" "1" "role" "adhar-argo-viewer") }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $sso.sa }}
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: {{ $sso.sa }}
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                    annotations:
+                      workflows.argoproj.io/rbac-rule: {{ $sso.rule | quote }}
+                      workflows.argoproj.io/rbac-rule-precedence: {{ $sso.precedence | quote }}
+                  automountServiceAccountToken: false
+            ---
+            # argo-server reads `<account>.service-account-token` (SSO RBAC since
+            # Kubernetes 1.24); it grants only what the account holds here.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "%s-token" $sso.sa }}
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: Secret
+                  type: kubernetes.io/service-account-token
+                  metadata:
+                    name: {{ printf "%s.service-account-token" $sso.sa }}
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                    annotations:
+                      kubernetes.io/service-account.name: {{ $sso.sa }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "%s-binding" $sso.sa }}
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: {{ $sso.sa }}
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $wfLabels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $sso.role }} }
+                  subjects:
+                    - { kind: ServiceAccount, name: {{ $sso.sa }}, namespace: {{ $name }} }
+            {{- end }}
+            {{- end }}
             {{- end }}
             ---
             # What the Dapr block below reads from the cluster: whether Dapr runs

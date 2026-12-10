@@ -1,0 +1,262 @@
+# Admission requests for policy adhar-workflow-locks-stay-home
+# (manifests/platform/policies.yaml #10, W5 database locks).
+#
+# ── Allowed: locks in the workflow's own namespace ──────────────────────────────
+# A database semaphore and a database mutex with no namespace: `shop-dev/deploys`.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: own-db-locks, namespace: shop-dev}
+spec:
+  entrypoint: main
+  synchronization:
+    semaphores: [{database: {key: deploys}}]
+    mutexes: [{name: release, database: true}]
+  templates:
+    - name: main
+      synchronization:
+        mutexes: [{name: migrate, database: true}]
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# Naming its own namespace explicitly, and a ConfigMap semaphore at home.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: own-namespace-named, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      synchronization:
+        semaphores:
+          - {database: {key: deploys}, namespace: shop-dev}
+          - {configMapKeyRef: {name: limits, key: builds}, namespace: ""}
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# A run of a saved template carries no locks of its own.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: from-template, namespace: shop-dev}
+spec:
+  workflowTemplateRef: {name: own-db-locks}
+---
+# A schedule whose workflowSpec locks at home.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: nightly-at-home, namespace: shop-dev}
+spec:
+  schedules: ["0 2 * * *"]
+  workflowSpec:
+    entrypoint: main
+    synchronization:
+      mutexes: [{name: nightly, database: true}]
+    templates:
+      - name: main
+        container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# ── Refused: a lock in another namespace ────────────────────────────────────────
+# The workflow-level database semaphore of another team.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: other-team-semaphore, namespace: shop-dev}
+spec:
+  entrypoint: main
+  synchronization:
+    semaphores: [{database: {key: deploys}, namespace: payments-prod}]
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# The platform's game-day mutex, held from a team's template: one game day per
+# environment would be blocked by whoever held it.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: platform-mutex, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      synchronization:
+        mutexes: [{name: chaos-payments-test, namespace: adhar-system}]
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# A ConfigMap semaphore read from another namespace.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: foreign-configmap, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templateDefaults:
+    synchronization:
+      semaphores: [{configMapKeyRef: {name: limits, key: builds}, namespace: payments-dev}]
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# A namespace chosen at run time: Argo substitutes parameters into the lock.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: templated-namespace, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      inputs:
+        parameters: [{name: ns}]
+      synchronization:
+        mutexes: [{name: release, database: true, namespace: "{{inputs.parameters.ns}}"}]
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# Inside an inline DAG task two levels down.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: inline-foreign, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: outer
+            inline:
+              steps:
+                - - name: inner
+                    inline:
+                      synchronization:
+                        semaphores: [{database: {key: deploys}, namespace: payments-prod}]
+                      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# A schedule reaching into another namespace.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: nightly-foreign, namespace: shop-dev}
+spec:
+  schedules: ["0 2 * * *"]
+  workflowSpec:
+    entrypoint: main
+    synchronization:
+      mutexes: [{name: nightly, database: true, namespace: payments-dev}]
+    templates:
+      - name: main
+        container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# An inline (drafted) Workflow in a namespace that is not a workload namespace.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: inline-run-foreign, namespace: sandbox}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      synchronization:
+        semaphores: [{database: {key: deploys}, namespace: shop-dev}]
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# Inline templates five levels deep cannot be checked, and are refused.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: too-deep, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: l1
+            inline:
+              dag:
+                tasks:
+                  - name: l2
+                    inline:
+                      dag:
+                        tasks:
+                          - name: l3
+                            inline:
+                              dag:
+                                tasks:
+                                  - name: l4
+                                    inline:
+                                      dag:
+                                        tasks:
+                                          - name: l5
+                                            inline:
+                                              container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# Four levels is checked, and allowed when the locks stay home.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: four-deep-at-home, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: l1
+            inline:
+              dag:
+                tasks:
+                  - name: l2
+                    inline:
+                      dag:
+                        tasks:
+                          - name: l3
+                            inline:
+                              dag:
+                                tasks:
+                                  - name: l4
+                                    inline:
+                                      synchronization:
+                                        mutexes: [{name: deepest, database: true}]
+                                      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# Four levels with a foreign lock at the deepest level.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: four-deep-foreign, namespace: shop-dev}
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: l1
+            inline:
+              dag:
+                tasks:
+                  - name: l2
+                    inline:
+                      dag:
+                        tasks:
+                          - name: l3
+                            inline:
+                              dag:
+                                tasks:
+                                  - name: l4
+                                    inline:
+                                      synchronization:
+                                        mutexes: [{name: deepest, database: true, namespace: payments-prod}]
+                                      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# ── Not checked ─────────────────────────────────────────────────────────────────
+# The platform namespace shares locks across its own packages.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: platform-shared, namespace: adhar-system}
+spec:
+  entrypoint: main
+  synchronization:
+    mutexes: [{name: chaos-shop-test, namespace: adhar-system}]
+  templates:
+    - name: main
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}
+---
+# The GameDay composition's template (written by Crossplane).
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: gameday-checkout, namespace: shop}
+spec:
+  entrypoint: gameday
+  synchronization:
+    mutexes: [{name: chaos-shop-test, namespace: adhar-system}]
+  templates:
+    - name: gameday
+      container: {image: docker.io/library/busybox:1.36, command: [sh, -c, "true"]}

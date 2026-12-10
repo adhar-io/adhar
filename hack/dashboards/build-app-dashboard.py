@@ -69,6 +69,17 @@ import json
 import os
 import sys
 
+# LogQL fragments used inside f-string expressions. Python before 3.12 refuses a
+# backslash there, and macOS ships 3.9, so they are named here instead of quoted
+# inline (TestGeneratedDashboardsAreUpToDate runs this script with the host's python3).
+_STATUS_5XX = ' | status=~"5.."'
+_STATUS_4XX = ' | status=~"4.."'
+_STATUS_404 = ' | status="404"'
+_ERROR_LOGGERS = ' | detected_level=~"error|fatal|warn" | json logger | __error__=""'
+_JSON_MESSAGE = ' | json message | __error__=""'
+_PROM_5XX = 'status=~"5.."'
+
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 COMPOSITION = os.path.join(ROOT, "platform", "controlplane", "configuration", "compositions", "apps", "argocd-multienv.yaml")
 BEGIN = "{{- /* BEGIN GENERATED APP DASHBOARD (hack/dashboards/build-app-dashboard.py) */ -}}"
@@ -713,14 +724,14 @@ def served_by_nginx(b):
          "static bundle and /runtime-config.json; API calls are in Browser Network.", ds=LOKI, unit="reqps", decimals=2, w=8,
          no_value=NO_NGINX, overrides=[co("200", GREEN), co("304", BLUE), co("404", AMBER), co("500", RED), co("502", RED)])
     b.ts("4xx / 5xx Share", [
-        (f'(sum({nginx(rate_, " | status=~\"5..\"")}) or {total} * 0) / {total}', "5xx"),
-        (f'(sum({nginx(rate_, " | status=~\"4..\"")}) or {total} * 0) / {total}', "4xx")],
+        (f'(sum({nginx(rate_, _STATUS_5XX)}) or {total} * 0) / {total}', "5xx"),
+        (f'(sum({nginx(rate_, _STATUS_4XX)}) or {total} * 0) / {total}', "4xx")],
         "Share of served requests answered 4xx (a missing asset or a stale bundle hash) and 5xx.", ds=LOKI,
         unit="percentunit", decimals=2, w=8, no_value=NO_NGINX, overrides=[co("5xx", RED), co("4xx", AMBER)])
     b.ts("Bytes Served", [(f'sum({nginx(lambda r: f"sum_over_time({r})", " | unwrap bytes")})', "bytes")],
          "Response bytes per interval: a jump after a release is a bundle that grew.", ds=LOKI, unit="decbytes", decimals=1,
          w=8, draw="bars", no_value=NO_NGINX)
-    b.table("Not Found (404) Paths", [(f'topk(15, sum by (path) {nginx(cnt, " | status=\"404\"", "$__range")})', "Count")],
+    b.table("Not Found (404) Paths", [(f'topk(15, sum by (path) {nginx(cnt, _STATUS_404, "$__range")})', "Count")],
             "Paths answered 404: broken links, or browsers asking for assets of a bundle that is no longer deployed.",
             w=12, ds=LOKI, rename={"path": "Path"}, sort=("Count", True), no_value="No 404s")
     b.table("Top Paths", [(f'topk(15, sum by (path) {nginx(cnt, "", "$__range")})', "Requests")],
@@ -809,14 +820,14 @@ def overview_server_red(b, generic, w=3, prefix=""):
         p95 = [(quantile(0.95), "", PROM), (otlp_quantile(0.95), "", MIMIR)]
         left = [("1 - (" + ratio('status=~"5.."', window="$__range") + ") / (1 - $slo)", "", PROM),
                 ("1 - (" + otlp_ratio("5..", window="$__range") + ") / (1 - $slo)", "", MIMIR)]
-        burn = [(f"({ratio('status=~\"5..\"', window='1h')}) / (1 - $slo)", "", PROM),
+        burn = [(f"({ratio(_PROM_5XX, window='1h')}) / (1 - $slo)", "", PROM),
                 (f"({otlp_ratio('5..', window='1h')}) / (1 - $slo)", "", MIMIR)]
     else:
         rps = [(rate("http_server_requests_seconds_count", HTTP), "")]
         err = [(ratio('status=~"5.."'), "")]
         p95 = [(quantile(0.95), "")]
         left = [("1 - (" + ratio('status=~"5.."', window="$__range") + ") / (1 - $slo)", "")]
-        burn = [(f"({ratio('status=~\"5..\"', window='1h')}) / (1 - $slo)", "")]
+        burn = [(f"({ratio(_PROM_5XX, window='1h')}) / (1 - $slo)", "")]
     b.stat(f"{prefix}Requests / s", rps, "Request rate (probe and metrics endpoints excluded).", unit="reqps", decimals=2,
            no_value="—", graph=True, color_mode="value", w=w)
     # Idle, these have nothing to divide or rank: "No requests", not NaN and not a blank dash.
@@ -848,10 +859,10 @@ def overview(b, kind):
                "Share of the page's fetch/XHR calls answered 4xx/5xx (cross-origin calls without Timing-Allow-Origin report no status and count as success).",
                ds=LOKI, unit="percentunit", decimals=2, no_value="—", th=steps((None, GREEN), (0.01, AMBER), (0.05, RED)))
         served = lambda extra: f'sum({nginx(lambda r: f"count_over_time({r})", extra, "$__range")})'
-        b.stat("Served 5xx", f'({served(" | status=~\"5..\"")} or vector(0)) / {served("")}',
+        b.stat("Served 5xx", f'({served(_STATUS_5XX)} or vector(0)) / {served("")}',
                "Share of requests the pod's nginx answered 5xx (access log, probes excluded).", ds=LOKI, unit="percentunit",
                decimals=2, no_value="—", th=steps((None, GREEN), (0.001, AMBER), (0.01, RED)))
-        b.stat("Served 4xx", f'({served(" | status=~\"4..\"")} or vector(0)) / {served("")}',
+        b.stat("Served 4xx", f'({served(_STATUS_4XX)} or vector(0)) / {served("")}',
                "Share of requests the pod's nginx answered 4xx: missing assets, often a stale bundle after a release.",
                ds=LOKI, unit="percentunit", decimals=2, no_value="—", th=steps((None, GREEN), (0.02, AMBER), (0.1, RED)))
         for name in ("LCP", "INP", "CLS", "FCP", "TTFB"):     # 21 + 3 → 24, then 12
@@ -907,8 +918,8 @@ def golden_signals_scraped(b, title="Golden Signals (RED)", collapsed=False, no_
         "Per route (method + URI template), current values.", h=8, rename={"method": "Method", "uri": "Route"},
         units=ROUTE_UNITS, sort=("Req/s", True), no_value=no_http)
     b.ts("Error Budget Burn Rate", [
-        (f"({ratio('status=~\"5..\"', window='1h')}) / (1 - $slo)", "1h"),
-        (f"({ratio('status=~\"5..\"', window='6h')}) / (1 - $slo)", "6h")],
+        (f"({ratio(_PROM_5XX, window='1h')}) / (1 - $slo)", "1h"),
+        (f"({ratio(_PROM_5XX, window='6h')}) / (1 - $slo)", "6h")],
         "Multi-window burn rate against the $slo objective. Both windows above 14.4 = page now; above 6 = ticket; below 1 = within budget.",
         decimals=1, no_value=no_http, w=8, th=steps((None, GREEN), (1, AMBER), (6, ORANGE), (14.4, RED)),
         overrides=[co("1h", RED), co("6h", AMBER)])
@@ -974,8 +985,8 @@ def golden_signals_generic(b):
             legend="{{route}}", th=steps((None, GREEN), (0.5, AMBER), (1, RED)), unit="s", ds=MIMIR,
             no_value=f"No OTLP-reported requests {IDLE}", w=12, h=8)
     b.ts("Error Budget Burn Rate", [
-        (f"({ratio('status=~\"5..\"', window='1h')}) / (1 - $slo)", "1h", PROM),
-        (f"({ratio('status=~\"5..\"', window='6h')}) / (1 - $slo)", "6h", PROM),
+        (f"({ratio(_PROM_5XX, window='1h')}) / (1 - $slo)", "1h", PROM),
+        (f"({ratio(_PROM_5XX, window='6h')}) / (1 - $slo)", "6h", PROM),
         (f"({otlp_ratio('5..', window='1h')}) / (1 - $slo)", "1h", MIMIR),
         (f"({otlp_ratio('5..', window='6h')}) / (1 - $slo)", "6h", MIMIR)],
         "Multi-window burn rate against the $slo objective. Both windows above 14.4 = page now; above 6 = ticket; below 1 = within budget.",
@@ -1280,10 +1291,10 @@ def logs_section(b, kind):
          "pod's state; errors in db/cache/events point below the app.", ds=LOKI, decimals=0, draw="bars", stack=True, w=12,
          no_value="No error lines")
     if kind in ("backend-jvm", "batch-jvm", "temporal-jvm"):
-        b.table("Top Error Loggers", [(f'topk(10, sum by (logger) {logq(cnt, " | detected_level=~\"error|fatal|warn\" | json logger | __error__=\"\"", "$__range", sel=APP_ONLY)})', "Lines")],
+        b.table("Top Error Loggers", [(f'topk(10, sum by (logger) {logq(cnt, _ERROR_LOGGERS, "$__range", sel=APP_ONLY)})', "Lines")],
                 "The classes logging the most warnings and errors (adhar-kit's JSON 'logger' field).", w=12, ds=LOKI,
                 rename={"logger": "Logger"}, sort=("Lines", True), no_value="No warnings or errors")
-        b.table("Top Error Messages", [(f'topk(10, sum by (message) {logq(cnt, errors + " | json message | __error__=\"\"", "$__range", sel=APP_ONLY)})', "Lines")],
+        b.table("Top Error Messages", [(f'topk(10, sum by (message) {logq(cnt, errors + _JSON_MESSAGE, "$__range", sel=APP_ONLY)})', "Lines")],
                 "The most frequent error messages (JSON 'message' field).", w=12, ds=LOKI, rename={"message": "Message"},
                 sort=("Lines", True), no_value="No error lines")
     p = b.logs("Logs", f'{APP_LOGS} |~ "(?i)$search"',
@@ -1758,6 +1769,12 @@ def dashboard(kind):
             {"datasource": PROM, "enable": True, "iconColor": "red", "name": "Restarts",
              "expr": f'sum(increase(kube_pod_container_status_restarts_total{{{ENV},pod=~"__POD_RE__",container!=""}}[2m])) > 0',
              "step": "1m", "titleFormat": "Container restarted", "textFormat": ""},
+            # Game days (design 0026 §8.8): the console's recorder writes one Grafana
+            # annotation per run window and per fault, tagged `gameday` plus the
+            # target application (apps/console/app/server/gamedays/recorder.ts
+            # annotationsFor). Both tags must match, so only THIS app's game days show.
+            {"datasource": {"type": "grafana", "uid": "-- Grafana --"}, "enable": True, "iconColor": "orange",
+             "name": "Game days", "target": {"type": "tags", "tags": ["gameday", "__APP__"], "matchAny": False, "limit": 100}},
         ]},
         "templating": {"list": variables},
         "panels": panels(kind),

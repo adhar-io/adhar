@@ -49,6 +49,45 @@ spec:
           annotations:
             summary: "Temporal {{ $labels.service_name }} sees {{ $value | humanize }} database errors per second"
             description: "The server's calls to temporal-db are failing. Runs slow down and retry; sustained errors stop them. Check the CNPG cluster temporal-db (instances, failover, volume) before the server."
+        # R-6, T6-11: token-size.yaml computes every person's Temporal token from
+        # what its claim is built from and FAILS its hourly Job when one is over
+        # the limit (or its inputs cannot be read). No component on the path
+        # publishes a token's size, so the CronJob's last success is the signal;
+        # the second arm covers a check that has never succeeded.
+        - alert: TemporalTokenSizeCheckFailing
+          expr: >-
+            (time() - max(kube_cronjob_status_last_successful_time{namespace="adhar-system", cronjob="temporal-token-size"})) > 3 * 3600
+            or
+            ((time() - max(kube_cronjob_created{namespace="adhar-system", cronjob="temporal-token-size"})) > 3 * 3600
+              unless max(kube_cronjob_status_last_successful_time{namespace="adhar-system", cronjob="temporal-token-size"}))
+          labels: {severity: warning, source: temporal}
+          annotations:
+            summary: "The Temporal token-size check has not passed for 3 hours"
+            description: "Either a person's Temporal token is estimated over the header limit (MAX_TOKEN_BYTES, 8 KiB) — they will be refused on every Temporal page with nothing in a log saying why — or the check cannot read its inputs. `kubectl -n adhar-system logs job/$(kubectl -n adhar-system get jobs -l app.kubernetes.io/component=temporal-token-size --sort-by=.metadata.creationTimestamp -o name | tail -1 | cut -d/ -f2)`: lines starting OVER name the people and their entry counts. Remedy for a large claim: fewer team memberships for that person, or the custom authorizer (R-3) — never raising a proxy limit blindly."
+    - name: adhar.delivery.temporal.interpreter
+      rules:
+        # What wakes a sleeping interpreter for a NEW request (D-40, V-28): the
+        # TemporalNamespace composition's KEDA trigger reads this per Kubernetes
+        # namespace. A request is pending while it has no phase or phase Pending;
+        # kube-state-metrics publishes one *_info series per object with the phase
+        # as a label (observability/kube-prometheus custom-resource-state.yaml), and
+        # a phase that is absent is an EMPTY label, which `=~"|Pending"` matches.
+        # Accepted runs are not pending: their timers and steps wake the interpreter
+        # through the task-queue backlog.
+        - record: adhar_durable_requests_pending
+          expr: >-
+            sum by (namespace) ({__name__=~"kube_durable(run|approval|runaction)_info", phase=~"|Pending"})
+        # §4.5, T5-1: a schedule fired and the start activity refused it — the
+        # definition no longer declares it, no longer validates, or is gone. The
+        # interpreter's counter is labelled with the tenant namespace, which the
+        # interpreter PodMonitor moves to temporal_namespace.
+        - alert: DurableScheduleDefinitionChanged
+          expr: >-
+            sum by (temporal_namespace, schedule, reason) (increase(adhar_durable_schedule_starts_refused_total[15m])) > 0
+          labels: {severity: warning, source: temporal}
+          annotations:
+            summary: "Schedule {{ $labels.schedule }} in {{ $labels.temporal_namespace }} fired and was refused ({{ $labels.reason }})"
+            description: "A durable schedule fired and its run was refused at start: ProvenanceUnverified means the DurableWorkflow no longer declares the schedule (the interpreter deletes it at its next reconcile, within a minute of waking), InvalidDefinition that the definition no longer validates (its schedules are kept, and keep failing, until it does), NotFound that the DurableWorkflow is gone. `kubectl -n {{ $labels.temporal_namespace }} get durableworkflows` and `adhar workflow lint -f` on the definition; `adhar workflow schedule list --engine temporal -n {{ $labels.temporal_namespace }}`."
     - name: adhar.delivery.temporal.admission
       rules:
         # P5 and P6 fail CLOSED (DEC-4 list). If either webhook is ever registered

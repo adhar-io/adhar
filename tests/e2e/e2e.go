@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -25,13 +26,32 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// KubeContext is the kubeconfig context the suites drive: the local Kind
+// platform by default, or a cloud platform's context (`adhar up` names it
+// after the cluster, e.g. `adhar`) through ADHAR_E2E_KUBE_CONTEXT, which is
+// how the batch suite's live acceptance ran on EKS (design 0025 §15).
+var KubeContext = kubeContextFrom(os.Getenv)
+
+// DefaultKubeContext is the local Kind platform's context.
+const DefaultKubeContext = "kind-adhar"
+
+func kubeContextFrom(getenv func(string) string) string {
+	if c := strings.TrimSpace(getenv("ADHAR_E2E_KUBE_CONTEXT")); c != "" {
+		return c
+	}
+	return DefaultKubeContext
+}
+
+// OnKind reports whether the suites drive the local Kind platform, whose
+// nodes are containers the host can exec into.
+func OnKind() bool { return KubeContext == DefaultKubeContext }
+
 const (
 	// RepoRoot is the repository root relative to the e2e test packages. The
 	// adhar CLI must run from there: `adhar up` resolves platform/stack
 	// relative to the working directory.
 	RepoRoot            = "../../.."
 	AdharBinaryLocation = "./adhar"
-	KubeContext         = "kind-adhar"
 
 	PlatformNamespace = "adhar-system"
 	DefaultPort       = "8443"

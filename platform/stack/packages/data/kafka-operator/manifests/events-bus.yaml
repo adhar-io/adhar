@@ -12,7 +12,7 @@
 # topic is created on first publish — with ONE partition and the broker's
 # default retention. These topics want their own retention (a week of platform
 # history is useful; a week of every agent run is not) and their own partition
-# count, so they are declared. `platform/events/taxonomy.go` lists the same six
+# count, so they are declared. `platform/events/taxonomy.go` lists the same eight
 # and `TestTheEventTopicsAreDeclaredInTheStack` holds the two halves together.
 #
 # Topics are named `adhar.<domain>` and the Go taxonomy derives the topic from
@@ -146,6 +146,51 @@ spec:
     # Ninety days, audit-grade like adhar.tenancy: who ran which business date,
     # and how it ended, is asked about at month and quarter end — long after a
     # run's Job has been deleted by its TTL (seven days) and its history limit.
+    retention.ms: "7776000000"
+    cleanup.policy: delete
+    compression.type: producer
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: adhar.workflow
+  namespace: adhar-system
+  labels:
+    strimzi.io/cluster: adhar-kafka
+    adhar.io/component: events
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  partitions: 3
+  replicas: 1
+  config:
+    # Fourteen days, like the platform's own history: the runs and approvals
+    # of both workflow engines (design 0026 §7.5, design 0029 §11.6). What a
+    # run DID is kept by its engine's archive; this is the stream of its
+    # transitions that bindings and notifications react to.
+    retention.ms: "1209600000"
+    cleanup.policy: delete
+    compression.type: producer
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: adhar.resilience
+  namespace: adhar-system
+  labels:
+    strimzi.io/cluster: adhar-kafka
+    adhar.io/component: events
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  partitions: 3
+  replicas: 1
+  config:
+    # Ninety days: game days, faults and their reports are EVIDENCE (design
+    # 0026 §7.5) — an auditor asks about last quarter's exercise, not last
+    # week's.
     retention.ms: "7776000000"
     cleanup.policy: delete
     compression.type: producer

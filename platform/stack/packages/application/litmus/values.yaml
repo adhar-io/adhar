@@ -23,10 +23,13 @@
 # DEX_* -> OAUTH_* in 3.32 — irrelevant here, because ChaosCenter sign-in goes
 # through the oauth2-proxy in manifests/sso.yaml, never its built-in OIDC.
 #
-# The execution-plane images (operator, runner, exporter) have NO 3.33.0 tag on
-# Docker Hub — upstream's manifest names chaos-operator:3.33.0 all the same and
-# would ImagePullBackOff every new chaos infrastructure — so they stay at
-# 3.31.0, the newest published and what litmus-core/kubernetes-chaos run.
+# The execution-plane images (operator, runner, exporter, go-runner) are 3.33.0
+# since game days G0-3 (2026-12-10): upstream published those tags on Docker Hub
+# on 2026-10-27, after this file first said they did not exist. litmus-core and
+# kubernetes-chaos render them through generate-manifests.sh
+# (EXECUTION_PLANE_VERSION); the three env values below are what a chaos
+# infrastructure enrolled through ChaosCenter would run — which policy refuses
+# anyway (argo-workflows #1, CONFLICTS.md).
 portal:
   frontend:
     image:
@@ -68,18 +71,18 @@ portal:
       imageEnv:
         SUBSCRIBER_IMAGE: "litmusportal-subscriber:3.33.0"
         EVENT_TRACKER_IMAGE: "litmusportal-event-tracker:3.33.0"
-        LITMUS_CHAOS_OPERATOR_IMAGE: "chaos-operator:3.31.0"
-        LITMUS_CHAOS_RUNNER_IMAGE: "chaos-runner:3.31.0"
-        LITMUS_CHAOS_EXPORTER_IMAGE: "chaos-exporter:3.31.0"
+        LITMUS_CHAOS_OPERATOR_IMAGE: "chaos-operator:3.33.0"
+        LITMUS_CHAOS_RUNNER_IMAGE: "chaos-runner:3.33.0"
+        LITMUS_CHAOS_EXPORTER_IMAGE: "chaos-exporter:3.33.0"
       # NOT imageEnv: the chart prefixes the registry onto every imageEnv value.
       genericEnv:
         WORKFLOW_HELPER_IMAGE_VERSION: "3.33.0"
         INFRA_COMPATIBLE_VERSIONS: '["3.33.0"]'
         # The default ChaosHub. Upstream's 3.33.0 manifest names `3.33.x`, a
-        # branch litmuschaos/chaos-charts does not have (checked 2026-10-20), so
-        # the hub would load no faults; v3.31.x exists and matches the 3.31
-        # fault catalogue kubernetes-chaos installs.
-        DEFAULT_HUB_BRANCH_NAME: "v3.31.x"
+        # branch litmuschaos/chaos-charts does not have; `v3.33.x` exists (checked
+        # 2026-12-10; it did not on 2026-10-20) and its fault definitions match
+        # what kubernetes-chaos installs here apart from the 3.33.0 image tags.
+        DEFAULT_HUB_BRANCH_NAME: "v3.33.x"
       # Same 1-second readiness timeout as the frontend; see the note above.
       readinessProbe:
         timeoutSeconds: 10

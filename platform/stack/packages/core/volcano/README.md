@@ -84,6 +84,16 @@ without a gang (design §4.5), with no edit to the `BatchJob`. One that names
 disable this package. In the other order, the composition keeps emitting `schedulerName:
 volcano` for a scheduler that is gone, and every new run stays Pending (design §13 F12).
 
+Disabling this package does not finish while any team leaf queue exists. Argo CD's cascade deletes
+the dashboard, its proxy and the descriptor, then stops at the root queue `adhar-batch`, which
+Volcano's webhook refuses to delete while it has child queues (`DeletionError`, EKS 2026-12-10).
+The Application stays in deletion, and switching the element back on does not cancel that. Delete
+every leaf queue first (`kubectl delete queues.scheduling.volcano.sh <leaf>`; an empty open leaf
+deletes at once). Deleting a Team does NOT remove its leaves: the composition creates them without
+`Delete` on purpose, so a missing CRD cannot wedge the Team. To back out after a wedge, remove the
+Application's `resources-finalizer.argocd.argoproj.io`: the ApplicationSet recreates it and the sync
+restores what was deleted, while the scheduler and the queues stay running throughout.
+
 ## A2.8: what Volcano costs the API server
 
 Recorded here, on the canary, before the package leaves alpha. The control plane is the

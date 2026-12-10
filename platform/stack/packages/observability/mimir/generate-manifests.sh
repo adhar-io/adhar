@@ -70,3 +70,8 @@ PYEOF
 # The observability-tenants reconciler and rules loader (design 0030 §4):
 # manifests/observability-tenants.yaml embeds tenants/reconcile.py.
 bash tenants/render.sh
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 5 "${INSTALL_YAML}"

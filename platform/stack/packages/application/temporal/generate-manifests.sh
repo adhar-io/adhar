@@ -36,7 +36,8 @@ set -euo pipefail
 #     reads OutOfSync).
 #
 # Then it ASSERTS the rendered server config (§5.1 step 4, V-24): shards,
-# authorisation, the bounded permissions regex, the single trusted JWKS, both TLS
+# authorisation, the bounded permissions regex, the single trusted JWKS (HTTPS,
+# with Keycloak's CA added to — never replacing — every server's roots), both TLS
 # blocks with serverName, SQL TLS with the CNPG CA and host verification,
 # archival, and every dynamic-config key. A key the chart silently ignored fails
 # the run, because here a silently ignored key is a security defect.
@@ -231,7 +232,10 @@ def configmap(name):
 cfg = yaml.safe_load(TEMPLATE.sub("TEMPLATED", configmap("temporal-config")["data"]["config_template.yaml"]))
 dyn = yaml.safe_load(configmap("temporal-dynamic-config")["data"]["dynamic_config.yaml"]) or {}
 
-JWKS = ["http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/certs"]
+JWKS = ["https://keycloak.adhar-system.svc.cluster.local:8443/realms/adhar/protocol/openid-connect/certs"]
+# T6-8 (R-12): the JWKS is fetched over HTTPS, verified against Keycloak's
+# in-cluster CA ADDED to the image's roots (SSL_CERT_DIR), never replacing them.
+KEYCLOAK_CA_DIR = "/etc/adhar/keycloak-ca"
 REGEX = r"^(?P<namespace>temporal-system|[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.adhar)?):(?P<role>read|write|admin)$"
 problems = []
 
@@ -310,6 +314,24 @@ for c in jpod["initContainers"]:
     expect(f"schema {c['name']} SQL_TLS_DISABLE_HOST_VERIFICATION", env.get("SQL_TLS_DISABLE_HOST_VERIFICATION"), "false")
     expect(f"schema {c['name']} SQL_TLS_SERVER_NAME", env.get("SQL_TLS_SERVER_NAME"),
            "temporal-db-rw.adhar-system.svc.cluster.local")
+for d in kept:
+    if d["kind"] != "Deployment" or d["metadata"]["name"] == "temporal-web":
+        continue
+    pod = d["spec"]["template"]["spec"]
+    name = d["metadata"]["name"]
+    vols = {v["name"]: v for v in pod.get("volumes") or []}
+    ca = vols.get("keycloak-ca", {}).get("secret") or {}
+    if ca.get("secretName") != "keycloak-internal-ca" or ca.get("optional"):
+        problems.append(f"Deployment/{name}: volume keycloak-ca is not the required Secret keycloak-internal-ca")
+    for c in pod["containers"]:
+        mounts = {m["mountPath"]: m["name"] for m in c.get("volumeMounts") or []}
+        if mounts.get(KEYCLOAK_CA_DIR) != "keycloak-ca":
+            problems.append(f"Deployment/{name} {c['name']}: Keycloak's CA is not mounted at {KEYCLOAK_CA_DIR}")
+        env = {e["name"]: e.get("value") for e in c.get("env") or []}
+        if "SSL_CERT_FILE" in env:
+            problems.append(f"Deployment/{name} {c['name']}: SSL_CERT_FILE replaces the image's roots; add to SSL_CERT_DIR")
+        if KEYCLOAK_CA_DIR not in (env.get("SSL_CERT_DIR") or "").split(":") or "/etc/ssl/certs" not in (env.get("SSL_CERT_DIR") or "").split(":"):
+            problems.append(f"Deployment/{name} {c['name']}: SSL_CERT_DIR {env.get('SSL_CERT_DIR')!r} must list /etc/ssl/certs and {KEYCLOAK_CA_DIR}")
 if problems:
     die("the rendered server config does not say what values.yaml asks for:\n  " + "\n  ".join(problems))
 

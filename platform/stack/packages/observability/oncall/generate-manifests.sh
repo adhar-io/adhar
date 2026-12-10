@@ -20,3 +20,8 @@ python3 post-render.py "${INSTALL_YAML}"
 # (the chart mints new ones on every render, which logs every user out), and
 # `priorityClassName: adhar-node-bound` on the oncall-mariadb StatefulSet.
 # Re-run only with those carried forward; diff against git before committing.
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 5 "${INSTALL_YAML}"

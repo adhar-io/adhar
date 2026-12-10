@@ -1,0 +1,16 @@
+# Abort layer 4 and 5: with the lever ENGAGED the sweeper's stop (an UPDATE
+# keeping engineState stop) is admitted.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: chaosengine-sweeper}
+policies: [../../../manifests/policies.yaml]
+resources: [../sweeper-resources.yaml]
+context: ../engaged.yaml
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [stopping-gameday]
+  operation: UPDATE
+  result: pass

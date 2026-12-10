@@ -74,6 +74,12 @@ var interpreterCmd = &cobra.Command{
 			return err
 		}
 		cfg := durable.ConfigFromEnv(ns)
+		// Pinned Worker Versioning (D-20, T6-4): the composition names the build
+		// and the role; an unset build id is an unversioned worker.
+		ver, err := durable.VersioningFromEnv()
+		if err != nil {
+			return err
+		}
 		canvas, code, err := durable.Dial(ctx, cfg, sdkclient.Options{Logger: sdklog.NewStructuredLogger(log)})
 		if err != nil {
 			return fmt.Errorf("connecting to Temporal: %w", err)
@@ -104,13 +110,25 @@ var interpreterCmd = &cobra.Command{
 			_ = metrics.Shutdown(sctx)
 		}()
 
-		w := durable.NewWorker(a)
+		w := durable.NewVersionedWorker(a, ver)
 		if err := w.Start(); err != nil {
 			return fmt.Errorf("starting the worker: %w", err)
 		}
 		defer w.Stop()
 		ready = true
-		log.Info("interpreter running", "temporalNamespace", durable.CanvasNamespace(ns), "taskQueue", durable.TaskQueue)
+		log.Info("interpreter running", "temporalNamespace", durable.CanvasNamespace(ns), "taskQueue", durable.TaskQueue,
+			"deployment", ver.DeploymentName, "buildId", ver.BuildID, "role", ver.Role)
+		if ver.Promotes() {
+			// Only now that this build polls: new runs start on it from here on,
+			// while runs pinned to a previous build stay with that build's
+			// draining Deployment.
+			go func() { _ = durable.PromoteToCurrent(ctx, canvas, ver, log) }()
+		}
+		if !ver.RunsWatcher() {
+			// A draining build serves the runs pinned to it and nothing else.
+			<-ctx.Done()
+			return nil
+		}
 		return (&durable.Watcher{A: a, Log: log}).Run(ctx)
 	},
 }

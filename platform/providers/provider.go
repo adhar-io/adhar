@@ -591,6 +591,11 @@ func (pm *ProviderManager) ProvisionEnvironment(ctx context.Context, envConfig *
 	if existing := findExistingCluster(ctx, prov, clusterName); existing != nil {
 		logger.Infof("Cluster '%s' already exists (%s, status %s) — reusing it; "+
 			"pass --recreate to build a fresh one", clusterName, existing.ID, existing.Status)
+		if completer, ok := prov.(ExistingClusterCompleter); ok {
+			if err := completer.CompleteExistingCluster(ctx, spec, existing); err != nil {
+				return nil, fmt.Errorf("finishing the existing %s cluster %s: %w", providerType, clusterName, err)
+			}
+		}
 		opts.notify(PhaseClusterReady)
 		return &ProvisionResult{Provider: prov, Cluster: existing, ModelPool: modelPlan}, nil
 	}

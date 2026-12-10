@@ -1,0 +1,15 @@
+# Platform staff may still run a fault with the lever engaged (the lever stops
+# game days and tests; an operator diagnosing the incident is not one).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: chaosengine-lever-platform}
+policies: [../../../manifests/policies.yaml]
+resources: [../resources.yaml]
+context: ../engaged.yaml
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [ok-gameday]
+  result: pass

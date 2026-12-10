@@ -79,6 +79,18 @@ type NodeRemover interface {
 	RemoveWorkerNode(ctx context.Context, clusterID string, nodeName string) error
 }
 
+// ExistingClusterCompleter is a provider whose cluster creation has steps
+// AFTER the cluster object exists (node groups, add-ons). `adhar up` reuses a
+// cluster of the same name instead of building a second one, and that reuse
+// used to skip those steps outright: the first live EKS run died waiting for
+// its node group, the re-run found the cluster ACTIVE, reused it in a second,
+// and the cluster never got its CoreDNS add-on — every pod's DNS lookup timed
+// out and Gitea crash-looped (2026-12-10). A reused cluster gets the same
+// idempotent finishing steps a created one does.
+type ExistingClusterCompleter interface {
+	CompleteExistingCluster(ctx context.Context, spec *types.ClusterSpec, cluster *types.Cluster) error
+}
+
 // ProviderFactory creates provider instances
 type ProviderFactory interface {
 	CreateProvider(providerType string, config map[string]interface{}) (Provider, error)

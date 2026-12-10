@@ -3,11 +3,12 @@
 # A workflow in adhar-system that declares artifacts stores them in the
 # `argo-artifacts` bucket on RustFS, the platform's object store, for 30 days.
 #
-# Team namespaces get no artifact repository until scoped object-store
-# credentials exist (W5): the Bucket composition can only reference RustFS's
-# ROOT credential, `root-creds`, which lives here and nowhere else — handing a
-# team a repository that used it would hand the team the whole store. There is
-# also deliberately no controller-wide `artifactRepository` in
+# Team namespaces get their OWN repository (W5): the Environment composition
+# (compositions/env/local.yaml) composes a bucket `<org>.<namespace>.workflows`
+# and an `artifact-repositories` ConfigMap naming the organisation's RustFS
+# identity `org-<org>` (reaches only `<org>.*`), never `root-creds`, which lives
+# here and nowhere else (TestEnvironmentArtifactsUseTheOrganisationsOwnBucketAndCredential).
+# There is also deliberately no controller-wide `artifactRepository` in
 # workflow-controller-configmap, so a team namespace never inherits this one
 # (TestArgoWorkflowsHasNoControllerWideArtifactRepository). Step logs do not need a
 # bucket either way: `archiveLogs` is off and Loki already holds every pod's logs.

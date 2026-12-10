@@ -11831,6 +11831,7 @@ spec:
           httpGet:
             path: /healthz
             port: healthz
+          timeoutSeconds: 3
         name: tofu-controller
         ports:
         - containerPort: 8080
@@ -11842,6 +11843,7 @@ spec:
           httpGet:
             path: /readyz
             port: healthz
+          timeoutSeconds: 3
         resources:
           limits:
             cpu: 1000m
@@ -14397,6 +14399,7 @@ spec:
           httpGet:
             path: /healthz
             port: healthz
+          timeoutSeconds: 3
         name: manager
         ports:
         - containerPort: 9090
@@ -14412,6 +14415,7 @@ spec:
           httpGet:
             path: /
             port: http
+          timeoutSeconds: 3
         resources: 
           limits: {}
           requests:

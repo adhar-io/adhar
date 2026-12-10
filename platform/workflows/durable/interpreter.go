@@ -17,6 +17,8 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
+
+	"adhar-io/adhar/platform/events"
 )
 
 // Activity names (registered by the worker, §7.12).
@@ -90,6 +92,11 @@ type run struct {
 	comps     []compensation
 	running   int
 	limit     int
+	// in is the execution's input; segment and carried are set when it
+	// continued another (§7.8).
+	in      RunInput
+	segment int
+	carried map[string]CarriedTask
 }
 
 // Interpreter is the workflow `adhar.interpreter` (§7.4).
@@ -102,18 +109,35 @@ func Interpreter(ctx workflow.Context, in RunInput) (Result, error) {
 		seen:      map[string]bool{},
 		signals:   map[string][]map[string]any{},
 		waiting:   map[string]int{},
+		in:        in,
 	}
-	start, err := begin(ctx, in)
+	var start *StartResult
+	var err error
+	if in.Carry != nil {
+		start, err = carriedStart(ctx, in)
+	} else {
+		start, err = begin(ctx, in)
+	}
 	if err != nil {
 		return Result{Phase: NodeFailed, Message: err.Error()}, err
 	}
 	r.start, r.spec = start, start.Snapshot.Spec
+	if in.Carry != nil {
+		r.restore(in.Carry)
+	}
 	if err := r.registerHandlers(ctx); err != nil {
 		return Result{Phase: NodeErrored}, err
+	}
+	if in.Carry == nil { // a continued segment is the same run, already announced
+		r.emit(ctx, events.TypeWorkflowRunStarted, "", "started", nil)
 	}
 
 	entry := r.spec.Template(r.spec.Entrypoint)
 	out, runErr := r.runTemplate(ctx, entry, start.Parameters, "main", Scope{Workflow: start.Parameters})
+	if workflow.IsContinueAsNewError(runErr) {
+		// The next segment carries the saga and runs the exit handler.
+		return Result{Phase: NodeRunning}, runErr
+	}
 	r.nodes["main"] = out
 
 	// Compensation and the exit handler run on a disconnected context, so a
@@ -139,6 +163,7 @@ func Interpreter(ctx workflow.Context, in RunInput) (Result, error) {
 	_ = workflow.Await(ctx, func() bool { return workflow.AllHandlersFinished(ctx) })
 
 	res := Result{Phase: out.Phase, Nodes: r.nodes}
+	r.endEvent(ctx, out.Phase, runErr)
 	if runErr != nil {
 		res.Message = runErr.Error()
 		return res, runErr
@@ -414,6 +439,11 @@ func (r *run) runDAG(ctx workflow.Context, t *Template, path string, sc Scope) (
 		e, _ := dependsExpr(*tk)
 		deps, _ := DependsOn(*tk)
 		states[tk.Name] = &taskState{task: tk, expr: e, deps: deps}
+		if c, ok := r.carried[tk.Name]; ok && path == "main" {
+			// Finished in an earlier segment (continue-as-new).
+			states[tk.Name] = &taskState{task: tk, expr: e, deps: deps, started: true, done: true,
+				result: TaskResult{Phase: c.Phase, Items: c.Items}, out: c.Output}
+		}
 		names = append(names, tk.Name)
 	}
 	sort.Strings(names)
@@ -501,6 +531,13 @@ func (r *run) runDAG(ctx workflow.Context, t *Template, path string, sc Scope) (
 			}
 			return TaskOutputs{Phase: NodeFailed}, temporal.NewCanceledError()
 		}
+		// A quiescent point of the entrypoint DAG: nothing in flight. Continue
+		// as new here when the segment is over its budget (§7.8).
+		if path == "main" && inFlight == 0 && unstarted(states) {
+			if err := r.continueAsNew(ctx, r.in, states); err != nil {
+				return TaskOutputs{Phase: NodeRunning}, err
+			}
+		}
 	}
 	// The DAG fails when a task failed and no dependant declared the failure
 	// expected (Argo: `x.Failed`, `x.Errored`, `x.AllFailed`, `x.AnySucceeded`).
@@ -524,6 +561,15 @@ func (r *run) runDAG(ctx workflow.Context, t *Template, path string, sc Scope) (
 		return TaskOutputs{Phase: NodeFailed}, temporal.NewApplicationError(fmt.Sprintf("%s: task(s) %s failed", path, strings.Join(failed, ", ")), StepFailed)
 	}
 	return TaskOutputs{Phase: NodeSucceeded}, nil
+}
+
+func unstarted(states map[string]*taskState) bool {
+	for _, st := range states {
+		if !st.started {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *run) when(expr string, sc Scope) (bool, error) {
@@ -618,8 +664,22 @@ func (r *run) runOne(ctx workflow.Context, tk *Task, path string, sc Scope, sem 
 		}
 	}
 	switch {
-	case tk.TemplateRef != nil:
+	case IsApproval(tk.TemplateRef):
 		return r.approve(ctx, tk, path, args)
+	case tk.TemplateRef != nil:
+		// Argo delegation (T5): validation admits no other templateRef, and no
+		// run recorded before T5 holds one, so this needs no version gate.
+		if err := sem.acquire(ctx); err != nil {
+			return TaskOutputs{Phase: NodeFailed}, err
+		}
+		out, err := r.argo(ctx, tk.TemplateRef, path, args)
+		sem.release()
+		if err == nil && tk.Compensate != nil {
+			if ct := r.spec.Template(tk.Compensate.Template); ct != nil {
+				r.comps = append(r.comps, compensation{path: path + "~compensate", tmpl: ct, in: args})
+			}
+		}
+		return out, err
 	case tk.Workflow != nil:
 		if err := sem.acquire(ctx); err != nil {
 			return TaskOutputs{Phase: NodeFailed}, err
@@ -672,6 +732,8 @@ func (r *run) approve(ctx workflow.Context, tk *Task, path string, args map[stri
 	p := &pending{path: path, task: tk.Name, spec: parseApprovalArgs(args)}
 	r.approvals[path] = p
 	r.upsertAwaiting(ctx)
+	r.emit(ctx, events.TypeWorkflowApprovalRequested, path, "requested", map[string]any{
+		"node": path, "approvers": p.spec.Approvers, "forbidSelfApproval": p.spec.ForbidSelfApproval, "timeout": p.spec.Timeout.String()})
 	ok, err := workflow.AwaitWithTimeout(ctx, p.spec.Timeout, func() bool { return p.decided })
 	r.upsertAwaiting(ctx)
 	if err != nil {
@@ -679,11 +741,14 @@ func (r *run) approve(ctx workflow.Context, tk *Task, path string, args map[stri
 	}
 	if !ok {
 		p.decided = true
+		r.emit(ctx, events.TypeWorkflowApprovalDecided, path, "decided", map[string]any{"node": path, "decision": "timeout"})
 		return TaskOutputs{Phase: NodeFailed, Parameters: map[string]string{"decision": "timeout"}},
 			temporal.NewApplicationError(fmt.Sprintf("%s: no decision within %s", path, p.spec.Timeout), StepFailed)
 	}
 	out := TaskOutputs{Parameters: map[string]string{
 		"decision": p.approval.Decision, "approver": p.approval.Actor.Username, "comment": p.approval.Comment}}
+	r.emit(ctx, events.TypeWorkflowApprovalDecided, path, "decided", map[string]any{
+		"node": path, "decision": p.approval.Decision, "approver": p.approval.Actor.Username})
 	if !p.approved {
 		out.Phase = NodeFailed
 		return out, temporal.NewApplicationError(fmt.Sprintf("%s: rejected by %s", path, p.approval.Actor.Username), StepFailed)

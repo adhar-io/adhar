@@ -10,3 +10,8 @@ mv manifests/install.yaml.new manifests/install.yaml
 # that kills a healthy router (platform invariant: TestNoProbeShipsAOneSecondTimeout).
 sed -i '' 's/^\([[:space:]]*\)timeoutSeconds: 1$/\1timeoutSeconds: 5/' manifests/install.yaml
 echo "rendered llm-d router ${CHART_VERSION}"
+
+# Every probe names its timeout: the kubelet default is ONE second, which
+# kills healthy pods on a loaded node, and the chart sets none on some of
+# them (TestNoProbeShipsAOneSecondTimeout). Keep last; idempotent.
+python3 ../../../../../hack/probe-timeouts.py --seconds 5 manifests/install.yaml

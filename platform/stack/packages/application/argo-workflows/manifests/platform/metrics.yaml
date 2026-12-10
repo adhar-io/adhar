@@ -12,9 +12,7 @@
 # Artifacts dashboard and rules.yaml select on. A standby controller (there is none
 # at one replica) would serve empty metrics.
 #
-# argo-server is NOT scraped in W0: its /metrics shares the port of the UI route,
-# and turning its auth off would publish it through the Gateway. Its health comes
-# from its readiness probe and kube-state-metrics.
+# argo-server is scraped too (W5), with a credential: see the second half.
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
@@ -42,3 +40,79 @@ spec:
       interval: 60s
       scrapeTimeout: 30s
       honorLabels: true
+---
+# argo-server's API metrics (W5): grpc_server_handled_total and the
+# grpc_server_handling_seconds histogram (go-grpc-prometheus v1.2.0, enabled by
+# EnableHandlingTimeHistogram), per gRPC method — what the console BFF and the
+# CLI actually wait on.
+#
+# How v4.1.6 serves /metrics (server/apiserver/argoserver.go, the `/metrics`
+# handler): on the UI port 2746 (`web`), plain HTTP here (--secure=false), and
+# AUTHENTICATED unless ARGO_SERVER_METRICS_AUTH=false — the request's
+# Authorization header goes through the same gatekeeper as every API call
+# (server/auth/gatekeeper.go). With --auth-mode=client a Kubernetes bearer token
+# is accepted once a SelfSubjectReview made WITH it succeeds; no RBAC check
+# follows. So the scrape needs an identity that merely EXISTS: turning auth off
+# instead would publish the endpoint through the Gateway route to anyone.
+#
+# The identity is argo-server-metrics: a ServiceAccount bound to NOTHING
+# (TestArgoServerMetricsIdentityHoldsNothing). Every authenticated identity may
+# create a SelfSubjectReview (system:basic-user), so no grant is needed and none
+# is given; the token's only power is to say who it is. It is long-lived because
+# a PodMonitor can read a credential only from a Secret — ESO has no
+# ServiceAccount-token generator, and Prometheus's own projected token would
+# hand argo-server an identity that reads the whole cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argo-server-metrics
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: server-metrics
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argo-server-metrics-token
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: server-metrics
+  annotations:
+    kubernetes.io/service-account.name: argo-server-metrics
+type: kubernetes.io/service-account-token
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: argo-workflows-server
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: server
+    app.kubernetes.io/managed-by: adhar
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  # job="argo-server" (the pods' `app` label), which rules.yaml selects on.
+  jobLabel: app
+  namespaceSelector:
+    matchNames:
+      - adhar-system
+  selector:
+    matchLabels:
+      app: argo-server
+  podMetricsEndpoints:
+    - port: web
+      path: /metrics
+      scheme: http
+      interval: 60s
+      scrapeTimeout: 30s
+      authorization:
+        type: Bearer
+        credentials:
+          name: argo-server-metrics-token
+          key: token

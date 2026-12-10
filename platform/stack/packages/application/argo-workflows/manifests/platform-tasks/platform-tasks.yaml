@@ -495,7 +495,7 @@ spec:
           - name: HOME
             value: /tmp
           - name: HARBOR_URL
-            value: http://harbor-core.adhar-system.svc.cluster.local
+            value: https://harbor-core.adhar-system.svc.cluster.local
           - name: HARBOR_PASSWORD
             valueFrom:
               secretKeyRef: { name: harbor-core, key: HARBOR_ADMIN_PASSWORD }
@@ -572,7 +572,7 @@ spec:
           - name: HOME
             value: /tmp
           - name: HARBOR_URL
-            value: http://harbor-core.adhar-system.svc.cluster.local
+            value: https://harbor-core.adhar-system.svc.cluster.local
           - name: HARBOR_PASSWORD
             valueFrom:
               secretKeyRef: { name: harbor-core, key: HARBOR_ADMIN_PASSWORD }
@@ -779,3 +779,11 @@ spec:
         steps:
           - - name: gc
               templateRef: { name: harbor-garbage-collect, template: gc }
+              # A templateRef call sees only the template's inputs, never the
+              # WorkflowTemplate's own spec.arguments, so the values must be
+              # passed here (every scheduled run failed "not supplied" until
+              # 2026-12-10; TestEveryCronStepSuppliesItsTemplatesInputs).
+              arguments:
+                parameters:
+                  - { name: untagged-retention-hours, value: '24' }
+                  - { name: delete-untagged, value: 'true' }

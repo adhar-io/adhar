@@ -1,0 +1,53 @@
+# A game day: a planned, observed experiment on one of a project's environments.
+# It lives in the project's HOME namespace (here project `shop`); the target
+# namespace is resolved from the project's environments, never given. The plan is
+# validated server-side (`kubectl get gameday -n shop checkout-dependency-failures
+# -o yaml` shows status.validation) and, when nothing blocks, rendered into
+# WorkflowTemplate gameday-<name>. Start a run with `adhar gameday run`.
+# docs/GAMEDAYS.md is the guide; `adhar gameday templates` lists ready-made plans.
+apiVersion: platform.adhar.io/v1alpha1
+kind: GameDay
+metadata:
+  name: checkout-dependency-failures
+  namespace: shop
+spec:
+  parameters:
+    displayName: Checkout dependency failures
+    type: validate-past-outage
+    objective: Checkout keeps taking orders while a replica dies and the network to it gets slow.
+    environment: test
+    mode: attended
+    participants:
+      - {role: owner, user: alice}
+      - {role: coordinator, user: bob}
+      - {role: responder, group: ws-team-acme.payments, briefed: false}
+    steadyState:
+      holdFor: 5m
+      slis:
+        - {name: checkout-availability, app: checkout, kind: http-availability, objective: ">= 99.5%"}
+        - {name: checkout-latency, app: checkout, kind: http-latency-p95, objective: "<= 400ms"}
+    abortWhen:
+      - {sli: checkout-availability, below: 97, for: 1m}
+      - alerts: {severity: critical}
+      - {deploy: true}
+    load:
+      - {app: checkout, via: gateway, rate: 20/s, path: /healthz}
+    stages:
+      - name: lose-a-replica
+        faults:
+          - scenario: pod-delete-one
+            app: checkout
+            duration: 60s
+            expect: {recoveryWithin: 60s}
+        onHypothesisFailure: stop
+      - name: slow-network
+        checkpoint: {question: "Stage 1 held. Add 200 ms of latency?", timeout: 15m}
+        faults:
+          - scenario: net-latency
+            app: checkout
+            duration: 120s
+            params: {NETWORK_LATENCY: "200"}
+    recovery: {between: 60s, steadyStateFor: 2m}
+    runbooks:
+      - https://gitea.adhar.localtest.me:8443/acme/shop/src/branch/main/docs/runbooks/checkout.md
+    actionItems: {tracker: gitea, repo: acme/shop}

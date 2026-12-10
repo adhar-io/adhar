@@ -1,0 +1,10 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: definitions-gitops-only-provider-kubernetes
+userInfo:
+  username: system:serviceaccount:adhar-system:provider-kubernetes
+  groups:
+    - system:serviceaccounts
+    - system:serviceaccounts:adhar-system
+    - system:authenticated

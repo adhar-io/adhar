@@ -129,7 +129,7 @@ spec:
               organisation's own prefix, and are denied literally to every
               organisation (platform/events/taxonomy.go).
             */ -}}
-            {{- $eventTopics := list "adhar.platform" "adhar.cluster" "adhar.tenancy" "adhar.delivery" "adhar.ai" "adhar.batch" -}}
+            {{- $eventTopics := list "adhar.platform" "adhar.cluster" "adhar.tenancy" "adhar.delivery" "adhar.ai" "adhar.batch" "adhar.workflow" "adhar.resilience" -}}
             {{- $ownEnvNS := list -}}
             {{- $foreignNS := list -}}
             {{- range (default (list) (getExtraResources . "workloadNamespaces")) -}}

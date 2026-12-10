@@ -1,0 +1,38 @@
+# Game-day plan objects (manifests/policies.yaml #9): the rendered template and
+# CronWorkflow of a plan, and an ordinary WorkflowTemplate #9 does not match.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: gameday-checkout-basics
+  namespace: shop
+  labels: {adhar.io/gameday-plan: checkout-basics, adhar.io/project: shop}
+spec:
+  serviceAccountName: adhar-gameday
+  entrypoint: gameday
+  templates:
+    - name: gameday
+      dag:
+        tasks:
+          - {name: guard, templateRef: {name: adhar-gameday-steps, template: guard, clusterScope: true}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: gameday-monthly-resilience
+  namespace: shop
+  labels: {adhar.io/gameday-plan: monthly-resilience}
+spec:
+  schedules: ["0 10 1-7 * 1"]
+  workflowSpec:
+    workflowTemplateRef: {name: gameday-monthly-resilience}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: nightly-report
+  namespace: shop
+spec:
+  entrypoint: main
+  templates:
+    - name: main
+      container: {image: busybox, command: [true]}

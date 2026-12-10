@@ -14,6 +14,17 @@
 # credential, the env ConfigMap the app's Deployment envFroms (the composition
 # never owns the Deployment), a Role letting the keycloak reconciler read exactly
 # that one Secret, a PodMonitor, a PrometheusRule and an allow-only egress policy.
+#
+# T6-15 — the worker's own ServiceAccount `temporal-w-<name>`: Keycloak also
+# registers client `temporal-w-<ns>.<name>`, which authenticates with THAT
+# ServiceAccount's token ("Signed JWT - Federated", Keycloak 26.6+) and holds no
+# secret. A pod running as it projects a token whose audience is the realm's
+# issuer (published here as ADHAR_TEMPORAL_OIDC_CLIENT_ASSERTION_AUDIENCE, read
+# from the keycloak package's ConfigMap keycloak-realm) at
+# ADHAR_TEMPORAL_OIDC_CLIENT_ASSERTION_FILE; the kit sends it as the
+# client_assertion and falls back to the secret client when the file is absent or
+# refused. Both clients exist while workers move over (a Keycloak client has ONE
+# authenticator), so the secret stays minted.
 # Through an Object in adhar-system: the Keycloak REQUEST the keycloak package's
 # reconciler carries out (only provider-kubernetes may write one).
 apiVersion: apiextensions.crossplane.io/v1
@@ -63,6 +74,9 @@ spec:
             {{- if and $known (not $wired) -}}
             {{-   fail (printf "DurableWorker %s/%s: namespace %s is not wired for Temporal (no adhar.io/temporal-namespace label from its Project); a worker can only run where its Project provisioned Temporal namespaces" $ns $name $ns) -}}
             {{- end -}}
+            {{- $sa := printf "temporal-w-%s" $name -}}
+            {{- $assertionAudience := "" -}}
+            {{- range (default (list) (getExtraResources . "keycloakRealm")) }}{{ $assertionAudience = toString (dig "resource" "data" "issuer" "" .) }}{{ end -}}
             {{- $labels := dict "adhar.io/application" $app "adhar.io/organisation" $org "platform.adhar.io/durable-worker" $name "app.kubernetes.io/part-of" "temporal" -}}
             {{- $catalog := dict "temporalNamespace" $ns "taskQueue" $queue "mode" $mode "workflowTypes" (dig "workflowTypes" (list) $p) -}}
             ---
@@ -73,6 +87,13 @@ spec:
                 apiVersion: v1
                 kind: Namespace
                 matchName: {{ $ns | quote }}
+              # The realm's public issuer, rewritten to this cluster's domain when
+              # the stack is staged: the audience a ServiceAccount token needs.
+              keycloakRealm:
+                apiVersion: v1
+                kind: ConfigMap
+                matchName: keycloak-realm
+                namespace: adhar-system
             {{- if and $known $wired }}
             ---
             apiVersion: generators.external-secrets.io/v1alpha1
@@ -146,7 +167,33 @@ spec:
               ADHAR_TEMPORAL_OIDC_TOKEN_URL: http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/token
               ADHAR_TEMPORAL_OIDC_CLIENT_ID: {{ $client | quote }}
               ADHAR_TEMPORAL_OIDC_CLIENT_SECRET_FILE: /etc/adhar/temporal-client/clientSecret
+              # T6-15: a pod running as ServiceAccount temporal-w-<name> projects its
+              # token for this audience at this path; without the file the kit uses
+              # the secret above.
+              ADHAR_TEMPORAL_OIDC_SERVICE_ACCOUNT: {{ $sa | quote }}
+              ADHAR_TEMPORAL_OIDC_CLIENT_ASSERTION_FILE: /var/run/secrets/adhar/keycloak/token
+              {{- if $assertionAudience }}
+              ADHAR_TEMPORAL_OIDC_CLIENT_ASSERTION_AUDIENCE: {{ $assertionAudience | quote }}
+              {{- end }}
               ADHAR_TEMPORAL_MODE: {{ $mode | quote }}
+            ---
+            # The worker's own identity (T6-15): Keycloak's client
+            # temporal-w-<ns>.<name> accepts a token of exactly this ServiceAccount.
+            # No token is mounted by default; the pod projects one with the realm's
+            # audience (README.md).
+            apiVersion: v1
+            kind: ServiceAccount
+            metadata:
+              name: {{ $sa | quote }}
+              namespace: {{ $ns | quote }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workload-identity
+                gotemplating.fn.crossplane.io/ready: "True"
+              labels:
+                {{- range $k, $v := $labels }}
+                {{ $k }}: {{ $v | quote }}
+                {{- end }}
+            automountServiceAccountToken: false
             ---
             # The keycloak reconciler (adhar-system/keycloak-config) may read exactly
             # this one Secret, to register the client with it.
@@ -273,10 +320,11 @@ spec:
                     - matchLabels: { k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/instance: temporal, app.kubernetes.io/component: frontend }
                   toPorts:
                     - ports: [ { port: "7233", protocol: TCP } ]
+                # Keycloak: http 8080 and the in-cluster HTTPS 8443 (T6-8).
                 - toEndpoints:
                     - matchLabels: { k8s:io.kubernetes.pod.namespace: adhar-system, app: keycloak }
                   toPorts:
-                    - ports: [ { port: "8080", protocol: TCP } ]
+                    - ports: [ { port: "8080", protocol: TCP }, { port: "8443", protocol: TCP } ]
             ---
             # The Keycloak request (adhar-system), carried out by the keycloak package's
             # reconciler: client temporal-w-<ns>-<name> with `<ns>:write` only. Every
@@ -302,7 +350,7 @@ spec:
                       adhar.io/temporal-namespace: {{ $ns | quote }}
                       adhar.io/temporal-tenancy-request: "true"
                   data:
-                    request.json: {{ toJson (dict "kind" "worker" "namespace" $ns "worker" $name "secretName" $secret) | quote }}
+                    request.json: {{ toJson (dict "kind" "worker" "namespace" $ns "worker" $name "secretName" $secret "serviceAccount" $sa) | quote }}
             {{- end }}
             ---
             apiVersion: platform.adhar.io/v1alpha1

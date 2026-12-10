@@ -1,0 +1,7 @@
+# The adhar controller manager, which hosts the chaos sweeper.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata: {name: chaosengine-sweeper}
+userInfo:
+  username: system:serviceaccount:adhar-system:adhar-controller-manager
+  groups: [system:serviceaccounts, system:serviceaccounts:adhar-system, system:authenticated]

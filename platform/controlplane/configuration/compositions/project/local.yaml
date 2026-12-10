@@ -518,6 +518,158 @@ spec:
                   subjects:
                     - { kind: ServiceAccount, name: adhar-workflow, namespace: {{ $name }} }
             {{- end }}
+            ---
+            # The memoization cache of the home namespace (see the Environment
+            # composition): created once, never updated, so the controller's
+            # entries survive a reconcile.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-memo-cache
+            spec:
+              managementPolicies: ["Observe", "Create", "Delete"]
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: adhar-workflow-memo
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/part-of: argo-workflows
+                      workflows.argoproj.io/configmap-type: Cache
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-memo-role
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: Role
+                  metadata:
+                    name: adhar-workflow-memo
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/part-of: argo-workflows
+                  rules:
+                    - apiGroups: [""]
+                      resources: [configmaps]
+                      resourceNames: [adhar-workflow-memo]
+                      verbs: [get, update, patch]
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: workflow-memo-rolebinding
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: adhar-workflow-memo
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/part-of: argo-workflows
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-workflow-memo }
+                  subjects:
+                    - { kind: ServiceAccount, name: argo, namespace: adhar-system }
+            {{- /* The native Argo UI for the team in its home (W5, SSO namespace delegation;
+                   the Environment composition's twin, and application/argo-workflows
+                   sso.yaml). The team and org admins are `admin` here, so one operator
+                   account covers both. */}}
+            {{- $slug := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" -}}
+            {{- if and (regexMatch $slug (toString $org)) (regexMatch $slug (toString $team)) -}}
+            {{- $ssoSA := "argo-sso-team-operator" -}}
+            {{- $ssoRule := printf "'org-%s-admin' in groups || 'ws-team-%s.%s' in groups" $org $org $team }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $ssoSA }}
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: {{ $ssoSA }}
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/part-of: argo-workflows
+                    annotations:
+                      workflows.argoproj.io/rbac-rule: {{ $ssoRule | quote }}
+                      workflows.argoproj.io/rbac-rule-precedence: "6"
+                  automountServiceAccountToken: false
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "%s-token" $ssoSA }}
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: Secret
+                  type: kubernetes.io/service-account-token
+                  metadata:
+                    name: {{ printf "%s.service-account-token" $ssoSA }}
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/part-of: argo-workflows
+                    annotations:
+                      kubernetes.io/service-account.name: {{ $ssoSA }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "%s-binding" $ssoSA }}
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: {{ $ssoSA }}
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/part-of: argo-workflows
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: adhar-argo-team-operator }
+                  subjects:
+                    - { kind: ServiceAccount, name: {{ $ssoSA }}, namespace: {{ $name }} }
+            {{- end }}
             {{- end }}
             {{- range $resolved }}
             ---
@@ -1756,6 +1908,15 @@ spec:
                           value: {{ dict "username" $org "full_name" $org "visibility" "private" | toJson | quote }}
                         - name: REPO_PAYLOAD
                           value: {{ dict "name" $name "auto_init" true "default_branch" "main" "private" false "description" (printf "Adhar project %s (%s/%s)%s" $name $org $team (ternary (printf " — %s" $desc) "" (ne $desc ""))) | toJson | quote }}
+                        {{- /* The project's automation home (docs/design/0026 §4.5): the
+                               `<project>-automation` Argo CD Application below syncs
+                               automation/**.yaml into the home namespace, so the
+                               directory must exist before that Application first
+                               compares (a missing path is a ComparisonError, not an
+                               empty app). Seeded ONCE: only while automation/ is
+                               absent, so a team's own README is never overwritten. */}}
+                        - name: SEED_PAYLOAD
+                          value: {{ dict "branch" "main" "message" "Add the project's automation home (automation/README.md)" "content" (b64enc (printf "# Automation for project %s\n\nEverything under `automation/` that ends in `.yaml` is applied to the\nproject's home namespace `%s` by the Argo CD Application `%s-automation`.\nMerging to `main` IS deploying: there is no promotion for project automation.\n\n- `automation/workflows/` — Argo Workflows `WorkflowTemplate`, `CronWorkflow`\n  and `WorkflowEventBinding` objects. Publish them from the console's workflow\n  designer or with `adhar workflow template publish -f FILE --home project:%s`.\n- `automation/gamedays/` — `GameDay` plans (docs/GAMEDAYS.md).\n\nWorkflows here run as the ServiceAccount `adhar-workflow` in `%s`. Templates that\nbelong to one application and move through its environments live in that\napplication's repository under `deploy/base/workflows/` instead (docs/WORKFLOWS.md).\n\nThis file is not applied (only `*.yaml` is).\n" $name $name $name $name $name)) | toJson | quote }}
                       command: ["/bin/sh", "-c"]
                       args:
                         - |
@@ -1766,11 +1927,272 @@ spec:
                           echo "org -> $ocode"; case "$ocode" in 201|422|409) : ;; *) echo "org create failed"; exit 1 ;; esac
                           rcode=$(curl -s -o /tmp/repo -w "%{http_code}" $AUTH -X POST "$API/orgs/{{ $org }}/repos" -d "$REPO_PAYLOAD")
                           echo "repo -> $rcode"; cat /tmp/repo 2>/dev/null || true; echo
-                          case "$rcode" in 201|409) echo "repository {{ $org }}/{{ $name }} ready"; exit 0 ;; esac
-                          echo "unexpected repo status $rcode"; exit 1
+                          case "$rcode" in 201|409) echo "repository {{ $org }}/{{ $name }} ready" ;; *) echo "unexpected repo status $rcode"; exit 1 ;; esac
+                          acode=$(curl -s -o /dev/null -w "%{http_code}" $AUTH "$API/repos/{{ $org }}/{{ $name }}/contents/automation?ref=main")
+                          echo "automation/ -> $acode"
+                          case "$acode" in
+                            200) echo "automation/ already present"; exit 0 ;;
+                            404) : ;;
+                            *) echo "cannot read automation/ ($acode)"; exit 1 ;;
+                          esac
+                          scode=$(curl -s -o /tmp/seed -w "%{http_code}" $AUTH -X POST "$API/repos/{{ $org }}/{{ $name }}/contents/automation/README.md" -d "$SEED_PAYLOAD")
+                          echo "automation/README.md -> $scode"
+                          case "$scode" in 201|422) echo "automation home of {{ $org }}/{{ $name }} ready"; exit 0 ;; esac
+                          cat /tmp/seed 2>/dev/null || true; echo
+                          echo "unexpected seed status $scode"; exit 1
                       resources:
                         requests: { cpu: 10m, memory: 32Mi }
                         limits: { memory: 64Mi }
+            {{- if $argoInstalled }}
+            ---
+            # The project's automation home (docs/design/0026 §4.5, W3): what the
+            # project's repository holds under automation/ — WorkflowTemplates,
+            # CronWorkflows and WorkflowEventBindings in automation/workflows/,
+            # GameDay plans in automation/gamedays/ — applied to the HOME namespace.
+            # Merge is deploy: project automation has no promotion (an application's
+            # own templates travel with its freight from deploy/base/workflows/).
+            # Only where the engine runs, because a WorkflowTemplate is a kind only
+            # Argo Workflows defines; under the project's AppProject, so it can reach
+            # the home namespace and nothing else.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: automation-app
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: argoproj.io/v1alpha1
+                  kind: Application
+                  metadata:
+                    name: {{ printf "%s-automation" $name | trunc 63 | trimSuffix "-" }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      adhar.io/automation: "true"
+                    finalizers: [resources-finalizer.argocd.argoproj.io]
+                  spec:
+                    project: {{ $name | quote }}
+                    source:
+                      repoURL: {{ printf "http://%s/%s/%s.git" $giteaHost $org $name | quote }}
+                      targetRevision: main
+                      path: automation
+                      directory:
+                        recurse: true
+                        include: "*.yaml"
+                    destination:
+                      server: https://kubernetes.default.svc
+                      namespace: {{ $name | quote }}
+                    syncPolicy:
+                      automated: { prune: true, selfHeal: true }
+                      syncOptions:
+                        - ServerSideApply=true
+                        - CreateNamespace=false
+                      retry: { limit: -1, backoff: { duration: 5s, factor: 2, maxDuration: 3m } }
+            {{- end }}
+            {{- end }}
+            {{- if $argoInstalled }}
+            {{- /*
+              The game-day identity (docs/design/0026 §5.6, §8.5; G1). Game-day step
+              pods — preflight, guard, fault, load, recover, revert, collect — run as
+              `adhar-gameday` in the project's HOME namespace, and nothing else may
+              (Kyverno #3 reserves the name in workload namespaces, #9 lets only
+              Crossplane write the templates that name it). What it may touch:
+
+                home <project>   the executor role (its own pod's task results),
+                                 its own Workflows (get, patch: the guard Stops the
+                                 run it belongs to) and Leases (the chaos lock).
+                each non-prod    `view`, Leases (the lock lives in the TARGET
+                environment      namespace), Jobs (in-cluster load generators) and
+                                 ConfigMaps (collect writes gameday-results-<plan>
+                                 there, where the scorer reads it).
+                adhar-system     Role adhar-gameday-engines (shipped by the litmus
+                                 package): ChaosEngines are created where the Litmus
+                                 runner lives, and Kyverno #8 admits only engines
+                                 aimed at this project's namespaces.
+
+              A prod-tier environment gets nothing: production game days are off
+              unless the platform allows them (D-14), and then they run through the
+              platform's own identity, not a team's.
+            */}}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: gameday-sa
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: adhar-gameday
+                    namespace: {{ $name }}
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                      app.kubernetes.io/part-of: argo-workflows
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: gameday-executor
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: adhar-gameday-executor
+                    namespace: {{ $name }}
+                    labels: { adhar.io/project: {{ $name | quote }}, app.kubernetes.io/part-of: argo-workflows }
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: adhar-workflow-executor }
+                  subjects:
+                    - { kind: ServiceAccount, name: adhar-gameday, namespace: {{ $name }} }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: gameday-home-role
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: Role
+                  metadata:
+                    name: adhar-gameday
+                    namespace: {{ $name }}
+                    labels: { adhar.io/project: {{ $name | quote }}, app.kubernetes.io/part-of: argo-workflows }
+                  rules:
+                    - apiGroups: [argoproj.io]
+                      resources: [workflows]
+                      verbs: [get, list, watch, patch]
+                    - apiGroups: [coordination.k8s.io]
+                      resources: [leases]
+                      verbs: [get, list, watch, create, update, delete]
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: gameday-home-rolebinding
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: adhar-gameday
+                    namespace: {{ $name }}
+                    labels: { adhar.io/project: {{ $name | quote }}, app.kubernetes.io/part-of: argo-workflows }
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-gameday }
+                  subjects:
+                    - { kind: ServiceAccount, name: adhar-gameday, namespace: {{ $name }} }
+            {{- range $resolved }}
+            {{- if ne .tier "prod" }}
+            {{- $gns := .namespace }}
+            {{- $gen := .name }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "gameday-view-%s" $gen }}
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: adhar-gameday-view
+                    namespace: {{ $gns }}
+                    labels: { adhar.io/project: {{ $name | quote }}, adhar.io/environment: {{ $gen | quote }}, app.kubernetes.io/part-of: argo-workflows }
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view }
+                  subjects:
+                    - { kind: ServiceAccount, name: adhar-gameday, namespace: {{ $name }} }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "gameday-target-role-%s" $gen }}
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: Role
+                  metadata:
+                    name: adhar-gameday-target
+                    namespace: {{ $gns }}
+                    labels: { adhar.io/project: {{ $name | quote }}, adhar.io/environment: {{ $gen | quote }}, app.kubernetes.io/part-of: argo-workflows }
+                  rules:
+                    - apiGroups: [coordination.k8s.io]
+                      resources: [leases]
+                      verbs: [get, list, watch, create, update, delete]
+                    - apiGroups: [batch]
+                      resources: [jobs]
+                      verbs: [get, list, watch, create, delete]
+                    # The run's results: collect writes ConfigMap
+                    # gameday-results-<plan> HERE, in the environment the plan
+                    # targeted, because the scorer only scans application
+                    # namespaces. Pods, Deployments and StatefulSets (preflight,
+                    # recover) are read through `view` above.
+                    - apiGroups: [""]
+                      resources: [configmaps]
+                      verbs: [get, create, update, patch]
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "gameday-target-%s" $gen }}
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: adhar-gameday-target
+                    namespace: {{ $gns }}
+                    labels: { adhar.io/project: {{ $name | quote }}, adhar.io/environment: {{ $gen | quote }}, app.kubernetes.io/part-of: argo-workflows }
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-gameday-target }
+                  subjects:
+                    - { kind: ServiceAccount, name: adhar-gameday, namespace: {{ $name }} }
+            {{- end }}
+            {{- end }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: gameday-engines
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: {{ printf "adhar-gameday-engines-%s" $name | trunc 63 | trimSuffix "-" }}
+                    namespace: adhar-system
+                    labels: { adhar.io/project: {{ $name | quote }}, app.kubernetes.io/part-of: argo-workflows }
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-gameday-engines }
+                  subjects:
+                    - { kind: ServiceAccount, name: adhar-gameday, namespace: {{ $name }} }
             {{- end }}
             ---
             # Whether the project's organisation and team exist and agree (see

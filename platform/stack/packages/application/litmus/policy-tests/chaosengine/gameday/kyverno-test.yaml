@@ -1,0 +1,20 @@
+# INV-4 for a non-platform requester: the two shapes the platform itself starts
+# are admitted; every way of borrowing k8s-chaos-admin's rights is refused.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: chaosengine-gameday}
+policies: [../../../manifests/policies.yaml]
+resources: [../resources.yaml]
+context: ../released.yaml
+userinfo: user.yaml
+results:
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [ok-gameday, ok-resilience]
+  result: pass
+- isValidatingPolicy: true
+  policy: adhar-chaosengine-guardrails
+  kind: ChaosEngine
+  resources: [experiment-image, secret-mount, runner-image, sidecar, cmd-probe, k8s-probe, helper-image, redirected-target, node-fault, not-in-catalogue, two-faults, unlabelled, other-runner-identity]
+  result: fail

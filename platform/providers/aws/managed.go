@@ -283,20 +283,50 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 		return nil, err
 	}
 
+	if err := p.finishManagedCluster(ctx, spec, name, nodeRole, publicSubnet, false); err != nil {
+		return nil, err
+	}
+
+	cluster := p.eksToCluster(c)
+	cluster.Tags = spec.Tags
+	log.Printf("● EKS cluster %s is ACTIVE at %s\n", name, cluster.Endpoint)
+	return cluster, nil
+}
+
+// finishManagedCluster is everything after the EKS control plane is ACTIVE:
+// the node groups and the add-ons the bootstrap no longer installs. Run by a
+// create and by a REUSE of an existing cluster alike (CompleteExistingCluster),
+// so a run that died part-way is finished by the next one. Idempotent.
+func (p *Provider) finishManagedCluster(ctx context.Context, spec *types.ClusterSpec, name, nodeRole, publicSubnet string, reused bool) error {
 	groups := spec.NodeGroups
 	if len(groups) == 0 {
 		groups = []types.NodeGroupSpec{{Name: "workers", Replicas: eksDefaultNodeCount, InstanceType: p.config.workerType("", "", true)}}
 	}
 	for _, ng := range groups {
-		if err := p.ensureEKSNodegroup(ctx, name, nodeRole, publicSubnet, &ng); err != nil {
-			return nil, err
+		if reused {
+			// A group the earlier run left behind is not waited for here:
+			// its nodes go Ready once Cilium runs, which happens after this.
+			// A CREATE_FAILED one (EKS gave up on nodes that had no CNI yet)
+			// still serves its nodes but cannot be scaled; say so.
+			if out, err := p.eksClient.DescribeNodegroup(ctx, &eks.DescribeNodegroupInput{ClusterName: aws.String(name), NodegroupName: aws.String(ng.Name)}); err == nil {
+				if out.Nodegroup.Status == ekstypes.NodegroupStatusCreateFailed {
+					log.Printf("Warning: EKS node group %s is %s; its nodes still serve, but EKS will not scale it — `adhar up --recreate` rebuilds it", ng.Name, out.Nodegroup.Status)
+				}
+				continue
+			} else if !isEKSNotFound(err) {
+				return err
+			}
+		}
+		// Launched, not ACTIVE: the nodes cannot be Ready before Cilium.
+		if err := p.ensureEKSNodegroup(ctx, name, nodeRole, publicSubnet, &ng, true); err != nil {
+			return err
 		}
 	}
 
 	// Cluster DNS, which the bootstrap no longer installs (see
 	// BootstrapSelfManagedAddons above). Its pods start once Cilium does.
 	if err := createEKSCoreDNSAddon(ctx, p.eksClient, name); err != nil {
-		return nil, fmt.Errorf("installing the CoreDNS add-on on %s: %w", name, err)
+		return fmt.Errorf("installing the CoreDNS add-on on %s: %w", name, err)
 	}
 
 	// The EBS CSI driver as an EKS addon: the node role carries
@@ -310,10 +340,35 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 		log.Printf("Warning: EBS CSI addon: %v", err)
 	}
 
-	cluster := p.eksToCluster(c)
-	cluster.Tags = spec.Tags
-	log.Printf("● EKS cluster %s is ACTIVE at %s\n", name, cluster.Endpoint)
-	return cluster, nil
+	return nil
+}
+
+// CompleteExistingCluster finishes a reused EKS cluster (provider
+// ExistingClusterCompleter). Compute mode builds its cluster in one pass over
+// SSH and has nothing to finish here.
+func (p *Provider) CompleteExistingCluster(ctx context.Context, spec *types.ClusterSpec, cluster *types.Cluster) error {
+	if !p.isManagedMode() || spec == nil {
+		return nil
+	}
+	name := spec.Name
+	if _, err := p.describeEKS(ctx, name); err != nil {
+		// Not an EKS cluster of this name (a compute cluster found by a
+		// managed config): nothing of ours to finish.
+		if isEKSNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	_, nodeRoleName := eksRoleNames(name)
+	nodeRole, err := p.ensureIAMRole(ctx, nodeRoleName, "ec2.amazonaws.com", eksNodePolicies, name)
+	if err != nil {
+		return err
+	}
+	publicSubnet, _, err := p.clusterSubnets(ctx, name)
+	if err != nil {
+		return err
+	}
+	return p.finishManagedCluster(ctx, spec, name, nodeRole, publicSubnet, true)
 }
 
 // eksCreateClusterInput is the EKS control plane the platform asks for.
@@ -415,11 +470,23 @@ func eksEBSAddonConfiguration(installID string) string {
 }
 
 // ensureEKSNodegroup creates a managed node group when it does not exist and
-// waits for it to be ACTIVE.
-func (p *Provider) ensureEKSNodegroup(ctx context.Context, clusterName, nodeRole, subnet string, ng *types.NodeGroupSpec) error {
-	_, err := p.eksClient.DescribeNodegroup(ctx, &eks.DescribeNodegroupInput{ClusterName: aws.String(clusterName), NodegroupName: aws.String(ng.Name)})
-	if err == nil {
+// waits for it: for ACTIVE, or — when launchedOnly — only until its instances
+// are running (see waitEKSNodegroupLaunched for why cluster creation must not
+// wait for ACTIVE).
+func (p *Provider) ensureEKSNodegroup(ctx context.Context, clusterName, nodeRole, subnet string, ng *types.NodeGroupSpec, launchedOnly ...bool) error {
+	wait := func(desired int32) error {
+		if len(launchedOnly) > 0 && launchedOnly[0] {
+			return p.waitEKSNodegroupLaunched(ctx, clusterName, ng.Name, desired, eksCreateTimeout)
+		}
 		return p.waitEKSNodegroup(ctx, clusterName, ng.Name, ekstypes.NodegroupStatusActive, eksCreateTimeout)
+	}
+	existing, err := p.eksClient.DescribeNodegroup(ctx, &eks.DescribeNodegroupInput{ClusterName: aws.String(clusterName), NodegroupName: aws.String(ng.Name)})
+	if err == nil {
+		desired := int32(0)
+		if sc := existing.Nodegroup.ScalingConfig; sc != nil && sc.DesiredSize != nil {
+			desired = *sc.DesiredSize
+		}
+		return wait(desired)
 	}
 	if !isEKSNotFound(err) {
 		return err
@@ -448,7 +515,77 @@ func (p *Provider) ensureEKSNodegroup(ctx context.Context, clusterName, nodeRole
 		return fmt.Errorf("creating EKS node group %s: %w", ng.Name, err)
 	}
 	log.Printf("◌ Waiting for node group %s (%d × %s)...\n", ng.Name, replicas, instanceType)
-	return p.waitEKSNodegroup(ctx, clusterName, ng.Name, ekstypes.NodegroupStatusActive, eksCreateTimeout)
+	return wait(replicas)
+}
+
+// waitEKSNodegroupLaunched waits until a node group's instances are running,
+// which is all cluster creation can wait for. EKS reports a node group ACTIVE
+// only once its nodes are Ready, and a node is Ready only once a CNI runs on
+// it — and this platform's CNI is Cilium, installed by the controller AFTER
+// the provider returns (no aws-node: BootstrapSelfManagedAddons is off). The
+// first live EKS bring-up (2026-12-10, ap-southeast-2) waited for ACTIVE:
+// both nodes registered within minutes, sat NotReady with "cni plugin not
+// initialized", the group stayed CREATING, and the run timed out after 30
+// minutes with nothing wrong but the order. The group turns ACTIVE by itself
+// once Cilium is up.
+func (p *Provider) waitEKSNodegroupLaunched(ctx context.Context, cluster, name string, desired int32, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		out, err := p.eksClient.DescribeNodegroup(ctx, &eks.DescribeNodegroupInput{ClusterName: aws.String(cluster), NodegroupName: aws.String(name)})
+		if err != nil && !isEKSNotFound(err) {
+			return err
+		}
+		var status ekstypes.NodegroupStatus
+		if err == nil {
+			status = out.Nodegroup.Status
+		}
+		running := 0
+		if status == ekstypes.NodegroupStatusCreating || status == ekstypes.NodegroupStatusUpdating {
+			inst, ierr := p.ec2Client.DescribeInstances(ctx, &ec2.DescribeInstancesInput{Filters: []ec2types.Filter{
+				{Name: aws.String("tag:eks:cluster-name"), Values: []string{cluster}},
+				{Name: aws.String("tag:eks:nodegroup-name"), Values: []string{name}},
+				{Name: aws.String("instance-state-name"), Values: []string{"running"}},
+			}})
+			if ierr != nil {
+				return ierr
+			}
+			for _, r := range inst.Reservations {
+				running += len(r.Instances)
+			}
+		}
+		done, derr := eksNodegroupLaunched(status, desired, running)
+		if derr != nil {
+			return fmt.Errorf("EKS node group %s/%s: %w", cluster, name, derr)
+		}
+		if done {
+			log.Printf("● Node group %s: %d instance(s) running (%s); nodes go Ready once Cilium is installed\n", name, running, status)
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out waiting for the instances of EKS node group %s/%s (%d of %d running, %s)", cluster, name, running, desired, status)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(eksPollInterval):
+		}
+	}
+}
+
+// eksNodegroupLaunched decides whether cluster creation may go on: ACTIVE, or
+// still CREATING/UPDATING with every desired instance running. A failed or
+// deleting group is an error, never "launched".
+func eksNodegroupLaunched(status ekstypes.NodegroupStatus, desired int32, running int) (bool, error) {
+	switch status {
+	case ekstypes.NodegroupStatusActive:
+		return true, nil
+	case ekstypes.NodegroupStatusCreateFailed, ekstypes.NodegroupStatusDegraded,
+		ekstypes.NodegroupStatusDeleteFailed, ekstypes.NodegroupStatusDeleting:
+		return false, fmt.Errorf("node group is %s", status)
+	case ekstypes.NodegroupStatusCreating, ekstypes.NodegroupStatusUpdating:
+		return desired > 0 && running >= int(desired), nil
+	}
+	return false, nil
 }
 
 // eksNodegroupDiskSize is a managed node's root volume: the provider's

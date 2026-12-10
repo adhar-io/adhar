@@ -10,9 +10,25 @@
 # The platform-admin mapping used to be bound to cluster-admin through a long-lived
 # token Secret (manifests/dev/sa-admin.yaml, deleted with this file's arrival).
 #
-#   platform-admin, platform-engineer      -> argo-sso-platform (operate)
-#   platform-developer, platform-viewer    -> argo-sso-viewer   (read)
-#   anyone else (ws-team-*, org-*)         -> no rule matches -> access denied
+#   platform-admin, platform-engineer      -> argo-sso-platform (operate)    precedence 10
+#   platform-developer, platform-viewer    -> argo-sso-viewer   (read)       precedence 5
+#   anyone else                            -> argo-sso-login    (NOTHING)    precedence 0
+#
+# Teams in their own namespaces (W5, SSO namespace delegation): argo-server runs
+# with SSO_DELEGATE_RBAC_TO_NAMESPACE=true (server-patch.yaml), so for a request
+# IN a namespace it also looks for a ServiceAccount there whose rule matches, and
+# uses it when its precedence beats the account above
+# (server/auth/gatekeeper.go rbacAuthorization, v4.1.6). Every Environment and
+# Project home composes two (compositions/env, compositions/project):
+#   argo-sso-team-operator  'org-<org>-admin', and the team when its access is
+#                           admin or edit    -> adhar-argo-team-operator  precedence 6
+#   argo-sso-team-viewer    the team         -> adhar-argo-viewer         precedence 1
+# A team member who is also platform staff keeps the platform account where it is
+# stronger. Delegation needs a login account first ("All users MUST map to a
+# cluster service account"): argo-sso-login matches everyone and is bound to
+# nothing, so a request outside the user's namespaces — the all-namespaces list
+# included — is refused by Kubernetes. The groups reach the rules only because
+# sso.filterGroupsRegex keeps ws-team-* and org-*-admin in the session cookie.
 #
 # Token Secrets: argo-server reads `<account>.service-account-token` (upstream SSO
 # RBAC since Kubernetes 1.24). Each grants only what its account holds.
@@ -78,6 +94,68 @@ metadata:
   annotations:
     kubernetes.io/service-account.name: argo-sso-platform
 type: kubernetes.io/service-account-token
+---
+# Signs a person in and grants NOTHING (no binding names it;
+# TestArgoSSODelegationIsTheTeamsOwnAccess): the account namespace delegation
+# needs before a team's own account can apply.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argo-sso-login
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: sso
+  annotations:
+    workflows.argoproj.io/rbac-rule: "true"
+    workflows.argoproj.io/rbac-rule-precedence: "0"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argo-sso-login.service-account-token
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: sso
+  annotations:
+    kubernetes.io/service-account.name: argo-sso-login
+type: kubernetes.io/service-account-token
+---
+# A team's operator account in ITS namespace (bound there by a RoleBinding the
+# Environment / Project composition makes): the workflow kinds, the pods they
+# run, and the one Secret its artifact repository reads (artifact-repositories,
+# compositions/env) — argo-server opens an artifact with the caller's client.
+# Only teams whose Kubernetes access there is admin or edit get it, and those
+# can read that Secret already.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-argo-team-operator
+  labels:
+    app.kubernetes.io/name: argo-workflows
+    app.kubernetes.io/component: sso
+rules:
+  - apiGroups: [argoproj.io]
+    resources:
+      - workflows
+      - workflowtemplates
+      - cronworkflows
+      - workfloweventbindings
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [argoproj.io]
+    resources: [workflowtaskresults]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [adhar-workflow-artifacts]
+    verbs: [get]
 ---
 # Operate every workflow on the cluster: submit, retry (which deletes the failed
 # nodes' pods), resubmit, suspend, resume, stop, terminate, approve; read pods,

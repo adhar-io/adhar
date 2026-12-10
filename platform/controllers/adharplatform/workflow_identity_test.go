@@ -77,6 +77,9 @@ func TestWorkflowRolesShipTheDocumentedMinimum(t *testing.T) {
 			"batch/jobs":                  {"create", "delete", "get", "list", "watch"},
 			"platform.adhar.io/gamedays":  {"get"},
 			"platform.adhar.io/batchjobs": {"get"},
+			// adhar-steps/durable-run (0029 §7.10): read the definition, start and poll the run.
+			"workflows.adhar.io/durableruns":      {"create", "get"},
+			"workflows.adhar.io/durableworkflows": {"get"},
 		},
 		"adhar-workflow-catalog-reader": {
 			"argoproj.io/clusterworkflowtemplates": {"get", "list", "watch"},

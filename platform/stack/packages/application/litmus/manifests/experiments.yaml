@@ -156,7 +156,7 @@ spec:
       - patch
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -179,7 +179,7 @@ spec:
     - name: CONTAINER_RUNTIME
       value: containerd
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: TARGET_PODS
       value: ''
     - name: PODS_AFFECTED_PERC
@@ -246,7 +246,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -263,7 +263,7 @@ spec:
     - name: RAMP_TIME
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: DATA_BLOCK_SIZE
       value: '256'
     - name: TARGET_PODS
@@ -417,7 +417,7 @@ spec:
       verbs:
       - get
       - list
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -492,7 +492,7 @@ spec:
       verbs:
       - get
       - list
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -567,7 +567,7 @@ spec:
       verbs:
       - get
       - list
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -588,7 +588,7 @@ spec:
     - name: NODE_LABEL
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: NODES_AFFECTED_PERC
       value: ''
     - name: SEQUENCE
@@ -653,7 +653,7 @@ spec:
       - get
       - list
       - patch
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -725,7 +725,7 @@ spec:
       verbs:
       - get
       - list
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -752,7 +752,7 @@ spec:
     - name: RAMP_TIME
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: NODES_AFFECTED_PERC
       value: ''
     - name: SEQUENCE
@@ -813,7 +813,7 @@ spec:
       verbs:
       - get
       - list
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -836,7 +836,7 @@ spec:
     - name: RAMP_TIME
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: NODES_AFFECTED_PERC
       value: ''
     - name: SEQUENCE
@@ -902,7 +902,7 @@ spec:
       - list
       - patch
       - update
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -982,7 +982,7 @@ spec:
       - create
       - patch
       - update
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -1055,7 +1055,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -1134,7 +1134,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -1155,7 +1155,7 @@ spec:
     - name: SEQUENCE
       value: parallel
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: TARGET_PODS
       value: ''
     - name: SOCKET_PATH
@@ -1223,7 +1223,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -1304,7 +1304,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -1315,7 +1315,7 @@ spec:
     - name: TARGET_CONTAINER
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: TOTAL_CHAOS_DURATION
       value: '60'
     - name: RAMP_TIME
@@ -1395,7 +1395,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -1406,7 +1406,7 @@ spec:
     - name: TARGET_CONTAINER
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: TOTAL_CHAOS_DURATION
       value: '60'
     - name: RAMP_TIME
@@ -1551,7 +1551,7 @@ spec:
       - patch
       - update
       - delete
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -1562,7 +1562,7 @@ spec:
     - name: TARGET_CONTAINER
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: LATENCY
       value: '2000'
     - name: TARGET_SERVICE_PORT
@@ -1718,7 +1718,7 @@ spec:
       - patch
       - update
       - delete
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -1729,7 +1729,7 @@ spec:
     - name: TARGET_CONTAINER
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: RESPONSE_BODY
       value: ''
     - name: TARGET_SERVICE_PORT
@@ -1889,7 +1889,7 @@ spec:
       - patch
       - update
       - delete
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -1900,7 +1900,7 @@ spec:
     - name: TARGET_CONTAINER
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: HEADERS_MAP
       value: '{}'
     - name: HEADER_MODE
@@ -2058,7 +2058,7 @@ spec:
       - patch
       - update
       - delete
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -2069,7 +2069,7 @@ spec:
     - name: TARGET_CONTAINER
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: RESET_TIMEOUT
       value: '0'
     - name: TARGET_SERVICE_PORT
@@ -2225,7 +2225,7 @@ spec:
       - patch
       - update
       - delete
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -2236,7 +2236,7 @@ spec:
     - name: TARGET_CONTAINER
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: STATUS_CODE
       value: ''
     - name: MODIFY_RESPONSE_BODY
@@ -2330,7 +2330,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -2357,7 +2357,7 @@ spec:
     - name: SEQUENCE
       value: parallel
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: SOCKET_PATH
       value: /run/containerd/containerd.sock
     labels:
@@ -2420,7 +2420,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -2502,7 +2502,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -2519,7 +2519,7 @@ spec:
     - name: RAMP_TIME
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: TARGET_PODS
       value: ''
     - name: SEQUENCE
@@ -2588,7 +2588,7 @@ spec:
       - update
       - get
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -2599,7 +2599,7 @@ spec:
     - name: TARGET_CONTAINER
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: NETWORK_INTERFACE
       value: eth0
     - name: NETWORK_PACKET_CORRUPTION_PERCENTAGE
@@ -2682,7 +2682,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -2701,7 +2701,7 @@ spec:
     - name: NETWORK_PACKET_DUPLICATION_PERCENTAGE
       value: '100'
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: PODS_AFFECTED_PERC
       value: ''
     - name: TARGET_PODS
@@ -2776,7 +2776,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -2789,7 +2789,7 @@ spec:
     - name: NETWORK_INTERFACE
       value: eth0
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: NETWORK_LATENCY
       value: '2000'
     - name: TOTAL_CHAOS_DURATION
@@ -2872,7 +2872,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c
@@ -2883,7 +2883,7 @@ spec:
     - name: TARGET_CONTAINER
       value: ''
     - name: LIB_IMAGE
-      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+      value: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     - name: NETWORK_INTERFACE
       value: eth0
     - name: NETWORK_PACKET_LOSS_PERCENTAGE
@@ -2958,7 +2958,7 @@ spec:
       - update
       - delete
       - deletecollection
-    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.31.0
+    image: litmuschaos.docker.scarf.sh/litmuschaos/go-runner:3.33.0
     imagePullPolicy: Always
     args:
     - -c

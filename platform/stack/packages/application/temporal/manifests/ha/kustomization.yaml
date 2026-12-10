@@ -1,0 +1,80 @@
+# The HA profile (docs/design/0029 T6-5): everything ../platform deploys, with
+# every server service at two replicas spread over nodes and a disruption budget
+# each, so a node drain or one pod's crash takes no Temporal service away.
+#
+#   frontend           every client (console BFF, interpreters, workers, CLI)
+#   internal-frontend  the system worker's way in (schedules, archival, batch)
+#   history            owns the 128 shards; two pods split them, and a lost pod's
+#                      shards move to the other within seconds
+#   matching           task queues; a lost partition owner is re-elected
+#   worker             the system worker (schedules, batch operations, archival)
+#
+# The web UI stays at one: it is staff-only and read-only (§5.6), and holds no
+# state. The database already runs two instances (db.yaml). Spread is
+# ScheduleAnyway: a cluster with one node still runs, it is just not HA.
+#
+# Selected by the production ApplicationSet element (manifestPath
+# application/temporal/manifests/ha); the local profile keeps ../platform.
+# Nothing here touches the generated base (generate-manifests.sh), so a
+# regeneration cannot revert it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../platform
+  - pdb.yaml
+patches:
+  - target: {kind: Deployment, name: "temporal-(frontend|internal-frontend|history|matching|worker)"}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target: {kind: Deployment, name: temporal-frontend}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels: {app.kubernetes.io/instance: temporal, app.kubernetes.io/component: frontend}
+  - target: {kind: Deployment, name: temporal-internal-frontend}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels: {app.kubernetes.io/instance: temporal, app.kubernetes.io/component: internal-frontend}
+  - target: {kind: Deployment, name: temporal-history}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels: {app.kubernetes.io/instance: temporal, app.kubernetes.io/component: history}
+  - target: {kind: Deployment, name: temporal-matching}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels: {app.kubernetes.io/instance: temporal, app.kubernetes.io/component: matching}
+  - target: {kind: Deployment, name: temporal-worker}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels: {app.kubernetes.io/instance: temporal, app.kubernetes.io/component: worker}

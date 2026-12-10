@@ -14,7 +14,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
-
 ---
 # Source: argo-cd/templates/argocd-applicationset/serviceaccount.yaml
 apiVersion: v1
@@ -31,7 +30,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
-
 ---
 # Source: argo-cd/templates/argocd-notifications/serviceaccount.yaml
 apiVersion: v1
@@ -48,7 +46,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
-
 ---
 # Source: argo-cd/templates/argocd-repo-server/serviceaccount.yaml
 apiVersion: v1
@@ -65,7 +62,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
-
 ---
 # Source: argo-cd/templates/argocd-server/serviceaccount.yaml
 apiVersion: v1
@@ -82,7 +78,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
-
 ---
 # Source: argo-cd/templates/dex/serviceaccount.yaml
 apiVersion: v1
@@ -99,7 +94,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
-
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-notifications-secret.yaml
 apiVersion: v1
@@ -117,7 +111,6 @@ metadata:
     app.kubernetes.io/version: "v3.6.3"
 type: Opaque
 stringData:
-
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-secret.yaml
 apiVersion: v1
@@ -134,7 +127,6 @@ metadata:
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
 type: Opaque
-
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-cm.yaml
 apiVersion: v1
@@ -479,6 +471,42 @@ data:
       health_status.message = "Waiting for a Ready condition"
     end
     return health_status
+  resource.customizations.health.platform.adhar.io_DurableWorker: |
+    health_status = {}
+    -- Crossplane composite (docs/design/0029 §5.11): Ready once the worker's credential,
+    -- env ConfigMap and Keycloak request exist; an app wave gated on it waits.
+    -- Without this customisation Argo CD calls the unknown kind Healthy the
+    -- moment it exists.
+    if obj.status == nil or obj.status.conditions == nil then
+      health_status.status = "Progressing"
+      health_status.message = "Waiting for Crossplane to reconcile the composite"
+      return health_status
+    end
+    local ready = nil
+    local synced = nil
+    for _, c in ipairs(obj.status.conditions) do
+      if c.type == "Ready" then ready = c end
+      if c.type == "Synced" then synced = c end
+    end
+    -- A refused or unrenderable composition (wrong namespace, a reserved name,
+    -- a namespace another project owns) will not resolve on its own.
+    if synced ~= nil and synced.status == "False" and synced.reason == "ReconcileError" then
+      health_status.status = "Degraded"
+      health_status.message = synced.message or "composition failed to reconcile"
+      return health_status
+    end
+    if ready ~= nil and ready.status == "True" then
+      health_status.status = "Healthy"
+      health_status.message = obj.status.message or "composed resources are ready"
+      return health_status
+    end
+    health_status.status = "Progressing"
+    if ready ~= nil then
+      health_status.message = obj.status.message or ready.message or ready.reason or "composing"
+    else
+      health_status.message = "Waiting for a Ready condition"
+    end
+    return health_status
   resource.customizations.health.platform.adhar.io_Function: |
     health_status = {}
     -- Crossplane composite for a Function: Synced says the composition ran,
@@ -534,6 +562,50 @@ data:
       health_status.message = "Waiting for a Ready condition"
     end
     return health_status
+  resource.customizations.health.platform.adhar.io_GameDay: |
+    health_status = {}
+    -- Crossplane composite (compositions/gameday/argo.yaml, design 0026 §8):
+    -- the Database check, plus the plan's own verdict. PlanValid=False means
+    -- validation BLOCKED the plan (a scenario the catalogue does not offer,
+    -- production without approval, a blast radius over the limit), so no
+    -- WorkflowTemplate is composed and the XR can still read Ready. That will
+    -- not resolve on its own, so it is Degraded with the first blocking reason,
+    -- not Healthy and not Progressing.
+    if obj.status == nil or obj.status.conditions == nil then
+      health_status.status = "Progressing"
+      health_status.message = "Waiting for Crossplane to reconcile the composite"
+      return health_status
+    end
+    local ready = nil
+    local synced = nil
+    local plan = nil
+    for _, c in ipairs(obj.status.conditions) do
+      if c.type == "Ready" then ready = c end
+      if c.type == "Synced" then synced = c end
+      if c.type == "PlanValid" then plan = c end
+    end
+    if synced ~= nil and synced.status == "False" and synced.reason == "ReconcileError" then
+      health_status.status = "Degraded"
+      health_status.message = synced.message or "composition failed to reconcile"
+      return health_status
+    end
+    if plan ~= nil and plan.status == "False" then
+      health_status.status = "Degraded"
+      health_status.message = plan.message or plan.reason or "the game-day plan is blocked"
+      return health_status
+    end
+    if ready ~= nil and ready.status == "True" then
+      health_status.status = "Healthy"
+      health_status.message = (plan ~= nil and plan.message) or obj.status.message or "composed resources are ready"
+      return health_status
+    end
+    health_status.status = "Progressing"
+    if ready ~= nil then
+      health_status.message = obj.status.message or ready.message or ready.reason or "composing"
+    else
+      health_status.message = "Waiting for a Ready condition"
+    end
+    return health_status
   resource.customizations.health.platform.adhar.io_GraphDatabase: |
     health_status = {}
     -- Crossplane composite: Synced says the composition ran, Ready says the
@@ -571,6 +643,40 @@ data:
       health_status.message = "Waiting for a Ready condition"
     end
     return health_status
+  resource.customizations.health.platform.adhar.io_Model: |
+    health_status = {}
+    -- Crossplane composite (compositions/model/serving.yaml): Ready only once
+    -- every serving replica answers /health, i.e. the weights are downloaded
+    -- and LOADED. A first start can spend an hour fetching 30+ GB, which is
+    -- Progressing, not Degraded; status.message says which step it is in.
+    if obj.status == nil or obj.status.conditions == nil then
+      health_status.status = "Progressing"
+      health_status.message = "Waiting for Crossplane to reconcile the composite"
+      return health_status
+    end
+    local ready = nil
+    local synced = nil
+    for _, c in ipairs(obj.status.conditions) do
+      if c.type == "Ready" then ready = c end
+      if c.type == "Synced" then synced = c end
+    end
+    if synced ~= nil and synced.status == "False" and synced.reason == "ReconcileError" then
+      health_status.status = "Degraded"
+      health_status.message = synced.message or "composition failed to reconcile"
+      return health_status
+    end
+    if ready ~= nil and ready.status == "True" then
+      health_status.status = "Healthy"
+      health_status.message = obj.status.message or "serving"
+      return health_status
+    end
+    health_status.status = "Progressing"
+    if ready ~= nil then
+      health_status.message = obj.status.message or ready.message or ready.reason or "downloading or loading the model"
+    else
+      health_status.message = "Waiting for a Ready condition"
+    end
+    return health_status
   resource.customizations.health.platform.adhar.io_NoSqlDatabase: |
     health_status = {}
     -- Crossplane composite: Synced says the composition ran, Ready says the
@@ -591,6 +697,42 @@ data:
     end
     -- A composition that cannot be rendered or applied is Degraded, not pending:
     -- it will not resolve on its own, and a wave that waits for it waits forever.
+    if synced ~= nil and synced.status == "False" and synced.reason == "ReconcileError" then
+      health_status.status = "Degraded"
+      health_status.message = synced.message or "composition failed to reconcile"
+      return health_status
+    end
+    if ready ~= nil and ready.status == "True" then
+      health_status.status = "Healthy"
+      health_status.message = obj.status.message or "composed resources are ready"
+      return health_status
+    end
+    health_status.status = "Progressing"
+    if ready ~= nil then
+      health_status.message = obj.status.message or ready.message or ready.reason or "composing"
+    else
+      health_status.message = "Waiting for a Ready condition"
+    end
+    return health_status
+  resource.customizations.health.platform.adhar.io_TemporalNamespace: |
+    health_status = {}
+    -- Crossplane composite (docs/design/0029 §5.11): Ready once its Temporal namespaces are
+    -- provisioned and its interpreter (if wanted) is up.
+    -- Without this customisation Argo CD calls the unknown kind Healthy the
+    -- moment it exists.
+    if obj.status == nil or obj.status.conditions == nil then
+      health_status.status = "Progressing"
+      health_status.message = "Waiting for Crossplane to reconcile the composite"
+      return health_status
+    end
+    local ready = nil
+    local synced = nil
+    for _, c in ipairs(obj.status.conditions) do
+      if c.type == "Ready" then ready = c end
+      if c.type == "Synced" then synced = c end
+    end
+    -- A refused or unrenderable composition (wrong namespace, a reserved name,
+    -- a namespace another project owns) will not resolve on its own.
     if synced ~= nil and synced.status == "False" and synced.reason == "ReconcileError" then
       health_status.status = "Degraded"
       health_status.message = synced.message or "composition failed to reconcile"
@@ -824,7 +966,6 @@ data:
   timeout.reconciliation: 120s
   timeout.reconciliation.jitter: 15s
   url: https://argocd.{{ .Host }}{{ .PortSuffix }}
-
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-cmd-params-cm.yaml
 apiVersion: v1
@@ -885,7 +1026,6 @@ data:
   server.rootpath: ""
   server.staticassets: /shared/app
   server.x.frame.options: sameorigin
-
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-gpg-keys-cm.yaml
 apiVersion: v1
@@ -900,7 +1040,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
-
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-notifications-cm.yaml
 apiVersion: v1
@@ -919,7 +1058,6 @@ metadata:
 data:
   context: |
     argocdUrl: https://argocd.example.com
-
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-rbac-cm.yaml
 apiVersion: v1
@@ -950,7 +1088,6 @@ data:
   policy.default: ""
   policy.matchMode: glob
   scopes: '[groups]'
-
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-ssh-known-hosts-cm.yaml
 apiVersion: v1
@@ -984,8 +1121,6 @@ data:
     ssh.bitbucket.org ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDQeJzhupRu0u0cdegZIa8e86EG2qOCsIsD1Xw0xSeiPDlCr7kq97NLmMbpKTX6Esc30NuoqEEHCuc7yWtwp8dI76EEEB1VqY9QJq6vk+aySyboD5QF61I/1WeTwu+deCbgKMGbUijeXhtfbxSxm6JwGrXrhBdofTsbKRUsrN1WoNgUa8uqN1Vx6WAJw1JHPhglEGGHea6QICwJOAr/6mrui/oB7pkaWKHj3z7d1IC4KWLtY47elvjbaTlkN04Kc/5LFEirorGYVbt15kAUlqGM65pk6ZBxtaO3+30LVlORZkxOh+LKL/BvbZ/iRNhItLqNyieoQj/uh/7Iv4uyH/cV/0b4WDSd3DptigWq84lJubb9t/DnZlrJazxyDCulTmKdOR7vs9gMTo+uoIrPSb8ScTtvw65+odKAlBj59dhnVp9zd7QUojOpXlL62Aw56U4oO+FALuevvMjiWeavKhJqlR7i5n9srYcrNV7ttmDw7kf/97P5zauIhxcjX+xHv4M=
     ssh.dev.azure.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7Hr1oTWqNqOlzGJOfGJ4NakVyIzf1rXYd4d7wo6jBlkLvCA4odBlL0mDUyZ0/QUfTTqeu+tm22gOsv+VrVTMk6vwRU75gY/y9ut5Mb3bR5BV58dKXyq9A9UeB5Cakehn5Zgm6x1mKoVyf+FFn26iYqXJRgzIZZcZ5V6hrE0Qg39kZm4az48o0AUbf6Sp4SLdvnuMa2sVNwHBboS7EJkm57XQPVU3/QpyNLHbWDdzwtrlS+ez30S3AdYhLKEOxAG8weOnyrtLJAUen9mTkol8oII1edf7mWWbWVf0nBmly21+nZcmCTISQBtdcyPaEno7fFQMDD26/s0lfKob4Kw8H
     vs-ssh.visualstudio.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7Hr1oTWqNqOlzGJOfGJ4NakVyIzf1rXYd4d7wo6jBlkLvCA4odBlL0mDUyZ0/QUfTTqeu+tm22gOsv+VrVTMk6vwRU75gY/y9ut5Mb3bR5BV58dKXyq9A9UeB5Cakehn5Zgm6x1mKoVyf+FFn26iYqXJRgzIZZcZ5V6hrE0Qg39kZm4az48o0AUbf6Sp4SLdvnuMa2sVNwHBboS7EJkm57XQPVU3/QpyNLHbWDdzwtrlS+ez30S3AdYhLKEOxAG8weOnyrtLJAUen9mTkol8oII1edf7mWWbWVf0nBmly21+nZcmCTISQBtdcyPaEno7fFQMDD26/s0lfKob4Kw8H
-    
-
 ---
 # Source: argo-cd/templates/argocd-configs/argocd-tls-certs-cm.yaml
 apiVersion: v1
@@ -1000,7 +1135,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
-
 ---
 # Source: argo-cd/templates/redis/health-configmap.yaml
 apiVersion: v1
@@ -1043,7 +1177,6 @@ data:
       exit 1
     fi
     echo "response=$response"
-
 ---
 # Source: argo-cd/templates/crds/crd-application.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -8278,7 +8411,6 @@ spec:
     served: true
     storage: true
     subresources: {}
-
 ---
 # Source: argo-cd/templates/crds/crd-applicationset.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -34537,7 +34669,6 @@ spec:
     storage: true
     subresources:
       status: {}
-
 ---
 # Source: argo-cd/templates/crds/crd-appproject.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -34976,7 +35107,6 @@ spec:
         type: object
     served: true
     storage: true
-
 ---
 # Source: argo-cd/templates/argocd-application-controller/clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35002,7 +35132,6 @@ rules:
     - '*'
     verbs:
     - '*'
-
 ---
 # Source: argo-cd/templates/argocd-server/clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35070,7 +35199,6 @@ rules:
     verbs:
       
       - create
-
 ---
 # Source: argo-cd/templates/argocd-application-controller/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35093,7 +35221,6 @@ subjects:
 - kind: ServiceAccount
   name: argocd-application-controller
   namespace: adhar-system
-
 ---
 # Source: argo-cd/templates/argocd-server/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35116,7 +35243,6 @@ subjects:
 - kind: ServiceAccount
   name: argocd-server
   namespace: adhar-system
-
 ---
 # Source: argo-cd/templates/argocd-application-controller/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35171,7 +35297,6 @@ rules:
   - get
   - list
   - watch
-
 ---
 # Source: argo-cd/templates/argocd-applicationset/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35276,7 +35401,6 @@ rules:
     - get
     - update
     - create
-
 ---
 # Source: argo-cd/templates/argocd-notifications/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35328,7 +35452,6 @@ rules:
   - secrets
   verbs:
   - get
-
 ---
 # Source: argo-cd/templates/argocd-repo-server/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35345,7 +35468,6 @@ metadata:
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
 rules:
-
 ---
 # Source: argo-cd/templates/argocd-server/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35396,7 +35518,6 @@ rules:
   verbs:
   - create
   - list
-
 ---
 # Source: argo-cd/templates/dex/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35422,7 +35543,6 @@ rules:
   - get
   - list
   - watch
-
 ---
 # Source: argo-cd/templates/argocd-application-controller/rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35446,7 +35566,6 @@ subjects:
   - kind: ServiceAccount
     name: argocd-application-controller
     namespace: adhar-system
-
 ---
 # Source: argo-cd/templates/argocd-applicationset/rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35470,7 +35589,6 @@ subjects:
   - kind: ServiceAccount
     name: argocd-applicationset-controller
     namespace: adhar-system
-
 ---
 # Source: argo-cd/templates/argocd-notifications/rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35494,7 +35612,6 @@ subjects:
   - kind: ServiceAccount
     name: argocd-notifications-controller
     namespace: adhar-system
-
 ---
 # Source: argo-cd/templates/argocd-repo-server/rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35518,7 +35635,6 @@ subjects:
 - kind: ServiceAccount
   name: argo-cd-argocd-repo-server
   namespace: adhar-system
-
 ---
 # Source: argo-cd/templates/argocd-server/rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35542,7 +35658,6 @@ subjects:
 - kind: ServiceAccount
   name: argocd-server
   namespace: adhar-system
-
 ---
 # Source: argo-cd/templates/dex/rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35566,7 +35681,6 @@ subjects:
 - kind: ServiceAccount
   name: argocd-dex-server
   namespace: adhar-system
-
 ---
 # Source: argo-cd/templates/argocd-application-controller/service.yaml
 apiVersion: v1
@@ -35587,7 +35701,6 @@ spec:
   selector:
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
-
 ---
 # Source: argo-cd/templates/argocd-applicationset/service.yaml
 apiVersion: v1
@@ -35612,7 +35725,6 @@ spec:
   selector:
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
-
 ---
 # Source: argo-cd/templates/argocd-repo-server/service.yaml
 apiVersion: v1
@@ -35637,7 +35749,6 @@ spec:
   selector:
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
-
 ---
 # Source: argo-cd/templates/argocd-server/service.yaml
 apiVersion: v1
@@ -35668,8 +35779,6 @@ spec:
   selector:
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
-
-
 ---
 # Source: argo-cd/templates/dex/service.yaml
 apiVersion: v1
@@ -35698,7 +35807,6 @@ spec:
   selector:
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
-
 ---
 # Source: argo-cd/templates/redis/service.yaml
 apiVersion: v1
@@ -35722,7 +35830,6 @@ spec:
   selector:
     app.kubernetes.io/name: argocd-redis
     app.kubernetes.io/instance: argo-cd
-
 ---
 # Source: argo-cd/templates/argocd-applicationset/deployment.yaml
 apiVersion: apps/v1
@@ -36062,7 +36169,6 @@ spec:
               - key: applicationsetcontroller.profile.enabled
                 path: profiler.enabled
       dnsPolicy: ClusterFirst
-
 ---
 # Source: argo-cd/templates/argocd-notifications/deployment.yaml
 apiVersion: apps/v1
@@ -36201,7 +36307,6 @@ spec:
             - key: ca.crt
               path: ca.crt
       dnsPolicy: ClusterFirst
-
 ---
 # Source: argo-cd/templates/argocd-repo-server/deployment.yaml
 apiVersion: apps/v1
@@ -36228,7 +36333,7 @@ spec:
     metadata:
       annotations:
         checksum/cmd-params: aa7d64947d391a2d4c1edd90e81edcb0b47045cc6d66a35029f20205e39d99dc
-        checksum/cm: 242da43505f526ee990e06b989d4f0b2c93dddcc91e202202441ddbbb8f0a26d
+        checksum/cm: 0a55f52dcd9620531292fa567c7de165e39d13a598a6550e4d3a0cabdfe44000
       labels:
         app.kubernetes.io/component: repo-server
         app.kubernetes.io/instance: argo-cd
@@ -36672,7 +36777,6 @@ spec:
           - key: ca.crt
             path: ca.crt
       dnsPolicy: ClusterFirst
-
 ---
 # Source: argo-cd/templates/argocd-server/deployment.yaml
 apiVersion: apps/v1
@@ -36699,7 +36803,7 @@ spec:
     metadata:
       annotations:
         checksum/cmd-params: aa7d64947d391a2d4c1edd90e81edcb0b47045cc6d66a35029f20205e39d99dc
-        checksum/cm: 242da43505f526ee990e06b989d4f0b2c93dddcc91e202202441ddbbb8f0a26d
+        checksum/cm: 0a55f52dcd9620531292fa567c7de165e39d13a598a6550e4d3a0cabdfe44000
       labels:
         app.kubernetes.io/component: server
         app.kubernetes.io/instance: argo-cd
@@ -37181,7 +37285,6 @@ spec:
           - key: server.profile.enabled
             path: profiler.enabled
       dnsPolicy: ClusterFirst
-
 ---
 # Source: argo-cd/templates/dex/deployment.yaml
 apiVersion: apps/v1
@@ -37338,7 +37441,6 @@ spec:
           - key: ca.crt
             path: ca.crt
       dnsPolicy: ClusterFirst
-
 ---
 # Source: argo-cd/templates/redis/deployment.yaml
 apiVersion: apps/v1
@@ -37426,7 +37528,6 @@ spec:
             name: argo-cd-argocd-redis-health-configmap
             defaultMode: 493
       dnsPolicy: ClusterFirst
-
 ---
 # Source: argo-cd/templates/argocd-application-controller/statefulset.yaml
 apiVersion: apps/v1
@@ -37454,7 +37555,7 @@ spec:
     metadata:
       annotations:
         checksum/cmd-params: aa7d64947d391a2d4c1edd90e81edcb0b47045cc6d66a35029f20205e39d99dc
-        checksum/cm: 242da43505f526ee990e06b989d4f0b2c93dddcc91e202202441ddbbb8f0a26d
+        checksum/cm: 0a55f52dcd9620531292fa567c7de165e39d13a598a6550e4d3a0cabdfe44000
       labels:
         app.kubernetes.io/component: application-controller
         app.kubernetes.io/instance: argo-cd
@@ -37904,7 +38005,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argocd
     app.kubernetes.io/version: "v3.6.3"
-
 ---
 # Source: argo-cd/templates/redis-secret-init/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -37938,7 +38038,6 @@ rules:
       - secrets
     verbs:
       - create
-
 ---
 # Source: argo-cd/templates/redis-secret-init/rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -37965,7 +38064,6 @@ subjects:
   - kind: ServiceAccount
     name: argo-cd-argocd-redis-secret-init
     namespace: "adhar-system"
-
 ---
 # Source: argo-cd/templates/redis-secret-init/job.yaml
 apiVersion: batch/v1
@@ -38033,4 +38131,3 @@ spec:
         kubernetes.io/os: linux
       dnsPolicy: ClusterFirst
       serviceAccountName: argo-cd-argocd-redis-secret-init
-

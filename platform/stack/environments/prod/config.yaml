@@ -441,13 +441,21 @@ packages:
     namespace: "adhar-system"
     category: "application"
     manifestPath: "application/argo-workflows/manifests/platform"
+  # argo-workflows-triggers: the platform-event relay (docs/design/0026 §7.3) —
+  # platform CloudEvents reach a project's WorkflowEventBindings (discriminator
+  # adhar-bus). Needs argo-events (the bus) and kafka-operator (topics, users).
+  - name: "argo-workflows-triggers"
+    enabled: "true"
+    namespace: "adhar-system"
+    category: "application"
+    manifestPath: "application/argo-workflows/manifests/triggers"
   # temporal: the durable workflow engine (docs/design/0029). Disabled until T1
   # acceptance (D-30); mirrors adhar-appset-production.yaml.
   - name: "temporal"
     enabled: "true"
     namespace: "adhar-system"
     category: "application"
-    manifestPath: "application/temporal/manifests/platform"
+    manifestPath: "application/temporal/manifests/ha"
   - name: "adhar-console"
     enabled: "true"
     namespace: "adhar-system"

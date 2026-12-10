@@ -19,6 +19,8 @@ homepage: https://www.keycloak.org
 adharCompatibility:
   minVersion: "0.1.0"
 dependencies:
+  - name: cert-manager       # internal-tls.yaml: the in-cluster HTTPS serving certificate (T6-8)
+    category: security
   - name: cnpg
     category: data
   - name: external-secrets

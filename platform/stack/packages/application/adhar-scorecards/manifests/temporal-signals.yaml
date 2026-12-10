@@ -1,0 +1,305 @@
+---
+# Durable-workflow (Temporal) scorecard signals (docs/design/0029 §11.7, T5-4).
+#
+# Computed apart from the main scorer and written to ConfigMap
+# adhar-scorecards-temporal as {generatedAt, prometheus, byNs: {<namespace>:
+# [signal...]}}, each signal in the scorer's own shape ({name, category,
+# applicable, score, detail}). The scorer appends byNs[<environment namespace>]
+# to the application's signals. A namespace that uses no Temporal has NO entry,
+# so the scorer adds nothing: "null when the project uses no Temporal, never 0".
+#
+# Sources: the Kubernetes objects (DurableWorkflows, DurableWorkers,
+# DurableRunActions, namespace labels) and platform Prometheus (server metrics
+# workflow_success/failed/timeout by temporal_namespace — the temporal package
+# relabels them — and the workers' SDK metrics). It holds NO Temporal
+# credential and reuses none of the console's.
+#
+#   reliability    durable_failure_ratio    7-day failed+timed-out share of
+#                                           closed runs ≤ failure_ratio_max (5%)
+#                  durable_nondeterminism   no NonDeterminismError workflow-task
+#                                           failure in 7 days (workers' SDK
+#                                           metrics; the interpreter replays its
+#                                           own corpus in CI instead)
+#   operations     durable_steps_bounded    every step template (container,
+#                                           script, http) has activeDeadlineSeconds
+#                                           or the definition a defaults.timeout;
+#                                           retries are always bounded here (an
+#                                           unset limit is 0 retries, §7.3)
+#                  durable_schedules_active no declared schedule paused for more
+#                                           than 7 days
+#                  durable_no_terminate     in a prod namespace, no terminate
+#                                           DurableRunAction in 30 days
+#   observability  durable_worker_metrics   every DurableWorker's pods export SDK
+#                                           metrics (up == 1 on its PodMonitor job)
+#   resilience     durable_compensation     a definition that calls out (http
+#                                           steps or Argo delegations) compensates
+#                                           at least one task
+#
+# A signal that needs Prometheus is `applicable: false` while Prometheus cannot
+# be read, so an outage of the monitoring stack never lowers a grade.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adhar-scorecard-temporal-script
+  namespace: adhar-system
+  labels:
+    adhar.io/component: scorecards
+    app.kubernetes.io/name: adhar-scorecard
+    app.kubernetes.io/part-of: adhar
+    app.kubernetes.io/managed-by: argocd
+data:
+  temporal.jq: |
+    # Inputs (--slurpfile, one document each): $dwf DurableWorkflows {items},
+    # $workersf DurableWorkers {items}, $actionsf DurableRunActions {items},
+    # $nsf namespaces {items}, $promf {ok: bool, byNs: {<ns>: {closed, failed,
+    # nondet}}, up: {"<ns>/<job>": n}}. --argjson now (epoch seconds), maxratio.
+    ($dwf[0].items // []) as $dws
+    | ($workersf[0].items // []) as $workers
+    | ($actionsf[0].items // []) as $actions
+    | ([($nsf[0].items // [])[] | {key: .metadata.name, value: (.metadata.labels["adhar.io/environment"] // "")}] | from_entries) as $envOf
+    | ($promf[0] // {ok: false}) as $prom
+    | def sig($name; $cat; $applicable; $score; $detail):
+        {name: $name, category: $cat, applicable: $applicable, score: $score} + (if $detail == null then {} else {detail: $detail} end);
+      def epoch($t): ($t // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // 0);
+      def changed: [epoch(.metadata.creationTimestamp), ((.metadata.managedFields // [])[] | epoch(.time))] | max;
+      def steps: [(.spec.templates // [])[] | select(.container != null or .script != null or .http != null)];
+      def callsOut: ((.spec.templates // []) | any(.http != null))
+        or ([(.spec.templates // [])[] | (.dag.tasks // [])[] | .templateRef | select(. != null)
+             | select(.name != "adhar-steps")] | length > 0);
+      def compensates: [(.spec.templates // [])[] | (.dag.tasks // [])[] | select(.compensate != null)] | length > 0;
+      def frac($xs; f): if ($xs | length) == 0 then 1 else (([$xs[] | select(f)] | length) / ($xs | length)) end;
+    ([$dws[].metadata.namespace] + [$workers[].metadata.namespace] | unique) as $nss
+    | {byNs: ([ $nss[] as $ns
+        | [$dws[] | select(.metadata.namespace == $ns)] as $defs
+        | [$workers[] | select(.metadata.namespace == $ns)] as $ws
+        | ($ns | gsub("-"; "_")) as $pk
+        | ([$prom.byNs[$pk], $prom.byNs[$pk + "_adhar"]] | map(select(. != null))) as $ps
+        | (if ($ps | length) == 0 then null
+           else {closed: ($ps | map(.closed) | add), failed: ($ps | map(.failed) | add), nondet: ($ps | map(.nondet) | add)} end) as $p
+        | ($defs | map(. as $d | steps[] | {def: $d.metadata.name, name, bounded: (.activeDeadlineSeconds != null or $d.spec.defaults.timeout != null)})) as $st
+        | ([$defs[] | . as $d | (.spec.schedules // [])[] | select(.paused == true) | select(($now - ($d | changed)) > 7 * 86400)
+            | "\($d.metadata.name)/\(.name)"]) as $stale
+        | ([$defs[] | select(.spec.schedules != null and (.spec.schedules | length) > 0)] | length > 0) as $hasSched
+        | ([$actions[] | select(.metadata.namespace == $ns and .spec.action == "terminate")
+            | select(($now - epoch(.metadata.creationTimestamp)) <= 30 * 86400) | .metadata.name]) as $terms
+        | [$defs[] | select(callsOut)] as $outbound
+        | {key: $ns, value: [
+            sig("durable_failure_ratio"; "reliability"; ($prom.ok and $p != null and ($p.closed // 0) > 0);
+                (if ($p.closed // 0) > 0 and (($p.failed // 0) / $p.closed) <= $maxratio then 1 else 0 end);
+                (if $p != null and ($p.closed // 0) > 0 then "\((($p.failed // 0) * 1000 / $p.closed | round) / 10)% of \($p.closed) closed runs failed or timed out in 7 days" else null end)),
+            sig("durable_nondeterminism"; "reliability"; ($prom.ok and ($ws | length) > 0);
+                (if ($p.nondet // 0) == 0 then 1 else 0 end);
+                (if ($p.nondet // 0) > 0 then "\($p.nondet | round) non-determinism workflow-task failure(s) in 7 days" else null end)),
+            sig("durable_steps_bounded"; "operations"; (($st | length) > 0); frac($st; .bounded);
+                ([$st[] | select(.bounded | not) | "\(.def)/\(.name)"] | if length > 0 then "no activeDeadlineSeconds and no defaults.timeout: " + join(", ") else null end)),
+            sig("durable_schedules_active"; "operations"; $hasSched; (if ($stale | length) == 0 then 1 else 0 end);
+                (if ($stale | length) > 0 then "paused for more than 7 days: " + ($stale | join(", ")) else null end)),
+            sig("durable_no_terminate"; "operations"; (($envOf[$ns] // "") == "prod"); (if ($terms | length) == 0 then 1 else 0 end);
+                (if ($terms | length) > 0 then "terminated in the last 30 days: " + ($terms | join(", ")) else null end)),
+            sig("durable_worker_metrics"; "observability"; ($prom.ok and ($ws | length) > 0);
+                frac($ws; ($prom.up["\($ns)/\(.metadata.name)-temporal"] // 0) > 0);
+                ([$ws[] | select(($prom.up["\($ns)/\(.metadata.name)-temporal"] // 0) == 0) | .metadata.name]
+                  | if length > 0 then "no SDK metrics from: " + join(", ") else null end)),
+            sig("durable_compensation"; "resilience"; (($outbound | length) > 0); frac($outbound; compensates);
+                ([$outbound[] | select(compensates | not) | .metadata.name] | if length > 0 then "calls out without compensating: " + join(", ") else null end))
+          ]} ] | from_entries)}
+  temporal.sh: |
+    #!/usr/bin/env bash
+    # Collects the durable-workflow signals and writes ConfigMap
+    # ${OUTPUT_CONFIGMAP} (see the header of temporal-signals.yaml).
+    set -euo pipefail
+    OUT_NS="${OUTPUT_NAMESPACE:-adhar-system}"
+    OUT_CM="${OUTPUT_CONFIGMAP:-adhar-scorecards-temporal}"
+    SCRIPT_DIR="${SCRIPT_DIR:-/scripts}"
+    PROM="${PROMETHEUS_URL:-http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090}"
+    MAX_RATIO="${FAILURE_RATIO_MAX:-0.05}"
+    W="$(mktemp -d)"
+    trap 'rm -rf "$W"' EXIT
+    # get <resource> <file> [args]: a list, projected to what temporal.jq reads.
+    get() {
+      kubectl get "$1" ${3:-} -o json 2>/dev/null \
+        | jq -c '{items: [(.items // [])[] | {metadata: {name: .metadata.name, namespace: .metadata.namespace,
+            labels: .metadata.labels, creationTimestamp: .metadata.creationTimestamp,
+            managedFields: [(.metadata.managedFields // [])[] | {time}]}, spec: .spec}]}' >"$W/$2.json" \
+        || echo '{"items":[]}' >"$W/$2.json"
+    }
+    get durableworkflows.workflows.adhar.io dw -A
+    get durableworkers.platform.adhar.io workers -A
+    get durablerunactions.workflows.adhar.io actions -A
+    kubectl get namespaces -l adhar.io/environment -o json 2>/dev/null \
+      | jq -c '{items: [(.items // [])[] | {metadata: {name: .metadata.name, labels: .metadata.labels}}]}' >"$W/ns.json" \
+      || echo '{"items":[]}' >"$W/ns.json"
+    q() { curl -fsS --max-time 30 --data-urlencode "query=$1" "$PROM/api/v1/query" 2>/dev/null || echo null; }
+    # Keyed as the SERVER reports a Temporal namespace: its Prometheus reporter
+    # rewrites "-" and "." to "_", so shop-dev.adhar arrives as shop_dev_adhar.
+    # SDK metrics keep the real name and are rewritten the same way here, so both
+    # meet on one key; temporal.jq looks up `<ns>` (code) and `<ns>_adhar` (canvas).
+    byns='[(.data.result // [])[] | {key: (.metric.temporal_namespace | gsub("[-.]"; "_")), value: (.value[1] | tonumber)}]
+      | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries'
+    CLOSED="$(q 'sum by (temporal_namespace) (increase({__name__=~"workflow_(success|failed|timeout)(_total)?"}[7d]))')"
+    FAILED="$(q 'sum by (temporal_namespace) (increase({__name__=~"workflow_(failed|timeout)(_total)?"}[7d]))')"
+    NONDET="$(q 'sum by (temporal_namespace) (increase({__name__=~"temporal_workflow_task_execution_failed(_total)?",failure_reason="NonDeterminismError"}[7d]))')"
+    UP="$(q 'sum by (namespace, job) (up{job=~".+/.+-temporal"})')"
+    if [ "$CLOSED" != null ] && [ "$UP" != null ]; then
+      jq -n -c --argjson c "$CLOSED" --argjson f "${FAILED:-null}" --argjson n "${NONDET:-null}" --argjson u "$UP" "
+        (\$c | $byns) as \$closed | ((\$f // {}) | $byns) as \$failed | ((\$n // {}) | $byns) as \$nondet
+        | {ok: true,
+           byNs: ([(\$closed + \$failed + \$nondet) | keys[] as \$k | {key: \$k, value: {closed: (\$closed[\$k] // 0), failed: (\$failed[\$k] // 0), nondet: (\$nondet[\$k] // 0)}}] | from_entries),
+           up: ([(\$u.data.result // [])[] | {key: .metric.job, value: (.value[1] | tonumber)}] | from_entries)}" >"$W/prom.json"
+    else
+      echo '{"ok":false}' >"$W/prom.json"
+    fi
+    jq -n -c -f "$SCRIPT_DIR/temporal.jq" --slurpfile dwf "$W/dw.json" --slurpfile workersf "$W/workers.json" \
+      --slurpfile actionsf "$W/actions.json" --slurpfile nsf "$W/ns.json" --slurpfile promf "$W/prom.json" \
+      --argjson now "$(date +%s)" --argjson maxratio "$MAX_RATIO" \
+      | jq -c --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile p "$W/prom.json" '. + {generatedAt: $at, prometheus: $p[0].ok}' >"$W/out.json"
+    echo "adhar-scorecard-temporal: $(jq '.byNs | length' "$W/out.json") namespace(s) with durable workflows"
+    kubectl create configmap "$OUT_CM" -n "$OUT_NS" --from-file=temporal.json="$W/out.json" --dry-run=client -o yaml \
+      | kubectl apply -f - >/dev/null
+    kubectl -n "$OUT_NS" label configmap "$OUT_CM" adhar.io/component=scorecards app.kubernetes.io/part-of=adhar --overwrite >/dev/null
+---
+# Its own identity: reads of the durable kinds and namespaces cluster-wide, and
+# the one ConfigMap it writes. Nothing else of the main scorer's.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adhar-scorecard-temporal
+  namespace: adhar-system
+  labels:
+    adhar.io/component: scorecards
+    app.kubernetes.io/name: adhar-scorecard
+    app.kubernetes.io/part-of: adhar
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-scorecard-temporal
+  labels:
+    adhar.io/component: scorecards
+    app.kubernetes.io/part-of: adhar
+rules:
+  - apiGroups: [workflows.adhar.io]
+    resources: [durableworkflows, durablerunactions]
+    verbs: [get, list]
+  - apiGroups: [platform.adhar.io]
+    resources: [durableworkers]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: adhar-scorecard-temporal
+  labels:
+    adhar.io/component: scorecards
+    app.kubernetes.io/part-of: adhar
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: adhar-scorecard-temporal}
+subjects:
+  - {kind: ServiceAccount, name: adhar-scorecard-temporal, namespace: adhar-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: adhar-scorecard-temporal
+  namespace: adhar-system
+  labels:
+    adhar.io/component: scorecards
+    app.kubernetes.io/part-of: adhar
+rules:
+  # `create` cannot be limited by name; get/patch/update are, to the one output.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [adhar-scorecards-temporal]
+    verbs: [get, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adhar-scorecard-temporal
+  namespace: adhar-system
+  labels:
+    adhar.io/component: scorecards
+    app.kubernetes.io/part-of: adhar
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: adhar-scorecard-temporal}
+subjects:
+  - {kind: ServiceAccount, name: adhar-scorecard-temporal, namespace: adhar-system}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: adhar-scorecard-temporal
+  namespace: adhar-system
+  labels:
+    adhar.io/component: scorecards
+    app.kubernetes.io/name: adhar-scorecard
+    app.kubernetes.io/part-of: adhar
+    app.kubernetes.io/managed-by: argocd
+spec:
+  # Five minutes before the scorer's */30, so each scoring reads a fresh file.
+  schedule: "25,55 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            adhar.io/component: scorecards
+            app.kubernetes.io/name: adhar-scorecard
+            app.kubernetes.io/part-of: adhar
+        spec:
+          serviceAccountName: adhar-scorecard-temporal
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: temporal-signals
+              image: alpine/k8s:1.31.1
+              imagePullPolicy: IfNotPresent
+              command: ["bash", "/scripts/temporal.sh"]
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: KUBECACHEDIR
+                  value: /tmp/.kube/cache
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 48Mi
+                limits:
+                  cpu: 500m
+                  memory: 128Mi
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: script
+              configMap:
+                name: adhar-scorecard-temporal-script
+                defaultMode: 0555
+            - name: tmp
+              emptyDir: {}

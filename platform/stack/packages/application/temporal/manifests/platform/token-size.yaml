@@ -1,0 +1,165 @@
+# The token-size check (docs/design/0029 R-6, T6-11).
+#
+# A person's Temporal token carries one `permissions` entry per Temporal
+# namespace they can read — `<ns>:read` and `<ns>.adhar:read` for every
+# TemporalNamespace of every team they are in (two per environment), every one of
+# the organisation's for an org admin — plus the container role names. That grows
+# with the number of projects (§5.5: ~4 KB of claim at 20 projects), and a header
+# past the smallest limit on the path is refused before Temporal ever sees it:
+# the person sees "unauthorised" with nothing in any log saying why.
+#
+# Nothing on that path publishes the size of a token, so this computes it, every
+# hour, from what the claim is BUILT from — the same two inputs the keycloak
+# package's temporal-tenancy reconciler uses: the TemporalNamespace XRs
+# (namespace, organisation, team) and ConfigMap/keycloak-directory (each person's
+# groups). The mapping mirrors security/keycloak/manifests/temporal-tenancy.yaml:
+#   ws-team-<org>.<team>          → team.<org>.<team> + both read roles of every
+#                                   namespace of that team
+#   org-<org>-admin               → orgadmin.<org> + both read roles of every
+#                                   namespace of the organisation
+#   platform-admin|-engineer|-viewer → temporal-system:read
+# The token estimate is the base64url of (that claim + the person's `groups`
+# claim + OTHER_CLAIMS_BYTES for iss/sub/aud/exp/name/email/…) plus
+# SIGNATURE_BYTES (JOSE header + RS256 signature). MAX_TOKEN_BYTES 8192 is the
+# per-header limit of common proxies (nginx's large_client_header_buffers 8k);
+# it is a conservative stand-in until the real limit of the console → frontend
+# path is measured (live acceptance), and the knob is here.
+#
+# Over the limit → the Job FAILS (exit 1) after naming the people and their
+# entry counts; inputs it cannot read → exit 2 ("could not ask" is never "all
+# fine"). TemporalTokenSizeCheckFailing (rules.yaml) fires on the CronJob's last
+# success going stale, which covers both. It holds no credential: Kubernetes
+# reads only (temporalnamespaces, the one directory ConfigMap).
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: temporal-token-size
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-token-size}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: temporal-token-size
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-token-size}
+rules:
+  - apiGroups: [platform.adhar.io]
+    resources: [temporalnamespaces]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [keycloak-directory]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: temporal-token-size
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-token-size}
+subjects:
+  - {kind: ServiceAccount, name: temporal-token-size, namespace: adhar-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: temporal-token-size}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-token-size
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-token-size}
+data:
+  claims.jq: |
+    # Input: {tns: [TemporalNamespace items], users: [keycloak-directory users]}
+    # Output: [{username, entries, claimBytes, tokenBytes}], largest first.
+    def nsOf($m): [ $m[] | .spec.parameters // {} | {namespace: (.namespace // ""), organisation: (.organisation // ""), team: (.team // "")} | select(.namespace != "") ];
+    def reads($ns): $ns | ((.namespace + ":read"), (.namespace + ".adhar:read"));
+    def perms($tns; $groups):
+      ( [ $groups[] | select(test("^platform-(admin|engineer|viewer)$")) ] | if length > 0 then ["temporal-system:read"] else [] end )
+      + [ $groups[] | (capture("^ws-team-(?<org>[a-z0-9-]+)\\.(?<team>[a-z0-9-]+)$") // empty) as $m
+          | ("team.\($m.org).\($m.team)"), ($tns[] | select(.organisation == $m.org and .team == $m.team) | reads(.)) ]
+      + [ $groups[] | (capture("^org-(?<org>[a-z0-9-]+)-admin$") // empty) as $m
+          | ("orgadmin.\($m.org)"), ($tns[] | select(.organisation == $m.org) | reads(.)) ]
+      | unique;
+    def b64len($n): (($n + 2) / 3 | floor) * 4;
+    nsOf(.tns) as $tns
+    | [ .users[] | (.groups // []) as $g | perms($tns; $g) as $p
+        | ({permissions: $p} | tojson | length) as $claim
+        | ({groups: $g} | tojson | length) as $groups
+        | {username: (.username // .id // "?"), entries: ($p | length), claimBytes: $claim,
+           tokenBytes: (b64len($claim + $groups + $other) + $sig)} ]
+    | sort_by(-.tokenBytes)
+  check.sh: |
+    #!/bin/bash
+    set -uo pipefail
+    MAX="${MAX_TOKEN_BYTES:-8192}"
+    W="${TMPDIR:-/tmp}/token-size"; mkdir -p "$W"
+    if ! kubectl -n adhar-system get temporalnamespaces.platform.adhar.io -o json >"$W/tns.json" 2>"$W/err"; then
+      echo "could not list TemporalNamespaces: $(head -c 300 "$W/err")"; exit 2
+    fi
+    if ! kubectl -n adhar-system get configmap keycloak-directory -o jsonpath='{.data.users\.json}' >"$W/users.json" 2>"$W/err" \
+       || ! jq -e 'type == "array"' "$W/users.json" >/dev/null 2>&1; then
+      echo "could not read ConfigMap/keycloak-directory (the keycloak package publishes it every 5 minutes): $(head -c 300 "$W/err")"; exit 2
+    fi
+    jq -n -c --slurpfile t "$W/tns.json" --slurpfile u "$W/users.json" \
+      '{tns: ($t[0].items // []), users: $u[0]}' >"$W/in.json" 2>"$W/err" \
+      && jq -c -f "$(dirname "$0")/claims.jq" --argjson other "${OTHER_CLAIMS_BYTES:-1200}" --argjson sig "${SIGNATURE_BYTES:-420}" \
+           "$W/in.json" >"$W/out.json" 2>>"$W/err" \
+      || { echo "could not compute the claims: $(head -c 300 "$W/err")"; exit 2; }
+    n=$(jq length "$W/out.json")
+    top=$(jq -r '.[0] // {} | "\(.username // "-") \(.entries // 0) entries, ~\(.tokenBytes // 0) bytes"' "$W/out.json")
+    echo "token-size: ${n} people, largest: ${top} (limit ${MAX})"
+    over=$(jq -c --argjson max "$MAX" '[ .[] | select(.tokenBytes > $max) ]' "$W/out.json")
+    if [ "$(printf '%s' "$over" | jq length)" -gt 0 ]; then
+      printf '%s' "$over" | jq -r '.[] | "OVER: \(.username): \(.entries) permissions entries, claim \(.claimBytes) bytes, token ~\(.tokenBytes) bytes"'
+      exit 1
+    fi
+    exit 0
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: temporal-token-size
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-token-size}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: temporal-token-size}
+        spec:
+          serviceAccountName: temporal-token-size
+          restartPolicy: Never
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: check
+              image: docker.io/alpine/k8s:1.31.0
+              command: [bash, /scripts/check.sh]
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: MAX_TOKEN_BYTES, value: "8192"}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+              resources:
+                requests: {cpu: 10m, memory: 48Mi}
+                limits: {memory: 128Mi}
+          volumes:
+            - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
+            - {name: scripts, configMap: {name: temporal-token-size}}

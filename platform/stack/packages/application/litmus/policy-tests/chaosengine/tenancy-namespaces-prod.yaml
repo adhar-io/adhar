@@ -1,0 +1,28 @@
+# Namespaces for the tenancy rule: project `shop` of organisation acme (home
+# `shop`, environments shop-test and shop-prod), another project of acme, and
+# another organisation's project also called `shop`. The lever released,
+# production game days ALLOWED (D-14 opt-in).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata: {name: tenancy-namespaces-prod-allowed}
+spec:
+  resources:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: adhar-chaos-settings, namespace: adhar-system}
+      data: {safetyLever: released, reason: "", allowProductionGameDays: "true"}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: shop, labels: {adhar.io/organisation: acme, adhar.io/project: shop, adhar.io/plane: workload}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: shop-test, labels: {adhar.io/organisation: acme, adhar.io/project: shop, adhar.io/environment: test, adhar.io/tier: nonprod}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: shop-prod, labels: {adhar.io/organisation: acme, adhar.io/project: shop, adhar.io/environment: prod, adhar.io/tier: prod}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: cart-test, labels: {adhar.io/organisation: acme, adhar.io/project: cart, adhar.io/environment: test}}
+    - apiVersion: v1
+      kind: Namespace
+      metadata: {name: globex-shop-test, labels: {adhar.io/organisation: globex, adhar.io/project: shop, adhar.io/environment: test}}

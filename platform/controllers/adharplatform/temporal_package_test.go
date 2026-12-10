@@ -349,10 +349,13 @@ func TestTemporalAuthorizationIsOn(t *testing.T) {
 }
 
 // F-2: the default mapper never checks `iss`, so the JWKS is the only trust
-// anchor — the in-cluster realm and nothing else.
+// anchor — the in-cluster realm and nothing else. Fetched over HTTPS on
+// Keycloak's in-cluster listener since T6-8 (R-12), so the trust anchor cannot
+// be substituted on the wire; temporal_identity_hardening_test.go guards the
+// CA that makes that connection verifiable.
 func TestTemporalTrustsOnlyThePlatformRealm(t *testing.T) {
 	uris, _ := dig(temporalServerConfig(t), "global", "authorization", "jwtKeyProvider", "keySourceURIs").([]any)
-	want := "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/certs"
+	want := "https://keycloak.adhar-system.svc.cluster.local:8443/realms/adhar/protocol/openid-connect/certs"
 	if len(uris) != 1 || uris[0] != want {
 		t.Errorf("keySourceURIs %v, want exactly [%s]", uris, want)
 	}

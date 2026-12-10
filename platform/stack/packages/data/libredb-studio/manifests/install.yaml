@@ -390,18 +390,21 @@ spec:
               path: /api/db/health
               port: http
             periodSeconds: 2
+            timeoutSeconds: 3
           readinessProbe:
             httpGet:
               path: /api/db/health
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /api/db/health
               port: http
             initialDelaySeconds: 30
             periodSeconds: 30
+            timeoutSeconds: 3
           resources:
             limits:
               memory: 512Mi

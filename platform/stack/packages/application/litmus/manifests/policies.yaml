@@ -1,0 +1,353 @@
+# Admission policies for chaos (docs/design/0026 §5.8 #8/#9, §8.5; INV-4:
+# faults only through vetted plans).
+#
+# CEL types only (policies.kyverno.io/v1): Kyverno 1.20 runs nothing else
+# (TestNoLegacyKyvernoPolicyShips). Admission-only (`background` off), so they
+# add no PolicyReports (TestArgoPoliciesAddNoPolicyReports). Proven allow AND
+# deny by `make policy-test` (../policy-tests/chaosengine/).
+#
+# Why a policy and not the console: the UI is not a security boundary. Every
+# ChaosEngine is run by the Litmus runner as `k8s-chaos-admin`, which holds
+# pods/exec, secrets, nodes and workload writes in EVERY namespace. Whoever can
+# create an engine therefore borrows those rights through the engine's content:
+# a custom experiment or runner image, a mounted Secret, a command probe, a
+# k8s probe that creates objects, an env var that redirects the target or the
+# privileged helper's image. This policy is what makes "create chaosengines in
+# adhar-system" (adhar-gameday-engines, gameday-rbac.yaml) safe to grant.
+#
+# Enforced IN adhar-system — an exception to "validation policies stay Audit in
+# the platform namespace" (security/kyverno), like #1/#2 of the argo-workflows
+# package: it matches only ChaosEngine writes, no platform package ships a
+# ChaosEngine through Git, and Litmus's own control loops (operator, runner)
+# are excluded by identity on UPDATE.
+---
+# 8 — adhar-chaosengine-guardrails.
+#
+# "Platform requesters" are exempt from the catalogue rules: platform-admin and
+# platform-engineer (the console's Chaos page as themselves), Argo CD's
+# application controller and the hourly resilience runner. Everyone else — the
+# console MVP's adhar-chaos-gameday account, a project's adhar-gameday account
+# (G1), the promotion gate (adhar-resilience-gate) — is held to every rule:
+#
+#   catalogue      exactly one experiment, and it is one of the faults this
+#                  package installs (experiments.yaml; pinned against it by
+#                  TestChaosEngineGuardrailsKnowEveryInstalledFault). A literal
+#                  list rather than an API lookup: the installed set changes
+#                  only with this package, and a lookup that failed would read
+#                  as "not installed" for every fault.
+#   overrides      experiment components only within {env, statusCheckTimeouts,
+#                  resources, nodeSelector, tolerations, experimentAnnotations}
+#                  (no experimentImage, secrets, configMaps, sidecar,
+#                  securityContext, image pull secrets); runner components only
+#                  within {resources, nodeSelector, tolerations,
+#                  runnerAnnotations, runnerLabels, imagePullPolicy} (no image,
+#                  command, args); spec.components holds nothing but runner.
+#   probes         httpProbe and promProbe only. cmdProbe runs a command — in
+#                  `source` mode an arbitrary pod; k8sProbe creates and deletes
+#                  arbitrary objects as k8s-chaos-admin. (The design named only
+#                  cmdProbe's source; k8sProbe is the same hole, closed here.)
+#   reserved env   no TARGETS / APP_NAMESPACE / APP_LABEL / APP_KIND /
+#                  TARGET_NODES / TARGET_NODE / NODE_LABEL (each redirects the
+#                  fault away from spec.appinfo, which is what the tenancy rule
+#                  reads), no LIB_IMAGE / LIB_IMAGE_PULL_POLICY (the image of the
+#                  PRIVILEGED helper pod network and stress faults start), no
+#                  SOCKET_PATH / CONTAINER_RUNTIME / CHAOS_NAMESPACE (host path
+#                  and namespace of that helper).
+#   node faults    node-*, kubelet-service-kill, docker-service-kill, disk-loss:
+#                  a node carries other teams' pods.
+#   labels         adhar.io/chaos-gameday or adhar.io/resilience-test
+#                  (provenance; the scorer counts game days by the first).
+#   safety lever   adhar-chaos-settings.safetyLever must read `released`; a
+#                  missing ConfigMap reads as ENGAGED. CREATE, and an UPDATE
+#                  that re-activates a stopped engine — never one that stops it.
+#
+# And for EVERYONE: chaosServiceAccount is k8s-chaos-admin, the one runner
+# identity the platform reviewed (another account would carry rights nobody
+# reviewed — or none, and the run fails half-applied).
+#
+# The tenancy rules for a project's own game days (G1) are the last two
+# validations.
+#
+# failurePolicy Ignore (DEC-4, fail-OPEN; design §5.8 asked for Fail — drift
+# log, game-day lane). The platform keeps fail-closed for the few policies
+# listed in kyverno_failure_policy_test.go, and this one is not among them.
+# What still holds while Kyverno is down: Kubernetes RBAC (only the project
+# adhar-gameday accounts through Role adhar-system/adhar-gameday-engines, the
+# resilience runner and platform staff may create engines in adhar-system at
+# all), the step library's own checks (the fault step refuses without a fresh
+# guard, with the lever engaged, or outside the plan's environment), and the
+# controller manager's sweeper, which stops every game-day engine within 60 s
+# of the lever being engaged.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-chaosengine-guardrails
+  labels:
+    app.kubernetes.io/name: litmus
+    app.kubernetes.io/component: policy
+    adhar.io/plane: control
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Faults only through vetted plans (INV-4)
+    policies.kyverno.io/category: Chaos
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: ChaosEngine
+    policies.kyverno.io/description: >-
+      A ChaosEngine from anyone but platform staff runs one installed catalogue
+      fault, carries no image, secret, sidecar, command or object-creating
+      probe or target-redirecting env, is not a node fault, is labelled as a
+      game day or resilience test, and is refused while the chaos safety lever
+      is engaged. Every engine runs as k8s-chaos-admin. A project's game-day
+      account may aim only at its own non-production environments.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [litmuschaos.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [chaosengines]
+  matchConditions:
+    # The chaos operator (finalizers, status, engineState after completion) and
+    # the runner (status) rewrite engines they did not author; their updates
+    # are Litmus running an engine that was already admitted.
+    - name: not-litmus-running-an-admitted-engine
+      expression: >-
+        !(request.operation == 'UPDATE' && request.userInfo.username in [
+          'system:serviceaccount:adhar-system:litmus',
+          'system:serviceaccount:adhar-system:k8s-chaos-admin'])
+    # The garbage collector and the operator remove finalizers with an UPDATE
+    # once an engine is being deleted; refusing that strands it Terminating.
+    - name: not-being-deleted
+      expression: "!has(object.metadata.deletionTimestamp)"
+  variables:
+    - name: platform
+      expression: >-
+        request.userInfo.username in [
+          'system:serviceaccount:adhar-system:argocd-application-controller',
+          'system:serviceaccount:adhar-system:adhar-resilience-runner']
+        || request.userInfo.?groups.orValue([]).exists(g, g in ['oidc:platform-admin', 'oidc:platform-engineer'])
+    - name: experiments
+      expression: object.spec.?experiments.orValue([])
+    - name: installed
+      expression: >-
+        ['container-kill', 'disk-fill', 'disk-loss', 'docker-service-kill', 'kubelet-service-kill',
+         'node-cpu-hog', 'node-drain', 'node-io-stress', 'node-memory-hog', 'node-taint',
+         'pod-autoscaler', 'pod-cpu-hog', 'pod-cpu-hog-exec', 'pod-delete', 'pod-dns-error',
+         'pod-dns-spoof', 'pod-http-latency', 'pod-http-modify-body', 'pod-http-modify-header',
+         'pod-http-reset-peer', 'pod-http-status-code', 'pod-io-stress', 'pod-memory-hog',
+         'pod-memory-hog-exec', 'pod-network-corruption', 'pod-network-duplication',
+         'pod-network-latency', 'pod-network-loss', 'pod-network-partition']
+    - name: nodeFaults
+      expression: >-
+        ['disk-loss', 'docker-service-kill', 'kubelet-service-kill', 'node-cpu-hog', 'node-drain',
+         'node-io-stress', 'node-memory-hog', 'node-taint']
+    - name: reservedEnv
+      expression: >-
+        ['TARGETS', 'APP_NAMESPACE', 'APP_LABEL', 'APP_KIND', 'TARGET_NODES', 'TARGET_NODE', 'NODE_LABEL',
+         'LIB_IMAGE', 'LIB_IMAGE_PULL_POLICY', 'SOCKET_PATH', 'CONTAINER_RUNTIME', 'CHAOS_NAMESPACE']
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+    # The lever. resource.List, not resource.Get: Get FAILS on a missing object,
+    # and a missing ConfigMap must read as engaged, with this policy's message.
+    - name: settings
+      expression: >-
+        dyn(resource.List('v1', 'configmaps', 'adhar-system').items).filter(c,
+          c.metadata.name == 'adhar-chaos-settings')
+    - name: leverReleased
+      expression: >-
+        size(variables.settings) > 0
+        && variables.settings[0].?data.?safetyLever.orValue('engaged') == 'released'
+    # Tenancy (G1): a PROJECT's game-day account is
+    # system:serviceaccount:<project home namespace>:adhar-gameday. Its engines
+    # may aim only at that project's environments of the same organisation, and
+    # at production only while the platform allows production game days (D-14).
+    # resource.List for the same reason as the lever: a missing namespace must
+    # read as "not yours", with this policy's message.
+    - name: projectAccount
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:')
+        && request.userInfo.username.endsWith(':adhar-gameday')
+        && size(request.userInfo.username.split(':')) == 4
+    - name: homeName
+      expression: "variables.projectAccount ? request.userInfo.username.split(':')[2] : ''"
+    - name: appns
+      expression: object.spec.?appinfo.?appns.orValue('')
+    - name: tenancyNamespaces
+      expression: >-
+        variables.projectAccount
+          ? dyn(resource.List('v1', 'namespaces', '').items).filter(n,
+              n.metadata.name == variables.homeName || n.metadata.name == variables.appns)
+          : []
+    - name: home
+      expression: >-
+        variables.tenancyNamespaces.filter(n, n.metadata.name == variables.homeName)
+          .map(n, n.metadata.?labels.orValue({}))
+    - name: target
+      expression: >-
+        variables.tenancyNamespaces.filter(n, n.metadata.name == variables.appns)
+          .map(n, n.metadata.?labels.orValue({}))
+    - name: ownEnvironment
+      expression: >-
+        size(variables.home) == 1 && size(variables.target) == 1
+        && variables.home[0][?'adhar.io/project'].orValue('') != ''
+        && !('adhar.io/environment' in variables.home[0])
+        && variables.target[0][?'adhar.io/project'].orValue('') == variables.home[0]['adhar.io/project']
+        && variables.target[0][?'adhar.io/organisation'].orValue('') == variables.home[0][?'adhar.io/organisation'].orValue('')
+        && variables.target[0][?'adhar.io/environment'].orValue('') != ''
+    - name: production
+      expression: >-
+        size(variables.target) == 1
+        && (variables.target[0][?'adhar.io/environment'].orValue('') == 'prod'
+            || variables.target[0][?'adhar.io/tier'].orValue('') in ['prod', 'production'])
+    - name: starting
+      expression: >-
+        request.operation == 'CREATE'
+        || (object.spec.?engineState.orValue('active') == 'active'
+            && oldObject.spec.?engineState.orValue('active') != 'active')
+  validations:
+    # everyone: the runner identity.
+    - expression: object.spec.?chaosServiceAccount.orValue('') == 'k8s-chaos-admin'
+      messageExpression: >-
+        'ChaosEngine ' + object.metadata.name + ' runs as chaosServiceAccount ' +
+        object.spec.?chaosServiceAccount.orValue('(none)') + '; every engine runs as
+        k8s-chaos-admin, the one fault-runner identity the platform reviewed
+        (docs/GAMEDAYS.md#safety).'
+    # catalogue
+    - expression: >-
+        variables.platform
+        || (size(variables.experiments) == 1 && variables.experiments.all(e, e.name in variables.installed))
+      messageExpression: >-
+        'ChaosEngine ' + object.metadata.name + ' must run exactly one fault from the
+        installed catalogue; it names [' + variables.experiments.map(e, e.?name.orValue('')).join(', ') +
+        '] (docs/GAMEDAYS.md#catalogue).'
+    # overrides
+    - expression: >-
+        variables.platform
+        || (variables.experiments.all(e,
+              e.?spec.?components.orValue({}).all(k, k in ['env', 'statusCheckTimeouts', 'resources',
+                'nodeSelector', 'tolerations', 'experimentAnnotations']))
+            && object.spec.?components.orValue({}).all(k, k == 'runner')
+            && object.spec.?components.?runner.orValue({}).all(k, k in ['resources', 'nodeSelector',
+                'tolerations', 'runnerAnnotations', 'runnerLabels', 'imagePullPolicy']))
+      messageExpression: >-
+        'ChaosEngine ' + object.metadata.name + ' overrides an image, a secret, a
+        ConfigMap, a sidecar, a security context or the runner command; the fault
+        runs as k8s-chaos-admin, so only platform staff may (docs/GAMEDAYS.md#safety).'
+    # probes
+    - expression: >-
+        variables.platform
+        || variables.experiments.all(e, e.?spec.?probe.orValue([]).all(p,
+             p.?type.orValue('') in ['httpProbe', 'promProbe']))
+      messageExpression: >-
+        'ChaosEngine ' + object.metadata.name + ' uses a probe other than httpProbe
+        or promProbe; command and k8s probes run with the fault runner\'s cluster
+        rights (docs/GAMEDAYS.md#safety).'
+    # reserved env
+    - expression: >-
+        variables.platform
+        || variables.experiments.all(e, e.?spec.?components.?env.orValue([]).all(v,
+             !(v.?name.orValue('') in variables.reservedEnv)))
+      messageExpression: >-
+        'ChaosEngine ' + object.metadata.name + ' sets a reserved fault variable
+        (target, node, helper image or host path); the target is spec.appinfo and
+        nothing else (docs/GAMEDAYS.md#safety).'
+    # node faults
+    - expression: >-
+        variables.platform
+        || variables.experiments.all(e, !(e.?name.orValue('') in variables.nodeFaults))
+      messageExpression: >-
+        'ChaosEngine ' + object.metadata.name + ' runs a node fault; a node carries
+        other teams\' pods, so only platform staff may (docs/GAMEDAYS.md#safety).'
+    # labels
+    - expression: >-
+        variables.platform
+        || 'adhar.io/chaos-gameday' in variables.labels
+        || 'adhar.io/resilience-test' in variables.labels
+      messageExpression: >-
+        'ChaosEngine ' + object.metadata.name + ' carries neither adhar.io/chaos-gameday
+        nor adhar.io/resilience-test; every engine says which game day or test
+        started it (docs/GAMEDAYS.md#safety).'
+    # safety lever
+    - expression: variables.platform || !variables.starting || variables.leverReleased
+      messageExpression: >-
+        'ChaosEngine ' + object.metadata.name + ' refused: the chaos safety lever is
+        engaged' + (size(variables.settings) > 0
+          ? ' (' + variables.settings[0].?data.?reason.orValue('') + ')'
+          : ' (adhar-chaos-settings is missing, which reads as engaged)') +
+        '. Release it with `adhar gameday safety release` once it is safe
+        (docs/GAMEDAYS.md#the-safety-lever).'
+    # tenancy (G1): a project's game-day account, its own environments only.
+    - expression: >-
+        !variables.projectAccount
+        || (variables.ownEnvironment
+            && variables.labels[?'adhar.io/project'].orValue('') == variables.home[0]['adhar.io/project']
+            && variables.labels[?'adhar.io/application'].orValue('') != '')
+      messageExpression: >-
+        'ChaosEngine ' + object.metadata.name + ' from the game-day account of namespace ' +
+        variables.homeName + ' aims at namespace ' + variables.appns + ', which is not an
+        environment of that project (or the engine lacks its adhar.io/project and
+        adhar.io/application labels); a project\'s game days reach only its own
+        environments (docs/GAMEDAYS.md#safety).'
+    - expression: >-
+        !variables.projectAccount || !variables.production
+        || (size(variables.settings) > 0
+            && variables.settings[0].?data.?allowProductionGameDays.orValue('false') == 'true')
+      messageExpression: >-
+        'ChaosEngine ' + object.metadata.name + ' aims at the production environment ' +
+        variables.appns + ' and production game days are disabled on this platform
+        (adhar-chaos-settings allowProductionGameDays; D-14, docs/GAMEDAYS.md#production).'
+---
+# 9 — adhar-gameday-templates-crossplane-only (design 0026 §5.8).
+#
+# A game-day plan's WorkflowTemplate and CronWorkflow (label
+# adhar.io/gameday-plan) are what the GameDay composition rendered from a
+# VALIDATED plan, and they run as the project's adhar-gameday account. Only
+# Crossplane writes them: a person editing one would run unvetted steps as that
+# account. #3 (argo-workflows) already refuses adhar-gameday in any other
+# template; this closes the label's own objects, including relabelling one
+# (oldObject) and deleting one. Fail-open (DEC-4): while the webhook is down #3
+# and the chaos guardrails (#8) still hold.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-gameday-templates-crossplane-only
+  annotations:
+    argocd.argoproj.io/sync-wave: "25"
+    policies.kyverno.io/title: Game-day templates are written only by Crossplane
+    policies.kyverno.io/category: Workflows
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      WorkflowTemplates and CronWorkflows labelled adhar.io/gameday-plan are
+      rendered by the GameDay composition and written only by Crossplane.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [workflowtemplates, cronworkflows]
+  matchConditions:
+    - name: a-gameday-plan-object
+      expression: >-
+        (object != null && 'adhar.io/gameday-plan' in object.metadata.?labels.orValue({}))
+        || (oldObject != null && 'adhar.io/gameday-plan' in oldObject.metadata.?labels.orValue({}))
+  validations:
+    - expression: >-
+        request.userInfo.username in [
+          'system:serviceaccount:adhar-system:crossplane',
+          'system:serviceaccount:crossplane-system:crossplane']
+      messageExpression: >-
+        request.kind.kind + ' ' + request.name + ' belongs to a GameDay plan and is
+        written only by Crossplane from the validated plan; change the GameDay
+        instead (adhar gameday plan apply, docs/GAMEDAYS.md).'

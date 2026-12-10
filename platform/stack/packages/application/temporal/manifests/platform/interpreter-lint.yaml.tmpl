@@ -1,0 +1,90 @@
+# The level-C lint endpoint (docs/design/0029 §7.7, §5 tree): POST /lint runs the
+# interpreter's own Validate — CEL compiled for real — on a DurableWorkflow the
+# console's designer has not published yet. The console BFF authorises first
+# (SSAR `create durableworkflows` in the body's namespace) and forwards here
+# (TEMPORAL_LINT_URL in adhar-console's install.yaml).
+#
+# It parses and validates and does nothing else, so it holds nothing: no
+# ServiceAccount token, no Temporal credential, no Secret, no tenant data, and a
+# Cilium policy that admits the console alone and lets it reach nobody.
+# Pinned by TestTheInterpreterLintEndpointHoldsNothing.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adhar-interpreter-lint
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: adhar-interpreter-lint, app.kubernetes.io/component: interpreter-lint, app.kubernetes.io/part-of: temporal}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: adhar-interpreter-lint}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: adhar-interpreter-lint, app.kubernetes.io/component: interpreter-lint, app.kubernetes.io/part-of: temporal}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: lint
+          image: {{ .PlatformImage }}
+          args: [workflow, interpreter, lint-server, --addr=:8080]
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adhar-interpreter-lint
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: adhar-interpreter-lint, app.kubernetes.io/component: interpreter-lint}
+spec:
+  selector: {app.kubernetes.io/name: adhar-interpreter-lint}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+# Only the console may ask; the endpoint may reach nothing (an empty egress
+# rule list under enableDefaultDeny selects the pod for egress and allows none).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: adhar-interpreter-lint
+  namespace: adhar-system
+  labels: {app.kubernetes.io/name: adhar-interpreter-lint}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: adhar-interpreter-lint}
+  enableDefaultDeny: {ingress: true, egress: true}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app: console}
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+    # The kubelet's HTTP probes come from the node.
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+  egress: []

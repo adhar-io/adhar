@@ -38,7 +38,7 @@ var EventsCmd = &cobra.Command{
 	Long: `Read the CloudEvents the platform publishes to Kafka.
 
 Every notable thing the platform does is published once, as a CloudEvent, onto
-one of six topics by domain:
+one of eight topics by domain:
 
   adhar.platform   platform and component lifecycle
   adhar.cluster    nodes, scaling and data planes
@@ -46,6 +46,8 @@ one of six topics by domain:
   adhar.delivery   GitOps, packages and pipelines
   adhar.ai         agent runs
   adhar.batch      batch runs, holds, missed slots and deadlines
+  adhar.workflow   workflow runs and approvals, both engines
+  adhar.resilience game days, faults, checkpoints and reports
 
 This is the record of what HAPPENED, in order, which neither ` + "`kubectl get events`" + `
 (namespaced, short-lived) nor ` + "`adhar get status`" + ` (a snapshot) can answer.

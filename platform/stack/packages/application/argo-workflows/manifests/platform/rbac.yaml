@@ -61,6 +61,15 @@ rules:
   - apiGroups: [platform.adhar.io]
     resources: [gamedays, batchjobs]
     verbs: [get]
+  # adhar-steps/durable-run (docs/design/0029 §7.10): the CLI reads the
+  # definition for its spec hash, creates the DurableRun and polls it. P5
+  # admits the ServiceAccount as the run's actor (provenance serviceaccount).
+  - apiGroups: [workflows.adhar.io]
+    resources: [durableworkflows]
+    verbs: [get]
+  - apiGroups: [workflows.adhar.io]
+    resources: [durableruns]
+    verbs: [create, get]
 ---
 # The platform's step catalogue (ClusterWorkflowTemplates, ../catalog). Since
 # v4.0 the controller checks a ClusterWorkflowTemplate reference against the
