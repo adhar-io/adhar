@@ -507,6 +507,13 @@ func localTrustCommands(goos, caPath, home string, lookPath func(string) (string
 	}
 }
 
+// hostTrustCommands builds the trust commands for THIS machine; a variable so a
+// test of PrepareLocalTrust does not depend on what the host has installed (a
+// Linux CI runner has no certutil and no browser NSS database).
+var hostTrustCommands = func(caPath, home string) ([]trustCommand, error) {
+	return localTrustCommands(runtime.GOOS, caPath, home, exec.LookPath, filepath.Glob)
+}
+
 // runTrustCommand runs one trust command; a variable for tests.
 var runTrustCommand = func(name string, args ...string) error {
 	out, err := exec.Command(name, args...).CombinedOutput()
@@ -542,7 +549,7 @@ func PrepareLocalTrust(out io.Writer, interactive bool, sans []string) {
 		return
 	}
 	home, _ := os.UserHomeDir()
-	cmds, err := localTrustCommands(runtime.GOOS, ca.certPath(), home, exec.LookPath, filepath.Glob)
+	cmds, err := hostTrustCommands(ca.certPath(), home)
 	if err != nil {
 		fmt.Fprintf(out, "  ● Could not trust the local CA automatically (%v). Trust %s to remove the browser warning.\n", err, ca.certPath())
 		return

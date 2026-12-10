@@ -28,7 +28,6 @@ func projectRepoJob(t *testing.T, docs []map[string]any) map[string]any {
 	return found
 }
 
-
 func TestTheProjectRepoJobRunsInThePlatformNamespace(t *testing.T) {
 	req := workflowProjectRequest(false)
 	obj := projectRepoJob(t, renderGoTemplate(t, req, "compositions", "project", "local.yaml"))

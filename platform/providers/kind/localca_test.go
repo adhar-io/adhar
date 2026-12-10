@@ -351,8 +351,13 @@ func TestLocalTrustCommandsAreUserScopedAndNeedNoSudo(t *testing.T) {
 func TestPrepareLocalTrustAddsTrustOnlyWhenItShould(t *testing.T) {
 	isolateLocalCA(t)
 	var ran []string
-	prevRun, prevTrust := runTrustCommand, systemTrustsLocalCA
-	t.Cleanup(func() { runTrustCommand, systemTrustsLocalCA = prevRun, prevTrust })
+	prevRun, prevTrust, prevCmds := runTrustCommand, systemTrustsLocalCA, hostTrustCommands
+	t.Cleanup(func() { runTrustCommand, systemTrustsLocalCA, hostTrustCommands = prevRun, prevTrust, prevCmds })
+	// The same machine on every OS: what the host has installed decides only
+	// which commands exist, and TestLocalTrustCommandsAreUserScopedAndNeedNoSudo covers that per OS.
+	hostTrustCommands = func(caPath, home string) ([]trustCommand, error) {
+		return localTrustCommands("darwin", caPath, home, func(string) (string, error) { return "", errors.New("not consulted") }, filepath.Glob)
+	}
 	runTrustCommand = func(name string, args ...string) error {
 		ran = append(ran, name+" "+strings.Join(args, " "))
 		return nil
