@@ -17,3 +17,6 @@ helm template --namespace adhar-system kamaji clastix/kamaji -f values.yaml --ve
 # kamaji-serving-cert and every Kamaji webhook call fails.
 sed -i.bak -e 's#cert-manager.io/inject-ca-from: kamaji-system/#cert-manager.io/inject-ca-from: adhar-system/#' \
   -e 's#^\(\s*\)namespace: kamaji-system$#\1namespace: adhar-system#' "${INSTALL_YAML}" && rm -f "${INSTALL_YAML}.bak"
+
+# The Issuer's sync wave, which the chart cannot set. Keep last.
+python3 post-render.py "${INSTALL_YAML}"

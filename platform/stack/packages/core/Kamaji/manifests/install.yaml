@@ -8544,6 +8544,8 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     helm.sh/chart: kamaji-1.0.0
     app.kubernetes.io/name: kamaji

@@ -87,6 +87,8 @@ func (p *Provider) ProbeClusterQuota(_ context.Context, spec *types.ClusterSpec)
 	if err != nil {
 		return provider.GPUQuota{Status: provider.GPUQuotaUnknown, Detail: "could not read the account quota"}
 	}
-	shortfalls := quotaShortfallForPlan(p, q, p.civoSpecPlan(spec))
-	return civoClusterQuota(shortfalls, quotaUsageIsPhantom(shortfalls, len(shortfalls) > 0 && p.accountLooksEmpty()))
+	plan := p.civoSpecPlan(spec)
+	shortfalls := quotaShortfallForPlan(p, q, plan)
+	outright := quotaOutright(p, q, plan)
+	return civoClusterQuota(shortfalls, quotaUsageIsPhantom(shortfalls, outright, len(shortfalls) > 0 && len(outright) == 0 && p.accountLooksEmpty()))
 }

@@ -405,6 +405,23 @@ def _grafana_configured():
     return bool(GRAFANA_USER and GRAFANA_PASSWORD) and _service_exists(GRAFANA_DEPLOYMENT)
 
 
+def _grafana_credential_missing(service_exists=None):
+    """Grafana is installed, but this process holds no credential for it.
+
+    The credential arrives as env vars from an OPTIONAL secretKeyRef (optional so
+    that a platform without Grafana still runs this reconciler), and the kubelet
+    resolves env vars once, when the container starts. On a fresh cluster this
+    pod can start before kube-prometheus has written `prometheus-grafana` — two
+    seconds before it on DOKS (2026-12-10) — and the process then ran for hours
+    creating no Grafana org and no org mapping, while every organisation's
+    people landed in no org at all. Exiting lets the kubelet restart the
+    container, which resolves the env vars again against the Secret that now
+    exists.
+    """
+    exists = service_exists or _service_exists
+    return not (GRAFANA_USER and GRAFANA_PASSWORD) and exists(GRAFANA_DEPLOYMENT)
+
+
 def _restart_grafana(mapping):
     digest = hashlib.sha256(mapping.encode()).hexdigest()
     patch = {"spec": {"template": {"metadata": {"annotations": {"adhar.io/org-mapping-sha256": digest}}}}}
@@ -468,6 +485,10 @@ def main(argv):
     while True:
         try:
             reconcile()
+            if _grafana_credential_missing():
+                log("grafana is installed but this process started without its credential; "
+                    "exiting so the kubelet restarts it with the prometheus-grafana Secret")
+                return 1
         except Exception as e:  # noqa: BLE001 — keep the last good state, retry
             log("reconcile failed", err=str(e))
         time.sleep(INTERVAL)

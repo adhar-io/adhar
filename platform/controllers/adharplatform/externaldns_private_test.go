@@ -1,10 +1,12 @@
 package adharplatform
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"text/template"
 )
 
 // external-dns must never publish an RFC1918 address into the platform's public
@@ -41,5 +43,28 @@ func TestExternalDNSNeverPublishesPrivateAddresses(t *testing.T) {
 	// rather than silently relied upon.
 	if !strings.Contains(src, "--policy=upsert-only") {
 		t.Log("note: --policy is no longer upsert-only; re-read why these exclusions exist")
+	}
+}
+
+// DigitalOcean answers 422 "Name is not a valid TXT record name" to the
+// ownership record of a wildcard route (`a-*.coder`), and external-dns exits on
+// it, publishing nothing after it (DOKS, 2026-12-10).
+func TestExternalDNSNamesWildcardOwnershipRecordsDigitalOceanAccepts(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(stackPackagesDir(t), "application/external-dns/manifests/deployment.yaml.tmpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl, err := template.New("external-dns").Option("missingkey=zero").Parse(string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for provider, want := range map[string]bool{"digitalocean": true, "aws": false, "azure": false, "gcp": false, "civo": false} {
+		var out bytes.Buffer
+		if err := tmpl.Execute(&out, map[string]string{"DNSProvider": provider, "ExternalDNSProvider": provider, "Host": "platform.example.io", "TXTOwnerID": "adhar-dev"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), "- --txt-wildcard-replacement="); got != want {
+			t.Errorf("%s: --txt-wildcard-replacement present = %v, want %v", provider, got, want)
+		}
 	}
 }

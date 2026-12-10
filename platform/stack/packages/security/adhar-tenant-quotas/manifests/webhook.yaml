@@ -21,12 +21,16 @@
 # cluster. Enforcement resumes the moment the controller is back. (Contrast the
 # supply-chain signature policy, which is a security boundary and fails closed.)
 ---
+# Wave -1, ahead of every Certificate naming it: if this apply fails because
+# cert-manager's webhook is not up yet, the wave fails alone and the retry
+# re-applies it. In one wave with adhar-webhook-ca the sync waited on that
+# Certificate forever instead (DOKS, 2026-12-10).
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
   name: adhar-webhook-selfsign
   namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "0"}
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
 spec:
   selfSigned: {}
 ---
@@ -51,7 +55,7 @@ kind: Issuer
 metadata:
   name: adhar-webhook-ca
   namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "1"}
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
 spec:
   ca: {secretName: adhar-webhook-ca}
 ---

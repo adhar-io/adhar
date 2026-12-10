@@ -41,18 +41,19 @@ func TestManagedCivoGetsNodeLocalStorageAsTheDefault(t *testing.T) {
 		t.Fatalf("civo-volume is still the default StorageClass (%q); every claim would be a quota'd cloud volume", got.Annotations[defaultStorageClassAnnotation])
 	}
 
-	// A managed cluster elsewhere (DOKS, EKS, …) keeps its cloud default.
+	// A managed cluster whose cloud volumes are not the wall (GKE: 128
+	// attachments a node) keeps its cloud default.
 	other := &storagev1.StorageClass{
-		ObjectMeta:  metav1.ObjectMeta{Name: "do-block-storage", Annotations: map[string]string{defaultStorageClassAnnotation: "true"}},
-		Provisioner: "dobs.csi.digitalocean.com",
+		ObjectMeta:  metav1.ObjectMeta{Name: "standard-rwo", Annotations: map[string]string{defaultStorageClassAnnotation: "true"}},
+		Provisioner: "pd.csi.storage.gke.io",
 	}
 	spec := civoSpecCM("managed")
-	spec.Data["provider"] = "digitalocean"
+	spec.Data["provider"] = "gcp"
 	r2 := &AdharPlatformReconciler{Client: fake.NewClientBuilder().WithScheme(s).WithObjects(platform, spec, other).Build(), Scheme: s}
 	if err := r2.reconcileManagedNodeLocalStorage(ctx, platform); err != nil {
 		t.Fatal(err)
 	}
-	if err := r2.Get(ctx, client.ObjectKey{Name: "do-block-storage"}, got); err != nil {
+	if err := r2.Get(ctx, client.ObjectKey{Name: "standard-rwo"}, got); err != nil {
 		t.Fatal(err)
 	}
 	if got.Annotations[defaultStorageClassAnnotation] != "true" {
@@ -74,7 +75,9 @@ func TestManagedAKSAndEKSGetNodeLocalStorage(t *testing.T) {
 		{"aws", "managed", true},
 		{"gcp", "managed", false},
 		{"gke", "managed", false},
-		{"digitalocean", "managed", false},
+		{"digitalocean", "managed", true},
+		{"do", "managed", true},
+		{"digitalocean", "compute", false},
 		{"azure", "compute", false},
 		{"aws", "compute", false},
 		{"aws", "provided", false},

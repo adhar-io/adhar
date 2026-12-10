@@ -299,20 +299,41 @@ func TestQuotaPreflightCountsVolumesAndRunsForManagedClusters(t *testing.T) {
 func TestPhantomQuotaUsageDoesNotBlockAnEmptyAccount(t *testing.T) {
 	t.Parallel()
 	short := []string{"RAM (MB): need 49152, 49152 of 64512 already in use"}
-	if !quotaUsageIsPhantom(short, true) {
+	if !quotaUsageIsPhantom(short, nil, true) {
 		t.Fatal("a shortfall on an empty account was not treated as phantom usage")
 	}
-	if quotaUsageIsPhantom(short, false) {
+	if quotaUsageIsPhantom(short, nil, false) {
 		t.Fatal("a shortfall on an account that holds resources was waved through")
 	}
-	if quotaUsageIsPhantom(nil, true) {
+	if quotaUsageIsPhantom(nil, nil, true) {
 		t.Fatal("no shortfall is not phantom usage")
+	}
+	// A cluster bigger than the quota itself is never phantom usage: 56 cores
+	// against 50 with nothing in use was waved through and refused by Civo at
+	// create (mum1, 2026-12-10).
+	if quotaUsageIsPhantom([]string{"CPU cores: need 56, 0 of 50 already in use"}, []string{"CPU cores: need 56, 0 of 50 already in use"}, true) {
+		t.Fatal("a cluster larger than the quota was treated as phantom usage")
 	}
 	b, err := os.ReadFile("teardown.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "if quotaUsageIsPhantom(shortfalls, p.accountLooksEmpty()) {") {
+	if !strings.Contains(string(b), "if quotaUsageIsPhantom(shortfalls, quotaOutright(p, q, plan), p.accountLooksEmpty()) {") {
 		t.Error("checkQuota does not consult the account inventory before refusing on quota numbers")
+	}
+}
+
+// The outright shortfall is the plan against an account using nothing: usage
+// must not count, limits must.
+func TestAnOutrightShortfallIgnoresUsageButNotLimits(t *testing.T) {
+	t.Parallel()
+	q := withoutUsage(civogo.Quota{CPUCoreLimit: 50, CPUCoreUsage: 40, RAMMegabytesLimit: 64512, RAMMegabytesUsage: 60000,
+		InstanceCountLimit: 16, InstanceCountUsage: 9, DiskVolumeCountLimit: 40, DiskVolumeCountUsage: 40,
+		NetworkCountLimit: 10, NetworkCountUsage: 10, DiskGigabytesLimit: 1000, DiskGigabytesUsage: 900})
+	if got := quotaShortfall(&q, 3, 24, 49152, 180); len(got) != 0 {
+		t.Fatalf("a cluster that fits an empty account was reported short: %v", got)
+	}
+	if got := quotaShortfall(&q, 4, 56, 114688, 240); len(got) != 2 {
+		t.Fatalf("56 cores / 112 GB against 50 / 63 GB must fail on cores and RAM, got %v", got)
 	}
 }

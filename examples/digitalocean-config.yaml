@@ -79,7 +79,9 @@ providers:
     primary: true
     useEnvironment: true                # token from DIGITALOCEAN_ACCESS_TOKEN
     # compute (default): kubeadm on raw instances — the only mode the node
-    # autoscaler can grow, and the nodes stay the platform's. managed: DOKS (free control plane, no SSH).
+    # autoscaler can grow, and the nodes stay the platform's. managed: DOKS (no SSH) with
+    # the HA control plane, a flat monthly fee: the free single one lost its leases four
+    # times in two hours under this platform. config.controlPlaneHA: false declines it.
     # provided: an existing cluster (examples/provided-config.yaml).
     clusterMode: compute
     config:

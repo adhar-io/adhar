@@ -17,11 +17,15 @@
 #     --set certManager.namespace=adhar-system \
 #     --set certManager.serviceAccountName=cert-manager
 #
-# Two deliberate edits on top of that render:
+# Three deliberate edits on top of that render:
 #   * the chart's `helm test` Pod is dropped — it is a test hook, not state
 #   * the secret-reader Role is narrowed to resourceNames [adhar-dns-provider];
 #     the chart grants get/watch on EVERY secret in the namespace, and this
 #     namespace holds the whole platform's credentials
+#   * the CA chain gets one sync wave per link (selfsign Issuer 2 → CA
+#     Certificate + CA Issuer 3 → serving Certificate 4): an Issuer in the same
+#     wave as a Certificate naming it wedges the sync for ever if the Issuer's
+#     apply fails (TestEveryIssuerSyncsBeforeTheCertificatesThatNameIt)
 #
 # It is a THIRD-PARTY component in the certificate path: 21 stars, last released
 # March 2024. That is a real supply-chain consideration and the reason the image
@@ -359,7 +363,7 @@ metadata:
     app.kubernetes.io/version: 0.5.4
     app.kubernetes.io/managed-by: Helm
   annotations:
-    argocd.argoproj.io/sync-wave: '4'
+    argocd.argoproj.io/sync-wave: '3'
 spec:
   secretName: adhar-civo-dns-webhook-ca
   duration: 43800h
@@ -403,7 +407,7 @@ metadata:
     app.kubernetes.io/version: 0.5.4
     app.kubernetes.io/managed-by: Helm
   annotations:
-    argocd.argoproj.io/sync-wave: '4'
+    argocd.argoproj.io/sync-wave: '2'
 spec:
   selfSigned: {}
 ---
@@ -419,7 +423,7 @@ metadata:
     app.kubernetes.io/version: 0.5.4
     app.kubernetes.io/managed-by: Helm
   annotations:
-    argocd.argoproj.io/sync-wave: '4'
+    argocd.argoproj.io/sync-wave: '3'
 spec:
   ca:
     secretName: adhar-civo-dns-webhook-ca

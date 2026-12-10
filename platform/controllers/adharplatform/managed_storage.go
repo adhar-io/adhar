@@ -51,13 +51,15 @@ const defaultStorageClassAnnotation = "storageclass.kubernetes.io/is-default-cla
 // attach limit — 16 data disks on the Ebdsv5 workers (64 slots on a four-node
 // AKS cluster, 2026-12-09) and on EKS a Nitro budget SHARED with the network
 // interfaces Cilium's ENI IPAM attaches — against ~90 claims, exactly the wall
-// the self-managed clouds hit. GKE keeps its pd class: 128 attachments a node.
+// the self-managed clouds hit. DOKS: 7 volumes a droplet (the limit the
+// self-managed DigitalOcean run met first). GKE keeps its pd class: 128
+// attachments a node.
 func managedNeedsNodeLocalStorage(providerName, clusterMode string) bool {
 	if mode, err := provider.NormalizeClusterMode(clusterMode); err != nil || mode != provider.ClusterModeManaged {
 		return false
 	}
 	switch provider.CanonicalProviderName(providerName) {
-	case civoProviderName, string(v1alpha1.ProviderAzure), string(v1alpha1.ProviderAWS):
+	case civoProviderName, string(v1alpha1.ProviderAzure), string(v1alpha1.ProviderAWS), "digitalocean":
 		return true
 	}
 	return false

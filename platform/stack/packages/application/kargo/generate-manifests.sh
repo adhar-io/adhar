@@ -25,5 +25,5 @@ if grep -qE '^(Pulled|Digest): ' "${INSTALL_YAML}"; then
   exit 1
 fi
 
-# Labels the chart cannot set on its own namespaces. Keep last.
+# Labels the chart cannot set on its own namespaces, and the Issuer's wave. Keep last.
 python3 post-render.py "${INSTALL_YAML}"

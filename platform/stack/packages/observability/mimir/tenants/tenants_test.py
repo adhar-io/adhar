@@ -171,5 +171,38 @@ class GrafanaOrgs(unittest.TestCase):
         self.assertEqual([b["name"] for m, _, b in calls if m == "POST"], ["adhar", "broken", "globex"])
 
 
+
+class GrafanaCredential(unittest.TestCase):
+    """The credential is read from env once; a process that started before the
+    Secret existed must exit rather than run for ever without it."""
+
+    def setUp(self):
+        self._saved = (reconcile.GRAFANA_USER, reconcile.GRAFANA_PASSWORD)
+
+    def tearDown(self):
+        reconcile.GRAFANA_USER, reconcile.GRAFANA_PASSWORD = self._saved
+
+    def test_an_installed_grafana_without_a_credential_is_reported(self):
+        reconcile.GRAFANA_USER, reconcile.GRAFANA_PASSWORD = "", ""
+        self.assertTrue(reconcile._grafana_credential_missing(lambda name: True))
+
+    def test_no_grafana_or_a_held_credential_is_not(self):
+        reconcile.GRAFANA_USER, reconcile.GRAFANA_PASSWORD = "", ""
+        self.assertFalse(reconcile._grafana_credential_missing(lambda name: False))
+        reconcile.GRAFANA_USER, reconcile.GRAFANA_PASSWORD = "admin", "secret"
+        self.assertFalse(reconcile._grafana_credential_missing(lambda name: True))
+
+    def test_the_loop_exits_instead_of_running_on_without_it(self):
+        reconcile.GRAFANA_USER, reconcile.GRAFANA_PASSWORD = "", ""
+        saved = reconcile.reconcile, reconcile._service_exists, reconcile.time.sleep
+        reconcile.reconcile = lambda: None
+        reconcile._service_exists = lambda name: True
+        reconcile.time.sleep = lambda s: (_ for _ in ()).throw(AssertionError("looped on without a credential"))
+        try:
+            self.assertEqual(reconcile.main([]), 1)
+        finally:
+            reconcile.reconcile, reconcile._service_exists, reconcile.time.sleep = saved
+
+
 if __name__ == "__main__":
     unittest.main()

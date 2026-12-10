@@ -17,8 +17,13 @@
 #                           client — and no RBAC grant that lets a composition read
 #                           it — ever names a Secret that holds a private key.
 #
-# Wave -4: Ready before the server pods (wave 0) mount them. cert-manager renews at
-# two thirds of the lifetime; the server re-reads rotated files (V-13).
+# Waves -6/-5/-4, one step per link (selfSigned Issuer → CA Certificate + CA
+# Issuer → serving Certificates): an Issuer in the same wave as a Certificate
+# naming it wedges the sync if that Issuer's apply fails (cert-manager's webhook
+# not up yet) — the sync waits on the Certificate and never retries. The serving
+# Certificates (-4) are Ready before the server pods (wave 0) mount them.
+# cert-manager renews at two thirds of the lifetime; the server re-reads rotated
+# files (V-13).
 ---
 apiVersion: cert-manager.io/v1
 kind: Issuer
@@ -27,7 +32,7 @@ metadata:
   namespace: adhar-system
   labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: tls}
   annotations:
-    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-wave: "-6"
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
   selfSigned: {}
@@ -39,7 +44,7 @@ metadata:
   namespace: adhar-system
   labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: tls}
   annotations:
-    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-wave: "-5"
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
   isCA: true
@@ -57,7 +62,7 @@ metadata:
   namespace: adhar-system
   labels: {app.kubernetes.io/name: temporal, app.kubernetes.io/component: tls}
   annotations:
-    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-wave: "-5"
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
   ca:

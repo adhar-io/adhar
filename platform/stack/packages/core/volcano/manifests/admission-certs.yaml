@@ -16,7 +16,9 @@ metadata:
   name: volcano-selfsign
   namespace: adhar-system
   annotations:
-    argocd.argoproj.io/sync-wave: "-3"
+    # A wave ahead of the CA Certificate that names it, or a failed apply (cert-manager's
+    # webhook not up yet) leaves the sync waiting on that Certificate for ever.
+    argocd.argoproj.io/sync-wave: "-4"
 spec:
   selfSigned: {}
 ---

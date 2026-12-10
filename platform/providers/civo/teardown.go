@@ -387,7 +387,7 @@ func (p *Provider) checkQuota(plan []string) error {
 	// trusted over the inventory, so the build goes ahead and Civo's own
 	// enforcement at create time has the final word — exactly what happened
 	// before this preflight existed.
-	if quotaUsageIsPhantom(shortfalls, p.accountLooksEmpty()) {
+	if quotaUsageIsPhantom(shortfalls, quotaOutright(p, q, plan), p.accountLooksEmpty()) {
 		log.Printf("Warning: the Civo quota reports resources in use (%s) but the account holds no clusters or instances; "+
 			"proceeding and leaving the final word to Civo", strings.Join(shortfalls, "; "))
 		return nil
@@ -623,10 +623,31 @@ func quotaShortfallForPlan(p *Provider, q *civogo.Quota, plan []string) []string
 }
 
 // quotaUsageIsPhantom says whether a shortfall should be overridden: only when
-// there IS a shortfall and the account provably holds nothing that could be
-// using the quota.
-func quotaUsageIsPhantom(shortfalls []string, accountEmpty bool) bool {
-	return len(shortfalls) > 0 && accountEmpty
+// there IS a shortfall, the cluster would fit an EMPTY account (outright is the
+// shortfall with every usage taken as zero), and the account provably holds
+// nothing that could be using the quota. Without the middle condition a cluster
+// bigger than the quota itself — 56 cores against 50, nothing in use — was
+// waved through as "phantom usage" and refused by Civo at create (mum1,
+// 2026-12-10).
+func quotaUsageIsPhantom(shortfalls, outright []string, accountEmpty bool) bool {
+	return len(shortfalls) > 0 && len(outright) == 0 && accountEmpty
+}
+
+// quotaOutright is the shortfall of the plan against an account using nothing:
+// what no amount of cleaning up would make fit.
+func quotaOutright(p *Provider, q *civogo.Quota, plan []string) []string {
+	if q == nil {
+		return nil
+	}
+	empty := withoutUsage(*q)
+	return quotaShortfallForPlan(p, &empty, plan)
+}
+
+// withoutUsage is the quota of an account that uses nothing.
+func withoutUsage(q civogo.Quota) civogo.Quota {
+	q.InstanceCountUsage, q.CPUCoreUsage, q.RAMMegabytesUsage = 0, 0, 0
+	q.DiskGigabytesUsage, q.NetworkCountUsage, q.DiskVolumeCountUsage = 0, 0, 0
+	return q
 }
 
 // accountLooksEmpty reports whether the account has no Kubernetes clusters and

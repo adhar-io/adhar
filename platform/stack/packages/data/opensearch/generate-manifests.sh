@@ -93,6 +93,13 @@ for d in docs:
     if kind == 'CustomResourceDefinition':
         # Ahead of everything, including the controller that watches them.
         wave = '-1'
+    elif kind == 'Issuer':
+        # Ahead of the Certificate that names it. On a fresh cluster this
+        # package can sync before cert-manager's webhook answers; in one wave,
+        # the failed Issuer apply left the sync waiting on a Certificate that
+        # could never be issued, and the retry never ran
+        # (TestEveryIssuerSyncsBeforeTheCertificatesThatNameIt).
+        wave = '-1'
     elif kind in CLUSTER_KINDS:
         # After the controller is Healthy. A CR applied while the operator is
         # still starting is admitted and then sits unreconciled, which Argo CD

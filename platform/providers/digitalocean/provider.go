@@ -80,6 +80,11 @@ type Config struct {
 	// asks, deletes and verifies.
 	KeepClusterVolumes bool `json:"keepClusterVolumes,omitempty"`
 
+	// ControlPlaneHA chooses DOKS's control plane (`config: {controlPlaneHA: …}`
+	// in the provider block). Unset means HIGH-AVAILABILITY; only an explicit false asks
+	// for the free single control plane. See doksControlPlaneHA.
+	ControlPlaneHA *bool `json:"controlPlaneHA,omitempty"`
+
 	// VPC Configuration
 	VPCUUID          string `json:"vpcUUID,omitempty"`          // Existing VPC UUID to use
 	VPCCIDR          string `json:"vpcCIDR"`                    // VPC CIDR block (e.g., "10.3.0.0/16")
@@ -307,6 +312,15 @@ func parseProviderConfig(configMap map[string]interface{}) (*Config, error) {
 		doConfig.PurgeOrphanedVolumes = true
 	}
 	doConfig.KeepClusterVolumes = provider.KeepClusterVolumesRequested(configMap)
+	// `controlPlaneHA` under the provider block's `config:` (the schema admits
+	// no new key beside it) or from the environment's clusterConfig.
+	if raw := provider.ConfigString(configMap, "controlPlaneHA"); raw != "" {
+		ha, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("digitalocean controlPlaneHA %q is not true or false", raw)
+		}
+		doConfig.ControlPlaneHA = &ha
+	}
 
 	// Parse basic configuration
 	if region, ok := configMap["region"].(string); ok {
@@ -529,7 +543,7 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	// one node pool.
 	nodePools := p.buildDOKSNodePools(spec)
 
-	ha := spec.ControlPlane.HighAvailability
+	ha := doksControlPlaneHA(p.config, spec)
 	createReq := &godo.KubernetesClusterCreateRequest{
 		Name:        spec.Name,
 		RegionSlug:  region,
@@ -556,6 +570,34 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 
 	log.Printf("Successfully created managed DOKS cluster: %s (id=%s)", spec.Name, running.ID)
 	return cluster, nil
+}
+
+// doksControlPlaneHA reports whether a DOKS cluster is created with the
+// high-availability control plane.
+//
+// It is the default because the platform does not run on the single one. On a
+// live DOKS cluster (blr1, 2026-12-10) DigitalOcean's own kube-controller-manager
+// and kube-scheduler lost their leases four times in two hours, and each time
+// every controller on the platform — Crossplane, CNPG, Kyverno, cert-manager —
+// exited with it, because a controller that cannot renew its lease must. The
+// cluster held ~380 CRDs and ~80 applications' worth of watchers. After the same
+// cluster was switched to HA, there was not one further lease change or
+// container restart in the next 45 minutes, with two DataPlanes and Karmada
+// placement added on top. It is the failure CLAUDE.md records for Azure's
+// two-core master, on a control plane nobody can resize.
+//
+// HA costs a flat monthly fee (doksHAControlPlaneMonthlyUSD) and cannot be
+// turned off on a live cluster, so `controlPlaneHA: false` keeps the free
+// control plane for anyone who accepts that trade. A spec that asks for HA
+// itself (`adhar cluster create --control-plane-replicas 3`) always gets it.
+func doksControlPlaneHA(c *Config, spec *types.ClusterSpec) bool {
+	if spec != nil && spec.ControlPlane.HighAvailability {
+		return true
+	}
+	if c != nil && c.ControlPlaneHA != nil {
+		return *c.ControlPlaneHA
+	}
+	return true
 }
 
 // resolveDOKSVersion maps a requested Kubernetes version to a concrete DOKS

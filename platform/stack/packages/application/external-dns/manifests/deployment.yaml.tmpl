@@ -108,6 +108,14 @@ spec:
 {{- if eq .DNSProvider "azure" }}
             - --azure-config-file=/etc/adhar-dns/azure.json
 {{- end }}
+{{- if eq .DNSProvider "digitalocean" }}
+            # DigitalOcean refuses a TXT record whose name holds `*`, and the
+            # ownership record of a wildcard route (`*.coder`) is `a-*.coder`.
+            # The 422 ended every run, so nothing after it was published (DOKS,
+            # 2026-12-10). Only here: on the other clouds the existing
+            # ownership records keep their names.
+            - --txt-wildcard-replacement=wildcard
+{{- end }}
 {{- if .DNSProvider }}
           env:
 {{- if eq .DNSProvider "digitalocean" }}
