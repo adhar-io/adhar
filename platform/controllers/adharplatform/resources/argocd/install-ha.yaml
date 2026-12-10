@@ -37089,12 +37089,14 @@ spec:
             port: probe
           initialDelaySeconds: 5
           periodSeconds: 3
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             path: /healthz
             port: probe
           initialDelaySeconds: 5
           periodSeconds: 3
+          timeoutSeconds: 3
         ports:
         - name: probe
           containerPort: 8888

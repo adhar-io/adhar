@@ -36,6 +36,7 @@ var (
 	batchJobGVR    = schema.GroupVersionResource{Group: "platform.adhar.io", Version: "v1alpha1", Resource: "batchjobs"}
 	jobGVR         = schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}
 	pipelineRunGVR = schema.GroupVersionResource{Group: "tekton.dev", Version: "v1", Resource: "pipelineruns"}
+	pipelineGVR    = schema.GroupVersionResource{Group: "tekton.dev", Version: "v1", Resource: "pipelines"}
 )
 
 const (
@@ -190,6 +191,17 @@ func Eventually(ctx context.Context, every time.Duration, what string, check fun
 		case <-time.After(every):
 		}
 	}
+}
+
+// Seed replaces the application's input table with items rows (SeedSQL),
+// one statement per psql call.
+func (c *Cluster) Seed(ctx context.Context, ns, dbCluster, owner string, items int) error {
+	for _, q := range SeedSQL(owner, items) {
+		if _, err := c.Psql(ctx, ns, dbCluster, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Psql runs SQL in the application database on the CNPG cluster's primary,

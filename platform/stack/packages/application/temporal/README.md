@@ -96,10 +96,10 @@ the diff, push.
 
 ## Point-in-time restore: runbook and drill (T6-12)
 
-**Status: written 2026-12-10, drill NOT yet run.** Run it on a scratch cluster
-before a real restore is ever needed; mark each step "(drill)" as verified or
-corrected. The `Database` composition has no recovery parameter, so the restored
-CNPG `Cluster` is put back by hand while the XR is paused.
+**Status: drill run 2026-12-10 on a scratch AWS compute cluster (production
+profile, two-instance `temporal-db`, platform v0.1.83) for the database half;
+the interpreter half waits for a release** (see "Drill results" below). Steps
+marked (drill) were run as written or corrected by the drill.
 
 What a restore rewinds and what it does not:
 
@@ -117,32 +117,57 @@ What a restore rewinds and what it does not:
 Runbook (operator holds cluster-admin; nothing here is GitOps-driven, so record
 every command):
 
-1. **Freeze.** Turn off automated sync on Application `temporal` (Argo CD
-   self-heal would undo step 3). Annotate `Database/temporal-db`
-   `crossplane.io/paused=true`, so Crossplane does not re-compose the Cluster
-   with `initdb` while it is gone.
-2. **Back up the present.** `kubectl cnpg backup temporal-db -n adhar-system`
-   (or a `Backup` object) and wait for it to complete: it is the way back if T was
-   wrong.
-3. **Stop the writers.** Scale every `temporal-*` server Deployment and every
-   `interp-*` Deployment (and its KEDA `ScaledObject`: pause it with
-   `autoscaling.keda.sh/paused-replicas: "0"`) to zero; DurableWorkers will
-   retry their pollers and need nothing.
-4. **Recover.** Save `kubectl get cluster.postgresql.cnpg.io temporal-db -o yaml`,
-   delete the Cluster, and re-create it from that spec with
-   `bootstrap.recovery: {source: origin, recoveryTarget: {targetTime: "<T, RFC 3339>"}}`
-   and an `externalClusters` entry `origin` whose `barmanObjectStore` is the
-   saved `spec.backup.barmanObjectStore` (`s3://adhar-backups/cnpg/temporal-db`,
-   same credentials). Give the new timeline its own archive: set
-   `spec.backup.barmanObjectStore.serverName: temporal-db-r<n>`, because CNPG
-   refuses to archive WAL into a non-empty path. (drill: confirm the composition,
-   once unpaused, keeps this `serverName` or carry it into the composition.)
-5. **Restart.** Wait for the Cluster to be healthy, scale the server back, wait
-   for `temporal operator cluster health`, unpause the ScaledObjects, scale the
-   interpreters back, remove the pause annotation, turn sync back on.
+1. **Freeze.** (drill) Add a deny sync window for the `temporal` Application to
+   its AppProject (`default`): `kubectl -n adhar-system patch appproject default
+   --type merge -p '{"spec":{"syncWindows":[{"kind":"deny","schedule":"* * * * *",
+   "duration":"24h","applications":["temporal"],"manualSync":true}]}}'`. Do NOT
+   edit the Application's `syncPolicy`: the ApplicationSet controller regenerates
+   it. Annotate `Database/temporal-db` `crossplane.io/paused=true`, so Crossplane
+   does not re-compose the Cluster while it is gone.
+2. **Back up the present.** (drill: 2 s) A `Backup` object for `temporal-db`
+   (`method: barmanObjectStore`); wait for `completed`. It is the way back if T
+   was wrong.
+3. **Stop the writers.** (drill) Scale `temporal-frontend`,
+   `temporal-internal-frontend`, `temporal-history`, `temporal-matching` and
+   `temporal-worker` to zero BY NAME — `app.kubernetes.io/name=temporal` also
+   selects Airbyte's own `airbyte-temporal` — and every `interp-*` Deployment
+   (pause its KEDA `ScaledObject` with `autoscaling.keda.sh/paused-replicas: "0"`).
+   DurableWorkers retry their pollers and need nothing.
+4. **Recover.** (drill) Set `spec.parameters.restore` on the paused XR —
+   `{targetTime: "<T, RFC 3339>", serverName: temporal-db-r<n>}`, plus
+   `fromServerName: temporal-db-r<n-1>` after an earlier restore — then delete
+   the Cluster (`kubectl delete cluster.postgresql.cnpg.io temporal-db`) and
+   remove the pause annotation: Crossplane re-creates it with
+   `bootstrap.recovery` from the archive and archives the new timeline to
+   `serverName` (CNPG refuses a non-empty path). Do not re-create the Cluster by
+   hand: unpaused, the composition re-applies `bootstrap.initdb` beside a
+   hand-set recovery, CNPG refuses two bootstrap methods, and the XR stays
+   `Synced=False` (the drill's finding; the `restore` parameter exists because
+   of it, from the release after v0.1.83). Put the same `restore` block into
+   `manifests/platform/db.yaml` in Git before step 5 lifts the window, and keep
+   it: Argo CD would remove it, and the archiver would go back to the old path.
+5. **Restart.** (drill) Wait for the Cluster to be healthy, scale the five
+   server Deployments back to their replicas (2 each in production), wait for
+   `temporal operator cluster health` = SERVING, unpause the ScaledObjects,
+   scale the interpreters back, remove the sync window.
 6. **Repair.** For every `TemporalNamespace` created after T, delete its
    provisioner Job (`-l app.kubernetes.io/component=temporal-provisioner`).
    List the requests settled after T (`status.settledAt`) for the teams.
+
+**Drill results (2026-12-10, database half).** A base backup, then T, with
+marker executions in `dev` and `dev.adhar` (admin-tools pod using the
+provisioner's credential): `t612-before` started 7 s before T and signalled 7 s
+after it, `t612-after` started 5 s after T. After recovery to T:
+`t612-before` is Running with only its two pre-T events (the signal is gone),
+`t612-after` is `workflow not found`, `t612-before-canvas` is intact, and
+visibility lists exactly what existed at T. CNPG recovery took 1 min 52 s
+(two instances, 10Gi); Temporal was unavailable 225 s from stopping the
+writers to SERVING. The restored cluster is on timeline 2 and archives to
+`temporal-db-r1`. The rendered `restore` Cluster passes CNPG's admission webhook
+as an update of the restored one (server-side dry-run). **Not yet run** —
+they need an interpreter from the release after v0.1.83: step-Job adoption and
+re-execution, an approval waiting again, a `DurableRun` accepted after T
+settling Failed, schedules re-declared, and step 6.
 
 The drill on a scratch cluster checks, with numbers in this README:
 a run with a step that finished between T and the restore re-adopts its Job

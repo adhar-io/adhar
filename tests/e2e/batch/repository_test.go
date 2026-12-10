@@ -93,11 +93,29 @@ func TestBatchExactlyOnceVerdict(t *testing.T) {
 }
 
 func TestBatchInputSQLRunsAsTheApplicationsRole(t *testing.T) {
-	seed := SeedSQL("app", 20000)
+	seed := strings.Join(SeedSQL("app", 20000), "\n")
 	for _, want := range []string{"SET ROLE app;", "CREATE TABLE IF NOT EXISTS public.batch_input (id bigint PRIMARY KEY, payload text NOT NULL)",
 		"TRUNCATE public.batch_input", "generate_series(1, 20000)"} {
 		if !strings.Contains(seed, want) {
 			t.Errorf("seed SQL lacks %q", want)
+		}
+	}
+	// A large seed is chunked, every chunk under the app's role, the ranges
+	// contiguous and covering every row exactly once.
+	big := SeedSQL("app", 1200001)
+	want := []string{"generate_series(1, 500000)", "generate_series(500001, 1000000)", "generate_series(1000001, 1200001)"}
+	if len(big) != 1+len(want) {
+		t.Fatalf("a 1,200,001-row seed is %d statements, want %d", len(big), 1+len(want))
+	}
+	if !strings.Contains(big[0], "TRUNCATE") || strings.Contains(big[0], "INSERT") {
+		t.Errorf("the first statement must only (re)create and empty the table: %s", big[0])
+	}
+	if edge := SeedSQL("app", seedChunk+1); !strings.Contains(edge[len(edge)-1], "generate_series(500001, 500001)") {
+		t.Errorf("one row past a chunk boundary is not seeded: %q", edge[len(edge)-1])
+	}
+	for i, w := range want {
+		if q := big[i+1]; !strings.HasPrefix(q, "SET ROLE app;") || !strings.Contains(q, w) || strings.Contains(q, "TRUNCATE") {
+			t.Errorf("chunk %d = %q, want %s under SET ROLE app", i, q, w)
 		}
 	}
 	if p := PoisonSQL("app", 7); !strings.Contains(p, "'FAIL-e2e-7' WHERE id = 7") || !strings.HasPrefix(p, "SET ROLE app;") {

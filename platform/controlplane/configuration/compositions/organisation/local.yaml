@@ -352,7 +352,13 @@ spec:
                   `<org>.*` (a dot, because organisation names are namespace
                   names and can never contain one — `<org>-*` would also match
                   an organisation called `<org>-corp`) and the prefix
-                  `adhar-backups/<org>/`. Tenant Buckets and tenant database
+                  `adhar-backups/<org>/`, and the organisation's backup bucket
+                  `<org>.backups` (2026-12-10), which this Job creates: tenant
+                  database, graph, document-store and search backups go there. The
+                  prefix stays readable for dumps written before; nothing can back up
+                  UNDER it, because HeadBucket on adhar-backups needs a listing right
+                  RustFS grants only over the whole bucket (T6-12 drill: no tenant
+                  database had archived a single WAL segment). Tenant Buckets and tenant database
                   backups use it instead of RustFS's ROOT credential, which the
                   shared `platform-object-storage` store used to hand to every
                   workload namespace. Verified on RustFS 1.0.1: the user writes
@@ -375,7 +381,7 @@ spec:
             {{- $robot := printf "kargo-%s" $name -}}
             {{- $credSA := printf "tenant-credentials-%s" $name | trunc 63 | trimSuffix "-" -}}
             {{- $storeSA := printf "eso-tenant-%s" $name | trunc 63 | trimSuffix "-" -}}
-            {{- $decl := dict "name" $name "gitea" $gitea "bot" $bot "robot" $robot "secret" $delivery "displayName" (dig "displayName" "" $p) "description" (dig "description" "" $p) "v" 6 -}}
+            {{- $decl := dict "name" $name "gitea" $gitea "bot" $bot "robot" $robot "secret" $delivery "displayName" (dig "displayName" "" $p) "description" (dig "description" "" $p) "v" 7 -}}
             {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
             {{- $job := printf "%s-%s" (printf "org-%s-setup" $name | trunc 53 | trimSuffix "-") $hash -}}
             {{- $res := printf "setup-job-%s" $hash -}}
@@ -543,6 +549,7 @@ spec:
                               - name: S3_ROOT_PASS
                                 valueFrom: { secretKeyRef: { name: root-creds, key: rootPassword } }
                               - { name: S3_USER, value: {{ quote $s3User }} }
+                              - { name: S3_BACKUP_BUCKET, value: {{ printf "%s.backups" $name | quote }} }
                               - name: S3_POLICY
                                 value: {{ $s3Policy | toJson | quote }}
                             command: ["/bin/sh", "-c"]
@@ -554,7 +561,8 @@ spec:
                                 rc admin user add local "$S3_USER" "$(cat /work/s3-secret)" >/dev/null
                                 rc admin policy create local "$S3_USER" /tmp/policy.json >/dev/null
                                 rc admin policy attach local "$S3_USER" --user "$S3_USER" >/dev/null
-                                echo "object-store user $S3_USER ready"
+                                rc mb --ignore-existing "local/$S3_BACKUP_BUCKET" >/dev/null
+                                echo "object-store user $S3_USER and bucket $S3_BACKUP_BUCKET ready"
                             resources:
                               requests: { cpu: 10m, memory: 32Mi }
                               limits: { memory: 128Mi }

@@ -226,7 +226,7 @@ func (s *suite) doubleFire(t *testing.T) {
 /* ─────────────── interrupted runs (A1.1, A1.3, restart) ─────────────── */
 
 func (s *suite) seed(t *testing.T) {
-	_, err := s.c.Psql(s.ctx, devNS, s.cfg.App+"-db", SeedSQL(databaseOwner, s.cfg.Items))
+	err := s.c.Seed(s.ctx, devNS, s.cfg.App+"-db", databaseOwner, s.cfg.Items)
 	require.NoError(t, err)
 	out, err := s.c.Psql(s.ctx, devNS, s.cfg.App+"-db", "SELECT count(*) FROM "+inputTable)
 	require.NoError(t, err)

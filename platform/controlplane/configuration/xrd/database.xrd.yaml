@@ -105,6 +105,32 @@ spec:
                         mints. Left empty, CNPG generates the credential itself and publishes it
                         as `<name>-app` — do NOT set this for a database whose consumers read
                         that generated Secret, because CNPG stops creating it.
+                    restore:
+                      type: object
+                      description: >-
+                        Local (CNPG) only. Bootstrap the cluster from its own backups instead of
+                        an empty database: a point-in-time restore (T6-12 drill, 2026-12-10).
+                        Takes effect when the Cluster is (re)created, so the runbook is: pause
+                        the XR, set this, delete the Cluster, unpause. Keep it afterwards — the
+                        restored timeline archives to `serverName`, and dropping it points the
+                        archiver back at the old, non-empty path, which CNPG refuses.
+                      required: [serverName]
+                      properties:
+                        targetTime:
+                          type: string
+                          description: >-
+                            RFC 3339 time to recover to. Absent: the end of the archived WAL.
+                        fromServerName:
+                          type: string
+                          description: >-
+                            The archive to recover from. Defaults to the database's name (the
+                            original timeline); after an earlier restore it is that restore's
+                            `serverName`.
+                        serverName:
+                          type: string
+                          description: >-
+                            The archive this timeline writes, e.g. `<name>-r1`. Must differ from
+                            `fromServerName`: CNPG will not archive into a non-empty path.
                     postInitSQL:
                       type: array
                       items:

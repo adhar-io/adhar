@@ -93,12 +93,20 @@ spec:
             {{- $nsLabels := dict -}}
             {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
             {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
-            {{- /* Tenant backups use the ORGANISATION's own object-store identity, which
-                   may write only adhar-backups/<org>/ (2026-11-29), so a tenant's dumps live
-                   under that prefix; platform namespaces keep the root credential and the
-                   old path (design 0025 R5, narrowed to platform namespaces). */ -}}
+            {{- /* Tenant backups use the ORGANISATION's own object-store identity and
+                   its own bucket `<org>.backups`, which the Organisation's setup Job
+                   creates (2026-12-10). They used the prefix adhar-backups/<org>/ from
+                   2026-11-29 until the T6-12 drill found that nothing could check that
+                   bucket: HeadBucket, which barman and S3 clients run first, needs an
+                   UNCONDITIONED s3:ListBucket on adhar-backups in RustFS — the right to
+                   list every organisation's backups. Platform namespaces keep the root
+                   credential and the old path (design 0025 R5, narrowed to platform
+                   namespaces). */ -}}
             {{- $platformNs := eq $ns "adhar-system" -}}
-            {{- $s3Prefix := ternary "" (printf "%s/" $org) $platformNs -}}
+            {{- if not $platformNs }}
+            {{- if eq $bucket "adhar-backups" }}{{ $bucket = printf "%s.backups" $org }}
+            {{- else if not (hasPrefix (printf "%s." $org) $bucket) }}{{ fail (printf "backup bucket %q: a tenant's backups go to a bucket of its organisation, %s.<name>" $bucket $org) }}{{ end -}}
+            {{- end -}}
             {{- $s3Store := ternary "platform" (printf "tenant-%s" $org) $platformNs -}}
             {{- $s3Secret := ternary "root-creds" (printf "tenant-%s-delivery" $org) $platformNs -}}
             {{- $s3AccessProp := ternary "RUSTFS_ACCESS_KEY" "s3AccessKey" $platformNs -}}
@@ -696,7 +704,7 @@ spec:
                               STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
                               aws --endpoint-url "$S3_ENDPOINT" s3 cp \
                                 /dump/archive.gz \
-                                "s3://{{ $bucket }}/{{ $s3Prefix }}mongodb/{{ $ns }}/{{ $name }}/{{ $db }}-${STAMP}.gz"
+                                "s3://{{ $bucket }}/mongodb/{{ $ns }}/{{ $name }}/{{ $db }}-${STAMP}.gz"
                           env:
                             - name: S3_ENDPOINT
                               value: http://rustfs.adhar-system.svc.cluster.local:9000

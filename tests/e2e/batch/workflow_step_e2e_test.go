@@ -283,7 +283,7 @@ func (s *wfSuite) again(t *testing.T, first stepResult) {
 
 func (s *wfSuite) failing(t *testing.T) {
 	db := s.cfg.App + "-db"
-	_, err := s.c.Psql(s.ctx, devNS, db, SeedSQL(databaseOwner, s.cfg.Items))
+	err := s.c.Seed(s.ctx, devNS, db, databaseOwner, s.cfg.Items)
 	require.NoError(t, err)
 	poisoned := s.cfg.Items / 2
 	_, err = s.c.Psql(s.ctx, devNS, db, PoisonSQL(databaseOwner, poisoned))

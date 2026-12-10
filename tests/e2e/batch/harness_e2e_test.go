@@ -250,6 +250,27 @@ func findTemplate(ctx context.Context, ids []string, within time.Duration) (stri
 	}
 }
 
+// waitForLibraries holds the scaffold until every library a template resolves
+// from Nexus has been released (libraryReleased), within the build budget.
+func waitForLibraries(ctx context.Context, e *env) error {
+	lctx, cancel := context.WithTimeout(ctx, e.cfg.Build)
+	defer cancel()
+	for _, lib := range scaffoldLibraries {
+		if err := Eventually(lctx, 15*time.Second, "the "+lib+" release in Nexus", func(ctx context.Context) (bool, string, error) {
+			list, err := e.c.DC.Resource(pipelineRunGVR).Namespace(e2e.PlatformNamespace).List(ctx, metav1.ListOptions{LabelSelector: "adhar.io/library=" + lib})
+			if err != nil {
+				return false, err.Error(), nil
+			}
+			_, perr := e.c.DC.Resource(pipelineGVR).Namespace(e2e.PlatformNamespace).Get(ctx, "release-"+lib, metav1.GetOptions{})
+			done, why := libraryReleased(lib, list.Items, perr == nil)
+			return done, why, nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func scaffoldApp(t *testing.T, e *env, spec appSpec) (*RunTemplate, error) {
 	ctx := context.Background()
 	app := spec.Name
@@ -258,6 +279,9 @@ func scaffoldApp(t *testing.T, e *env, spec appSpec) (*RunTemplate, error) {
 	} else {
 		template, err := findTemplate(ctx, spec.Templates, 5*time.Minute)
 		if err != nil {
+			return nil, err
+		}
+		if err := waitForLibraries(ctx, e); err != nil {
 			return nil, err
 		}
 		args := append([]string{"application", "deploy", app, "--template", template}, spec.Params...)

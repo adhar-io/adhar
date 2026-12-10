@@ -280,19 +280,20 @@ func TestNoTenantFacingStoreServesAPlatformAdminCredential(t *testing.T) {
 // Every composition that gives a tenant namespace an S3 credential — a Bucket, a
 // database's backups, a graph/document/search backup — must render, for a tenant
 // namespace, with no reference to RustFS's root credential and no shared platform
-// store; the organisation's identity may write only `<org>.*` and
-// adhar-backups/<org>/ (verified on RustFS 1.0.1), so a tenant backup path must sit
-// under that prefix.
+// store; a tenant's backups go to the organisation's own bucket `<org>.backups`
+// (2026-12-10): under the old adhar-backups/<org>/ prefix no tenant database ever
+// archived, because barman's HeadBucket needs a listing right RustFS grants only
+// over the whole bucket (TestTenantBackupsGoToTheOrganisationsOwnBucket).
 func TestTenantObjectStorageNeverUsesTheRootCredential(t *testing.T) {
 	cases := []struct {
 		file, kind, prefix string
 		params             map[string]any
 	}{
 		{"bucket/local-rustfs.yaml", "Bucket", "", map[string]any{"organisation": "acme"}},
-		{"database/local-cnpg.yaml", "Database", "s3://adhar-backups/acme/cnpg/", map[string]any{"organisation": "acme"}},
-		{"graph/neo4j.yaml", "GraphDatabase", "s3://adhar-backups/acme/neo4j/", map[string]any{"organisation": "acme"}},
-		{"nosql/mongodb-operator.yaml", "NoSqlDatabase", "s3://adhar-backups/acme/mongodb/", map[string]any{"organisation": "acme", "databases": []any{map[string]any{"name": "orders"}}}},
-		{"search/opensearch-operator.yaml", "Search", "acme/opensearch/shop-dev/", map[string]any{"organisation": "acme"}},
+		{"database/local-cnpg.yaml", "Database", "s3://acme.backups/cnpg/", map[string]any{"organisation": "acme"}},
+		{"graph/neo4j.yaml", "GraphDatabase", "s3://acme.backups/neo4j/", map[string]any{"organisation": "acme"}},
+		{"nosql/mongodb-operator.yaml", "NoSqlDatabase", "s3://acme.backups/mongodb/", map[string]any{"organisation": "acme", "databases": []any{map[string]any{"name": "orders"}}}},
+		{"search/opensearch-operator.yaml", "Search", "s3://acme.backups/opensearch/shop-dev/", map[string]any{"organisation": "acme"}},
 	}
 	for _, c := range cases {
 		req := map[string]any{"observed": map[string]any{"composite": map[string]any{"resource": map[string]any{
@@ -332,7 +333,7 @@ func TestTenantObjectStorageNeverUsesTheRootCredential(t *testing.T) {
 			t.Errorf("%s in a tenant namespace does not read the organisation's store tenant-acme / Secret tenant-acme-delivery", c.file)
 		}
 		if c.prefix != "" && !strings.Contains(string(all), c.prefix) {
-			t.Errorf("%s backs up outside %s; the organisation's identity can write nowhere else", c.file, c.prefix)
+			t.Errorf("%s backs up outside %s, the organisation's own bucket", c.file, c.prefix)
 		}
 	}
 	// A tenant Bucket is named <org>.<name>, and one named for another organisation is refused.
@@ -443,6 +444,92 @@ func TestTenantResourcesTakeTheOrganisationFromTheirNamespace(t *testing.T) {
 		}
 		if !asked {
 			t.Errorf("%s does not ask for its namespace, so it can never read the organisation label", c.file)
+		}
+	}
+}
+
+// Tenant backups go to the organisation's OWN bucket (2026-12-10). On the
+// T6-12 drill cluster every tenant CNPG cluster reported
+// ContinuousArchivingFailing and had never archived a WAL segment: barman
+// checks its bucket with HeadBucket, and RustFS authorises HeadBucket on
+// adhar-backups only with an UNCONDITIONED s3:ListBucket — tried live with
+// prefix-conditioned, deny-outside-prefix, GetBucketLocation-only and
+// s3:HeadBucket grants (all 403) and StringLikeIfExists (passes, but lists every
+// organisation's keys). The organisation's identity owns `<org>.*` outright, and
+// barman archived there within a minute.
+func TestTenantBackupsGoToTheOrganisationsOwnBucket(t *testing.T) {
+	_, job := organisationSetupJob(t, renderOrganisation(t, nil))
+	var created bool
+	for _, c := range toSlice(dig(job, "spec", "template", "spec", "initContainers")) {
+		cm := c.(map[string]any)
+		if envOf(cm)["S3_BACKUP_BUCKET"] == "acme.backups" {
+			args, _ := json.Marshal(cm["args"])
+			created = strings.Contains(string(args), `rc mb --ignore-existing \"local/$S3_BACKUP_BUCKET\"`)
+		}
+	}
+	if !created {
+		t.Error("the organisation's setup Job does not create its backup bucket acme.backups; every tenant backup would fail on a missing bucket")
+	}
+
+	render := func(file, kind, ns string, params map[string]any) (string, error) {
+		docs, err := renderGoTemplateErr(t, map[string]any{"observed": map[string]any{"composite": map[string]any{"resource": map[string]any{
+			"apiVersion": "platform.adhar.io/v1alpha1", "kind": kind,
+			"metadata": map[string]any{"name": "data1", "namespace": ns},
+			"spec":     map[string]any{"parameters": params},
+		}}}}, append([]string{"compositions"}, strings.Split(file, "/")...)...)
+		raw, _ := json.Marshal(docs)
+		return string(raw), err
+	}
+	for _, c := range []struct{ file, kind, key string }{
+		{"database/local-cnpg.yaml", "Database", "backupBucket"},
+		{"graph/neo4j.yaml", "GraphDatabase", "backup.bucket"},
+		{"nosql/mongodb-operator.yaml", "NoSqlDatabase", "backup.bucket"},
+		{"search/opensearch-operator.yaml", "Search", "snapshots.bucket"},
+	} {
+		with := func(bucket string) map[string]any {
+			p := map[string]any{"organisation": "acme", "databases": []any{map[string]any{"name": "orders"}}}
+			if k, sub, nested := strings.Cut(c.key, "."); nested {
+				p[k] = map[string]any{sub: bucket}
+			} else {
+				p[c.key] = bucket
+			}
+			return p
+		}
+		// The XRD defaults the bucket to adhar-backups: a tenant gets its own.
+		out, err := render(c.file, c.kind, "shop-dev", with("adhar-backups"))
+		if err != nil {
+			t.Fatalf("%s: %v", c.file, err)
+		}
+		if strings.Contains(out, "adhar-backups") || !strings.Contains(out, "acme.backups") {
+			t.Errorf("%s: a tenant's backups are not in acme.backups", c.file)
+		}
+		// Another bucket of the organisation is honoured; anyone else's is refused.
+		if out, err := render(c.file, c.kind, "shop-dev", with("acme.archive")); err != nil || !strings.Contains(out, "acme.archive") {
+			t.Errorf("%s: a tenant naming its organisation's bucket acme.archive is not honoured (%v)", c.file, err)
+		}
+		for _, foreign := range []string{"globex.backups", "acme-corp.backups", "scratch"} {
+			if _, err := render(c.file, c.kind, "shop-dev", with(foreign)); err == nil {
+				t.Errorf("%s: a tenant may back up into %s, which its identity cannot reach", c.file, foreign)
+			}
+		}
+		// The platform keeps the shared bucket and the root credential.
+		if out, err := render(c.file, c.kind, "adhar-system", with("adhar-backups")); err != nil || !strings.Contains(out, "adhar-backups") || strings.Contains(out, "adhar.backups") {
+			t.Errorf("%s: a platform database moved off adhar-backups (%v)", c.file, err)
+		}
+	}
+
+	// A tenant Bucket may not take the organisation's backup bucket's name.
+	ns := map[string]any{"tenantNamespace": map[string]any{"items": []any{map[string]any{"resource": map[string]any{
+		"metadata": map[string]any{"name": "shop-dev", "labels": map[string]any{"adhar.io/organisation": "acme"}},
+	}}}}}
+	for name, refused := range map[string]bool{"backups": true, "backups2": false, "invoices": false} {
+		_, err := renderGoTemplateErr(t, map[string]any{"observed": map[string]any{"composite": map[string]any{"resource": map[string]any{
+			"apiVersion": "platform.adhar.io/v1alpha1", "kind": "Bucket",
+			"metadata": map[string]any{"name": name, "namespace": "shop-dev"},
+			"spec":     map[string]any{"parameters": map[string]any{}},
+		}}}, "extraResources": ns}, "compositions", "bucket", "local-rustfs.yaml")
+		if (err != nil) != refused {
+			t.Errorf("a tenant Bucket %q: refused=%v, want %v (%v)", name, err != nil, refused, err)
 		}
 	}
 }

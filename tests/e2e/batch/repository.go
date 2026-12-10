@@ -192,12 +192,25 @@ func (l Ledger) CheckExactlyOnce(items int64) error {
 // application's database role so the run can read it.
 const inputTable = "public.batch_input"
 
-// SeedSQL replaces the input with items rows; run as the cluster's superuser.
-func SeedSQL(owner string, items int) string {
-	return fmt.Sprintf(`SET ROLE %[1]s;
+// seedChunk is the most rows one seed statement inserts. A 6,000,000-row seed
+// in one statement OOM-killed the app's 256Mi Postgres (AWS compute,
+// 2026-12-10); a reclaim run on fast nodes needs that many to still be
+// running when prod asks.
+const seedChunk = 500000
+
+// SeedSQL replaces the input with items rows: the table statement, then one
+// INSERT per seedChunk rows. Each is run as its own psql call (its own
+// transaction) as the cluster's superuser.
+func SeedSQL(owner string, items int) []string {
+	out := []string{fmt.Sprintf(`SET ROLE %[1]s;
 CREATE TABLE IF NOT EXISTS %[2]s (id bigint PRIMARY KEY, payload text NOT NULL);
-TRUNCATE %[2]s;
-INSERT INTO %[2]s SELECT g, 'e2e-' || g FROM generate_series(1, %[3]d) g;`, owner, inputTable, items)
+TRUNCATE %[2]s;`, owner, inputTable)}
+	for lo := 1; lo <= items; lo += seedChunk {
+		hi := min(lo+seedChunk-1, items)
+		out = append(out, fmt.Sprintf(`SET ROLE %[1]s;
+INSERT INTO %[2]s SELECT g, 'e2e-' || g FROM generate_series(%[3]d, %[4]d) g;`, owner, inputTable, lo, hi))
+	}
+	return out
 }
 
 // PoisonSQL makes one row fail the sample processor (it refuses any payload

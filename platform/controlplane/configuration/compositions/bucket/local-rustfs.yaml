@@ -80,6 +80,12 @@ spec:
             {{- if and $nsKnown (not $platform) (not (hasPrefix (printf "%s." $org) $bucket)) -}}
             {{- fail (printf "bucket %q in tenant namespace %s must be named %s.<name>: the organisation's object-store identity reaches only buckets with that prefix" $bucket $ns $org) -}}
             {{- end -}}
+            {{- /* `<org>.backups` is the organisation's backup bucket (created by its
+                   setup Job, 2026-12-10): a Bucket of that name would put its lifecycle,
+                   quota and versioning on every tenant database's archive. */ -}}
+            {{- if and $nsKnown (not $platform) (eq $bucket (printf "%s.backups" $org)) -}}
+            {{- fail (printf "bucket %q is the organisation's backup bucket; choose another name" $bucket) -}}
+            {{- end -}}
             {{- $versioning := dig "versioning" false $p -}}
             {{- $public := dig "public" false $p -}}
             {{- $quota := dig "quotaGB" 0 $p -}}

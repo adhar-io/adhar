@@ -18,6 +18,10 @@ helm repo add argo https://argoproj.github.io/argo-helm
 helm repo update argo
 helm template argo-cd argo/argo-cd --namespace $ARGOCD_NAMESPACE --version "$ARGOCD_VERSION" -f "$HACK_DIR/values.yaml" --include-crds > "$INSTALL_YAML"
 helm template argo-cd argo/argo-cd --namespace $ARGOCD_NAMESPACE --version "$ARGOCD_VERSION" -f "$HACK_DIR/values-ha.yaml" --include-crds > "$INSTALL_HA_YAML"
+# Every probe carries an explicit timeout (design 0029 T6-14, TestNoBootstrapProbeShipsAOneSecondTimeout):
+# the redis-ha subchart's haproxy probes expose no timeout value, so the step runs
+# on the renders rather than through values.
+python3 "$HACK_DIR/../probe-timeouts.py" --seconds 3 "$INSTALL_YAML" "$INSTALL_HA_YAML"
 
 if [ -f "$INSTALL_YAML" ]; then
     echo "ArgoCD manifest with CRDs generated successfully."

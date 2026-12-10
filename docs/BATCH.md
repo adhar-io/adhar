@@ -207,8 +207,9 @@ grows or shrinks those nodes.
 
 **A `Bucket` in a team's namespace hands out the ORGANISATION's own object-store
 identity, not the store's root.** Each Organisation composes a RustFS user `org-<org>`
-whose policy names only buckets `<org>.*` and the backup prefix `adhar-backups/<org>/`,
-and a tenant Bucket is therefore named `<org>.<name>` (the dot, because organisation
+whose policy names only buckets `<org>.*` (the organisation's databases back up into its
+own `<org>.backups`; the legacy prefix `adhar-backups/<org>/` stays readable), and a
+tenant Bucket is therefore named `<org>.<name>`, never `<org>.backups` (the dot, because organisation
 names can never contain one, so `acme.*` cannot match an organisation called
 `acme-corp`). Its connection Secret points at `<name>-bucket-s3`, projected by the
 organisation's own store `tenant-<org>`, which serves only that organisation's

@@ -23,6 +23,17 @@ import (
 // function-go-templating step against req and returns the rendered documents.
 func renderGoTemplate(t *testing.T, req map[string]any, parts ...string) []map[string]any {
 	t.Helper()
+	docs, err := renderGoTemplateErr(t, req, parts...)
+	if err != nil {
+		t.Fatalf("template does not render: %v", err)
+	}
+	return docs
+}
+
+// renderGoTemplateErr is renderGoTemplate returning the template's own failure
+// (a composition's `fail`) instead of failing the test.
+func renderGoTemplateErr(t *testing.T, req map[string]any, parts ...string) ([]map[string]any, error) {
+	t.Helper()
 	var comp struct {
 		Spec struct {
 			Pipeline []struct {
@@ -77,7 +88,7 @@ func renderGoTemplate(t *testing.T, req map[string]any, parts ...string) []map[s
 	_ = json.Unmarshal(raw, &in)
 	var out bytes.Buffer
 	if err := tpl.Execute(&out, in); err != nil {
-		t.Fatalf("template does not render: %v", err)
+		return nil, err
 	}
 	var docs []map[string]any
 	for _, d := range strings.Split(out.String(), "\n---") {
@@ -89,7 +100,7 @@ func renderGoTemplate(t *testing.T, req map[string]any, parts ...string) []map[s
 			docs = append(docs, m)
 		}
 	}
-	return docs
+	return docs, nil
 }
 
 func fromYAML(t *testing.T, s string) map[string]any {

@@ -27,11 +27,9 @@ var probeTimeoutAllowList = map[string]struct {
 	count  int
 	reason string
 }{
-	// Argo CD's HA render: the redis-ha subchart's haproxy liveness/readiness
-	// probes expose no timeout value. Argo CD's generator and its rendered
-	// manifests are owned by the lead (hack/argocd, resources/argocd); the fix
-	// is hack/probe-timeouts.py as the generator's last step (T6-14 FOR LEAD).
-	"resources/argocd/install-ha.yaml": {2, "redis-ha haproxy probes; Argo CD generator is lead-owned"},
+	// Empty since 2026-12-10: Argo CD's HA render (the redis-ha haproxy probes,
+	// which expose no timeout value) is fixed by hack/probe-timeouts.py as the
+	// last step of hack/argocd/generate-manifests.sh.
 }
 
 type probeFinding struct {

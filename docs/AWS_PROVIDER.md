@@ -547,6 +547,17 @@ provider it finds nothing, and until this was fixed it reported success anyway
 while the whole cluster kept running. It now says "Nothing was deleted" and names
 the providers it searched.
 
+**A teardown reports success only once AWS agrees (2026-12-10).** Deleting the
+Gateway's load balancer does not release its network interfaces at once, and
+until they go the subnet, security group and internet gateway refuse deletion
+(`DependencyViolation`, "has some mapped public address(es)"). An EKS teardown
+reported success over exactly that and left the VPC behind. Teardown now waits
+up to five minutes for the load balancer's interfaces ("waiting for N load
+balancer network interface(s)…"), retries the dependent deletes, reads the VPC
+and internet gateway back, and keeps the local cluster state, so you can run
+`adhar down` again, if either remains. Live on AWS kubeadm in `ap-southeast-2`:
+two interfaces released in ten seconds, nothing left.
+
 ### What teardown removes, and what it deliberately leaves
 
 A cluster's AWS footprint is created by two parties. This provider creates the VPC,

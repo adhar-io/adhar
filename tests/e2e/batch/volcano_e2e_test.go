@@ -279,6 +279,7 @@ func (v *volcanoSuite) freeIn(ctx context.Context, ns string) (Room, error) {
 func (v *volcanoSuite) placeBallast(t *testing.T, what string, ballast map[string]Room) {
 	t.Helper()
 	var names []string
+	nodeOf, planned := map[string]string{}, map[string]Room{}
 	i := 0
 	for node, r := range ballast {
 		if r.MilliCPU < 10 {
@@ -289,7 +290,9 @@ func (v *volcanoSuite) placeBallast(t *testing.T, what string, ballast map[strin
 		_, err := v.c.CS.CoreV1().Pods(v.ns).Create(v.ctx, p, metav1.CreateOptions{})
 		require.NoError(t, err, "ballast on %s", node)
 		names = append(names, p.Name)
+		nodeOf[p.Name], planned[p.Name] = node, r
 	}
+	replaced := 0
 	// Removed before the next scenario measures its room.
 	t.Cleanup(func() {
 		bg := context.Background()
@@ -310,8 +313,35 @@ func (v *volcanoSuite) placeBallast(t *testing.T, what string, ballast map[strin
 	ctx, cancel := v.budget(5 * time.Minute)
 	defer cancel()
 	require.NoError(t, Eventually(ctx, 2*time.Second, "ballast running", func(ctx context.Context) (bool, string, error) {
-		for _, n := range names {
+		for k, n := range names {
 			p, err := v.c.CS.CoreV1().Pods(v.ns).Get(ctx, n, metav1.GetOptions{})
+			if err == nil && ballastRefused(p) {
+				// The node filled between measuring and binding: measure again
+				// and place what fits now, a bounded number of times.
+				if replaced >= 2*len(planned) {
+					return false, "", fmt.Errorf("ballast %s refused by the kubelet (%s) %d times: the platform keeps moving; rerun on a quieter cluster", n, p.Status.Reason, replaced)
+				}
+				_, idle, err := v.room(ctx)
+				if err != nil {
+					return false, err.Error(), nil
+				}
+				r, ok := reBallast(planned[n], idle[nodeOf[n]])
+				_ = v.c.CS.CoreV1().Pods(v.ns).Delete(ctx, n, metav1.DeleteOptions{GracePeriodSeconds: new(int64)})
+				replaced++
+				if !ok {
+					t.Logf("ballast %s refused (%s); %s is already full", n, p.Status.Reason, nodeOf[n])
+					names = append(names[:k], names[k+1:]...)
+					return false, "re-measuring", nil
+				}
+				q := Ballast(fmt.Sprintf("%s-ballast-r%d", what, replaced), v.ns, nodeOf[n], r)
+				if _, err := v.c.CS.CoreV1().Pods(v.ns).Create(ctx, q, metav1.CreateOptions{}); err != nil {
+					return false, err.Error(), nil
+				}
+				t.Logf("ballast %s refused (%s); placed %s with %s on %s", n, p.Status.Reason, q.Name, r, nodeOf[n])
+				names[k] = q.Name
+				nodeOf[q.Name], planned[q.Name] = nodeOf[n], planned[n]
+				return false, "re-placed " + q.Name, nil
+			}
 			if err != nil || p.Status.Phase != corev1.PodRunning {
 				return false, fmt.Sprintf("%s %v %v", n, p.Status.Phase, err), nil
 			}
@@ -724,6 +754,13 @@ func (v *volcanoSuite) reclaim(t *testing.T) {
 			keep[p.Namespace+"/"+p.Name] = p.UID
 		}
 	}
+	// The reclaim needs the run's CPU, so the run must still hold it. On AWS
+	// compute (2026-12-10) a million rows took 90 s, the run ended while the
+	// ballast and filler were placed, and prod simply fit into the freed CPU.
+	still, err := v.c.CS.CoreV1().Pods(devNS).Get(ctx, runPod.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, corev1.PodRunning, still.Status.Phase,
+		"the dev run ended before prod asked, so nothing needed reclaiming: raise ADHAR_E2E_BATCH_ITEMS (now %d) for this cluster's speed", s.cfg.Items)
 	started := time.Now()
 
 	prod := GangSpec{Name: gangName(v.e.cfg.Tag, "prod"), Namespace: prodNS, Queue: v.leaves[prodNS], PriorityClass: ClassVolcano,
@@ -1004,7 +1041,7 @@ func (v *volcanoSuite) partSuite() *suite {
 func (v *volcanoSuite) startPartitioned(t *testing.T, day int) (string, map[string]string) {
 	t.Helper()
 	s := v.partSuite()
-	_, err := s.c.Psql(v.ctx, devNS, s.cfg.App+"-db", SeedSQL(databaseOwner, s.cfg.Items))
+	err := s.c.Seed(v.ctx, devNS, s.cfg.App+"-db", databaseOwner, s.cfg.Items)
 	require.NoError(t, err, "seed the partitioned job's input (§5.10: SqlKeyRangePartitioner over public.batch_input)")
 	values := dbValues(s.cfg.Date(day))
 	o, r := s.runCLI(t, devNS, values, false)
@@ -1371,7 +1408,7 @@ func (v *volcanoSuite) removeVolcano(t *testing.T) {
 		require.NoError(t, err)
 		s.tpl, err = ParseRunTemplateKinds(cm.Data)
 		require.NoError(t, err)
-		_, err = s.c.Psql(ctx, devNS, s.cfg.App+"-db", SeedSQL(databaseOwner, s.cfg.Items))
+		err = s.c.Seed(ctx, devNS, s.cfg.App+"-db", databaseOwner, s.cfg.Items)
 		require.NoError(t, err)
 		values := dbValues(s.cfg.Date(41))
 		o, r := s.runCLI(t, devNS, values, true)

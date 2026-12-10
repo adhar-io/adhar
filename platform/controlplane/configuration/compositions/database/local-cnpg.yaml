@@ -70,11 +70,38 @@ spec:
             {{- $cpu := dig "resources" "cpu" "" $p -}}
             {{- $mem := dig "resources" "memory" "" $p -}}
             {{- $memLimit := dig "resources" "memoryLimit" "" $p -}}
+            {{- /* shared_buffers follows a SMALL memory limit (2026-12-10). CNPG's default
+                   is 128MB whatever the limit, so a 256Mi database held half its container
+                   in shared buffers before a backend, autovacuum (maintenance_work_mem 64MB)
+                   or a checkpoint asked for anything, and was OOM-killed under a
+                   six-million-row batch run (the springboot-batch-service template asks for
+                   256Mi). Under 512Mi, and only when the team did not set it, it is a quarter
+                   of the limit; at 512Mi and above the default already is, so every platform
+                   database renders unchanged and is not restarted. */ -}}
+            {{- $limitMi := 0 -}}
+            {{- if hasSuffix "Mi" $memLimit }}{{ $limitMi = int (trimSuffix "Mi" $memLimit) }}{{ end -}}
+            {{- $pg := dict -}}
+            {{- range $k, $v := $pgParams }}{{ $_ := set $pg $k $v }}{{ end -}}
+            {{- if and (gt $limitMi 0) (lt $limitMi 512) (not (hasKey $pg "shared_buffers")) }}{{ $_ := set $pg "shared_buffers" (printf "%dMB" (div $limitMi 4)) }}{{ end -}}
             {{- $extraDbs := dig "additionalDatabases" (list) $p -}}
             {{- $backup := dig "enableBackup" true $p -}}
             {{- $keepDays := int (dig "backupRetentionDays" 7 $p) -}}
             {{- $schedule := dig "backupSchedule" "0 30 1 * * *" $p -}}
             {{- $bucket := dig "backupBucket" "adhar-backups" $p -}}
+            {{- /* A point-in-time restore (T6-12 drill, 2026-12-10). Without it a
+                   restored Cluster had to be put back by hand, and on unpause this
+                   composition re-applied `bootstrap.initdb` beside the hand-set
+                   `bootstrap.recovery`: CNPG refuses two bootstrap methods, so the XR
+                   stayed Synced=False for good. */ -}}
+            {{- $restore := dig "restore" dict $p -}}
+            {{- $restoreFrom := dig "fromServerName" $name $restore -}}
+            {{- $restoreTo := dig "serverName" "" $restore -}}
+            {{- $restoreAt := dig "targetTime" "" $restore -}}
+            {{- if $restore }}
+            {{- if not $backup }}{{ fail "restore needs the object store: enableBackup is false" }}{{ end -}}
+            {{- if not $restoreTo }}{{ fail "restore.serverName must name the archive the restored timeline writes" }}{{ end -}}
+            {{- if eq $restoreTo $restoreFrom }}{{ fail (printf "restore.serverName %q is the archive being restored from; CNPG will not archive into a non-empty path" $restoreTo) }}{{ end -}}
+            {{- end -}}
             {{- $component := dig "component" "" $p -}}
             {{- /* The organisation is the NAMESPACE's (label adhar.io/organisation, set by the
                    platform; a team cannot change it), so a resource cannot claim another
@@ -88,11 +115,19 @@ spec:
                    uses RustFS's root credential, Secret root-creds beside it (design
                    0025 R5, narrowed to platform namespaces). A TENANT database has no
                    root-creds in its namespace — its backups could never start — and must
-                   not get one: it uses the ORGANISATION's own object-store identity
-                   (may write only adhar-backups/<org>/), projected beside it by the
-                   organisation's store, and backs up under that prefix. */ -}}
+                   not get one: it uses the ORGANISATION's own object-store identity,
+                   projected beside it by the organisation's store, and archives into the
+                   organisation's own bucket `<org>.backups` (2026-12-10). Until then it
+                   archived under adhar-backups/<org>/, and NO tenant database ever
+                   archived a WAL segment: barman checks the bucket with HeadBucket, which
+                   RustFS authorises only with an unconditioned s3:ListBucket on the
+                   bucket — the right to list every organisation's backups (T6-12 drill,
+                   AWS compute; ContinuousArchiving=False on every tenant cluster). */ -}}
             {{- $platformNs := eq $ns "adhar-system" -}}
-            {{- $backupPrefix := ternary "" (printf "%s/" $org) $platformNs -}}
+            {{- if not $platformNs }}
+            {{- if eq $bucket "adhar-backups" }}{{ $bucket = printf "%s.backups" $org }}
+            {{- else if not (hasPrefix (printf "%s." $org) $bucket) }}{{ fail (printf "backup bucket %q: a tenant's backups go to a bucket of its organisation, %s.<name>" $bucket $org) }}{{ end -}}
+            {{- end -}}
             {{- $s3Secret := ternary "root-creds" (printf "%s-backup-s3" $name) $platformNs -}}
             {{- $s3AccessKey := ternary "rootUser" "accessKey" $platformNs -}}
             {{- $s3SecretKey := ternary "rootPassword" "secretKey" $platformNs -}}
@@ -180,14 +215,29 @@ spec:
                   memory: {{ $memLimit | quote }}
                 {{- end }}
               {{- end }}
-              {{- if $pgParams }}
+              {{- if $pg }}
               postgresql:
                 parameters:
-                  {{- range $k, $v := $pgParams }}
+                  {{- range $k, $v := $pg }}
                   {{ $k }}: {{ $v | quote }}
                   {{- end }}
               {{- end }}
               bootstrap:
+                {{- if $restore }}
+                # ONE bootstrap method: CNPG refuses initdb beside recovery.
+                recovery:
+                  source: origin
+                  database: {{ $dbName | quote }}
+                  owner: {{ $owner | quote }}
+                  {{- if $credSecret }}
+                  secret:
+                    name: {{ $credSecret | quote }}
+                  {{- end }}
+                  {{- if $restoreAt }}
+                  recoveryTarget:
+                    targetTime: {{ $restoreAt | quote }}
+                  {{- end }}
+                {{- else }}
                 initdb:
                   database: {{ $dbName | quote }}
                   owner: {{ $owner | quote }}
@@ -203,14 +253,36 @@ spec:
                     - {{ . | quote }}
                     {{- end }}
                   {{- end }}
+                {{- end }}
+              {{- if $restore }}
+              externalClusters:
+                - name: origin
+                  barmanObjectStore:
+                    destinationPath: s3://{{ $bucket }}/cnpg/{{ $name }}
+                    endpointURL: http://rustfs.adhar-system.svc.cluster.local:9000
+                    serverName: {{ $restoreFrom | quote }}
+                    s3Credentials:
+                      accessKeyId:
+                        name: {{ $s3Secret }}
+                        key: {{ $s3AccessKey }}
+                      secretAccessKey:
+                        name: {{ $s3Secret }}
+                        key: {{ $s3SecretKey }}
+                    wal:
+                      compression: gzip
+              {{- end }}
               {{- if $backup }}
               backup:
                 # A week of PITR. Thirty days of WAL for every platform database
                 # filled the shared object store once already.
                 retentionPolicy: {{ printf "%dd" $keepDays }}
                 barmanObjectStore:
-                  destinationPath: s3://{{ $bucket }}/{{ $backupPrefix }}cnpg/{{ $name }}
+                  destinationPath: s3://{{ $bucket }}/cnpg/{{ $name }}
                   endpointURL: http://rustfs.adhar-system.svc.cluster.local:9000
+                  {{- if $restore }}
+                  # The restored timeline's own archive; the original is not empty.
+                  serverName: {{ $restoreTo | quote }}
+                  {{- end }}
                   s3Credentials:
                     accessKeyId:
                       name: {{ $s3Secret }}

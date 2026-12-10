@@ -3,6 +3,7 @@ package batch
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -149,6 +150,27 @@ func Ballast(name, namespace, node string, cpu Room) *corev1.Pod {
 			}},
 		},
 	}
+}
+
+// ballastRefused says whether the kubelet refused a ballast pod at admission
+// (OutOfcpu, OutOfmemory). A ballast is bound by nodeName with ~20m to spare,
+// so anything the platform starts on that node between the measurement and the
+// bind gets it refused — on AWS compute (2026-12-10) ten Temporal server pods
+// returning did, and A2.6 then waited five minutes on a pod that had already
+// failed for good.
+func ballastRefused(p *corev1.Pod) bool {
+	return p.Status.Phase == corev1.PodFailed && strings.HasPrefix(p.Status.Reason, "OutOf")
+}
+
+// reBallast is the ballast to place instead of a refused one: what was planned,
+// capped at what the node has free now less 20m; false when that is under 10m,
+// which leaves nothing to fill.
+func reBallast(planned, free Room) (Room, bool) {
+	cpu := min(planned.MilliCPU, free.MilliCPU-20)
+	if cpu < 10 {
+		return Room{}, false
+	}
+	return Room{MilliCPU: cpu}, true
 }
 
 // Sentinel is a pod kube-scheduler places in a team namespace, at the native
