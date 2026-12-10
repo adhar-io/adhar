@@ -26041,6 +26041,7 @@ spec:
           httpGet:
             path: /healthz
             port: probe
+          timeoutSeconds: 3
         readinessProbe:
           httpGet:
             path: /readyz
