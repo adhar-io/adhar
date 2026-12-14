@@ -200,10 +200,10 @@ var machineDefaults = map[string]MachineDefaults{
 		// g3.2xlarge for compute-mode workers too (was g3.xlarge, 6 / 16).
 		WorkerMachineType: "g3.2xlarge",
 		// g4c.kube.small: 8 vCPU / 16 GB for managed (k3s) pools (was
-		// g4s.kube.large, 4 / 8). In managed mode the k3s server runs ON a pool
-		// node, and on 4 x g4s.kube.large it stopped answering three minutes
-		// into the GitOps phase on two clusters (2026-10-09). Managed pools take
-		// KUBE sizes only. Budget: 3 nodes = 24 cores / 48 GB of the account's
+		// g4s.kube.large, 4 / 8). Civo hosts the managed k3s server off the
+		// pool (observed 2026-12-14: every pool node runs `k3s agent`), so the
+		// pool size does not size the control plane. Managed pools take KUBE
+		// sizes only. Budget: 3 nodes = 24 cores / 48 GB of the account's
 		// RAM quota (64 GB measured) — the models node (64 GB) needs a raise.
 		ManagedWorkerMachineType: "g4c.kube.small",
 		WorkerCount:              2,
@@ -460,7 +460,9 @@ var awsSizeVCPU = map[string]int{
 var civoSizeVCPU = map[string]int{
 	"g3.xsmall": 1, "g3.small": 1, "g3.medium": 2, "g3.large": 4, "g3.xlarge": 6, "g3.2xlarge": 8,
 	"g4s.kube.xsmall": 1, "g4s.kube.small": 1, "g4s.kube.medium": 2, "g4s.kube.large": 4, "g4s.kube.xlarge": 6,
-	"g4c.kube.small": 8, "g4c.kube.medium": 16, "g4c.kube.large": 32,
+	"g4c.kube.small": 8, "g4c.kube.medium": 16, "g4c.kube.large": 32, "g4c.kube.xlarge": 64,
+	"g4m.kube.small": 2, "g4m.kube.medium": 4, "g4m.kube.large": 8, "g4m.kube.xlarge": 16,
+	"g4p.kube.small": 4, "g4p.kube.medium": 8, "g4p.kube.large": 16, "g4p.kube.xlarge": 32,
 }
 
 // EstimateVCPU returns the vCPU count a machine type's name implies, or 0 when
@@ -527,7 +529,9 @@ var awsBurstableGiB = map[string]int{
 var civoSizeGiB = map[string]int{
 	"g3.xsmall": 1, "g3.small": 2, "g3.medium": 4, "g3.large": 8, "g3.xlarge": 16, "g3.2xlarge": 32,
 	"g4s.kube.xsmall": 1, "g4s.kube.small": 2, "g4s.kube.medium": 4, "g4s.kube.large": 8, "g4s.kube.xlarge": 16,
-	"g4c.kube.small": 16, "g4c.kube.medium": 32, "g4c.kube.large": 64,
+	"g4c.kube.small": 16, "g4c.kube.medium": 32, "g4c.kube.large": 64, "g4c.kube.xlarge": 128,
+	"g4m.kube.small": 16, "g4m.kube.medium": 32, "g4m.kube.large": 64, "g4m.kube.xlarge": 128,
+	"g4p.kube.small": 16, "g4p.kube.medium": 32, "g4p.kube.large": 64, "g4p.kube.xlarge": 128,
 }
 
 var (

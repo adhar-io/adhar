@@ -2,15 +2,20 @@ package adharplatform
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"adhar-io/adhar/api/v1alpha1"
 	"adhar-io/adhar/globals"
@@ -210,5 +215,95 @@ func TestCoreDNSPointsAtTheShimInHostNetworkMode(t *testing.T) {
 	svcMode, _ := insertGatewayRewrite(stock, "hub.adhar.io", gatewayServiceFQDN)
 	if !strings.Contains(svcMode, gatewayServiceFQDN) {
 		t.Error("the Service-mode rewrite lost its target")
+	}
+}
+
+var gatewayGVK = schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "Gateway"}
+
+// edgeDNSFixture is a host-network Civo cluster with the Gateway present
+// (annotated with target, when non-empty) and every apply to it recorded.
+func edgeDNSFixture(t *testing.T, recorded, target string) (*AdharPlatformReconciler, *[]string, *[]string) {
+	t.Helper()
+	s := providedScheme(t)
+	mapper := meta.NewDefaultRESTMapper(nil)
+	mapper.Add(gatewayGVK, meta.RESTScopeNamespace)
+	gw := &unstructured.Unstructured{}
+	gw.SetGroupVersionKind(gatewayGVK)
+	gw.SetName(gatewayResourceName)
+	gw.SetNamespace(globals.AdharSystemNamespace)
+	if target != "" {
+		gw.SetAnnotations(map[string]string{externalDNSTargetAnnotation: target})
+	}
+	var managers, targets []string
+	c := fake.NewClientBuilder().WithScheme(s).WithRESTMapper(mapper).
+		WithObjects(clusterSpecWithAddresses(recorded), gw).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+				po := &client.PatchOptions{}
+				po.ApplyOptions(opts)
+				managers = append(managers, po.FieldManager)
+				targets = append(targets, obj.GetAnnotations()[externalDNSTargetAnnotation])
+				return nil
+			},
+		}).Build()
+	return &AdharPlatformReconciler{Client: c, Scheme: s}, &managers, &targets
+}
+
+// The Gateway's manifest is applied under v1alpha1.FieldManager. Applying the
+// target annotation ALONE under that same manager asks the API server to drop
+// the spec that manager owns, which it refuses — so on a real cluster the
+// annotation never landed and no host-network cluster ever had a DNS record
+// (Civo compute, 2026-12-14). It must be applied by a manager of its own.
+func TestTheEdgeDNSTargetIsAppliedUnderItsOwnFieldManager(t *testing.T) {
+	r, managers, targets := edgeDNSFixture(t, "212.2.248.107,212.2.250.247", "")
+	if err := r.ensureGatewayExternalDNSTarget(context.Background(), []string{"212.2.248.107", "212.2.250.247"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*managers) != 1 {
+		t.Fatalf("want one apply, got %d", len(*managers))
+	}
+	if m := (*managers)[0]; m == v1alpha1.FieldManager || m != gatewayEdgeDNSFieldManager {
+		t.Errorf("the target annotation was applied by field manager %q; under the manifest's own manager (%q) the API server would drop the Gateway's spec and refuse the apply",
+			m, v1alpha1.FieldManager)
+	}
+	if (*targets)[0] != "212.2.248.107,212.2.250.247" {
+		t.Errorf("target = %q", (*targets)[0])
+	}
+}
+
+// The Gateway step runs only until the Gateway is first Available; the edge
+// addresses change after that, whenever the autoscaler adds or removes a node.
+// The target must follow them on every pass — and cost nothing when it is
+// already right or the Gateway does not exist yet.
+func TestTheEdgeDNSTargetFollowsTheRecordedAddressesEveryPass(t *testing.T) {
+	ctx := context.Background()
+	r, _, targets := edgeDNSFixture(t, "212.2.248.107,212.2.250.247,212.2.253.186", "212.2.248.107,212.2.250.247")
+	if err := r.reconcileGatewayEdgeDNS(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(*targets) != 1 || (*targets)[0] != "212.2.248.107,212.2.250.247,212.2.253.186" {
+		t.Errorf("a new node's address did not reach the DNS target: applies %v", *targets)
+	}
+
+	same, managers2, _ := edgeDNSFixture(t, "212.2.248.107", "212.2.248.107")
+	if err := same.reconcileGatewayEdgeDNS(ctx); err != nil || len(*managers2) != 0 {
+		t.Errorf("an unchanged target was re-applied (%d applies, err %v)", len(*managers2), err)
+	}
+
+	s := providedScheme(t)
+	mapper := meta.NewDefaultRESTMapper(nil)
+	mapper.Add(gatewayGVK, meta.RESTScopeNamespace)
+	noGateway := &AdharPlatformReconciler{Client: fake.NewClientBuilder().WithScheme(s).WithRESTMapper(mapper).
+		WithObjects(clusterSpecWithAddresses("212.2.248.107")).Build(), Scheme: s}
+	if err := noGateway.reconcileGatewayEdgeDNS(ctx); err != nil {
+		t.Errorf("before the Gateway exists there is nothing to do, got %v", err)
+	}
+
+	src, err := os.ReadFile("controller.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "r.reconcileGatewayEdgeDNS(ctx)") {
+		t.Error("Reconcile does not keep the edge DNS target current on every pass")
 	}
 }

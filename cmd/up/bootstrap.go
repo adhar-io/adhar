@@ -596,29 +596,36 @@ func bootstrapPlatformOnCluster(ctx context.Context, result *pfactory.ProvisionR
 	} else {
 		go logAppConvergence(bootstrapCtx, kubeClient, platformName, stopProgress)
 	}
+	var mgrErr error
 	select {
-	case mgrErr := <-exitCh:
-		close(stopProgress)
-		if mgrErr != nil && !isShutdownError(mgrErr) {
-			return mgrErr
-		}
+	case mgrErr = <-exitCh:
 	case <-bootstrapCtx.Done():
-		close(stopProgress)
-		if mgrErr := <-exitCh; mgrErr != nil && !isShutdownError(mgrErr) {
-			return mgrErr
-		}
+		mgrErr = <-exitCh
 	}
+	close(stopProgress)
 	// Production posture: continuous reconciliation via the adhar-controlplane manager.
+	// Installed whatever ended the bootstrap manager, INCLUDING an error: the
+	// cluster, Argo CD and Gitea exist by now, and returning first leaves a
+	// platform nothing reconciles or autoscales (seen on Civo, 2026-12-13: a
+	// run that ended early left no adhar-controller-manager, and pods sat
+	// Pending on memory with no autoscaler to add a node).
 	installCtx, installCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer installCancel()
 	// `image` was resolved before the manager started: the one the stack's
 	// workflow steps were seeded with.
-	if err := controllers.EnsureControllerManager(installCtx, kubeClient, controllers.ManagerConfig{
+	installErr := controllers.EnsureControllerManager(installCtx, kubeClient, controllers.ManagerConfig{
 		Image:        image,
 		Namespace:    globals.AdharSystemNamespace,
 		PlatformName: platformName,
-	}); err != nil {
-		return fmt.Errorf("installing adhar-controlplane controller manager: %w", err)
+	})
+	if mgrErr != nil && !isShutdownError(mgrErr) {
+		if installErr != nil {
+			return fmt.Errorf("%w (and installing the adhar-controlplane controller manager failed too: %v; re-run `adhar up` to resume)", mgrErr, installErr)
+		}
+		return fmt.Errorf("%w (the adhar-controlplane controller manager is installed and keeps converging the platform; re-run `adhar up` to resume)", mgrErr)
+	}
+	if installErr != nil {
+		return fmt.Errorf("installing adhar-controlplane controller manager: %w", installErr)
 	}
 
 	// Strict completion: whatever ended the wait, the run is a success only

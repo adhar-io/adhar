@@ -169,3 +169,16 @@ func TestManagedTeardownSweepsBeforeDeletingTheCluster(t *testing.T) {
 			"sweep is a no-op — the exact bug this ordering fixes")
 	}
 }
+
+// A managed cluster the platform created reports adhar.io/managed-by, as a
+// compute one does; without it `adhar down` warned it was deleting a cluster
+// nobody had tagged.
+func TestManagedClusterReportsAdharOwnership(t *testing.T) {
+	p := &Provider{config: &Config{Region: "mum1"}}
+	if got := p.civoToCluster(&civogo.KubernetesCluster{Tags: []string{"adhar-cluster", "adhar"}}).Tags["adhar.io/managed-by"]; got != "adhar" {
+		t.Errorf("managed-by = %q for a cluster carrying adhar-cluster", got)
+	}
+	if got := p.civoToCluster(&civogo.KubernetesCluster{Tags: []string{"someone-else"}}).Tags["adhar.io/managed-by"]; got != "" {
+		t.Errorf("a cluster adhar did not tag must not claim adhar ownership: %q", got)
+	}
+}

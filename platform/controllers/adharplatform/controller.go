@@ -223,11 +223,11 @@ func (r *AdharPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			r.reserveWaitStart = time.Now()
 		}
 		if waited := time.Since(r.reserveWaitStart); waited < controlPlaneReserveWait {
-			log.FromContext(ctx).Info("◌ Waiting for the managed control-plane node to get its public address before installing anything onto the cluster",
+			log.FromContext(ctx).Info("◌ Waiting for the cluster's nodes to register before installing anything onto it",
 				"waited", waited.Round(time.Second), "limit", controlPlaneReserveWait)
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 		}
-		log.FromContext(ctx).Info("The managed control-plane node could not be identified in time; installing without reserving it — the k3s server will share its node with platform pods",
+		log.FromContext(ctx).Info("No node registered in time to tell whether the k3s server shares one; installing without reserving it",
 			"waited", controlPlaneReserveWait)
 	}
 	// Managed clouds with a tight volume quota get node-local storage as the
@@ -239,6 +239,11 @@ func (r *AdharPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	// never refreshes in the platform namespace; see gateway_secret_sync.go.
 	if err := r.reconcileGatewaySecretSync(ctx); err != nil {
 		log.FromContext(ctx).Info("Could not refresh Cilium's synced Gateway secrets", "error", err)
+	}
+	// A host-network edge's DNS target follows the recorded node addresses,
+	// which change after the Gateway step has finished; see gateway_hostnetwork.go.
+	if err := r.reconcileGatewayEdgeDNS(ctx); err != nil {
+		log.FromContext(ctx).Info("Could not update the platform edge's DNS target", "error", err)
 	}
 	// An API-server restart can leave the cilium-operator running without its
 	// Gateway API controllers, so new routes are never programmed; see gateway.go.

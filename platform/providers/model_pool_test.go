@@ -230,8 +230,10 @@ func TestCivoNeverPicksAnUnverifiedSlugOnItsOwn(t *testing.T) {
 	if p.GPU {
 		t.Errorf("auto chose an unverified Civo slug: %+v", p)
 	}
-	if p.Machine.Type != "g4c.kube.large" {
-		t.Errorf("Civo managed CPU node = %s, want g4c.kube.large", p.Machine.Type)
+	// Memory-optimised: 64 GB on 8 cores. g4c.kube.large gave the same memory
+	// on 32 cores and spent most of the account's CPU quota on an idle node.
+	if p.Machine.Type != "g4m.kube.large" || p.Machine.VCPU != 8 {
+		t.Errorf("Civo managed CPU node = %s (%d vCPU), want g4m.kube.large (8)", p.Machine.Type, p.Machine.VCPU)
 	}
 }
 

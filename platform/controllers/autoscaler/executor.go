@@ -295,6 +295,9 @@ func (r *Reconciler) scaleUp(ctx context.Context, spec *clusterSpec, nodeGroup s
 	// rediscovered tracker) is the case an operator most needs to see, and a
 	// bus carrying only successes would be silent exactly then.
 	r.publishScale(ctx, events.TypeNodeAdded, clusterID, nodeGroup, "", int(desired), err)
+	if err == nil {
+		r.refreshGatewayAddresses(ctx, prov, clusterID)
+	}
 	return err
 }
 
@@ -325,6 +328,7 @@ func (r *Reconciler) scaleDown(ctx context.Context, spec *clusterSpec, nodeName 
 		return err
 	}
 	r.publishScale(ctx, events.TypeNodeRemoved, clusterID, "", nodeName, 0, nil)
+	r.refreshGatewayAddresses(ctx, prov, clusterID)
 	// The provider's removal path deletes the Node object through the control
 	// plane, but that is best-effort; make sure no ghost node is left behind.
 	node := &corev1.Node{}

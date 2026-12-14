@@ -1,25 +1,19 @@
 package civo
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/civo/civogo"
-	"golang.org/x/crypto/ssh"
 
+	"adhar-io/adhar/globals"
 	provider "adhar-io/adhar/platform/providers"
 	"adhar-io/adhar/platform/types"
 
@@ -54,6 +48,15 @@ func parseProviderConfig(config map[string]interface{}) (*Config, error) {
 	civoConfig.ClusterMode = mode
 	if token, ok := config["token"].(string); ok {
 		civoConfig.Token = token
+	}
+	// credentials_file is the generic key ToProviderMap emits; tokenFile is the
+	// provider-native spelling. Both were dropped here, so a token kept in a
+	// file never reached the provider.
+	if tokenFile, ok := config["credentials_file"].(string); ok {
+		civoConfig.TokenFile = tokenFile
+	}
+	if tokenFile, ok := config["tokenFile"].(string); ok {
+		civoConfig.TokenFile = tokenFile
 	}
 	if useEnv, ok := config["useEnvironment"].(bool); ok {
 		civoConfig.UseEnvironment = useEnv
@@ -201,7 +204,7 @@ type Config struct {
 	//   "compute" (default) — raw Civo instances + kubeadm, Kubernetes managed
 	//   by adhar itself (Cilium replaces kube-proxy during bootstrap, matching
 	//   the local Kind flow).
-	//   "k3s" — Civo's managed Kubernetes service.
+	//   "managed" — Civo's managed Kubernetes service (k3s).
 	ClusterMode string `json:"clusterMode,omitempty"`
 
 	Region string `json:"region"`
@@ -293,12 +296,17 @@ func NewProvider(config *Config) (*Provider, error) {
 		}
 		token = strings.TrimSpace(string(tokenBytes))
 	case config.UseEnvironment:
-		token = os.Getenv("CIVO_TOKEN")
+		token = tokenFromEnv()
 		if token == "" {
-			return nil, fmt.Errorf("CIVO_TOKEN environment variable is not set")
+			return nil, fmt.Errorf("CIVO_TOKEN (or CIVO_API_KEY) environment variable is not set")
 		}
 	default:
-		return nil, fmt.Errorf("Civo token is required")
+		// The DNS and Crossplane credential steps already fall back to the
+		// environment; the provider refusing to was the one step that failed.
+		token = tokenFromEnv()
+		if token == "" {
+			return nil, fmt.Errorf("Civo token is required (provide token, tokenFile, or set CIVO_TOKEN)")
+		}
 	}
 
 	if config.Region == "" {
@@ -313,7 +321,7 @@ func NewProvider(config *Config) (*Provider, error) {
 		config.DefaultNodeCount = 3
 	}
 
-	client, err := civogo.NewClient(token, config.Region)
+	client, err := newCivoClient(token, config.Region)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Civo client: %w", err)
 	}
@@ -354,7 +362,7 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	case "k3s", "managed":
 		// fall through to the managed k3s implementation below
 	default:
-		return nil, fmt.Errorf("unknown cluster_mode %q (expected \"compute\" or \"k3s\")", p.config.ClusterMode)
+		return nil, fmt.Errorf("unknown clusterMode %q (expected \"compute\" or \"managed\")", p.config.ClusterMode)
 	}
 
 	log.Printf("Creating managed Civo Kubernetes cluster: %s in region %s", spec.Name, p.config.Region)
@@ -364,7 +372,9 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	}
 
 	// Resolve the requested Kubernetes version to a concrete Civo version.
-	version, err := p.resolveCivoVersion(spec.Version)
+	// A create cannot tell an explicit pin of the platform default from no pin
+	// at all, so the default resolves to Civo's stable release (pickCivoVersion).
+	version, err := p.resolveCivoVersion(spec.Version, false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve Civo Kubernetes version: %w", err)
 	}
@@ -454,31 +464,159 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	return cluster, nil
 }
 
-// resolveCivoVersion resolves the requested Kubernetes version to an available
-// Civo version string, defaulting to the latest available when unspecified.
-func (p *Provider) resolveCivoVersion(requested string) (string, error) {
+// resolveCivoVersion resolves the requested Kubernetes version to a Civo k3s
+// version; see pickCivoVersion for the rules.
+func (p *Provider) resolveCivoVersion(requested string, explicit bool) (string, error) {
 	versions, err := p.client.ListAvailableKubernetesVersions()
 	if err != nil {
-		if requested != "" {
-			log.Printf("Warning: failed to list Civo Kubernetes versions, using requested %q: %v", requested, err)
-			return requested, nil
-		}
-		return "", fmt.Errorf("failed to list available Kubernetes versions: %w", err)
+		return "", fmt.Errorf("failed to list available Civo Kubernetes versions: %w", err)
 	}
-	if len(versions) == 0 {
-		return requested, nil
+	v, warning, err := pickCivoVersion(versions, requested, explicit)
+	if warning != "" {
+		log.Printf("Warning: %s", warning)
 	}
+	return v, err
+}
 
-	trimmed := strings.TrimPrefix(requested, "v")
-	if trimmed != "" {
-		for _, v := range versions {
-			if v.Version == trimmed || strings.HasPrefix(v.Version, trimmed) {
-				return v.Version, nil
+// pickCivoVersion chooses a Civo k3s version.
+//
+//   - Only k3s versions count: Civo lists talos images in the same call, and a
+//     talos "1.27.0" is not a k3s 1.27.
+//   - The platform DEFAULT (globals.DefaultKubernetesVersion, what an unpinned
+//     environment carries) resolves to Civo's own stable default. Matching it
+//     by prefix put every managed Civo cluster on Civo's newest build, typed
+//     `development` (1.37.0-k3s1 on 2026-12-13, beside a stable default of
+//     1.35.0-k3s1) — and every one of those clusters lost its API minutes
+//     into the GitOps sync.
+//   - An explicit pin matches by minor (1.36, v1.36.0 → the newest 1.36.x),
+//     stable before development, never deprecated unless named exactly; a
+//     full Civo version (1.37.0-k3s1) is taken as written. A development
+//     build is allowed but named in the warning.
+//   - A version that matches nothing is an error. It used to fall back to the
+//     newest listed version, which as an upgrade target could mean a
+//     different minor than the operator asked for.
+func pickCivoVersion(versions []civogo.KubernetesVersion, requested string, explicit bool) (version, warning string, err error) {
+	var k3s []civogo.KubernetesVersion
+	for _, v := range versions {
+		if v.ClusterType == "" || strings.EqualFold(v.ClusterType, "k3s") {
+			k3s = append(k3s, v)
+		}
+	}
+	if len(k3s) == 0 {
+		return "", "", fmt.Errorf("Civo lists no k3s Kubernetes versions")
+	}
+	want := strings.TrimPrefix(strings.TrimSpace(requested), "v")
+	for _, v := range k3s {
+		if want != "" && v.Version == want {
+			if !strings.EqualFold(v.Type, "stable") {
+				warning = fmt.Sprintf("Civo Kubernetes %s is a %s build, not Civo's stable release", v.Version, v.Type)
+			}
+			return v.Version, warning, nil
+		}
+	}
+	if want == "" || (!explicit && requested == globals.DefaultKubernetesVersion) {
+		for _, v := range k3s {
+			if v.Default {
+				if want != "" && provider.ManagedVersion(want) != provider.ManagedVersion(v.Version) {
+					warning = fmt.Sprintf("using Civo's stable Kubernetes %s rather than its %s build of the platform default %s; pin kubeVersion to %s to choose that build",
+						v.Version, civoTypeOf(k3s, provider.ManagedVersion(want)), requested, civoNewest(k3s, provider.ManagedVersion(want)))
+				}
+				return v.Version, warning, nil
 			}
 		}
-		log.Printf("Warning: requested version %q not found among Civo versions, using default %q", requested, versions[0].Version)
+		if want == "" {
+			return "", "", fmt.Errorf("Civo marks no k3s version as its default; set kubeVersion")
+		}
 	}
-	return versions[0].Version, nil
+	minor := provider.ManagedVersion(want)
+	var best *civogo.KubernetesVersion
+	rank := func(t string) int {
+		switch strings.ToLower(t) {
+		case "stable":
+			return 2
+		case "development":
+			return 1
+		}
+		return 0
+	}
+	for i, v := range k3s {
+		if provider.ManagedVersion(v.Version) != minor || strings.EqualFold(v.Type, "deprecated") {
+			continue
+		}
+		if best == nil || rank(v.Type) > rank(best.Type) ||
+			(rank(v.Type) == rank(best.Type) && civoPatch(v.Version) > civoPatch(best.Version)) {
+			best = &k3s[i]
+		}
+	}
+	if best == nil {
+		return "", "", fmt.Errorf("Civo offers no supported k3s %s (asked for %q); available: %s", minor, requested, civoVersionList(k3s))
+	}
+	if !strings.EqualFold(best.Type, "stable") {
+		warning = fmt.Sprintf("Civo Kubernetes %s is a %s build, not Civo's stable release", best.Version, best.Type)
+	}
+	return best.Version, warning, nil
+}
+
+// civoVersionLess compares two Civo k3s versions (1.35.0-k3s1) by
+// major.minor.patch.
+func civoVersionLess(a, b string) bool {
+	parse := func(v string) [3]int {
+		var out [3]int
+		for i, part := range strings.SplitN(strings.SplitN(strings.TrimPrefix(v, "v"), "-", 2)[0], ".", 3) {
+			out[i], _ = strconv.Atoi(part)
+		}
+		return out
+	}
+	x, y := parse(a), parse(b)
+	for i := range x {
+		if x[i] != y[i] {
+			return x[i] < y[i]
+		}
+	}
+	return false
+}
+
+func civoPatch(v string) int {
+	parts := strings.SplitN(strings.SplitN(v, "-", 2)[0], ".", 3)
+	if len(parts) < 3 {
+		return 0
+	}
+	n, _ := strconv.Atoi(parts[2])
+	return n
+}
+
+func civoTypeOf(vs []civogo.KubernetesVersion, minor string) string {
+	if v := civoNewest(vs, minor); v != "" {
+		for _, x := range vs {
+			if x.Version == v {
+				return x.Type
+			}
+		}
+	}
+	return "unlisted"
+}
+
+func civoNewest(vs []civogo.KubernetesVersion, minor string) string {
+	best := ""
+	for _, v := range vs {
+		if provider.ManagedVersion(v.Version) == minor && (best == "" || civoPatch(v.Version) > civoPatch(best)) {
+			best = v.Version
+		}
+	}
+	if best == "" {
+		return minor
+	}
+	return best
+}
+
+func civoVersionList(vs []civogo.KubernetesVersion) string {
+	var out []string
+	for _, v := range vs {
+		if !strings.EqualFold(v.Type, "deprecated") {
+			out = append(out, v.Version+" ("+v.Type+")")
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // buildCivoPools converts the cluster spec node groups into Civo pool configs.
@@ -548,11 +686,14 @@ func (p *Provider) buildCivoPools(spec *types.ClusterSpec) []civogo.KubernetesCl
 
 // waitForCivoClusterReady polls the Civo API until the cluster is ready or the
 // context/timeout expires.
+// civoReadyPollInterval is how often a create re-reads a cluster it waits on.
+var civoReadyPollInterval = 20 * time.Second
+
 func (p *Provider) waitForCivoClusterReady(ctx context.Context, clusterID string) (*civogo.KubernetesCluster, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
 
-	ticker := time.NewTicker(20 * time.Second)
+	ticker := time.NewTicker(civoReadyPollInterval)
 	defer ticker.Stop()
 
 	for {
@@ -598,12 +739,24 @@ func (p *Provider) civoToCluster(c *civogo.KubernetesCluster) *types.Cluster {
 		endpoint = fmt.Sprintf("https://%s:6443", c.MasterIP)
 	}
 
+	// A managed cluster the platform created carries the "adhar-cluster" tag
+	// (createCluster). Reporting it as adhar.io/managed-by, as the compute path
+	// does, is what stops `adhar down` printing "cluster is not tagged
+	// adhar.io/managed-by=adhar; deleting anyway" for the platform's own cluster.
+	var tags map[string]string
+	for _, t := range c.Tags {
+		if t == "adhar-cluster" {
+			tags = map[string]string{"adhar.io/managed-by": "adhar"}
+		}
+	}
+
 	return &types.Cluster{
 		ID:        c.ID,
 		Name:      c.Name,
 		Provider:  "civo",
 		Region:    p.config.Region,
 		Version:   c.KubernetesVersion,
+		Tags:      tags,
 		Status:    status,
 		Endpoint:  endpoint,
 		CreatedAt: c.CreatedAt,
@@ -638,404 +791,8 @@ func (p *Provider) saveKubeconfig(clusterName, kubeconfig string) error {
 	return nil
 }
 
-func (p *Provider) createClusterInfrastructure(ctx context.Context, spec *types.ClusterSpec) (*ClusterInfrastructure, error) {
-	log.Println("Creating cluster infrastructure...")
-
-	networkID, err := p.createNetwork(ctx, spec.Name)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create network: %w", err)
-	}
-
-	// Create master node
-	masterNode, err := p.createNode(ctx, spec.Name, "master-0", networkID, spec.ControlPlane.InstanceType, true, "", "")
-	if err != nil {
-		return nil, fmt.Errorf("failed to create master node: %w", err)
-	}
-
-	log.Printf("Waiting for master node %s to be ready...", masterNode.Name)
-	if err := p.waitForInstanceReady(ctx, masterNode.InstanceID); err != nil {
-		return nil, fmt.Errorf("master node failed to become ready: %w", err)
-	}
-	// Refresh master node info to get IP
-	instance, err := p.client.GetInstance(masterNode.InstanceID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get updated master instance details: %w", err)
-	}
-	masterNode.PublicIP = instance.PublicIP
-	masterNode.PrivateIP = instance.PrivateIP
-
-	// Wait for the setup script to complete on the master node
-	log.Printf("Waiting for setup script to complete on master node %s...", masterNode.Name)
-	if err := p.waitForScriptCompletion(ctx, masterNode.PublicIP, masterNode.PrivateKey); err != nil {
-		return nil, fmt.Errorf("setup script on master node failed or timed out: %w", err)
-	}
-	log.Printf("Setup script completed on master node %s.", masterNode.Name)
-
-	// Get K3s join token from master
-	log.Println("Retrieving K3s join token from master node...")
-	k3sToken, err := p.getK3sJoinToken(masterNode.PublicIP, masterNode.PrivateKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get k3s join token: %w", err)
-	}
-	log.Println("Successfully retrieved K3s join token.")
-
-	// Create worker nodes
-	var workerNodes []NodeInfo
-	for _, nodeGroup := range spec.NodeGroups {
-		for i := 0; i < nodeGroup.Replicas; i++ {
-			workerName := fmt.Sprintf("%s-%d", nodeGroup.Name, i)
-			workerNode, err := p.createNode(ctx, spec.Name, workerName, networkID, nodeGroup.InstanceType, false, masterNode.PrivateIP, k3sToken)
-			if err != nil {
-				return nil, fmt.Errorf("failed to create worker node %s: %w", workerName, err)
-			}
-			workerNodes = append(workerNodes, *workerNode)
-		}
-	}
-
-	for _, wn := range workerNodes {
-		log.Printf("Waiting for worker node %s to be ready...", wn.Name)
-		if err := p.waitForInstanceReady(ctx, wn.InstanceID); err != nil {
-			log.Printf("Warning: worker node %s failed to become ready: %v", wn.Name, err)
-		}
-	}
-
-	return &ClusterInfrastructure{
-		NetworkID:    networkID,
-		NetworkLabel: fmt.Sprintf("%s-network", spec.Name),
-		MasterNodes:  []NodeInfo{*masterNode},
-		WorkerNodes:  workerNodes,
-		K3sToken:     k3sToken,
-	}, nil
-}
-
-func (p *Provider) createNode(ctx context.Context, clusterName, nodeName, networkID, size string, isMaster bool, masterIP, k3sToken string) (*NodeInfo, error) {
-	// Generate a unique suffix for the hostname to prevent conflicts
-	randBytes := make([]byte, 4)
-	if _, err := rand.Read(randBytes); err != nil {
-		return nil, fmt.Errorf("failed to generate random bytes for hostname: %w", err)
-	}
-	randSuffix := hex.EncodeToString(randBytes)
-
-	instanceName := fmt.Sprintf("%s-%s-%s", clusterName, nodeName, randSuffix)
-	log.Printf("Creating instance with unique hostname: %s", instanceName)
-
-	privateKey, publicKey, err := p.generateSSHKey()
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate SSH key: %w", err)
-	}
-
-	sshKeyName := fmt.Sprintf("adhar-%s-%d", instanceName, time.Now().Unix())
-	sshKeyID, err := p.createSSHKey(sshKeyName, publicKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create SSH key in Civo: %w", err)
-	}
-
-	if err := p.savePrivateKey(instanceName, privateKey); err != nil {
-		log.Printf("Warning: failed to save private key: %v", err)
-	}
-
-	var script string
-	if isMaster {
-		script = p.generateMasterSetupScript(publicKey)
-	} else {
-		script = p.generateWorkerSetupScript(masterIP, k3sToken, publicKey)
-	}
-
-	validatedSize, err := p.validateInstanceSize(ctx, size)
-	if err != nil {
-		return nil, err
-	}
-
-	instanceConfig := &civogo.InstanceConfig{
-		Hostname:  instanceName,
-		Size:      validatedSize,
-		Region:    p.config.Region,
-		NetworkID: networkID,
-		SSHKeyID:  sshKeyID,
-		Script:    script,
-		Tags:      []string{"adhar-cluster", clusterName},
-	}
-
-	instance, err := p.client.CreateInstance(instanceConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create instance: %w", err)
-	}
-
-	return &NodeInfo{
-		Name:       instanceName,
-		InstanceID: instance.ID,
-		IsMaster:   isMaster,
-		PrivateKey: privateKey,
-		PublicKey:  publicKey,
-		CreatedAt:  time.Now(),
-	}, nil
-}
-
-func (p *Provider) generateMasterSetupScript(publicKey string) string {
-	return fmt.Sprintf(`#!/bin/bash
-set -ex
-exec > >(tee /var/log/k8s-setup.log) 2>&1
-echo "--- Starting K3s Master setup at $(date) ---"
-
-# --- 1. SSH and Security ---
-echo "--- 1. Configuring SSH and Security ---"
-mkdir -p /root/.ssh
-echo "%s" > /root/.ssh/authorized_keys
-chmod 700 /root/.ssh
-chmod 600 /root/.ssh/authorized_keys
-sed -i 's/#PubkeyAuthentication yes/PubkeyAuthentication yes/' /etc/ssh/sshd_config
-sed -i 's/PasswordAuthentication yes/PasswordAuthentication no/' /etc/ssh/sshd_config
-systemctl restart sshd
-
-# --- 2. System Prep ---
-echo "--- 2. Preparing System ---"
-apt-get update -y
-apt-get install -y apt-transport-https ca-certificates curl ufw
-
-# --- 3. Firewall ---
-echo "--- 3. Configuring Firewall ---"
-ufw --force enable
-ufw default deny incoming
-ufw default allow outgoing
-ufw allow ssh
-ufw allow 6443/tcp  # K3s API Server
-ufw allow 10250/tcp # Kubelet
-ufw allow 8472/udp  # Cilium VXLAN
-ufw allow 4240/tcp  # Hubble
-ufw allow from 10.0.0.0/8 to any port 6443 proto tcp # Allow internal K3s traffic
-ufw allow from 10.0.0.0/8 to any port 10250 proto tcp
-ufw allow from 10.0.0.0/8 to any port 2379 proto tcp # etcd
-ufw allow from 10.0.0.0/8 to any port 2380 proto tcp # etcd
-ufw reload
-
-# --- 4. K3s Installation (Server) ---
-echo "--- 4. Installing K3s Server ---"
-curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="--flannel-backend=none --disable-network-policy" sh -s - server --cluster-init
-
-# --- 5. Wait for Kubeconfig and API Server ---
-echo "--- 5. Waiting for Kubeconfig file ---"
-timeout 120s bash -c 'while [ ! -f /etc/rancher/k3s/k3s.yaml ]; do echo "waiting for kubeconfig..."; sleep 5; done'
-chmod 644 /etc/rancher/k3s/k3s.yaml
-export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-echo "--- Kubeconfig found. Waiting for Node to appear ---"
-timeout 180s bash -c 'while ! /usr/local/bin/k3s kubectl get nodes; do sleep 5; done'
-
-# --- 6. Cilium Installation ---
-echo "--- 6. Installing Cilium CNI ---"
-curl -L --remote-name-all https://github.com/cilium/cilium-cli/releases/latest/download/cilium-linux-amd64.tar.gz{,.sha256sum}
-sha256sum --check cilium-linux-amd64.tar.gz.sha256sum
-tar -zxvf cilium-linux-amd64.tar.gz -C /usr/local/bin
-cilium install --version 1.15.7
-echo "--- Waiting for Cilium to be ready ---"
-cilium status --wait
-
-# --- 7. Final Verification ---
-echo "--- 7. Final Verification ---"
-/usr/local/bin/k3s kubectl get nodes -o wide
-/usr/local/bin/k3s kubectl get pods -A -o wide
-
-echo "--- K3s Master setup complete at $(date) ---"
-touch /var/log/k8s-setup-complete
-`, publicKey)
-}
-
-func (p *Provider) generateWorkerSetupScript(masterIP, k3sToken, publicKey string) string {
-	return fmt.Sprintf(`#!/bin/bash
-set -ex
-exec > >(tee /var/log/k8s-setup.log) 2>&1
-echo "--- Starting K3s Worker setup ---"
-
-# --- SSH and Security ---
-mkdir -p /root/.ssh
-echo "%s" > /root/.ssh/authorized_keys
-chmod 700 /root/.ssh
-chmod 600 /root/.ssh/authorized_keys
-sed -i 's/#PubkeyAuthentication yes/PubkeyAuthentication yes/' /etc/ssh/sshd_config
-sed -i 's/PasswordAuthentication yes/PasswordAuthentication no/' /etc/ssh/sshd_config
-systemctl restart sshd
-
-# --- System Prep ---
-apt-get update -y
-apt-get install -y apt-transport-https ca-certificates curl ufw
-
-# --- Firewall ---
-ufw --force enable
-ufw default deny incoming
-ufw default allow outgoing
-ufw allow ssh
-ufw allow 10250/tcp # Kubelet
-ufw allow 8472/udp  # Cilium VXLAN
-ufw allow from 10.0.0.0/8 to any port 10250 proto tcp
-ufw reload
-
-# --- K3s Installation (Agent) ---
-curl -sfL https://get.k3s.io | K3S_URL="https://%s:6443" K3S_TOKEN="%s" INSTALL_K3S_EXEC="--flannel-backend=none" sh -
-systemctl enable k3s-agent
-systemctl start k3s-agent
-
-echo "--- K3s Worker setup complete ---"
-touch /var/log/k8s-setup-complete
-`, publicKey, masterIP, k3sToken)
-}
-
-func (p *Provider) getK3sJoinToken(masterIP, privateKey string) (string, error) {
-	var token string
-	var err error
-
-	for i := 0; i < 10; i++ {
-		token, err = p.runSSHCommand(masterIP, privateKey, "cat /var/lib/rancher/k3s/server/node-token")
-		if err == nil && token != "" {
-			return strings.TrimSpace(token), nil
-		}
-		log.Printf("Waiting for K3s join token... (attempt %d/10)", i+1)
-		time.Sleep(15 * time.Second)
-	}
-	return "", fmt.Errorf("failed to get k3s join token after multiple attempts: %w", err)
-}
-
-func (p *Provider) runSSHCommand(host, privateKey, command string) (string, error) {
-	signer, err := ssh.ParsePrivateKey([]byte(privateKey))
-	if err != nil {
-		return "", fmt.Errorf("failed to parse private key: %w", err)
-	}
-
-	config := &ssh.ClientConfig{
-		User: "root",
-		Auth: []ssh.AuthMethod{
-			ssh.PublicKeys(signer),
-		},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         15 * time.Second,
-	}
-
-	client, err := ssh.Dial("tcp", fmt.Sprintf("%s:22", host), config)
-	if err != nil {
-		return "", fmt.Errorf("failed to dial ssh: %w", err)
-	}
-	defer client.Close()
-
-	session, err := client.NewSession()
-	if err != nil {
-		return "", fmt.Errorf("failed to create session: %w", err)
-	}
-	defer session.Close()
-
-	var stdout, stderr bytes.Buffer
-	session.Stdout = &stdout
-	session.Stderr = &stderr
-
-	if err := session.Run(command); err != nil {
-		return "", fmt.Errorf("failed to run command '%s': %w, stderr: %s", command, err, stderr.String())
-	}
-
-	return stdout.String(), nil
-}
-func (p *Provider) waitForClusterReady(ctx context.Context, masterIP, privateKey string) (string, error) {
-	log.Printf("Waiting for cluster to be ready at %s", masterIP)
-	timeout := time.After(15 * time.Minute)
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-
-	var kubeconfig string
-	var err error
-
-	// First, wait for the kubeconfig file to be created
-	for {
-		select {
-		case <-timeout:
-			return "", fmt.Errorf("timeout waiting for kubeconfig file")
-		case <-ticker.C:
-			kubeconfig, err = p.runSSHCommand(masterIP, privateKey, "cat /etc/rancher/k3s/k3s.yaml")
-			if err == nil && kubeconfig != "" {
-				goto KubeconfigReady
-			}
-			log.Println("Waiting for kubeconfig to be generated on master node...")
-		}
-	}
-
-KubeconfigReady:
-	log.Println("Kubeconfig retrieved. Now verifying cluster connectivity.")
-
-	// Now use the kubeconfig to check for node readiness
-	for {
-		select {
-		case <-timeout:
-			return "", fmt.Errorf("timeout waiting for cluster to become ready")
-		case <-ticker.C:
-			// Create a temporary file for the kubeconfig
-			tmpfile, err := os.CreateTemp("", "kubeconfig-")
-			if err != nil {
-				log.Printf("Error creating temp kubeconfig file: %v", err)
-				continue
-			}
-			defer os.Remove(tmpfile.Name())
-
-			if _, err := tmpfile.Write([]byte(kubeconfig)); err != nil {
-				log.Printf("Error writing to temp kubeconfig file: %v", err)
-				tmpfile.Close()
-				continue
-			}
-			tmpfile.Close()
-
-			// Use kubectl to check cluster status
-			cmd := exec.Command("kubectl", "--kubeconfig", tmpfile.Name(), "get", "nodes")
-			output, err := cmd.CombinedOutput()
-			if err == nil {
-				log.Println("`kubectl get nodes` successful. Cluster is ready.")
-				log.Printf("Nodes:\n%s", string(output))
-				return kubeconfig, nil
-			}
-			log.Printf("`kubectl get nodes` failed, cluster not ready yet. Error: %v. Output:\n%s", err, string(output))
-		}
-	}
-}
-
-func (p *Provider) waitForScriptCompletion(ctx context.Context, masterIP, privateKey string) error {
-	log.Printf("Waiting for setup script to complete on %s...", masterIP)
-	timeout := time.After(10 * time.Minute)
-	ticker := time.NewTicker(20 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-timeout:
-			return fmt.Errorf("timeout waiting for script to complete on %s", masterIP)
-		case <-ticker.C:
-			// Check for the existence of the completion file
-			_, err := p.runSSHCommand(masterIP, privateKey, "test -f /var/log/k8s-setup-complete")
-			if err == nil {
-				log.Println("Setup script completion signal found.")
-				return nil
-			}
-			log.Println("Setup script still running...")
-		}
-	}
-}
-
-func (p *Provider) waitForInstanceReady(ctx context.Context, instanceID string) error {
-	log.Printf("Waiting for instance %s to become active...", instanceID)
-	timeout := time.After(10 * time.Minute)
-	ticker := time.NewTicker(20 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-timeout:
-			return fmt.Errorf("timeout waiting for instance %s to become active", instanceID)
-		case <-ticker.C:
-			instance, err := p.client.GetInstance(instanceID)
-			if err != nil {
-				log.Printf("Error checking instance status: %v", err)
-				continue
-			}
-			if instance.Status == "ACTIVE" {
-				log.Printf("Instance %s is ACTIVE.", instanceID)
-				return nil
-			}
-			log.Printf("Instance %s status: %s", instanceID, instance.Status)
-		}
-	}
-}
+// civoDeletePollInterval is how often a teardown re-reads what it deleted.
+var civoDeletePollInterval = 15 * time.Second
 
 func (p *Provider) DeleteCluster(ctx context.Context, clusterID string) error {
 	if p.isComputeCluster(clusterID) {
@@ -1078,14 +835,18 @@ func (p *Provider) DeleteCluster(ctx context.Context, clusterID string) error {
 	// Wait for the cluster to be fully removed from the API.
 	waitCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	ticker := time.NewTicker(15 * time.Second)
+	ticker := time.NewTicker(civoDeletePollInterval)
 	defer ticker.Stop()
 
 	for {
 		_, err := p.client.GetKubernetesCluster(id)
-		if err != nil {
-			// Treat a not-found error as successful deletion.
+		if civoNotFound(err) {
 			break
+		}
+		if err != nil {
+			// A 5xx, a timeout or a rate limit is not deletion. Counting it as
+			// one cleared the local record of a cluster that may still bill.
+			log.Printf("Warning: could not confirm Civo cluster %s is gone yet: %v", id, err)
 		}
 		select {
 		case <-waitCtx.Done():
@@ -1116,12 +877,34 @@ func (p *Provider) resolveCivoClusterID(clusterID string) (string, error) {
 	if _, err := p.client.GetKubernetesCluster(clusterID); err == nil {
 		return clusterID, nil
 	}
-	// Fall back to a name search.
-	found, err := p.client.FindKubernetesCluster(clusterID)
+	// Fall back to an EXACT name match. civogo's FindKubernetesCluster also
+	// accepts a single substring match, so "adhar" resolved to "adhar-staging"
+	// whenever it was the only cluster containing the name — and the autoscaler
+	// passes the bare name when its own listing fails.
+	clusters, err := p.client.ListKubernetesClusters()
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve Civo cluster %q: %w", clusterID, err)
 	}
-	return found.ID, nil
+	return civoClusterIDByName(clusters.Items, clusterID)
+}
+
+// civoClusterIDByName returns the one cluster whose ID or name is exactly
+// clusterID (names case-insensitively).
+func civoClusterIDByName(clusters []civogo.KubernetesCluster, clusterID string) (string, error) {
+	var matches []string
+	for _, c := range clusters {
+		if c.ID == clusterID || strings.EqualFold(c.Name, clusterID) {
+			matches = append(matches, c.ID)
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0], nil
+	case 0:
+		return "", fmt.Errorf("no Civo Kubernetes cluster is named %q", clusterID)
+	default:
+		return "", fmt.Errorf("%d Civo Kubernetes clusters are named %q; use the cluster id", len(matches), clusterID)
+	}
 }
 
 func (p *Provider) GetKubeconfig(ctx context.Context, clusterID string) (string, error) {
@@ -1244,83 +1027,6 @@ func (p *Provider) validateClusterSpec(spec *types.ClusterSpec) error {
 	return nil
 }
 
-func (p *Provider) generateSSHKey() (string, string, error) {
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return "", "", err
-	}
-	privateKeyPEM := pem.EncodeToMemory(&pem.Block{
-		Type:  "RSA PRIVATE KEY",
-		Bytes: x509.MarshalPKCS1PrivateKey(privateKey),
-	})
-	pub, err := ssh.NewPublicKey(&privateKey.PublicKey)
-	if err != nil {
-		return "", "", err
-	}
-	publicKey := ssh.MarshalAuthorizedKey(pub)
-	return string(privateKeyPEM), string(publicKey), nil
-}
-
-func (p *Provider) createSSHKey(name, publicKey string) (string, error) {
-	sshKey, err := p.client.NewSSHKey(name, publicKey)
-	if err != nil {
-		return "", err
-	}
-	return sshKey.ID, nil
-}
-
-func (p *Provider) savePrivateKey(instanceName, privateKey string) error {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	keysDir := filepath.Join(homeDir, ".adhar", "keys")
-	os.MkdirAll(keysDir, 0700)
-	keyPath := filepath.Join(keysDir, fmt.Sprintf("%s.pem", instanceName))
-	log.Printf("SSH private key saved to %s for debugging.", keyPath)
-	return os.WriteFile(keyPath, []byte(privateKey), 0600)
-}
-
-func (p *Provider) createNetwork(ctx context.Context, clusterName string) (string, error) {
-	networkName := fmt.Sprintf("%s-network", clusterName)
-	log.Printf("Creating network: %s", networkName)
-	network, err := p.client.NewNetwork(networkName)
-	if err != nil {
-		// If network exists, try to find and use it
-		if strings.Contains(err.Error(), "already exists") {
-			networks, listErr := p.client.ListNetworks()
-			if listErr != nil {
-				return "", fmt.Errorf("network exists but failed to list networks: %w", listErr)
-			}
-			for _, n := range networks {
-				if n.Label == networkName {
-					log.Printf("Found existing network: %s", n.ID)
-					return n.ID, nil
-				}
-			}
-		}
-		return "", fmt.Errorf("failed to create network: %w", err)
-	}
-	log.Printf("Created network: %s (ID: %s)", networkName, network.ID)
-	return network.ID, nil
-}
-
-func (p *Provider) validateInstanceSize(ctx context.Context, size string) (string, error) {
-	sizes, err := p.client.ListInstanceSizes()
-	if err != nil {
-		log.Printf("Warning: failed to list available sizes, using provided size '%s': %v", size, err)
-		return size, nil
-	}
-	for _, s := range sizes {
-		if s.Name == size {
-			return size, nil
-		}
-	}
-	fallback := p.config.workerSize("", "", provider.ClusterModeIsManaged(p.config.ClusterMode))
-	log.Printf("Invalid size '%s'. Defaulting to '%s'", size, fallback)
-	return fallback, nil
-}
-
 func (p *Provider) saveClustersToCache() {
 	cacheFile := fmt.Sprintf("/tmp/adhar-civo-clusters-%s.json", p.config.Region)
 	var clusters []*types.Cluster
@@ -1398,19 +1104,25 @@ func (p *Provider) AddNodeGroup(ctx context.Context, clusterID string, spec *typ
 	}, nil
 }
 
-// RemoveNodeGroup deletes a node pool (by pool ID) from a managed Civo cluster.
+// RemoveNodeGroup deletes a managed Civo cluster's pool, by node-group name or pool ID.
 func (p *Provider) RemoveNodeGroup(ctx context.Context, clusterID, nodeGroupName string) error {
 	id, err := p.resolveCivoClusterID(clusterID)
 	if err != nil {
 		return err
 	}
-	if _, err := p.client.DeleteKubernetesClusterPool(id, nodeGroupName); err != nil {
+	pool, err := p.managedPool(id, nodeGroupName)
+	if err != nil {
+		return err
+	}
+	if _, err := p.client.DeleteKubernetesClusterPool(id, pool.ID); err != nil {
 		return fmt.Errorf("failed to delete node pool %s from Civo cluster %s: %w", nodeGroupName, id, err)
 	}
 	return nil
 }
 
-// ScaleNodeGroup updates the node count of a Civo pool (by pool ID).
+// ScaleNodeGroup sets a managed Civo pool to replicas WORKERS: the node group
+// is named as the configuration names it (managed_pools.go). Every pool node is
+// a worker — Civo hosts the k3s server — so the count is sent as asked.
 func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID, nodeGroupName string, replicas int) error {
 	if p.isComputeCluster(clusterID) {
 		return p.scaleComputeWorkers(ctx, clusterID, nodeGroupName, replicas)
@@ -1419,24 +1131,35 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID, nodeGroupName 
 	if err != nil {
 		return err
 	}
-	count := replicas
-	updateConfig := &civogo.KubernetesClusterPoolUpdateConfig{
-		Count:  &count,
-		Region: p.config.Region,
-	}
-	if _, err := p.client.UpdateKubernetesClusterPool(id, nodeGroupName, updateConfig); err != nil {
+	pool, err := p.managedPool(id, nodeGroupName)
+	if err != nil {
 		return fmt.Errorf("failed to scale node pool %s in Civo cluster %s: %w", nodeGroupName, id, err)
+	}
+	count := replicas
+	// Never send Civo a pool update that changes nothing. Any pool update
+	// starts a cluster reconcile on Civo's side (status UPGRADING,
+	// ClusterVersionSync=False), and the models-pool floor asks for exactly
+	// that in the first minutes of every bring-up: Civo labels a node with its
+	// pool only after it joins, so the floor counts 0 of 1 while the pool
+	// already holds its node (mum1, 2026-12-13: the k3s API stopped answering
+	// minutes after one such update and the cluster sat in UPGRADING).
+	if pool.Count == count {
+		log.Printf("Civo pool %s (%s) already has %d node(s); nothing to change", nodeGroupName, pool.ID, count)
+		return nil
+	}
+	if _, err := p.client.UpdateKubernetesClusterPool(id, pool.ID, civoPoolCountUpdate(*pool, count, p.config.Region)); err != nil {
+		return fmt.Errorf("failed to scale node pool %s (%s) in Civo cluster %s: %w", nodeGroupName, pool.ID, id, err)
 	}
 	return nil
 }
 
-// GetNodeGroup retrieves a Civo pool (by pool ID) from a managed cluster.
+// GetNodeGroup retrieves a managed cluster's Civo pool by node-group name or pool ID.
 func (p *Provider) GetNodeGroup(ctx context.Context, clusterID, nodeGroupName string) (*types.NodeGroup, error) {
 	id, err := p.resolveCivoClusterID(clusterID)
 	if err != nil {
 		return nil, err
 	}
-	pool, err := p.client.GetKubernetesClusterPool(id, nodeGroupName)
+	pool, err := p.managedPool(id, nodeGroupName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get node pool %s from Civo cluster %s: %w", nodeGroupName, id, err)
 	}
@@ -1502,9 +1225,20 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 		return err
 	}
 
-	targetVersion, err := p.resolveCivoVersion(version)
+	targetVersion, err := p.resolveCivoVersion(version, true)
 	if err != nil {
 		return fmt.Errorf("failed to resolve target Kubernetes version: %w", err)
+	}
+	current, err := p.client.GetKubernetesCluster(id)
+	if err != nil {
+		return fmt.Errorf("reading Civo cluster %s before upgrading: %w", id, err)
+	}
+	if civoVersionLess(targetVersion, current.KubernetesVersion) {
+		return fmt.Errorf("Civo cluster %s runs %s; %s would be a downgrade, which Kubernetes does not support", id, current.KubernetesVersion, targetVersion)
+	}
+	if targetVersion == current.KubernetesVersion {
+		log.Printf("Civo cluster %s already runs %s", id, targetVersion)
+		return nil
 	}
 
 	updateConfig := &civogo.KubernetesClusterConfig{
@@ -1523,29 +1257,5 @@ func (p *Provider) BackupCluster(ctx context.Context, clusterID string) (*types.
 	return nil, fmt.Errorf("not implemented")
 }
 func (p *Provider) RestoreCluster(ctx context.Context, backupID string, targetClusterID string) error {
-	return fmt.Errorf("not implemented")
-}
-func (p *Provider) GetClusterHealth(ctx context.Context, clusterID string) (*types.HealthStatus, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) GetClusterMetrics(ctx context.Context, clusterID string) (*types.Metrics, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) InstallAddon(ctx context.Context, clusterID string, addonName string, config map[string]interface{}) error {
-	return fmt.Errorf("not implemented")
-}
-func (p *Provider) UninstallAddon(ctx context.Context, clusterID string, addonName string) error {
-	return fmt.Errorf("not implemented")
-}
-func (p *Provider) ListAddons(ctx context.Context, clusterID string) ([]string, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) GetClusterCost(ctx context.Context, clusterID string) (float64, error) {
-	return 0, fmt.Errorf("not implemented")
-}
-func (p *Provider) GetCostBreakdown(ctx context.Context, clusterID string) (map[string]float64, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) InvestigateCluster(ctx context.Context, clusterID string) error {
 	return fmt.Errorf("not implemented")
 }

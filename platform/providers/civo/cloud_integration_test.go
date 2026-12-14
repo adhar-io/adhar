@@ -27,10 +27,8 @@ func TestComputeModeInstallsNoCivoCCMOrCSI(t *testing.T) {
 		joined += s.Cmd + "\n"
 	}
 
-	// Still needed: the API secret (other tooling reads it) and node-local storage.
+	// Still needed: node-local storage.
 	for _, want := range []string{
-		"create secret generic civo-api-access", "--from-literal='api-key=tok'",
-		"--from-literal='region=mum1'", "--from-literal='cluster-id=adhar-cluster-dev'",
 		"provisioner: rancher.io/local-path",
 	} {
 		if !strings.Contains(joined, want) {
@@ -43,6 +41,9 @@ func TestComputeModeInstallsNoCivoCCMOrCSI(t *testing.T) {
 		"civo-cloud-controller-manager",
 		"civo-csi",
 		"external-snapshotter",
+		// The account-wide API token has no reader once the CCM and CSI are
+		// gone; written into kube-system it is a credential nothing rotates.
+		"civo-api-access", "tok",
 	} {
 		if strings.Contains(joined, unwanted) {
 			t.Errorf("compute mode must not install %q: it needs a Civo MANAGED cluster that does not exist here", unwanted)
@@ -59,46 +60,25 @@ func TestComputeModeDoesNotClaimAnExternalCloudProvider(t *testing.T) {
 	}
 }
 
-// The CCM/CSI Secret must carry a real token however the token was supplied.
-//
-// This is the bug that broke the first live Civo cluster. The integration read
-// config.Token, which is only set when the token is written INLINE in the config
-// file — and every shipped example uses `useEnvironment: true` instead, precisely
-// to keep a credential out of a committed file. So the Secret got an empty
-// api-key, the CCM crash-looped on "CIVO_API_KEY ... must be set", the
-// uninitialized taint was never lifted, and the Gateway's LoadBalancer never got
-// an address: a cluster with no reachable URL, from one empty string.
-func TestCCMSecretCarriesTheTokenHoweverItWasSupplied(t *testing.T) {
+// No Civo token reaches the cluster, however it was supplied.
+func TestNoCivoTokenIsWrittenIntoTheCluster(t *testing.T) {
 	t.Setenv("CIVO_TOKEN", "from-environment")
-
-	for _, tc := range []struct {
-		name   string
-		config *Config
-		want   string
-	}{
-		{"inline token", &Config{Token: "inline-token", Region: "mum1"}, "inline-token"},
-		{"useEnvironment", &Config{UseEnvironment: true, Region: "mum1"}, "from-environment"},
+	for _, config := range []*Config{
+		{Token: "inline-token", Region: "mum1"},
+		{UseEnvironment: true, Region: "mum1"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p, err := NewProvider(tc.config)
-			if err != nil {
-				t.Fatalf("NewProvider: %v", err)
+		p, err := NewProvider(config)
+		if err != nil {
+			t.Fatalf("NewProvider: %v", err)
+		}
+		for _, s := range p.cloudIntegrationSteps("dev", "adhar-cluster-dev") {
+			if strings.Contains(s.Cmd, "inline-token") || strings.Contains(s.Cmd, "from-environment") {
+				t.Errorf("cloud integration writes the Civo API token into the cluster: %s", s.Cmd)
 			}
-			var joined string
-			for _, s := range p.cloudIntegrationSteps("dev", "adhar-cluster-dev") {
-				joined += s.Cmd + "\n"
-			}
-			if !strings.Contains(joined, "api-key="+tc.want) {
-				t.Errorf("the civo-api-access Secret does not carry the %s token; the CCM will crash-loop on an empty CIVO_API_KEY", tc.name)
-			}
-			if strings.Contains(joined, "api-key='") && strings.Contains(joined, "api-key=''") {
-				t.Error("the api-key is empty")
-			}
-		})
+		}
 	}
 }
 
-// Instance sizes the Civo tests name repeatedly.
 const (
 	sizeMedium = "g3.medium"
 	sizeLarge  = "g3.large"

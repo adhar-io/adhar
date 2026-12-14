@@ -8,9 +8,11 @@ package civo
 // considered created once the API server answers.
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -60,13 +62,30 @@ func (p *Provider) ensureComputeSSHKey(clusterName string) (string, ssh.Signer, 
 
 	keyName := "adhar-" + clusterName
 
-	// Reuse the registered key when present (matching by name).
-	if keys, err := p.client.ListSSHKeys(); err == nil {
-		for _, k := range keys {
-			if k.Name == keyName {
-				return k.ID, signer, nil
-			}
+	// Reuse the registered key ONLY when it is the key we hold locally.
+	//
+	// Matching on name alone (as this did) breaks after a teardown whose key
+	// delete failed, or a lost state directory: the next `adhar up` generates a
+	// fresh keypair while the old key of the same name is still registered, the
+	// instances trust a key nobody has, and every SSH step times out after
+	// 15 minutes on instances that are already billing. DigitalOcean had the
+	// same defect (do/compute.go ensureComputeSSHKey).
+	keys, err := p.client.ListSSHKeys()
+	if err != nil {
+		log.Printf("listing Civo SSH keys failed (%v); attempting to register %s", err, keyName)
+	}
+	for _, k := range keys {
+		if k.Name != keyName {
+			continue
 		}
+		if civoSSHKeyMatches(k, signer.PublicKey()) {
+			return k.ID, signer, nil
+		}
+		log.Printf("Civo SSH key %q (id %s) does not match the local private key; replacing it", keyName, k.ID)
+		if _, err := p.client.DeleteSSHKey(k.ID); err != nil {
+			return "", nil, fmt.Errorf("replacing stale Civo SSH key %q (id %s): %w", keyName, k.ID, err)
+		}
+		break
 	}
 
 	resp, err := p.client.NewSSHKey(keyName, pubKey)
@@ -74,6 +93,22 @@ func (p *Provider) ensureComputeSSHKey(clusterName string) (string, ssh.Signer, 
 		return "", nil, fmt.Errorf("failed to register SSH key with Civo: %w", err)
 	}
 	return resp.ID, signer, nil
+}
+
+// civoSSHKeyMatches reports whether a registered key is the local one, by its
+// public key when Civo returns it, else by fingerprint (SHA256 or legacy MD5).
+// A key that carries neither cannot be shown to match, so it is replaced.
+func civoSSHKeyMatches(k civogo.SSHKey, local ssh.PublicKey) bool {
+	if strings.TrimSpace(k.PublicKey) != "" {
+		registered, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k.PublicKey))
+		return err == nil && bytes.Equal(registered.Marshal(), local.Marshal())
+	}
+	fp := strings.TrimSpace(k.Fingerprint)
+	if fp == "" {
+		return false
+	}
+	return fp == ssh.FingerprintSHA256(local) ||
+		strings.TrimPrefix(fp, "MD5:") == strings.TrimPrefix(ssh.FingerprintLegacyMD5(local), "MD5:")
 }
 
 // computeNetworkLabel is the label the platform's own network carries: the
@@ -288,6 +323,15 @@ const civoComputeHasExternalCCM = false
 // createComputeCluster provisions Civo instances and bootstraps Kubernetes on
 // them with kubeadm.
 func (p *Provider) createComputeCluster(ctx context.Context, spec *types.ClusterSpec) (*types.Cluster, error) {
+	return p.buildComputeCluster(ctx, spec, false)
+}
+
+// buildComputeCluster creates the cluster, or — adopting — finishes one a
+// previous run left half-built. Every step below adopts what exists, so the two
+// differ only in the quota check: an adopted cluster's own instances already
+// count as usage, and counting them again would refuse the account that holds
+// them.
+func (p *Provider) buildComputeCluster(ctx context.Context, spec *types.ClusterSpec, adopting bool) (*types.Cluster, error) {
 	name := computeClusterName(spec.Name)
 	log.Printf("Creating self-managed Kubernetes cluster %q on Civo instances", name)
 
@@ -299,8 +343,10 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 	// per-account and modest by default; without this the create provisions some
 	// of the nodes, fails on the one that crosses a limit, and leaves a half-built
 	// cluster behind.
-	if err := p.checkQuota(plannedInstanceSizes(spec, p.config.controlPlaneSize(nil), p.config.workerSize("", "", false), p.config.DefaultNodeCount)); err != nil {
-		return nil, err
+	if !adopting {
+		if err := p.checkQuota(plannedInstanceSizes(spec, p.config.controlPlaneSize(nil), p.config.workerSize("", "", false), p.config.DefaultNodeCount)); err != nil {
+			return nil, err
+		}
 	}
 
 	k8sMinor := provider.K8sMinorFromVersion(spec.Version)
@@ -629,10 +675,18 @@ func (p *Provider) deleteComputeCluster(ctx context.Context, clusterID string) e
 		}
 	}
 
+	// Everything below that fails is collected, not just logged. The teardown
+	// used to log each failure and then forget the cluster anyway: once the
+	// instances were gone, rediscovery (by instance tag) found nothing, a later
+	// `adhar down` reported the cluster absent, and the leaked network and
+	// firewall could never be reached again — against a quota of ~10 networks.
+	var problems []string
+
 	// Wait for instances to disappear so the firewall and network can be
 	// removed.
 	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
+waitInstances:
 	for {
 		remaining, err := p.computeClusterInstances(name)
 		if err == nil && len(remaining) == 0 {
@@ -640,56 +694,84 @@ func (p *Provider) deleteComputeCluster(ctx context.Context, clusterID string) e
 		}
 		select {
 		case <-waitCtx.Done():
-			log.Printf("Warning: instances of cluster %s still present after timeout; continuing cleanup", name)
-		case <-time.After(10 * time.Second):
-			continue
+			problems = append(problems, fmt.Sprintf("instances of cluster %s still present after 10 minutes", name))
+			break waitInstances
+		case <-time.After(civoDeletePollInterval):
 		}
-		break
 	}
 
-	// Firewall
-	if fws, err := p.client.ListFirewalls(); err == nil {
+	// Civo releases an instance from its firewall and network a little after
+	// the instance itself is gone, so both deletes are retried before they
+	// count as failures.
+	fwName := fmt.Sprintf("adhar-%s-fw", name)
+	if err := civoRetry(ctx, func() error {
+		fws, err := p.client.ListFirewalls()
+		if err != nil {
+			return fmt.Errorf("listing firewalls: %w", err)
+		}
 		for _, fw := range fws {
-			if fw.Name == fmt.Sprintf("adhar-%s-fw", name) {
-				if _, err := p.client.DeleteFirewall(fw.ID); err != nil {
-					log.Printf("Warning: failed to delete firewall %s: %v", fw.Name, err)
-				}
+			if fw.Name != fwName {
+				continue
+			}
+			if _, err := p.client.DeleteFirewall(fw.ID); err != nil && !civoNotFound(err) {
+				return fmt.Errorf("deleting firewall %s: %w", fw.Name, err)
 			}
 		}
+		return nil
+	}); err != nil {
+		problems = append(problems, err.Error())
 	}
 
 	// The platform's network, matched by the SAME label the create path uses.
 	//
 	// Skipped entirely when the operator supplied a network ID: naming a label says
 	// "manage a network for me", handing over an ID says "put the cluster in mine",
-	// and the second is not ours to delete. A network that still has members makes
-	// the API refuse, which is logged rather than fatal — instances are deleted
-	// above, but Civo can take a moment to release them.
+	// and the second is not ours to delete.
 	if p.config.NetworkID == "" {
 		label := p.computeNetworkLabel(name)
-		if networks, err := p.client.ListNetworks(); err == nil {
+		if err := civoRetry(ctx, func() error {
+			networks, err := p.client.ListNetworks()
+			if err != nil {
+				return fmt.Errorf("listing networks: %w", err)
+			}
 			for _, n := range networks {
 				if n.Label != label || n.Default {
 					continue
 				}
-				if _, err := p.client.DeleteNetwork(n.ID); err != nil {
-					log.Printf("Warning: failed to delete network %s (may still have members): %v", n.Label, err)
-					continue
+				if _, err := p.client.DeleteNetwork(n.ID); err != nil && !civoNotFound(err) {
+					return fmt.Errorf("deleting network %s (it may still have members): %w", n.Label, err)
 				}
 				log.Printf("Deleted network %s", n.Label)
 			}
+			return nil
+		}); err != nil {
+			problems = append(problems, err.Error())
 		}
 	}
 
 	// Registered SSH key
-	if keys, err := p.client.ListSSHKeys(); err == nil {
+	if err := civoRetry(ctx, func() error {
+		keys, err := p.client.ListSSHKeys()
+		if err != nil {
+			return fmt.Errorf("listing SSH keys: %w", err)
+		}
 		for _, k := range keys {
 			if k.Name == "adhar-"+name {
-				if _, err := p.client.DeleteSSHKey(k.ID); err != nil {
-					log.Printf("Warning: failed to delete SSH key %s: %v", k.Name, err)
+				if _, err := p.client.DeleteSSHKey(k.ID); err != nil && !civoNotFound(err) {
+					return fmt.Errorf("deleting SSH key %s: %w", k.Name, err)
 				}
 			}
 		}
+		return nil
+	}); err != nil {
+		problems = append(problems, err.Error())
+	}
+
+	if len(problems) > 0 {
+		// Keep the local record: it is the only way a re-run finds the network
+		// and firewall once the instances that carried the tag are gone.
+		return fmt.Errorf("cluster %q is only partly deleted; its record is kept so `adhar down` can be re-run:\n  - %s",
+			name, strings.Join(problems, "\n  - "))
 	}
 
 	// Local state
@@ -701,14 +783,69 @@ func (p *Provider) deleteComputeCluster(ctx context.Context, clusterID string) e
 	return nil
 }
 
+// civoTeardownAttempts and civoTeardownRetryInterval bound how long a teardown
+// keeps retrying one delete before it counts as failed (~3 minutes).
+var (
+	civoTeardownAttempts      = 12
+	civoTeardownRetryInterval = 15 * time.Second
+)
+
+func civoRetry(ctx context.Context, fn func() error) error {
+	var err error
+	for i := 0; i < civoTeardownAttempts; i++ {
+		if err = fn(); err == nil {
+			return nil
+		}
+		if i == civoTeardownAttempts-1 {
+			break
+		}
+		log.Printf("Retrying: %v", err)
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(civoTeardownRetryInterval):
+		}
+	}
+	return err
+}
+
 // isComputeCluster reports whether the given cluster ID/name refers to a
 // compute-mode cluster (by tag prefix or instance discovery).
 func (p *Provider) isComputeCluster(clusterID string) bool {
 	if strings.HasPrefix(clusterID, computeClusterTagPrefix) {
 		return true
 	}
+	// A provider configured for kubeadm-on-instances treats its clusters as
+	// compute, and that answer must not depend on the API: when the instance
+	// listing failed this returned false and every operation went down the
+	// MANAGED path for a compute cluster (same defect DigitalOcean had,
+	// 2026-10-17). A lookup failure must never flip the cluster's mode.
+	//
+	// The one exception is POSITIVE: a managed cluster's id is the UUID Civo's
+	// Kubernetes API knows it by, and when that API confirms the cluster, it
+	// is managed whatever the configuration says now. Switching a config from
+	// managed to compute (2026-12-14) and then running `adhar down` otherwise
+	// sent the managed cluster's UUID down the compute teardown, which finds
+	// no instances by that name — and the managed cluster kept billing.
+	if p.config != nil && !provider.ClusterModeIsManaged(p.config.ClusterMode) {
+		return !p.isConfirmedManagedCluster(clusterID)
+	}
 	instances, err := p.computeClusterInstances(clusterID)
 	return err == nil && len(instances) > 0
+}
+
+// civoClusterUUID matches the id Civo gives a managed Kubernetes cluster.
+var civoClusterUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// isConfirmedManagedCluster reports whether Civo's Kubernetes API holds a
+// cluster with this id. Only a successful lookup says yes; anything else —
+// not a UUID, not found, the API down — says no.
+func (p *Provider) isConfirmedManagedCluster(clusterID string) bool {
+	if p.client == nil || !civoClusterUUID.MatchString(clusterID) {
+		return false
+	}
+	c, err := p.client.GetKubernetesCluster(clusterID)
+	return err == nil && c != nil && c.ID == clusterID
 }
 
 // upgradeComputeCluster performs an in-place kubeadm upgrade of a compute

@@ -13,7 +13,7 @@
 # Before the first run:
 #   1. Token in CIVO_TOKEN.
 #   2. Quota: the account's cores and RAM must hold the pool at maxWorkers (3 x
-#      g4c.kube.small = 24 cores / 48 GB) plus the models node (64 GB).
+#      g4c.kube.small = 24 cores / 48 GB) plus the models node (8 cores / 64 GB).
 #   3. DNS: defaultHost is a zone in Civo DNS, delegated to ns0/ns1.civo.com.
 #   4. Sizes and images differ per region: check `civo kubernetes size` first.
 

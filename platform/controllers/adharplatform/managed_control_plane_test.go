@@ -28,16 +28,22 @@ func civoNode(name string, external string) *corev1.Node {
 	}
 }
 
+// k3sServer marks a node the way k3s marks every node it runs a server on.
+func k3sServer(n *corev1.Node) *corev1.Node {
+	n.Labels = map[string]string{controlPlaneRoleLabel: "true", k3sMasterRoleLabel: "true"}
+	return n
+}
+
 func civoSpecCM(mode string) *corev1.ConfigMap {
 	cm := clusterSpecCM(mode)
 	cm.Data["provider"] = "civo"
 	return cm
 }
 
-// On Civo's managed k3s the control plane runs on the node that carries the
-// cluster's public address. Left untainted it fills with platform pods and the
-// API server dies under the first sync wave (mum1, 2026-10-15). The Cilium
-// stage — the first thing the controller does — must reserve it.
+// When a Civo managed cluster's k3s server runs on one of its own nodes, that
+// node must be reserved before anything is scheduled, or the platform's pods
+// share it with the control plane. The server is the node k3s labels as one —
+// NOT the node holding the public address, which here is a different node.
 func TestTheCivoManagedControlPlaneNodeIsReservedBeforeAnythingIsScheduled(t *testing.T) {
 	s := providedScheme(t)
 	ctx := context.Background()
@@ -50,7 +56,7 @@ func TestTheCivoManagedControlPlaneNodeIsReservedBeforeAnythingIsScheduled(t *te
 			ciliumConfig(foreignCiliumNamespace, map[string]string{"kube-proxy-replacement": "true"}),
 			takenOverBinding("cilium", "cilium"),
 			civoNode("k3s-adhar-node-1", "212.2.252.7"),
-			civoNode("k3s-adhar-node-2", ""),
+			k3sServer(civoNode("k3s-adhar-node-2", "")),
 			civoNode("k3s-adhar-node-3", ""),
 		).Build(),
 		Scheme: s,
@@ -59,24 +65,20 @@ func TestTheCivoManagedControlPlaneNodeIsReservedBeforeAnythingIsScheduled(t *te
 		t.Fatalf("ReconcileCilium: %v", err)
 	}
 
-	master := &corev1.Node{}
-	if err := r.Get(ctx, client.ObjectKey{Name: "k3s-adhar-node-1"}, master); err != nil {
+	server := &corev1.Node{}
+	if err := r.Get(ctx, client.ObjectKey{Name: "k3s-adhar-node-2"}, server); err != nil {
 		t.Fatal(err)
 	}
-	if !hasControlPlaneTaint(master) {
-		t.Error("the node hosting the k3s server (the one with the public address) was not tainted NoSchedule; " +
-			"platform pods will share it with the control plane")
+	if !hasControlPlaneTaint(server) {
+		t.Error("the node k3s runs its server on was not tainted NoSchedule; platform pods will share it with the control plane")
 	}
-	if _, ok := master.Labels[controlPlaneRoleLabel]; !ok {
-		t.Error("the control-plane node carries no control-plane role label")
-	}
-	for _, worker := range []string{"k3s-adhar-node-2", "k3s-adhar-node-3"} {
+	for _, worker := range []string{"k3s-adhar-node-1", "k3s-adhar-node-3"} {
 		n := &corev1.Node{}
 		if err := r.Get(ctx, client.ObjectKey{Name: worker}, n); err != nil {
 			t.Fatal(err)
 		}
 		if hasControlPlaneTaint(n) {
-			t.Errorf("worker %s was tainted; only the node with the public address hosts the control plane", worker)
+			t.Errorf("agent %s was tainted; only a node k3s runs a server on hosts the control plane", worker)
 		}
 	}
 
@@ -84,10 +86,10 @@ func TestTheCivoManagedControlPlaneNodeIsReservedBeforeAnythingIsScheduled(t *te
 	if _, err := r.ReconcileCilium(ctx, ctrlRequestFor(platform), platform); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Get(ctx, client.ObjectKey{Name: "k3s-adhar-node-1"}, master); err != nil {
+	if err := r.Get(ctx, client.ObjectKey{Name: "k3s-adhar-node-2"}, server); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(master.Spec.Taints); n != 1 {
+	if n := len(server.Spec.Taints); n != 1 {
 		t.Errorf("after two passes the control-plane node carries %d taints, want 1", n)
 	}
 }
@@ -122,53 +124,47 @@ func TestOnlyCivoManagedClustersGetAControlPlaneNodeReserved(t *testing.T) {
 		t.Error("a DOKS node was tainted; its control plane is hosted by the cloud")
 	}
 
-	// Two public nodes: ambiguous, so nothing is chosen.
-	if got := managedControlPlaneNode([]corev1.Node{*civoNode("a1", "1.1.1.1"), *civoNode("b2", "2.2.2.2")}); got != nil {
-		t.Errorf("with two public nodes %s was picked; guessing taints a worker", got.Name)
+	// The label this reservation writes ("") is not k3s's ("true"): a node
+	// an earlier release reserved by address is not taken for a server.
+	ours := civoNode("a1", "1.1.1.1")
+	ours.Labels = map[string]string{controlPlaneRoleLabel: ""}
+	if got := k3sServerNodes([]corev1.Node{*ours, *civoNode("b2", "")}); len(got) != 0 {
+		t.Errorf("%s was taken for a k3s server; only k3s's own label says that", got[0].Name)
 	}
 }
 
-// Civo's cloud-controller assigns the public address AFTER the cluster reports
-// ready, so a reservation that runs once during the Cilium step finds no node.
-// It must run every reconcile until the node is known.
-func TestTheControlPlaneNodeIsReservedOnceItsPublicAddressAppears(t *testing.T) {
+// Observed on 2026-12-14 (mum1, 1.35.0-k3s1): the node holding the cluster's
+// public address — Civo's `master_ip` and `api_endpoint` — ran `k3s agent`,
+// nothing on it listened on :6443, and every agent pointed at a server on
+// 192.168.1.2, which no node holds: Civo hosts the control plane. Reserving
+// that node by its address tainted the 64 GB models node and kept the platform
+// off it for nothing. With no k3s server among the nodes, nothing is reserved
+// and nothing waits.
+func TestThePublicAddressDoesNotMakeANodeTheControlPlane(t *testing.T) {
 	s := providedScheme(t)
 	ctx := context.Background()
 	r := &AdharPlatformReconciler{
 		Client: fake.NewClientBuilder().WithScheme(s).WithObjects(
-			civoSpecCM("managed"), civoNode("k3s-adhar-node-1", ""), civoNode("k3s-adhar-node-2", ""),
+			civoSpecCM("managed"), civoNode("k3s-adhar-models-1", "212.2.254.11"),
+			civoNode("k3s-adhar-node-2", ""), civoNode("k3s-adhar-node-3", ""),
 		).Build(),
 		Scheme: s,
 	}
-	if _, err := r.reserveManagedControlPlaneNode(ctx); err != nil {
-		t.Fatal(err)
+	pending, err := r.reserveManagedControlPlaneNode(ctx)
+	if err != nil || pending {
+		t.Fatalf("every node has registered and none is a k3s server: want no wait, got pending=%t err=%v", pending, err)
 	}
-	for _, name := range []string{"k3s-adhar-node-1", "k3s-adhar-node-2"} {
+	for _, name := range []string{"k3s-adhar-models-1", "k3s-adhar-node-2", "k3s-adhar-node-3"} {
 		n := &corev1.Node{}
 		if err := r.Get(ctx, client.ObjectKey{Name: name}, n); err != nil {
 			t.Fatal(err)
 		}
 		if hasControlPlaneTaint(n) {
-			t.Fatalf("%s was tainted before any node had a public address", name)
+			t.Errorf("%s was tainted as the control plane; it runs a k3s agent and the server is hosted by Civo", name)
 		}
 	}
-	// The cloud-controller catches up.
-	late := &corev1.Node{}
-	if err := r.Get(ctx, client.ObjectKey{Name: "k3s-adhar-node-1"}, late); err != nil {
-		t.Fatal(err)
-	}
-	late.Status.Addresses = append(late.Status.Addresses, corev1.NodeAddress{Type: corev1.NodeExternalIP, Address: "212.2.254.162"})
-	if err := r.Status().Update(ctx, late); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.reserveManagedControlPlaneNode(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Get(ctx, client.ObjectKey{Name: "k3s-adhar-node-1"}, late); err != nil {
-		t.Fatal(err)
-	}
-	if !hasControlPlaneTaint(late) {
-		t.Fatal("the node was not reserved on the pass after its public address appeared")
+	if spare, err := r.controlPlaneNodeToSpare(ctx); err != nil || spare != "" {
+		t.Errorf("the Cilium restart would spare %q (err %v); with a hosted control plane every agent needs it", spare, err)
 	}
 
 	b, err := os.ReadFile("controller.go")
@@ -179,28 +175,28 @@ func TestTheControlPlaneNodeIsReservedOnceItsPublicAddressAppears(t *testing.T) 
 	call := strings.Index(src, "r.reserveManagedControlPlaneNode(ctx)\n")
 	foundation := strings.Index(src, "// Install FOUNDATION packages only")
 	if call < 0 || foundation < 0 || call > foundation {
-		t.Error("Reconcile does not reserve the managed control-plane node on every pass before the foundation steps; a late public address leaves the k3s server unprotected")
+		t.Error("Reconcile does not reserve the managed control-plane node on every pass before the foundation steps")
 	}
 }
 
 // A NoSchedule taint does not move pods that already landed, so a reservation
-// that arrives after the foundation is installed protects nothing. On Civo
-// (2026-10-20) Argo CD, Gitea, Crossplane and Falco were scheduled onto the
-// k3s server's node two minutes before its public address appeared, and the
-// API server died four minutes later. Reconcile must WAIT for the node.
+// that arrives after the foundation is installed protects nothing (2026-10-20:
+// Argo CD, Gitea, Crossplane and Falco landed two minutes before one). Until
+// the nodes have registered, whether a k3s server is among them is unknown,
+// and Reconcile must WAIT.
 func TestNothingIsInstalledBeforeTheControlPlaneNodeIsReserved(t *testing.T) {
 	s := providedScheme(t)
 	ctx := context.Background()
 	platform := &v1alpha1.AdharPlatform{ObjectMeta: metav1.ObjectMeta{Name: "prod", Namespace: "adhar-system"}}
 	r := &AdharPlatformReconciler{
 		Client: fake.NewClientBuilder().WithScheme(s).WithStatusSubresource(platform).WithObjects(
-			platform, civoSpecCM("managed"), civoNode("k3s-adhar-node-1", ""), civoNode("k3s-adhar-node-2", ""),
+			platform, civoSpecCM("managed"),
 		).Build(),
 		Scheme: s,
 	}
 	pending, err := r.reserveManagedControlPlaneNode(ctx)
 	if err != nil || !pending {
-		t.Fatalf("no node has its public address yet: want pending, got pending=%t err=%v", pending, err)
+		t.Fatalf("no node has registered yet: want pending, got pending=%t err=%v", pending, err)
 	}
 	res, err := r.Reconcile(ctx, ctrlRequestFor(platform))
 	if err != nil {
@@ -217,7 +213,7 @@ func TestNothingIsInstalledBeforeTheControlPlaneNodeIsReserved(t *testing.T) {
 	// Once the wait is spent it proceeds rather than blocking forever.
 	r.reserveWaitStart = time.Now().Add(-controlPlaneReserveWait - time.Second)
 	if p, _ := r.reserveManagedControlPlaneNode(ctx); !p {
-		t.Fatal("still unidentified, so still pending")
+		t.Fatal("still no node, so still pending")
 	}
 
 	// A cluster whose control plane is hosted never waits.
@@ -240,7 +236,7 @@ func TestCiliumIsRestartedEverywhereButTheManagedControlPlaneNode(t *testing.T) 
 	sel := map[string]string{"k8s-app": "cilium"}
 	ds := foreignCiliumDaemonSet()
 	ds.Spec.Selector = &metav1.LabelSelector{MatchLabels: sel}
-	master := civoNode("k3s-node-1", "212.2.252.137")
+	master := k3sServer(civoNode("k3s-node-1", ""))
 	master.Spec.Taints = []corev1.Taint{{Key: controlPlaneTaintKey, Effect: corev1.TaintEffectNoSchedule}}
 	pod := func(name, node string) *corev1.Pod {
 		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: foreignCiliumNamespace, Labels: sel},

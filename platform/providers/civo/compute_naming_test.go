@@ -115,7 +115,7 @@ func TestCivoRetireDrainsTheRegisteredNodeName(t *testing.T) {
 // hostname) and names through the cluster's scheme; scale and retire do too;
 // teardown is by tag, never by name.
 func TestCivoComputePathsUseTheClustersNaming(t *testing.T) {
-	create := civoFunc(t, "compute.go", "createComputeCluster")
+	create := civoFunc(t, "compute.go", "buildComputeCluster")
 	for _, want := range []string{
 		"naming := computeNamingFor(name, existing)",
 		"isComputeMaster(&existing[i])",

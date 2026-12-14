@@ -68,8 +68,15 @@ const (
 // Gateway's `certificateRefs` name `adhar-cert` there — cert-manager writes it
 // into the namespace the Gateway lives in, and Cilium reads the TLS material
 // from the namespace named here.
+//
+// `enable-envoy-config` is what a Gateway is BUILT from: the operator renders
+// each Gateway as a CiliumEnvoyConfig and registers that CRD only with this key
+// on. Civo's Cilium has it off, so with Gateway API alone the operator logged
+// `no matches for kind "CiliumEnvoyConfig"` and the Gateway stayed "Waiting for
+// controller" (mum1, 2026-12-13).
 var ciliumGatewayAPIConfig = map[string]string{
 	"enable-gateway-api":              "true",
+	"enable-envoy-config":             "true",
 	"enable-gateway-api-secrets-sync": "true",
 	"gateway-api-secrets-namespace":   globals.AdharSystemNamespace,
 }
@@ -105,10 +112,17 @@ func (r *AdharPlatformReconciler) adoptForeignCilium(ctx context.Context, cilium
 		return fmt.Errorf("enabling Gateway API on the cluster's Cilium: %w", err)
 	}
 
+	// The key alone starts Gateway controllers the operator has no permission
+	// to run (cilium_foreign_gateway_rbac.go).
+	granted, err := r.grantGatewayAPIToForeignCilium(ctx, ciliumNamespace)
+	if err != nil {
+		return fmt.Errorf("granting Gateway API permissions to the cluster's Cilium: %w", err)
+	}
+
 	// Config and RBAC only take effect on a restart: the agent reads
 	// cilium-config at start-up, and a crash-looping agent has to be given the
 	// chance to come back now that its permissions exist again.
-	if repaired || configured {
+	if repaired || configured || granted {
 		if err := r.restartCilium(ctx, ciliumNamespace); err != nil {
 			return fmt.Errorf("restarting the cluster's Cilium: %w", err)
 		}
@@ -341,8 +355,9 @@ func (r *AdharPlatformReconciler) removePlatformCilium(ctx context.Context) ([]s
 }
 
 // controlPlaneNodeToSpare names the node whose Cilium agent must not be
-// restarted: the reserved control-plane node of a cluster whose managed control
-// plane shares our nodes (Civo k3s). Empty everywhere else.
+// restarted: the node a Civo managed cluster's k3s server runs on, when it
+// runs on one of ours. Empty everywhere else, including Civo clusters whose
+// control plane Civo hosts.
 func (r *AdharPlatformReconciler) controlPlaneNodeToSpare(ctx context.Context) (string, error) {
 	cm := &corev1.ConfigMap{}
 	key := client.ObjectKey{Name: globals.ClusterSpecConfigMapName, Namespace: globals.AdharSystemNamespace}
@@ -356,13 +371,11 @@ func (r *AdharPlatformReconciler) controlPlaneNodeToSpare(ctx context.Context) (
 	if err := r.List(ctx, nodes); err != nil {
 		return "", fmt.Errorf("listing nodes to find the control-plane node: %w", err)
 	}
-	for i := range nodes.Items {
-		if hasControlPlaneTaint(&nodes.Items[i]) {
-			return nodes.Items[i].Name, nil
-		}
-	}
-	if master := managedControlPlaneNode(nodes.Items); master != nil {
-		return master.Name, nil
+	// Only a node k3s runs its server on is spared; a node an older release
+	// tainted for holding the public address is an agent like the rest and
+	// needs the restart as much as they do.
+	if servers := k3sServerNodes(nodes.Items); len(servers) > 0 {
+		return servers[0].Name, nil
 	}
 	return "", nil
 }

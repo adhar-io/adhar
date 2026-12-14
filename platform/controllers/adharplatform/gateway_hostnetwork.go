@@ -37,6 +37,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -64,6 +66,16 @@ const (
 	// externalDNSTargetAnnotation overrides the addresses external-dns would
 	// otherwise read from the Gateway's status.
 	externalDNSTargetAnnotation = "external-dns.alpha.kubernetes.io/target"
+
+	// gatewayEdgeDNSFieldManager owns the target annotation, and ONLY it. The
+	// Gateway's manifest is applied under v1alpha1.FieldManager; applying the
+	// annotation alone under that same manager tells the API server that
+	// manager no longer wants the spec, and it removes it — which the API
+	// server refuses ("spec: Required value"). Every attempt failed that way,
+	// non-fatally, so no host-network cluster ever published a DNS record
+	// (Civo compute, mum1, 2026-12-14: the zone kept a previous cluster's
+	// addresses and every URL timed out).
+	gatewayEdgeDNSFieldManager = "adhar-edge-dns"
 )
 
 // gatewayPublicAddresses returns the edge addresses the CLI recorded at
@@ -106,11 +118,41 @@ func (r *AdharPlatformReconciler) ensureGatewayExternalDNSTarget(ctx context.Con
 	gw.SetAnnotations(map[string]string{externalDNSTargetAnnotation: strings.Join(addresses, ",")})
 
 	if err := r.Patch(ctx, gw, client.Apply,
-		client.FieldOwner(v1alpha1.FieldManager), client.ForceOwnership); err != nil {
+		client.FieldOwner(gatewayEdgeDNSFieldManager), client.ForceOwnership); err != nil {
 		return fmt.Errorf("annotating the Gateway with its public addresses: %w", err)
 	}
 	logger.Info("Platform edge addresses published through external-dns", "targets", addresses)
 	return nil
+}
+
+// reconcileGatewayEdgeDNS keeps the Gateway's external-dns target equal to the
+// edge addresses recorded in the cluster spec, on EVERY pass. The Gateway step
+// runs only until the Gateway is first Available, but the addresses change
+// after it: the autoscaler re-records them when it adds or removes a node
+// (platform/controllers/autoscaler/gateway_addresses.go), and a target that
+// still names a deleted node sends a share of every visitor to an address that
+// no longer answers. A no-op off host-network clusters, before the Gateway
+// exists, and when the target is already right.
+func (r *AdharPlatformReconciler) reconcileGatewayEdgeDNS(ctx context.Context) error {
+	if !r.gatewayHostNetworkRequired(ctx) {
+		return nil
+	}
+	addresses := r.gatewayPublicAddresses(ctx)
+	if len(addresses) == 0 {
+		return nil
+	}
+	gw := &unstructured.Unstructured{}
+	gw.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "Gateway"})
+	if err := r.Get(ctx, client.ObjectKey{Name: gatewayResourceName, Namespace: globals.AdharSystemNamespace}, gw); err != nil {
+		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			return nil
+		}
+		return err
+	}
+	if gw.GetAnnotations()[externalDNSTargetAnnotation] == strings.Join(addresses, ",") {
+		return nil
+	}
+	return r.ensureGatewayExternalDNSTarget(ctx, addresses)
 }
 
 // ensureGatewayHostNetworkShim creates the Service (and its EndpointSlice) that

@@ -34,6 +34,10 @@ import (
 // Cilium operator.
 const gatewayClassConfigCRDName = "ciliumgatewayclassconfigs.cilium.io"
 
+// gatewayClassConfigName is the CiliumGatewayClassConfig both gateway manifests
+// declare and the GatewayClass's parametersRef names.
+const gatewayClassConfigName = "adhar-gateway-config"
+
 //go:embed resources/gateway-api
 //go:embed resources/gateway
 var gatewayFS embed.FS
@@ -171,6 +175,19 @@ func (r *AdharPlatformReconciler) ReconcileGateway(ctx context.Context, req ctrl
 	if err := r.applyManifest(ctx, manifestBytes, resource, "Gateway"); err != nil {
 		return ctrl.Result{}, fmt.Errorf("applying gateway manifest: %w", err)
 	}
+	// applyManifest SKIPS an object whose CRD is not registered yet, and
+	// CiliumGatewayClassConfig's is registered by the Cilium operator only once
+	// Gateway API is on. Without the object the GatewayClass is rejected
+	// (InvalidParameters) and the Gateway is never Programmed; marking it
+	// Available anyway meant nothing ever applied it again. On Civo's own Cilium,
+	// adopted with Gateway API off, that left every platform URL dead for
+	// twelve hours (mum1, 2026-12-12). Not Available until it has landed.
+	if landed, err := r.gatewayClassConfigLanded(ctx); err != nil {
+		return ctrl.Result{}, err
+	} else if !landed {
+		logger.Info("CiliumGatewayClassConfig has not landed (its CRD is not registered yet); the Gateway is re-applied on the next pass")
+		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+	}
 
 	// Kind only: Cilium creates the gateway Service asynchronously once the
 	// Gateway is accepted. Pin its node ports so the Kind host port-mapping
@@ -252,6 +269,22 @@ func (r *AdharPlatformReconciler) waitForGatewayClassConfigCRD(ctx context.Conte
 		time.Sleep(2 * time.Second)
 	}
 	return fmt.Errorf("CRD %s not Established within timeout", gatewayClassConfigCRDName)
+}
+
+// gatewayClassConfigLanded reports whether the platform's CiliumGatewayClassConfig
+// exists. Its kind not existing yet (NoMatch) is "not landed", not an error.
+func (r *AdharPlatformReconciler) gatewayClassConfigLanded(ctx context.Context) (bool, error) {
+	cfg := &unstructured.Unstructured{}
+	cfg.SetGroupVersionKind(schema.GroupVersionKind{Group: "cilium.io", Version: "v2alpha1", Kind: "CiliumGatewayClassConfig"})
+	err := r.Get(ctx, types.NamespacedName{Name: gatewayClassConfigName, Namespace: globals.AdharSystemNamespace}, cfg)
+	switch {
+	case err == nil:
+		return true, nil
+	case apierrors.IsNotFound(err) || meta.IsNoMatchError(err):
+		return false, nil
+	default:
+		return false, fmt.Errorf("reading CiliumGatewayClassConfig %s: %w", gatewayClassConfigName, err)
+	}
 }
 
 // crdEstablished reports whether a CustomResourceDefinition (as unstructured)

@@ -182,12 +182,16 @@ var modelClouds = map[string]modelCloud{
 	// GPU slugs nor a GPU quota API. an.g1.l40s.kube.x1 is from Civo's own
 	// tutorial; g4g.kube.small (A100 80GB) is UNVERIFIED, so it is never picked
 	// without gpuMachineType. Compute-mode GPU instance slugs: none found.
-	// CPU: g4c.kube.large is 64 GB (the repo's Civo size table); compute mode
-	// has no verified 64 GB instance size, so g3.2xlarge (32 GB) — too small
-	// for a 35B model, and PlanModelPool says so.
+	// CPU: g4m.kube.large, 8 vCPU / 64 GB (memory-optimised; the same shape as
+	// DigitalOcean's m-8vcpu-64gb). It was g4c.kube.large, 32 vCPU / 64 GB: the
+	// models served on it used ~1m of CPU while it took 32 of a 70-core account
+	// quota, which left room for only three workers, and the platform sat with
+	// 110 pods Pending for memory (mum1, 2026-12-12). Compute mode has no
+	// verified 64 GB instance size, so g3.2xlarge (32 GB) — too small for a 35B
+	// model, and PlanModelPool says so.
 	"civo": {
 		CPU:        ModelMachine{Type: "g3.2xlarge", VCPU: 8, MemoryGiB: 32, Verified: true},
-		ManagedCPU: ModelMachine{Type: "g4c.kube.large", VCPU: 32, MemoryGiB: 64, Verified: true},
+		ManagedCPU: ModelMachine{Type: "g4m.kube.large", VCPU: 8, MemoryGiB: 64, Verified: true},
 		ManagedGPUs: []ModelMachine{
 			{Type: "an.g1.l40s.kube.x1", VCPU: 12, MemoryGiB: 96, GPUs: 1, GPUMemoryGiB: 48, GPUModel: "L40S-48GB", Quota: "Civo GPU quota (support request)", Verified: true},
 			{Type: "g4g.kube.small", VCPU: 12, MemoryGiB: 96, GPUs: 1, GPUMemoryGiB: 80, GPUModel: "A100-80GB", Quota: "Civo GPU quota (support request)", Verified: false},

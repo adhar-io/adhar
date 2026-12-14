@@ -37,15 +37,10 @@ const civoAPIURL = "https://api.civo.com"
 func (p *Provider) cloudIntegrationSteps(clusterName, clusterID string) []provider.IntegrationStep {
 	return append([]provider.IntegrationStep{
 		provider.StepEnsureGit(),
-		provider.StepSecret("Civo API access for CCM/CSI", "kube-system", "civo-api-access", map[string]string{
-			// p.token, NOT p.config.Token: see the Provider.token comment — the
-			// latter is empty whenever the token came from the environment or a file.
-			"api-key":    p.token,
-			"api-url":    civoAPIURL,
-			"region":     p.config.Region,
-			"cluster-id": clusterID,
-			"namespace":  "kube-system",
-		}),
+		// No kube-system/civo-api-access Secret either. It existed for the CCM
+		// and CSI below; with neither installed nothing read it, and it left the
+		// ACCOUNT-WIDE Civo API token in the cluster, created once and never
+		// rotated, for anyone who can read kube-system Secrets.
 		// NO cloud-controller-manager, and no Civo block-storage CSI, in compute
 		// mode. Both resolve CIVO_CLUSTER_ID against Civo's MANAGED Kubernetes API,
 		// and a self-managed kubeadm cluster on plain instances has no such object:
