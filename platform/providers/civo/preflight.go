@@ -30,6 +30,8 @@ func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []pro
 		Detail: "the Civo API answered with this token"}}
 
 	checks = append(checks, p.placementChecks(spec)...)
+	checks = append(checks, p.managedControlPlaneChecks(spec)...)
+	checks = append(checks, p.ignoredConfigChecks()...)
 
 	size := p.fullSize(spec)
 	if len(size.unknown) > 0 {
@@ -44,6 +46,47 @@ func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []pro
 		return append(checks, c)
 	}
 	return append(checks, size.checks(q)...)
+}
+
+// managedControlPlaneChecks says, before anything bills, what a managed Civo
+// cluster cannot give this platform. Civo HOSTS the k3s server: it runs on
+// none of the cluster's nodes, its size cannot be chosen, and there is no HA
+// option. A request for an HA control plane is refused (it would otherwise be
+// silently ignored), and every managed run is warned: that control plane froze
+// in 7 of 7 full-profile bring-ups during the bulk CRD apply (2026-12-14),
+// while the same platform on `clusterMode: compute` came up healthy.
+func (p *Provider) managedControlPlaneChecks(spec *types.ClusterSpec) []provider.Check {
+	if p.config == nil || !provider.ClusterModeIsManaged(p.config.ClusterMode) {
+		return nil
+	}
+	if spec != nil && (spec.ControlPlane.HighAvailability || spec.ControlPlane.Replicas > 1) {
+		return []provider.Check{{Name: "Civo control plane", Status: provider.CheckFail,
+			Detail: "a highly available control plane was requested, and managed Civo has none: Civo hosts a single k3s server whose size cannot be chosen",
+			Fix:    "set `clusterMode: compute` (one kubeadm control plane on an instance you size), or drop `highAvailability` / control-plane replicas"}}
+	}
+	return []provider.Check{{Name: "Civo control plane", Status: provider.CheckWarn,
+		Detail: "managed Civo hosts the k3s server off the cluster, at a size you cannot choose; it froze in 7 of 7 full-profile bring-ups",
+		Fix:    "use `clusterMode: compute` for the platform's own cluster; keep managed for thin workload clusters"}}
+}
+
+// ignoredConfigChecks names every configuration key that was given and that
+// this provider does not act on — in managed mode the compute-only
+// firewall_rules too (Civo builds a managed cluster's firewall). Parsed and
+// silently dropped, each of them read as applied.
+func (p *Provider) ignoredConfigChecks() []provider.Check {
+	if p.config == nil {
+		return nil
+	}
+	ignored := append([]string{}, p.config.ignored...)
+	if provider.ClusterModeIsManaged(p.config.ClusterMode) && len(p.config.FirewallRules) > 0 {
+		ignored = append(ignored, "firewall_rules (Civo builds a managed cluster's firewall; they apply in compute mode)")
+	}
+	if len(ignored) == 0 {
+		return nil
+	}
+	return []provider.Check{{Name: "Civo configuration", Status: provider.CheckWarn,
+		Detail: "not applied: " + strings.Join(ignored, "; "),
+		Fix:    "remove these keys from the Civo provider's config, or use the setting each one names"}}
 }
 
 const civoQuotaRaise = "Ask Civo to raise the account quota (Settings → Quota → request an increase); it is reviewed by support, not instant."

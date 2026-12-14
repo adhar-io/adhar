@@ -146,6 +146,17 @@ func renderCompositionSteps(t *testing.T, req map[string]any, parts ...string) [
 			b, _ := yaml.Marshal(v)
 			return strings.TrimSuffix(string(b), "\n")
 		}
+		funcs["getExtraResources"] = func(r map[string]any, name string) []any {
+			for _, key := range []string{"requiredResources", "extraResources"} {
+				if m, ok := r[key].(map[string]any); ok {
+					if rs, ok := m[name].(map[string]any); ok {
+						items, _ := rs["items"].([]any)
+						return items
+					}
+				}
+			}
+			return nil
+		}
 		tpl, err := template.New(s.Step).Funcs(funcs).Parse(s.Input.Inline.Template)
 		if err != nil {
 			t.Fatalf("%s step %s does not parse: %v", strings.Join(parts, "/"), s.Step, err)
@@ -311,13 +322,32 @@ func TestNoNamespacedManagedResourceNamesAConnectionSecretNamespace(t *testing.T
 	}
 }
 
+// insideObjectManifest reports whether a line at the given indent sits inside
+// an Object's `manifest:` — the embedded object, not the managed resource. A
+// cluster-scoped legacy MR wrapped in an Object (provider-civo's
+// CivoKubernetes) may and must name the namespace its Secret goes to.
+func insideObjectManifest(before []string, at int) bool {
+	for i := len(before) - 1; i >= 0; i-- {
+		l := before[i]
+		ind := len(l) - len(strings.TrimLeft(l, " "))
+		if strings.TrimSpace(l) == "" || ind >= at {
+			continue
+		}
+		if strings.TrimSpace(l) == "manifest:" {
+			return true
+		}
+		at = ind
+	}
+	return false
+}
+
 // connectionSecretRefNamesANamespace reports whether a writeConnectionSecretToRef
 // block in doc carries a namespace key.
 func connectionSecretRefNamesANamespace(doc string) bool {
 	lines := strings.Split(doc, "\n")
 	indent := func(l string) int { return len(l) - len(strings.TrimLeft(l, " ")) }
 	for i, l := range lines {
-		if strings.TrimSpace(l) != "writeConnectionSecretToRef:" {
+		if strings.TrimSpace(l) != "writeConnectionSecretToRef:" || insideObjectManifest(lines[:i], indent(l)) {
 			continue
 		}
 		for _, next := range lines[i+1:] {

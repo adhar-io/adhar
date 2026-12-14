@@ -1,0 +1,11 @@
+# What provider-civo publishes once the cluster is up: the kubeconfig Secret
+# named by the XR's writeConnectionSecretToRef (a fake kubeconfig; key
+# "kubeconfig"). The register-argocd step reads it back as a required resource.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: payments-lon-kubeconfig
+  namespace: adhar-system
+type: Opaque
+data:
+  kubeconfig: YXBpVmVyc2lvbjogdjEKa2luZDogQ29uZmlnCmNsdXN0ZXJzOgogIC0gbmFtZTogcGF5bWVudHMtbG9uCiAgICBjbHVzdGVyOgogICAgICBzZXJ2ZXI6IGh0dHBzOi8vNzQuMjIwLjEuMjo2NDQzCiAgICAgIGNlcnRpZmljYXRlLWF1dGhvcml0eS1kYXRhOiBRMEV0UkVGVVFRPT0KdXNlcnM6CiAgLSBuYW1lOiBwYXltZW50cy1sb24KICAgIHVzZXI6CiAgICAgIGNsaWVudC1jZXJ0aWZpY2F0ZS1kYXRhOiBRMFZTVkE9PQogICAgICBjbGllbnQta2V5LWRhdGE6IFMwVloKY29udGV4dHM6CiAgLSBuYW1lOiBwYXltZW50cy1sb24KICAgIGNvbnRleHQ6IHtjbHVzdGVyOiBwYXltZW50cy1sb24sIHVzZXI6IHBheW1lbnRzLWxvbn0KY3VycmVudC1jb250ZXh0OiBwYXltZW50cy1sb24K

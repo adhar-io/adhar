@@ -91,8 +91,11 @@ namespaced DO APIs are `v1alpha1`, not `v1beta1`) with a
 `ClusterProviderConfig` named **`default`**. Its credential secret value must be
 a JSON object (`{"token": "..."}`) — the provider unmarshals it straight into
 the Terraform provider configuration. Civo's community provider (v0.x) still has
-no namespaced MRs, so its composition remains legacy cluster-scoped against the
-plain `ProviderConfig` (`civo`).
+no namespaced MRs, and a namespaced XR may not compose a cluster-scoped kind, so
+`compositions/cluster/civo-k3s.yaml` composes its `CivoKubernetes` — and a
+per-cluster legacy `ProviderConfig` carrying that cluster's region, since
+provider-civo takes the region from the ProviderConfig — each inside a
+provider-kubernetes `Object`.
 
 ### KCL providerConfigRef pattern
 

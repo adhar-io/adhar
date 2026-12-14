@@ -2,11 +2,9 @@ package civo
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -14,10 +12,10 @@ import (
 	"github.com/civo/civogo"
 
 	"adhar-io/adhar/globals"
+	"adhar-io/adhar/platform/config"
 	provider "adhar-io/adhar/platform/providers"
 	"adhar-io/adhar/platform/types"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -92,7 +90,8 @@ func parseProviderConfig(config map[string]interface{}) (*Config, error) {
 		}
 		if diskImage, ok := configSection["disk_image"].(string); ok {
 			civoConfig.DiskImage = diskImage
-
+			// Never read (see ComputeImage below); said so, not ignored.
+			civoConfig.ignored = append(civoConfig.ignored, "disk_image (compute mode reads `image`; managed nodes use Civo's image)")
 		}
 		// Read as any scalar: YAML decodes `default_node_count: 3` as an int,
 		// and the float64-only assertion silently dropped every value a
@@ -117,6 +116,7 @@ func parseProviderConfig(config map[string]interface{}) (*Config, error) {
 		}
 		if reuseNetwork, ok := configSection["reuse_existing_network"].(bool); ok {
 			civoConfig.ReuseExistingNetwork = reuseNetwork
+			civoConfig.ignored = append(civoConfig.ignored, "reuse_existing_network (a compute cluster always reuses its own network by label; name another with network_id)")
 		}
 
 		// SSH configuration
@@ -125,6 +125,9 @@ func parseProviderConfig(config map[string]interface{}) (*Config, error) {
 				if keyStr, ok := key.(string); ok {
 					civoConfig.SSHKeyIDs = append(civoConfig.SSHKeyIDs, keyStr)
 				}
+			}
+			if len(civoConfig.SSHKeyIDs) > 0 {
+				civoConfig.ignored = append(civoConfig.ignored, "ssh_key_ids (Civo gives an instance ONE key, and compute mode registers the cluster's own: the key adhar drives kubeadm with)")
 			}
 		}
 
@@ -228,7 +231,10 @@ type Config struct {
 	ReuseExistingNetwork bool                 `json:"reuseExistingNetwork,omitempty"`
 	SSHKeyIDs            []string             `json:"sshKeyIds,omitempty"`
 	FirewallRules        []FirewallRuleConfig `json:"firewallRules,omitempty"`
-	Tags                 []string             `json:"tags,omitempty"`
+	// ignored names the configuration keys that were given and that this
+	// provider does not act on, for the preflight to say so (ignoredChecks).
+	ignored []string
+	Tags    []string `json:"tags,omitempty"`
 
 	// PurgeOrphanedVolumes extends teardown to unattached pvc-* volumes that no
 	// other cluster claims. Off by default and never inferred: an unattached CSI
@@ -314,9 +320,6 @@ func NewProvider(config *Config) (*Provider, error) {
 	}
 	// No Size default here any more: it was g4s.kube.medium (2 vCPU) for the
 	// control plane and every worker in both modes. Sizes resolve per role.
-	if config.DiskImage == "" {
-		config.DiskImage = "ubuntu-24.04"
-	}
 	if config.DefaultNodeCount == 0 {
 		config.DefaultNodeCount = 3
 	}
@@ -451,15 +454,8 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		return nil, fmt.Errorf("Civo cluster %s did not become ready: %w", spec.Name, err)
 	}
 
-	if ready.KubeConfig != "" {
-		if err := p.saveKubeconfig(spec.Name, ready.KubeConfig); err != nil {
-			log.Printf("Warning: failed to save kubeconfig: %v", err)
-		}
-	}
-
 	cluster := p.civoToCluster(ready)
 	p.clusters[cluster.ID] = cluster
-	p.saveClustersToCache()
 
 	return cluster, nil
 }
@@ -654,25 +650,11 @@ func (c *Config) scaleWorkerSize(nodeGroup, membersSize string) string {
 func (p *Provider) buildCivoPools(spec *types.ClusterSpec) []civogo.KubernetesClusterPoolConfig {
 	var pools []civogo.KubernetesClusterPoolConfig
 	for _, ng := range spec.NodeGroups {
-		size := p.config.workerSize(ng.InstanceType, "", true)
-		count := ng.Replicas
-		if count <= 0 {
-			count = 1
-		}
-		// The group's taints too: without them a Civo pool built for the batch
-		// node pool (design 0025 D14) carried the pool's label but not its
-		// NoSchedule taint, so every general pod could land there.
-		var taints []corev1.Taint
-		for _, t := range ng.Taints {
-			taints = append(taints, corev1.Taint{Key: t.Key, Value: t.Value, Effect: corev1.TaintEffect(t.Effect)})
-		}
-		pools = append(pools, civogo.KubernetesClusterPoolConfig{
-			Region: p.config.Region,
-			Count:  count,
-			Size:   size,
-			Labels: ng.Labels,
-			Taints: taints,
-		})
+		// The group's taints too (civoPoolConfigFor): without them a Civo pool
+		// built for the batch node pool (design 0025 D14) carried the pool's
+		// label but not its NoSchedule taint, so every general pod could land
+		// there.
+		pools = append(pools, p.civoPoolConfigFor(ng))
 	}
 	if len(pools) == 0 {
 		pools = append(pools, civogo.KubernetesClusterPoolConfig{
@@ -769,27 +751,6 @@ func (p *Provider) civoToCluster(c *civogo.KubernetesCluster) *types.Cluster {
 		},
 	}
 }
-func (p *Provider) saveKubeconfig(clusterName, kubeconfig string) error {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("could not get user home directory: %w", err)
-	}
-
-	kubeDir := filepath.Join(homeDir, ".kube")
-	if err := os.MkdirAll(kubeDir, 0755); err != nil {
-		return fmt.Errorf("could not create .kube directory: %w", err)
-	}
-
-	configPath := filepath.Join(kubeDir, fmt.Sprintf("adhar-%s-config", clusterName))
-	err = os.WriteFile(configPath, []byte(kubeconfig), 0600)
-	if err != nil {
-		return fmt.Errorf("could not write kubeconfig to file: %w", err)
-	}
-
-	log.Printf("Kubeconfig saved to %s", configPath)
-	log.Printf("You can now use the cluster with: export KUBECONFIG=%s", configPath)
-	return nil
-}
 
 // civoDeletePollInterval is how often a teardown re-reads what it deleted.
 var civoDeletePollInterval = 15 * time.Second
@@ -864,7 +825,6 @@ func (p *Provider) DeleteCluster(ctx context.Context, clusterID string) error {
 
 	delete(p.clusters, clusterID)
 	delete(p.resourceTrackers, clusterID)
-	p.clearClustersFromCache(clusterID)
 
 	log.Printf("Successfully deleted Civo cluster %s", clusterID)
 	return nil
@@ -939,6 +899,12 @@ func (p *Provider) GetKubeconfig(ctx context.Context, clusterID string) (string,
 // UpdateCluster renames a managed Civo Kubernetes cluster. Version upgrades are
 // handled via UpgradeCluster and node scaling via the node-group methods.
 func (p *Provider) UpdateCluster(ctx context.Context, clusterID string, spec *types.ClusterSpec) error {
+	// A compute cluster is instances named for it, with no cluster object to
+	// rename; it changed by going down the MANAGED path and failing to find a
+	// Kubernetes cluster of that name.
+	if p.isComputeCluster(clusterID) {
+		return fmt.Errorf("compute cluster %s has no updatable cluster object: change workers with `adhar cluster scale`, the version with `adhar cluster upgrade`", computeClusterName(clusterID))
+	}
 	id, err := p.resolveCivoClusterID(clusterID)
 	if err != nil {
 		return err
@@ -971,6 +937,7 @@ func (p *Provider) GetCluster(ctx context.Context, clusterID string) (*types.Clu
 			return nil, fmt.Errorf("compute cluster %s not found", name)
 		}
 		cluster := p.computeClusterFromInstances(name, instances)
+		cluster.Version = computeClusterVersion(name, instances)
 		p.clusters[cluster.ID] = cluster
 		return cluster, nil
 	}
@@ -1024,36 +991,13 @@ func (p *Provider) validateClusterSpec(spec *types.ClusterSpec) error {
 	if spec.Name == "" {
 		return fmt.Errorf("cluster name is required")
 	}
+	// The managed path only (compute refuses HA in buildComputeCluster): Civo
+	// hosts one k3s server and offers no HA control plane, so asking for one
+	// is refused rather than ignored (managedControlPlaneChecks says so first).
+	if spec.ControlPlane.HighAvailability || spec.ControlPlane.Replicas > 1 {
+		return fmt.Errorf("managed Civo has no highly available control plane (Civo hosts a single k3s server); use clusterMode: compute or drop highAvailability")
+	}
 	return nil
-}
-
-func (p *Provider) saveClustersToCache() {
-	cacheFile := fmt.Sprintf("/tmp/adhar-civo-clusters-%s.json", p.config.Region)
-	var clusters []*types.Cluster
-	for _, cluster := range p.clusters {
-		clusters = append(clusters, cluster)
-	}
-	if data, err := json.Marshal(clusters); err == nil {
-		os.WriteFile(cacheFile, data, 0644)
-	}
-}
-
-func (p *Provider) clearClustersFromCache(clusterID string) {
-	cacheFile := fmt.Sprintf("/tmp/adhar-civo-clusters-%s.json", p.config.Region)
-	if data, err := os.ReadFile(cacheFile); err == nil {
-		var cachedClusters []*types.Cluster
-		if json.Unmarshal(data, &cachedClusters) == nil {
-			var updatedClusters []*types.Cluster
-			for _, c := range cachedClusters {
-				if c.ID != clusterID {
-					updatedClusters = append(updatedClusters, c)
-				}
-			}
-			if updatedData, err := json.Marshal(updatedClusters); err == nil {
-				os.WriteFile(cacheFile, updatedData, 0644)
-			}
-		}
-	}
 }
 
 // civoPoolToNodeGroup maps a Civo pool to the provider-agnostic NodeGroup.
@@ -1069,43 +1013,49 @@ func civoPoolToNodeGroup(pool *civogo.KubernetesPool) *types.NodeGroup {
 	}
 }
 
-// AddNodeGroup adds a node pool to a managed Civo Kubernetes cluster.
+// AddNodeGroup adds a node group: workers named for the group on a compute
+// cluster (nodegroups.go), a pool on a managed one.
 func (p *Provider) AddNodeGroup(ctx context.Context, clusterID string, spec *types.NodeGroupSpec) (*types.NodeGroup, error) {
+	if p.isComputeCluster(clusterID) {
+		return p.computeAddNodeGroup(ctx, clusterID, spec)
+	}
 	id, err := p.resolveCivoClusterID(clusterID)
 	if err != nil {
 		return nil, err
 	}
 
-	size := p.config.workerSize(spec.InstanceType, "", true)
-	count := spec.Replicas
-	if count <= 0 {
-		count = 1
+	// A dedicated group carries its node-pool label, or no later call could
+	// find the pool by the name it was added under.
+	ng := *spec
+	if ng.Name != "" && ng.Name != config.PrimaryNodeGroupName && ng.Labels[globals.BatchNodePoolLabel] == "" {
+		labels := map[string]string{globals.BatchNodePoolLabel: ng.Name}
+		for k, v := range spec.Labels {
+			labels[k] = v
+		}
+		ng.Labels = labels
 	}
-
-	poolConfig := &civogo.KubernetesClusterPoolConfig{
-		Region: p.config.Region,
-		Count:  count,
-		Size:   size,
-		Labels: spec.Labels,
-	}
-
-	if _, err := p.client.CreateKubernetesClusterPool(id, poolConfig); err != nil {
+	poolConfig := p.civoPoolConfigFor(ng)
+	if _, err := p.client.CreateKubernetesClusterPool(id, &poolConfig); err != nil {
 		return nil, fmt.Errorf("failed to add node pool to Civo cluster %s: %w", id, err)
 	}
 
 	return &types.NodeGroup{
 		Name:         spec.Name,
-		Replicas:     count,
-		InstanceType: size,
+		Replicas:     poolConfig.Count,
+		InstanceType: poolConfig.Size,
 		Status:       types.NodeGroupStatusCreating,
-		Labels:       spec.Labels,
+		Labels:       ng.Labels,
 		CreatedAt:    time.Now(),
 		UpdatedAt:    time.Now(),
 	}, nil
 }
 
-// RemoveNodeGroup deletes a managed Civo cluster's pool, by node-group name or pool ID.
+// RemoveNodeGroup deletes a node group: a compute group is scaled to zero
+// (each node drained, then its instance deleted); a managed pool is deleted.
 func (p *Provider) RemoveNodeGroup(ctx context.Context, clusterID, nodeGroupName string) error {
+	if p.isComputeCluster(clusterID) {
+		return p.scaleComputeWorkers(ctx, clusterID, nodeGroupName, 0)
+	}
 	id, err := p.resolveCivoClusterID(clusterID)
 	if err != nil {
 		return err
@@ -1155,6 +1105,9 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID, nodeGroupName 
 
 // GetNodeGroup retrieves a managed cluster's Civo pool by node-group name or pool ID.
 func (p *Provider) GetNodeGroup(ctx context.Context, clusterID, nodeGroupName string) (*types.NodeGroup, error) {
+	if p.isComputeCluster(clusterID) {
+		return p.computeGetNodeGroup(clusterID, nodeGroupName)
+	}
 	id, err := p.resolveCivoClusterID(clusterID)
 	if err != nil {
 		return nil, err
@@ -1163,11 +1116,20 @@ func (p *Provider) GetNodeGroup(ctx context.Context, clusterID, nodeGroupName st
 	if err != nil {
 		return nil, fmt.Errorf("failed to get node pool %s from Civo cluster %s: %w", nodeGroupName, id, err)
 	}
-	return civoPoolToNodeGroup(pool), nil
+	ng := civoPoolToNodeGroup(pool)
+	if nodeGroupName != "" {
+		ng.Name = nodeGroupName
+	}
+	return ng, nil
 }
 
-// ListNodeGroups lists all node pools for a managed Civo Kubernetes cluster.
+// ListNodeGroups lists a cluster's node groups: worker instances grouped by
+// name on a compute cluster, pools named as the scale path names them on a
+// managed one.
 func (p *Provider) ListNodeGroups(ctx context.Context, clusterID string) ([]*types.NodeGroup, error) {
+	if p.isComputeCluster(clusterID) {
+		return p.computeListNodeGroups(clusterID)
+	}
 	id, err := p.resolveCivoClusterID(clusterID)
 	if err != nil {
 		return nil, err
@@ -1178,43 +1140,47 @@ func (p *Provider) ListNodeGroups(ctx context.Context, clusterID string) ([]*typ
 	}
 	var groups []*types.NodeGroup
 	for i := range pools {
-		groups = append(groups, civoPoolToNodeGroup(&pools[i]))
+		ng := civoPoolToNodeGroup(&pools[i])
+		ng.Name = managedNodeGroupName(pools, i)
+		groups = append(groups, ng)
 	}
 	return groups, nil
 }
-func (p *Provider) CreateVPC(ctx context.Context, spec *types.VPCSpec) (*types.VPC, error) {
-	return nil, fmt.Errorf("not implemented")
+
+// nodeLocalClaims lists the claims on node-local volumes (a variable so tests
+// need no cluster).
+var nodeLocalClaims = provider.NodeLocalClaims
+
+// warnNodeLocalDataBeforeManagedUpgrade says, before a managed upgrade starts,
+// which data lives on the nodes' own disks. On managed Civo the platform's
+// default StorageClass is node-local (an account holds 40 volumes and the
+// platform asks for ~90 claims), and whether Civo's upgrade replaces nodes or
+// upgrades them in place is undocumented and unverified: if it replaces them,
+// those volumes go with them. It does not refuse — every managed cluster has
+// such volumes, so refusing would forbid every upgrade — it names them, so
+// the operator takes `adhar backup` first. A cluster that cannot be asked is
+// said to be unchecked, never assumed clean.
+func warnNodeLocalDataBeforeManagedUpgrade(ctx context.Context, clusterID, kubeconfig string) {
+	if kubeconfig == "" {
+		log.Printf("WARNING: could not check Civo cluster %s for node-local volumes (no kubeconfig); if Civo replaces nodes during the upgrade, data on their disks is lost — run `adhar backup` first", clusterID)
+		return
+	}
+	claims, err := nodeLocalClaims(ctx, kubeconfig)
+	if err != nil {
+		log.Printf("WARNING: could not check Civo cluster %s for node-local volumes (%v); if Civo replaces nodes during the upgrade, data on their disks is lost — run `adhar backup` first", clusterID, err)
+		return
+	}
+	if len(claims) == 0 {
+		return
+	}
+	shown := claims
+	if len(shown) > 8 {
+		shown = shown[:8]
+	}
+	log.Printf("WARNING: %d claim(s) on Civo cluster %s live on node-local volumes (%s%s). Civo does not document whether its upgrade replaces nodes; if it does, that data is lost. Run `adhar backup` first.",
+		len(claims), clusterID, strings.Join(shown, ", "), map[bool]string{true: ", …", false: ""}[len(claims) > len(shown)])
 }
-func (p *Provider) DeleteVPC(ctx context.Context, vpcID string) error {
-	return fmt.Errorf("not implemented")
-}
-func (p *Provider) GetVPC(ctx context.Context, vpcID string) (*types.VPC, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) ListVPCs(ctx context.Context) ([]*types.VPC, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) CreateLoadBalancer(ctx context.Context, spec *types.LoadBalancerSpec) (*types.LoadBalancer, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) DeleteLoadBalancer(ctx context.Context, lbID string) error {
-	return fmt.Errorf("not implemented")
-}
-func (p *Provider) GetLoadBalancer(ctx context.Context, lbID string) (*types.LoadBalancer, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) ListLoadBalancers(ctx context.Context) ([]*types.LoadBalancer, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) CreateStorage(ctx context.Context, spec *types.StorageSpec) (*types.Storage, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) DeleteStorage(ctx context.Context, storageID string) error {
-	return fmt.Errorf("not implemented")
-}
-func (p *Provider) GetStorage(ctx context.Context, storageID string) (*types.Storage, error) {
-	return nil, fmt.Errorf("not implemented")
-}
+
 func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version string) error {
 	if p.isComputeCluster(clusterID) {
 		return p.upgradeComputeCluster(ctx, clusterID, version)
@@ -1240,6 +1206,7 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 		log.Printf("Civo cluster %s already runs %s", id, targetVersion)
 		return nil
 	}
+	warnNodeLocalDataBeforeManagedUpgrade(ctx, id, current.KubeConfig)
 
 	updateConfig := &civogo.KubernetesClusterConfig{
 		KubernetesVersion: targetVersion,
@@ -1252,10 +1219,4 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 	p.clusters[clusterID] = p.civoToCluster(updated)
 	log.Printf("Successfully initiated upgrade of Civo cluster %s to version %s", id, targetVersion)
 	return nil
-}
-func (p *Provider) BackupCluster(ctx context.Context, clusterID string) (*types.Backup, error) {
-	return nil, fmt.Errorf("not implemented")
-}
-func (p *Provider) RestoreCluster(ctx context.Context, backupID string, targetClusterID string) error {
-	return fmt.Errorf("not implemented")
 }

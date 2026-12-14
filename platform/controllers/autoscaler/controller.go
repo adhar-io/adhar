@@ -658,27 +658,10 @@ func (r *Reconciler) nodeLocalVolumes(ctx context.Context) (map[string]string, e
 	return NodeLocalVolumesOf(pvs.Items), nil
 }
 
-// NodeLocalVolumesOf is nodeLocalVolumes over a PV list (pure, for tests).
+// NodeLocalVolumesOf is nodeLocalVolumes over a PV list (pure, for tests);
+// the definition is shared with the providers' upgrade guards.
 func NodeLocalVolumesOf(pvs []corev1.PersistentVolume) map[string]string {
-	out := map[string]string{}
-	for _, pv := range pvs {
-		if pv.Status.Phase != corev1.VolumeBound || pv.Spec.ClaimRef == nil || pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
-			continue
-		}
-		claim := pv.Spec.ClaimRef.Namespace + "/" + pv.Spec.ClaimRef.Name
-		for _, term := range pv.Spec.NodeAffinity.Required.NodeSelectorTerms {
-			for _, e := range term.MatchExpressions {
-				if e.Key == corev1.LabelHostname && e.Operator == corev1.NodeSelectorOpIn {
-					for _, node := range e.Values {
-						if _, seen := out[node]; !seen {
-							out[node] = claim
-						}
-					}
-				}
-			}
-		}
-	}
-	return out
+	return pfactory.NodeLocalVolumes(pvs)
 }
 
 // readWriteOnceClaims indexes the PVCs whose access mode ties them to one

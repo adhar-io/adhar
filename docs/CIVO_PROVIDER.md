@@ -1,26 +1,25 @@
 # Civo provider
 
-Adhar on Civo: Civo's managed k3s (the shipped mode), or instances bootstrapped
-with kubeadm — the same code path that is live-verified on DigitalOcean. Civo is
-the closest analogue to DigitalOcean in this repository — small, flat API, cheap
-instances.
+Adhar on Civo: kubeadm on Civo instances (`clusterMode: compute`, the shipped
+mode), or Civo's managed k3s for thin workload clusters. Civo is the closest
+analogue to DigitalOcean in this repository — small, flat API, cheap instances.
 
-> **Status: partial live runs, no complete one.** Compute mode reached Cilium,
-> the Gateway, Argo CD and Gitea on `mum1` (2026-10-02) — six provider defects
-> were fixed to get there — but that run predates the host-network edge
-> ([§4.1](#41-the-edge-in-compute-mode-host-network-gateway)), which is built and
-> unit-tested, not live-verified. Managed k3s runs (2026-10-09 to 2026-10-20)
-> created clusters with Cilium as their CNI, then lost the k3s API server a few
-> minutes into the GitOps phase with the node still answering ping; the fixes
-> (reserving the k3s server node before anything installs, sparing it the
-> Cilium restart) are not yet live-verified. See
+> **Status: compute mode is live-verified.** On `mum1` (2026-12-14, a
+> g3.2xlarge control plane + 3 × g3.2xlarge workers, kubeadm 1.37.4) the full
+> production profile came up with 84 of 85 apps Healthy in about 20 minutes and
+> the 85th shortly after; every URL served from the nodes with a Let's Encrypt
+> certificate, and the control plane peaked at ~4 cores / 7 GiB with no restarts.
+> **Managed k3s is not usable for the platform's own cluster**: Civo hosts the
+> k3s server off the cluster, at a size you cannot choose, and it froze in 7 of
+> 7 full-profile bring-ups (2026-10-09 to 2026-12-14) during the bulk CRD apply —
+> nothing on our side can fix that. Keep managed for thin workload clusters. See
 > [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where)
 > for the matrix, and the [DigitalOcean provider guide](DIGITALOCEAN_PROVIDER.md)
 > for everything that is not cloud-specific.
 
 | | |
 |---|---|
-| Provisioning model | Civo managed k3s (`clusterMode: managed`, the shipped default in `examples/civo-config.yaml`), or kubeadm on Civo instances (`clusterMode: compute`, the code default when unset) |
+| Provisioning model | kubeadm on Civo instances (`clusterMode: compute`: the code default and the shipped `examples/civo-config.yaml`), or Civo managed k3s (`clusterMode: managed`, thin workload clusters only) |
 | Kubernetes | `globals.DefaultKubernetesVersion` (v1.37.0) unless pinned |
 | DNS | Civo DNS, or any zone you point at the load balancer |
 
@@ -120,16 +119,17 @@ providers:
     region: LON1
     primary: true
     useEnvironment: true
-    clusterMode: managed               # Civo k3s; `compute` = kubeadm on instances
+    clusterMode: compute               # kubeadm on instances; `managed` = Civo k3s
     config:
       network_label: adhar-network     # compute mode; or network_id: an existing network
-      reuse_existing_network: true
-      controlPlaneMachineType: g3.2xlarge   # compute mode only (an instance size)
-      workerMachineType: g4c.kube.small     # managed: a *.kube.* size; compute default g3.2xlarge
+      controlPlaneMachineType: g3.2xlarge   # 8 vCPU / 32 GB — a 2-core control plane cannot run this platform
+      workerMachineType: g3.2xlarge         # compute: an INSTANCE size; managed: a *.kube.* size
       # image: ubuntu-jammy           # compute-mode instance image (the default)
-      tags:                            # managed pools only
+      tags:                            # every instance (compute) or pool (managed)
         - adhar
         - adhar-mgmt
+      # firewall_rules:                # compute: extra rules on the cluster firewall
+      #   - { protocol: tcp, start_port: "5432", cidr: "198.51.100.0/24" }
 
 environmentTemplates:
   nonprod-defaults:
@@ -153,14 +153,16 @@ environments:
     autoscaling:
       enabled: true
       minWorkers: 2
-      maxWorkers: 4
+      maxWorkers: 3                   # the most a 70-core / 1000 GB account holds here
 ```
 
 Instance sizes and image names differ per region. Confirm them with the Civo CLI
 before the first run rather than copying these values verbatim. Two keys that
 look meaningful are not: `disk_image` has never been read by either mode (the
 compute image is `image`), and the old `cluster_mode: k3s` spelling is rejected —
-use `clusterMode: managed`. The legacy single `size` still sizes every node the
+use `clusterMode: managed`. The preflight names every key that is given and not
+acted on (`disk_image`, `ssh_key_ids`, `reuse_existing_network`, and in managed
+mode `firewall_rules`) instead of dropping it silently. The legacy single `size` still sizes every node the
 role sizes above do not. Note that the node autoscaler can only grow compute-mode
 clusters (it creates an instance and kubeadm-joins it).
 
@@ -220,11 +222,13 @@ called `mgmt-gateway`, so tearing down `adhar` would have deleted cluster
 
 Civo's limits are per-account and modest by default, so `adhar up` reads them
 (`GetQuota`) and refuses before provisioning anything if the cluster will not fit,
-naming each exhausted limit: instances, CPU cores, RAM, disk and networks. The
-**load-balancer** quota is deliberately not a blocker — an exhausted one leaves the
-Gateway Service `Pending` while the platform still comes up on its node ports, so
-refusing to build the cluster over it would turn a recoverable inconvenience into a
-hard failure. A token that cannot read the quota logs a warning and proceeds.
+naming each exhausted limit: instances, CPU cores, RAM, disk and networks, each
+counted at `maxWorkers` — every node's ROOT disk counts against the disk quota, and
+on a compute cluster that is the limit reached first (a g3.2xlarge is 200 GB of a
+1000 GB account). The **load-balancer** quota is not checked: compute mode uses
+none, and on managed an exhausted one leaves the Gateway Service `Pending`, with
+no URL answering until a load balancer frees up. A token that cannot read the
+quota logs a warning and proceeds.
 
 ## 4. What to watch on a first run
 
@@ -241,13 +245,17 @@ hard failure. A token that cannot read the quota logs a warning and proceeds.
   instances, CPU, RAM, disk, networks and volumes before provisioning anything
   (see the quota preflight above) and names what is short, so this surfaces as a
   refusal in the first seconds rather than a half-built cluster ten minutes in.
-- **On managed k3s the control plane runs on one of YOUR nodes.** The k3s server
-  (API + datastore) lives on the pool's first node — the one with the public IP.
-  The platform taints and labels that node as the control plane before it
-  installs anything else, because a k3s server sharing its node with the
-  platform stopped answering ~30 minutes into the sync. If port 6443 stops
-  answering while the node still pings, it is the k3s server, not the network;
-  Civo managed has no SSH, so recreate rather than wait.
+- **On managed k3s Civo HOSTS the control plane (CORRECTED 2026-12-14).** The
+  k3s server is not on any of the cluster's nodes: the nodes run `k3s agent`
+  against `192.168.1.2`, and the cluster's `master_ip` is merely one worker's
+  public IP that the API endpoint is forwarded through. Its size cannot be
+  chosen and there is no HA option (a request for one fails the preflight). It
+  froze in 7 of 7 full-profile bring-ups during the bulk CRD apply, the nodes
+  losing it too (kubelet authorisation timing out). Use `clusterMode: compute`
+  for the platform's own cluster. Before a managed upgrade, `adhar` names the
+  claims on node-local volumes: Civo does not document whether an upgrade
+  replaces nodes, and if it does that data goes with them — `adhar backup`
+  first.
 - **No cloud integration on `compute`, by design.** The Civo
   cloud-controller-manager resolves `CIVO_CLUSTER_ID` against the MANAGED
   Kubernetes API, which a kubeadm cluster on plain instances does not have: it
@@ -270,12 +278,10 @@ hard failure. A token that cannot read the quota logs a warning and proceeds.
   already exists; Adhar installs onto it and never deletes it). The old
   `cluster_mode: k3s` spelling is rejected rather than mapped.
 
-  **Civo is the one cloud whose shipped config sets `managed`** (every other
-  provider's ships `compute`, 2026-10-08). The reason is the CCM above: on AWS,
-  Azure, GCP and DigitalOcean compute mode installs a cloud-controller-manager
-  and the Gateway gets a real load-balancer address, and on Civo it cannot. Civo
-  compute mode works — the edge comes from the nodes instead (§4.1) — but it is
-  the newer path and the managed one is what has been exercised here.
+  **Civo ships `compute`, like every other cloud (since 2026-12-14).** It
+  shipped `managed` from 2026-10-08, because compute mode has no CCM and so no
+  load balancer; the edge from the nodes (§4.1) closes that gap, compute came up
+  healthy on the first full run, and managed never did.
 
 ### 4.1 The edge in compute mode (host-network Gateway)
 
@@ -306,12 +312,33 @@ And three outside it:
   and every oauth2-proxy does OIDC discovery against `https://keycloak.<host>`
   at start-up and exits if it cannot resolve.
 
+The target annotation is applied under its OWN server-side-apply field manager,
+`adhar-edge-dns`, and re-applied on every reconcile from the recorded addresses.
+Applied under the manager that owns the rest of the Gateway (`adhar`), an
+annotation-only apply asked the API server to drop the Gateway's spec, which it
+refused (`spec: Required value`) — so until 2026-12-14 no host-network cluster
+ever published a record, and the zone kept a previous cluster's addresses.
+
+The recorded addresses follow the node set: the node autoscaler and
+`adhar cluster scale` both re-record them after a scale, so a removed node's IP
+leaves the round-robin and an added node starts serving.
+
+The firewall opens 22, 6443, 80 and 443 to the internet and nothing else: the
+NodePort range is closed (an existing firewall has the old `nodeports-*` rules
+removed) — on the first full run it had published Airbyte's unauthenticated
+connector builder on :31089. Members reach each other on every port and ICMP
+(Cilium's node health checks ping).
+
 TLS is unaffected: the certificate comes from the Civo DNS-01 webhook solver, so
-`*.<host>` is a real Let's Encrypt wildcard in both modes.
+`*.<host>` is a real Let's Encrypt wildcard in both modes. external-dns v0.15.1's
+Civo provider rewrites every multi-address A record each cycle (~120 writes every
+3 minutes); the records stay correct, and Civo accepts the `*` in a wildcard
+route's ownership record (`a-*.coder`), so it needs none of DigitalOcean's
+`--txt-wildcard-replacement`.
 
 Trade-off worth knowing: there is one Envoy per node and DNS round-robins
 between them, so losing a node removes one A record's worth of capacity until
-the next reconcile rewrites the target list. A cloud load balancer
+the scale that replaces it rewrites the target list. A cloud load balancer
 (`clusterMode: managed`) health-checks instead.
 
 ## 5. Related

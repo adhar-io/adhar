@@ -1,0 +1,46 @@
+# A Civo Cluster in a team namespace, using every parameter the composition
+# reads. Rendered by TestCivoClusterRendersWithCrossplane:
+#   crossplane render xr.yaml \
+#     ../../../../controlplane/configuration/compositions/cluster/civo-k3s.yaml \
+#     ../function/functions.yaml --required-resources=required-resources.yaml
+apiVersion: platform.adhar.io/v1alpha1
+kind: Cluster
+metadata:
+  name: payments-lon
+  namespace: team-payments
+spec:
+  compositionSelector:
+    matchLabels: {feature: cluster, provider: civo}
+  crossplane:
+    compositionSelector:
+      matchLabels: {feature: cluster, provider: civo}
+  parameters:
+    displayName: payments-lon
+    provider: CIVO_K3S
+    region: LON1
+    version: "1.30.5-k3s1"
+    deletionPolicy: Delete
+    controlPlane:
+      highAvailability: false
+      endpointAccess: Public
+    providerSettings:
+      civo:
+        applications: [metrics-server]
+        cni: cilium
+        publicIPNodePool: false
+        connectionSecretNamePrefix: payments
+    nodePools:
+      - name: workers
+        instanceType: g4s.kube.medium
+        count: 3
+        labels: {pool: workers}
+        taints:
+          - {key: dedicated, value: payments, effect: NoSchedule}
+      - name: edge
+        instanceType: g4s.kube.small
+        count: 1
+        publicIPNodePool: true
+        regionOverride: FRA1
+  writeConnectionSecretToRef:
+    name: payments-lon-kubeconfig
+    namespace: adhar-system

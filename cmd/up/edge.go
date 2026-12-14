@@ -334,7 +334,9 @@ func edgeDNSSecretData(ctx context.Context, dnsProvider string, pc *config.Confi
 		if token == "" {
 			return nil, fmt.Errorf("Civo DNS: no API token (providers.civo.token or CIVO_TOKEN)")
 		}
-		data["CIVO_TOKEN"] = []byte(token) // external-dns civo provider (no cert-manager solver)
+		// external-dns's civo provider AND the cert-manager DNS-01 webhook
+		// solver (cluster-issuers.yaml.tmpl: secretKey CIVO_TOKEN).
+		data["CIVO_TOKEN"] = []byte(token)
 	case dnsCloudflare:
 		token := get(extra("cloudflareApiToken"), "CLOUDFLARE_API_TOKEN", "CF_API_TOKEN")
 		if token == "" {

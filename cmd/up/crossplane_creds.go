@@ -88,7 +88,16 @@ func crossplaneCredentialData(ctx context.Context, provider string, pc *config.C
 		if token == "" {
 			return nil, fmt.Errorf("Civo: no API key (providers.civo.token or CIVO_TOKEN)")
 		}
-		return map[string][]byte{"token": []byte(token)}, nil
+		// `token` is what provider-civo v0.1 reads (civo-providerconfig.yaml,
+		// key: token). `credentials` is the JSON object every upjet provider
+		// unmarshals instead — the shape DigitalOcean needed when it moved to
+		// upjet — written now so a Civo move to an upjet provider is a
+		// ProviderConfig change, not a credential migration on every cluster.
+		creds, err := json.Marshal(map[string]string{"token": token})
+		if err != nil {
+			return nil, err
+		}
+		return map[string][]byte{"token": []byte(token), "credentials": creds}, nil
 	case dnsAWS:
 		id := get(pcv.AccessKeyID, "AWS_ACCESS_KEY_ID")
 		secret := get(pcv.SecretAccessKey, "AWS_SECRET_ACCESS_KEY")

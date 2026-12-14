@@ -54,7 +54,6 @@ func (p *Provider) RemoveWorkerNode(ctx context.Context, clusterID, nodeName str
 	if _, err := p.client.DeleteKubernetesClusterPoolInstance(id, pool.ID, inst.ID); err != nil && !civoNotFound(err) {
 		return fmt.Errorf("deleting pool instance %s of Civo cluster %s: %w", inst.ID, clusterID, err)
 	}
-	p.clearClustersFromCache(clusterID)
 
 	// Civo documents neither whether that delete lowers the pool's count nor
 	// that it does not — and the pool's count is desired state Civo reconciles
@@ -119,7 +118,6 @@ func (p *Provider) removeComputeWorker(clusterID, nodeName string) error {
 	if _, err := p.client.DeleteInstance(target.ID); err != nil && !civoNotFound(err) {
 		return fmt.Errorf("deleting instance %s: %w", target.Hostname, err)
 	}
-	p.clearClustersFromCache(clusterID)
 	return nil
 }
 

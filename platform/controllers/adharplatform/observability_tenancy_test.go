@@ -505,9 +505,12 @@ func TestObservabilityBackendsAdmitOnlyThePlatformNamespace(t *testing.T) {
 							}
 						}
 					case "fromEntities":
+						name := obsDig(d, "metadata", "name")
 						for _, e := range v.([]any) {
-							if e != "kube-apiserver" && e != "host" {
-								t.Errorf("%s admits entity %v", file, e)
+							// remote-node only where the API server's proxy
+							// must reach across nodes (`adhar cost` → Prometheus).
+							if e != "kube-apiserver" && e != "host" && (e != "remote-node" || name != "tenancy-prometheus") {
+								t.Errorf("%s: %v admits entity %v", file, name, e)
 							}
 						}
 					default:
@@ -823,4 +826,31 @@ func TestGrafanaGivesEachOrganisationItsOwnOrg(t *testing.T) {
 	if creds != 2 {
 		t.Errorf("the reconciler reads %d Grafana admin credential keys from prometheus-grafana, want 2", creds)
 	}
+}
+
+// `adhar cost` queries Prometheus through the API server's service proxy. On
+// a kubeadm cluster the API server runs on the control-plane node's host
+// network, so the proxy reaches a Prometheus on a worker as remote-node; a
+// policy admitting only kube-apiserver and host made `adhar cost` time out on
+// every compute-mode cluster (Civo, 2026-12-14).
+func TestTheAPIServerProxyReachesPrometheusFromAnotherNode(t *testing.T) {
+	for _, d := range obsDocs(t, "observability/kube-prometheus/manifests/tenancy-network.yaml") {
+		if obsDig(d, "metadata", "name") != "tenancy-prometheus" {
+			continue
+		}
+		for _, rule := range obsDig(d, "spec", "ingress").([]any) {
+			for _, e := range asAnySlice(rule.(map[string]any)["fromEntities"]) {
+				if e == "remote-node" {
+					return
+				}
+			}
+		}
+		t.Fatal("tenancy-prometheus does not admit remote-node: the API server's proxy cannot reach a Prometheus on a worker")
+	}
+	t.Fatal("no tenancy-prometheus policy")
+}
+
+func asAnySlice(v any) []any {
+	s, _ := v.([]any)
+	return s
 }

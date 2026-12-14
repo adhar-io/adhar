@@ -1,8 +1,15 @@
 ---
 # Civo Provider Configuration.
-# NOTE: provider-civo (community, v0.x) does not yet ship namespaced managed
-# resources, so this remains a legacy cluster-scoped ProviderConfig. Civo K3s
-# compositions therefore run under the LegacyCluster scope.
+# NOTE: provider-civo (community, v0.x) does not ship namespaced managed
+# resources, so this remains a legacy cluster-scoped ProviderConfig.
+#
+# Region lives HERE, not on the managed resource: provider-civo builds its Civo
+# client per ProviderConfig and CivoKubernetes has no cluster-level region field.
+# So this shared `civo` config is NOT what a Cluster XR uses by default —
+# compositions/cluster/civo-k3s.yaml composes a ProviderConfig per cluster
+# (`civo-<id>`) carrying that cluster's own region and these same credentials.
+# This one is used only by an XR that names it in spec.providerConfigRef.name,
+# and then every such cluster is built in the region below.
 apiVersion: civo.crossplane.io/v1alpha1
 kind: ProviderConfig
 metadata:
@@ -14,5 +21,5 @@ spec:
       namespace: adhar-system
       name: civo-credentials
       key: token
-  # Default region for Civo clusters
+  # Region for clusters that explicitly reference this config (see above).
   region: NYC1

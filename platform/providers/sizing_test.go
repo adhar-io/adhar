@@ -327,10 +327,13 @@ func TestShippedConfigsBuildTheSameMachinesAsBefore(t *testing.T) {
 		"examples/gcp-config.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"e2-highmem-8", "e2-highmem-8"}},
 		"config.digitalocean.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"m-4vcpu-32gb", "g-8vcpu-32gb"}},
 		"examples/digitalocean-config.yaml": {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"m-4vcpu-32gb", "g-8vcpu-32gb"}},
-		"config.civo.yaml":                  {map[string]int{"dev": 3, "test": 3, "prod": 3}, want{"", "g4c.kube.small"}},
-		"examples/civo-config.yaml":         {map[string]int{"dev": 3, "test": 3, "prod": 3}, want{"", "g4c.kube.small"}},
-		"examples/config.yaml":              {map[string]int{"dev": 0, "test": 0, "prod": 2}, want{"", ""}},
-		"examples/provided-config.yaml":     {map[string]int{"dev": 0}, want{"", ""}},
+		// Civo moved from managed k3s pools (g4c.kube.small) to compute mode on
+		// g3.2xlarge instances on 2026-12-14, deliberately: Civo's hosted k3s
+		// control plane froze in 7 of 7 bring-ups of the full profile.
+		"config.civo.yaml":              {map[string]int{"dev": 3, "test": 3, "prod": 3}, want{"g3.2xlarge", "g3.2xlarge"}},
+		"examples/civo-config.yaml":     {map[string]int{"dev": 3, "test": 3, "prod": 3}, want{"g3.2xlarge", "g3.2xlarge"}},
+		"examples/config.yaml":          {map[string]int{"dev": 0, "test": 0, "prod": 2}, want{"", ""}},
+		"examples/provided-config.yaml": {map[string]int{"dev": 0}, want{"", ""}},
 	}
 	root := filepath.Join("..", "..")
 	files := make([]string, 0, len(cases))

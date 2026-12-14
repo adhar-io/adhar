@@ -1,8 +1,10 @@
 package civo
 
 import (
+	"strings"
 	"testing"
 
+	provider "adhar-io/adhar/platform/providers"
 	"adhar-io/adhar/platform/types"
 )
 
@@ -57,8 +59,18 @@ func TestCivoDefaultsOnlyWhenUnset(t *testing.T) {
 	}
 }
 
+// What the shipped configurations build, in the mode each selects. The example
+// moved to compute mode on 2026-12-14 (managed Civo's hosted control plane
+// froze in 7 of 7 full-profile bring-ups; compute came up healthy), so its
+// machines are instances: an 8-vCPU control plane and three 8-vCPU workers.
+// The local config.civo.yaml (gitignored) is checked in whichever mode it is
+// in, rather than pinned to one: it is the operator's own file.
 func TestCivoShippedConfigsBuildTheSameMachines(t *testing.T) {
-	for file, worker := range map[string]string{"config.civo.yaml": "g4c.kube.small", "examples/civo-config.yaml": "g4c.kube.small"} {
+	type want struct{ controlPlane, worker string }
+	for file, w := range map[string]want{
+		"config.civo.yaml":          {},
+		"examples/civo-config.yaml": {controlPlane: "g3.2xlarge", worker: "g3.2xlarge"},
+	} {
 		for _, env := range []string{"dev", "test", "prod"} {
 			t.Run(file+"/"+env, func(t *testing.T) {
 				spec, m := shippedEnv(t, file, env)
@@ -66,14 +78,27 @@ func TestCivoShippedConfigsBuildTheSameMachines(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				pools := (&Provider{config: cfg}).buildCivoPools(spec)
-				if len(pools) != 1 || pools[0].Size != worker || pools[0].Count != 3 {
-					t.Errorf("pools = %+v, built 3 x %s before", pools, worker)
-				}
 				// disk_image and default_node_count were never read (removed);
 				// compute mode keeps ubuntu-jammy.
 				if cfg.ComputeImage != "" || cfg.DefaultNodeCount != 0 {
 					t.Errorf("image=%q default_node_count=%d", cfg.ComputeImage, cfg.DefaultNodeCount)
+				}
+				if provider.ClusterModeIsManaged(cfg.ClusterMode) {
+					pools := (&Provider{config: cfg}).buildCivoPools(spec)
+					if len(pools) != 1 || !strings.Contains(pools[0].Size, ".kube.") || pools[0].Count != 3 {
+						t.Errorf("managed pools = %+v, want 3 nodes of a KUBE size", pools)
+					}
+					return
+				}
+				cp, worker := cfg.controlPlaneSize(spec), cfg.workerSize("", "", false)
+				if strings.Contains(cp, ".kube.") || strings.Contains(worker, ".kube.") {
+					t.Errorf("compute mode builds instances: control plane %s, worker %s (a KUBE size fails at CreateInstance)", cp, worker)
+				}
+				if w.controlPlane != "" && (cp != w.controlPlane || worker != w.worker) {
+					t.Errorf("control plane %s, worker %s; want %s and %s", cp, worker, w.controlPlane, w.worker)
+				}
+				if got := plannedInstanceSizes(spec, cp, worker, cfg.DefaultNodeCount); len(got) != 4 {
+					t.Errorf("planned instances = %v, want the control plane and 3 workers", got)
 				}
 			})
 		}

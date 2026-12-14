@@ -1,7 +1,45 @@
-# Civo K3s runs under LegacyCluster scope (CONVENTIONS.md §3):
-# the community provider-civo has no namespaced (.m) MRs, so its managed
-# resources stay cluster-scoped and reference the plain legacy ProviderConfig
-# (name: civo) with no providerConfigRef kind field.
+# Civo K3s — community provider-civo v0.1 (cluster.civo.crossplane.io).
+#
+# The provider has NO namespaced (".m") managed resources: CivoKubernetes and
+# its ProviderConfig (civo.crossplane.io/v1alpha1) are cluster-scoped. The
+# Cluster XR is `scope: Namespaced`, and Crossplane v2 refuses a namespaced XR
+# composing a cluster-scoped resource (2.5 also stopped letting a function do
+# it by setting metadata.namespace). Composing CivoKubernetes directly — what
+# this file did until 2026-12-14 — therefore never produced a cluster.
+#
+# So every cluster-scoped object is composed through a provider-kubernetes
+# `kubernetes.m.crossplane.io/v1alpha1 Object` (CONVENTIONS.md §3), the same
+# way the vcluster composition composes its cluster-scoped DataPlane:
+#
+#   civo-providerconfig  Object → ProviderConfig civo-<id>   (per cluster)
+#   civo-cluster         Object → CivoKubernetes <id>        (readiness:
+#                                  DeriveFromObject — Ready only when the
+#                                  provider reports the cluster Ready)
+#
+# Region. provider-civo puts the region on the PROVIDERCONFIG (the civogo
+# client is built per region); CivoKubernetes has no cluster-level region
+# field, only a per-pool one. One shared ProviderConfig therefore pins every
+# cluster to one region — the shipped `civo` one says NYC1 — and a Cluster
+# asking for LON1 would have been built in NYC1 with pools claiming LON1. Each
+# Cluster now gets its own ProviderConfig carrying its own region
+# (providerSettings.civo.region, else parameters.region), with the same
+# platform credential as the shipped one. It is composed WITHOUT the Delete
+# management policy: deleting the XR leaves that small object behind rather
+# than racing the CivoKubernetes deletion, which needs the ProviderConfig to
+# reach Civo — a ProviderConfig deleted first would strand the cloud cluster.
+# An XR that names spec.providerConfigRef.name uses that ProviderConfig
+# instead and composes none.
+#
+# Kubeconfig. CivoKubernetes writes its connection secret itself, straight to
+# spec.writeConnectionSecretToRef (default `<xr>-kubeconfig` in adhar-system —
+# what the DataPlane controller reads for a composite plane); a cluster-scoped
+# MR may write into any namespace, so this is unchanged by the wrapping. The
+# Object hides the MR's connection details from the pipeline, so the Argo CD
+# registration step reads that Secret back as a required resource.
+#
+# Unverified live: provider-civo v0.1 has never run against a Civo account on
+# this platform (provider-packages.yaml); the field shapes below are the ones
+# this composition always emitted.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -31,7 +69,12 @@ spec:
             {{- $conn := default (dict) $xr.spec.writeConnectionSecretToRef -}}
             {{- $secretName := default (printf "%s-kubeconfig" $xr.metadata.name) (get $conn "name") -}}
             {{- $secretNamespace := default "adhar-system" (get $conn "namespace") -}}
-            {{- $providerConfig := dig "spec" "providerConfigRef" "name" "civo" $xr -}}
+            {{- /* One name per XR for both cluster-scoped objects: the XR is
+                   namespaced, so its name alone is not unique cluster-wide. */ -}}
+            {{- $id := printf "%s-%s" (trunc 40 $xr.metadata.name | trimSuffix "-") (trunc 8 (sha256sum (printf "%s/%s" $xr.metadata.namespace $xr.metadata.name))) -}}
+            {{- $region := default $params.region (get $civo "region") -}}
+            {{- $explicitProviderConfig := dig "spec" "providerConfigRef" "name" "" $xr -}}
+            {{- $providerConfig := default (printf "civo-%s" $id) $explicitProviderConfig -}}
             {{- $pools := $params.nodePools -}}
             {{- $applications := default (list) (get $civo "applications") -}}
             {{- $cni := get $civo "cni" -}}
@@ -39,9 +82,47 @@ spec:
             {{- $clusterVersion := default $params.version (get $civo "version") -}}
             {{- $secretPrefix := default $xr.metadata.name (get $civo "connectionSecretNamePrefix") -}}
             {{- $secretNS := default $secretNamespace (get $civo "connectionSecretNamespace") -}}
+            {{- if not $explicitProviderConfig }}
             ---
-            apiVersion: cluster.civo.crossplane.io/v1alpha1
-            kind: CivoKubernetes
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: civo-providerconfig
+              labels:
+                feature: cluster
+                provider: civo
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              # No Delete: see the header — the cluster's own deletion needs it.
+              managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
+              # A ProviderConfig carries no Ready condition.
+              readiness:
+                policy: SuccessfulCreate
+              forProvider:
+                manifest:
+                  apiVersion: civo.crossplane.io/v1alpha1
+                  kind: ProviderConfig
+                  metadata:
+                    name: {{ $providerConfig }}
+                    labels:
+                      feature: cluster
+                      provider: civo
+                      adhar.io/cluster: {{ quote $xr.metadata.name }}
+                  spec:
+                    credentials:
+                      source: Secret
+                      secretRef:
+                        namespace: adhar-system
+                        name: civo-credentials
+                        key: token
+                    region: {{ quote $region }}
+            {{- end }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
             metadata:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: civo-cluster
@@ -49,70 +130,87 @@ spec:
                 feature: cluster
                 provider: civo
             spec:
-              forProvider:
-                name: {{ quote (default $xr.metadata.name $params.displayName) }}
-                pools:
-                {{- range $index, $pool := $pools }}
-                  - size: {{ quote $pool.instanceType }}
-                    count: {{ default 1 $pool.count }}
-                    {{- if $pool.regionOverride }}
-                    region: {{ quote $pool.regionOverride }}
-                    {{- else }}
-                    region: {{ quote $params.region }}
-                    {{- end }}
-                    {{- if (or $pool.taints $publicIPDefault $pool.publicIPNodePool $pool.labels) }}
-                    {{- if $pool.labels }}
-                    labels:
-                    {{- range $k, $v := $pool.labels }}
-                      {{ $k }}: {{ quote $v }}
-                    {{- end }}
-                    {{- end }}
-                    {{- if $pool.taints }}
-                    taints:
-                    {{- range $pool.taints }}
-                      - key: {{ quote .key }}
-                        value: {{ quote (default "" .value) }}
-                        effect: {{ quote .effect }}
-                    {{- end }}
-                    {{- else }}
-                    taints: []
-                    {{- end }}
-                    {{- if $pool.publicIPNodePool }}
-                    public_ip_node_pool: true
-                    {{- else if $publicIPDefault }}
-                    public_ip_node_pool: true
-                    {{- end }}
-                    {{- else }}
-                    taints: []
-                    {{- end }}
-                {{- end }}
-                {{- if $applications }}
-                applications:
-                {{- range $applications }}
-                  - {{ quote . }}
-                {{- end }}
-                {{- end }}
-                {{- if $clusterVersion }}
-                version: {{ quote $clusterVersion }}
-                {{- end }}
-                {{- if $cni }}
-                cni: {{ quote $cni }}
-                {{- end }}
-                connectionDetails:
-                  connectionSecretNamePrefix: {{ quote $secretPrefix }}
-                  connectionSecretNamespace: {{ quote $secretNS }}
-              {{- if $providerConfig }}
               providerConfigRef:
-                name: {{ quote $providerConfig }}
-              {{- end }}
-              writeConnectionSecretToRef:
-                name: {{ quote $secretName }}
-                namespace: {{ quote $secretNamespace }}
-              deletionPolicy: {{ default "Delete" $params.deletionPolicy }}
-    # ArgoCD auto-registration (roadmap P2.1): parse the kubeconfig from the
-    # cluster's connection details and publish an ArgoCD cluster Secret in
-    # adhar-system. Uses the credentials embedded in the provider-issued
-    # kubeconfig (client certificates or bearer token).
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              # Ready only when provider-civo reports the CivoKubernetes Ready.
+              readiness:
+                policy: DeriveFromObject
+              forProvider:
+                manifest:
+                  apiVersion: cluster.civo.crossplane.io/v1alpha1
+                  kind: CivoKubernetes
+                  metadata:
+                    name: {{ $id }}
+                    labels:
+                      feature: cluster
+                      provider: civo
+                      adhar.io/cluster: {{ quote $xr.metadata.name }}
+                  spec:
+                    forProvider:
+                      name: {{ quote (default $xr.metadata.name $params.displayName) }}
+                      pools:
+                      {{- range $index, $pool := $pools }}
+                        - size: {{ quote $pool.instanceType }}
+                          count: {{ default 1 $pool.count }}
+                          {{- if $pool.regionOverride }}
+                          region: {{ quote $pool.regionOverride }}
+                          {{- else }}
+                          region: {{ quote $region }}
+                          {{- end }}
+                          {{- if (or $pool.taints $publicIPDefault $pool.publicIPNodePool $pool.labels) }}
+                          {{- if $pool.labels }}
+                          labels:
+                          {{- range $k, $v := $pool.labels }}
+                            {{ $k }}: {{ quote $v }}
+                          {{- end }}
+                          {{- end }}
+                          {{- if $pool.taints }}
+                          taints:
+                          {{- range $pool.taints }}
+                            - key: {{ quote .key }}
+                              value: {{ quote (default "" .value) }}
+                              effect: {{ quote .effect }}
+                          {{- end }}
+                          {{- else }}
+                          taints: []
+                          {{- end }}
+                          {{- if $pool.publicIPNodePool }}
+                          public_ip_node_pool: true
+                          {{- else if $publicIPDefault }}
+                          public_ip_node_pool: true
+                          {{- end }}
+                          {{- else }}
+                          taints: []
+                          {{- end }}
+                      {{- end }}
+                      {{- if $applications }}
+                      applications:
+                      {{- range $applications }}
+                        - {{ quote . }}
+                      {{- end }}
+                      {{- end }}
+                      {{- if $clusterVersion }}
+                      version: {{ quote $clusterVersion }}
+                      {{- end }}
+                      {{- if $cni }}
+                      cni: {{ quote $cni }}
+                      {{- end }}
+                      connectionDetails:
+                        connectionSecretNamePrefix: {{ quote $secretPrefix }}
+                        connectionSecretNamespace: {{ quote $secretNS }}
+                    providerConfigRef:
+                      name: {{ quote $providerConfig }}
+                    writeConnectionSecretToRef:
+                      name: {{ quote $secretName }}
+                      namespace: {{ quote $secretNamespace }}
+                    deletionPolicy: {{ default "Delete" $params.deletionPolicy }}
+    # ArgoCD auto-registration (roadmap P2.1): parse the kubeconfig provider-civo
+    # published and publish an ArgoCD cluster Secret in adhar-system. Uses the
+    # credentials embedded in the provider-issued kubeconfig (client
+    # certificates or bearer token). The MR sits inside an Object, so its
+    # connection details never reach the pipeline: the kubeconfig Secret it
+    # writes is read back as a required resource.
     - step: register-argocd
       functionRef:
         name: function-go-templating
@@ -127,9 +225,21 @@ spec:
                    on the plane; a second registration for the same server and
                    adhar.io/cluster would make every workload app twice. */ -}}
             {{- $dataPlane := dig "metadata" "labels" "adhar.io/dataplane" "" $xr -}}
-            {{- $observed := default (dict) .observed.resources -}}
-            {{- $conn := dig "civo-cluster" "connectionDetails" (dict) $observed -}}
+            {{- $connRef := default (dict) $xr.spec.writeConnectionSecretToRef -}}
+            {{- $secretName := default (printf "%s-kubeconfig" $xr.metadata.name) (get $connRef "name") -}}
+            {{- $secretNamespace := default "adhar-system" (get $connRef "namespace") -}}
+            {{- $conn := dict -}}
+            {{- range (default (list) (getExtraResources . "kubeconfig")) }}{{ $conn = dig "resource" "data" (dict) . }}{{ end -}}
             {{- $raw := coalesce (get $conn "kubeconfig") (get $conn "attribute.kube_config_raw") -}}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              kubeconfig:
+                apiVersion: v1
+                kind: Secret
+                matchName: {{ quote $secretName }}
+                namespace: {{ quote $secretNamespace }}
             {{- if $raw }}
             {{- $kc := fromYaml (b64dec $raw) }}
             {{- $clusters := dig "clusters" (list) $kc }}

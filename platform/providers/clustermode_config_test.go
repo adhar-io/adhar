@@ -48,14 +48,14 @@ func TestClusterModeInAConfigFileReachesTheProvider(t *testing.T) {
 		provider string
 		want     string
 	}{
-		// compute everywhere except Civo, whose cloud-controller-manager only
-		// works against Civo's own managed Kubernetes — so compute mode there has
-		// no load balancer for the Gateway (see GatewayHostNetworkRequired).
+		// compute everywhere. Civo shipped managed until 2026-12-14; its compute
+		// mode has no cloud-controller-manager, so the Gateway is served from the
+		// nodes (see GatewayHostNetworkRequired).
 		{"examples/aws-config.yaml", "aws", ClusterModeCompute},
 		{"examples/azure-config.yaml", "azure", ClusterModeCompute},
 		{"examples/gcp-config.yaml", "gcp", ClusterModeCompute},
 		{"examples/digitalocean-config.yaml", "digitalocean", ClusterModeCompute},
-		{"examples/civo-config.yaml", "civo", ClusterModeManaged},
+		{"examples/civo-config.yaml", "civo", ClusterModeCompute},
 		{"examples/provided-config.yaml", "custom", ClusterModeProvided},
 	} {
 		t.Run(tc.file, func(t *testing.T) {

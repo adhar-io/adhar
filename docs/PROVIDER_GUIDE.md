@@ -51,7 +51,7 @@ paths have run against real hardware.
 | **GCP — GCE instances + kubeadm** | ✅ **Live-verified** | Cluster creation on `adhar-cloud` (kubeadm on e2-standard-8, external CCM, PD CSI), a real load balancer for the Gateway, node autoscaling, the full production profile, and a clean `adhar down` that removed every instance, the forwarding rule, the target pool, the `k8s-*` firewall rules and 41 `pvc-*` disks with no manual intervention. See [GCP_PROVIDER.md](GCP_PROVIDER.md) |
 | **Azure — VMs + kubeadm** | 🟡 **Live bring-ups; not every row verified** | From 2026-09-26 on `test.adhar.io`: kubeadm control plane + worker joins, a real Azure load balancer for the Gateway, Azure Disk CSI provisioning, a Let's Encrypt wildcard via Azure DNS, a 1 + 2 shape that autoscaled to 1 + 4, and (2026-10-10) a scale-up that joined a worker VM left unjoined by a controller restart. The full profile then lost its control plane on a 2-vCPU master (2026-10-11, leader-election collapse — size the control plane at ≥ 4 vCPU). No AKS (`clusterMode: managed`) run is recorded. See [AZURE_PROVIDER.md](AZURE_PROVIDER.md) |
 | **AWS — EC2 + kubeadm** | 🟡 **Live bring-ups; not every row verified** | Kubeadm clusters ran in ap-southeast-1 (October 2026): the CCM's host-network requirement, the 8 GB root-disk default and the scale path's cluster-name handling were each found and fixed on a live cluster, and the 2026-10-31 teardown that left six untagged EBS volumes is why volumes now carry an install id. No EKS (`clusterMode: managed`) run is recorded. See [AWS_PROVIDER.md](AWS_PROVIDER.md) |
-| **Civo** | 🟡 **Partial** | Compute mode reached Cilium + Gateway + Argo CD + Gitea on `mum1` (2026-10-02), before the host-network edge existed — that edge is built but not yet live-verified. Managed k3s (the shipped mode) created clusters with Cilium as their CNI (2026-10-09), but runs up to 2026-10-20 lost the k3s API server minutes into the GitOps phase; the fixes for that (reserving the k3s server node, sparing it the Cilium restart) are not yet live-verified. See [CIVO_PROVIDER.md](CIVO_PROVIDER.md) |
+| **Civo** | ✅ **Live (compute)** | Compute mode (the shipped mode) ran the full production profile on `mum1` (2026-12-14): 85/85 apps Healthy, every URL served from the nodes through the host-network Gateway with a Let's Encrypt certificate. Managed k3s is not usable for the platform's own cluster: Civo hosts the k3s server at a size you cannot choose, and it froze in 7 of 7 full-profile bring-ups. See [CIVO_PROVIDER.md](CIVO_PROVIDER.md) |
 | **EKS, AKS, GKE** (`clusterMode: managed`) | ⚙️ **Built, unit-tested** | Create, kubeconfig, node groups, scale, upgrade, health and delete are implemented end to end; no live run is recorded. Treat first use as a bring-up exercise |
 | **`custom` (bring your own hosts)** | ⚙️ Render-verified | Same kubeadm flow over SSH against machines you own |
 | **Kind (local)** | ✅ Exercised continuously | `make e2e` runs a full `adhar up` → verify → `adhar down` cycle |
@@ -79,19 +79,19 @@ unit-tested where it is pure; **live** means it ran on that cloud:
 
 | Capability | DigitalOcean | AWS | Azure | GCP | Civo |
 | --- | --- | --- | --- | --- | --- |
-| Create control plane + workers (shared node-prep, `kubeadm init/join`) | ✅ live | ✅ live | ✅ live | ✅ live | ✅ live (foundation only, 2026-10-02) |
-| Scale up: fresh join token, prep, join (`ScaleNodeGroup`) | ✅ live | ✅ built; cluster-name handling fixed on a live cluster | ✅ live (incl. joining an orphaned VM) | ✅ live | ✅ built (reached the managed node-pool API) |
-| Scale down: drain + delete Node, then delete the instance | ✅ live | ✅ built (terminated without draining before) | ✅ built | ✅ built | ✅ built |
-| `GetNodeGroup` / `ListNodeGroups` report real members | ✅ | ✅ (by tag) | ✅ (by VM prefix) | ✅ (by instance prefix) | managed pools only |
+| Create control plane + workers (shared node-prep, `kubeadm init/join`) | ✅ live | ✅ live | ✅ live | ✅ live | ✅ live (full profile, 2026-12-14) |
+| Scale up: fresh join token, prep, join (`ScaleNodeGroup`) | ✅ live | ✅ built; cluster-name handling fixed on a live cluster | ✅ live (incl. joining an orphaned VM) | ✅ live | ✅ built (compute; managed pools addressed by pool id) |
+| Scale down: drain + delete Node, then delete the instance | ✅ live | ✅ built (terminated without draining before) | ✅ built | ✅ built | ✅ built (compute: drain, delete instance; managed: delete the pool instance, never the last) |
+| `GetNodeGroup` / `ListNodeGroups` report real members | ✅ | ✅ (by tag) | ✅ (by VM prefix) | ✅ (by instance prefix) | ✅ (compute: workers grouped by name; managed: pools by node-pool label) |
 | Cloud-controller-manager (`--cloud-provider=external`) | ✅ DO CCM | ✅ live (`aws-cloud-controller-manager` chart, host network) | ✅ live (`cloud-provider-azure` chart) | ✅ live (`cloud-provider-gcp` manifest) | ⛔ **none in compute mode, by design** — the Civo CCM resolves `CIVO_CLUSTER_ID` against the MANAGED Kubernetes API, which a kubeadm cluster on plain instances does not have, so it nil-panics and never clears `node.cloudprovider.kubernetes.io/uninitialized`. `clusterMode: managed` is where it works |
 | CSI driver + block StorageClass (not default) | ✅ DO CSI | ✅ built (EBS CSI chart, `adhar-block` gp3) | ✅ live (Azure Disk CSI chart, `adhar-block` StandardSSD) | ✅ live (PD CSI kustomize, `adhar-block` pd-standard under the default `disk_type: auto`, else the node disk type) | ⛔ **none in compute mode** — the Civo CSI plugin needs `.spec.providerID`, which only the CCM sets. Node-local `adhar-local` is the only StorageClass; block storage needs `clusterMode: managed` |
 | Default StorageClass `adhar-local` (node-local, no attach limit) | ✅ | ✅ built | ✅ live-verified | ✅ built | ✅ built |
 | CSI startup taint (`node.adhar.io/csi-not-ready`, lifted by the autoscaler; CSI node DaemonSet tolerates it) | ✅ live | ✅ built | ✅ built | ✅ built | ⛔ **not requested in compute mode** — with no CSI driver to register a CSINode, the only way out is the autoscaler's 10-minute `startupTaintMaxWait`, so asking for it cost every bring-up a flat ten minutes of unschedulable workers (fixed 2026-10-06) |
-| Node autoscaler (needs the two rows above) | ✅ live | built, unverified | ✅ live (1 + 2 → 1 + 4) | ✅ live | built, unverified |
+| Node autoscaler (needs the two rows above) | ✅ live | built, unverified | ✅ live (1 + 2 → 1 + 4) | ✅ live | ran on the live cluster (2026-12-14) at its quota ceiling, so no scale was exercised |
 | Nodes pull kpack-built images from the adhar-controlplane Harbor (containerd certs.d) | ✅ live | ✅ shared node-prep | ✅ shared node-prep | ✅ shared node-prep | ✅ shared node-prep |
 | Upgrade (`adhar upgrade`, control plane then workers — shared `KubeadmUpgradeCluster`) | ✅ live | ✅ built | ✅ built | ✅ built | ✅ built |
-| Managed-service mode (`clusterMode: managed`), same operations | ✅ DOKS live (via `Cluster`) | ✅ EKS built | ✅ AKS built (BYO CNI) | ✅ GKE built | ⚠️ k3s ran live; the k3s API server loss is unresolved (§2) |
-| Platform edge (Gateway address) | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer (live) | ✅ CCM LoadBalancer (live) | ⚙️ **host-network Gateway** — no CCM in compute mode, so Envoy binds :80/:443 on every node, the firewall opens both, external-dns publishes the instances' public IPs and CoreDNS points `*.<host>` at a node-backed shim Service. Built 2026-10-07, not yet live-verified; `clusterMode: managed` uses the ordinary LoadBalancer path |
+| Managed-service mode (`clusterMode: managed`), same operations | ✅ DOKS live (via `Cluster`) | ✅ EKS built | ✅ AKS built (BYO CNI) | ✅ GKE built | ⛔ k3s: the Civo-hosted control plane froze in 7/7 full-profile runs — thin workload clusters only (§2) |
+| Platform edge (Gateway address) | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer (live) | ✅ CCM LoadBalancer (live) | ✅ **host-network Gateway** — no CCM in compute mode, so Envoy binds :80/:443 on every node, the firewall opens both, external-dns publishes the instances' public IPs and CoreDNS points `*.<host>` at a node-backed shim Service. **Live 2026-12-14** (the target annotation needed its own SSA field manager, `adhar-edge-dns`); the address list follows every scale; `clusterMode: managed` uses the ordinary LoadBalancer path |
 | Cleanup leaves no billed resources | ✅ live | ✅ built | ✅ built | ✅ **live** | ✅ built |
 | Teardown sweeps what the IN-CLUSTER controllers created (CCM load balancers, CSI volumes) — invisible to the resource tracker | ✅ live | ✅ built (classic ELB **and** NLB, target groups, `k8s-elb-*` SGs, EBS volumes) | ✅ built (resource-group delete; per-resource when the group is not ours) | ✅ **live** (forwarding rule, target pool, `k8s-*` firewall rules, PD disks) | ✅ built (load balancers by instance identity, volumes detached first) |
 | Block volumes attributed at creation and deleted by `adhar down` after confirmation ([below](#block-volumes-on-adhar-down-attributed-at-creation-deleted-after-confirmation)) | ⚙️ built — the live cluster's CSI driver carries `--do-tag=adhar-cluster-id:<id>` (2026-11-03); a teardown of it not yet run | ✅ built (EBS `--extra-tags` + `adhar-block` tagSpecification; read-only discovery run against a real account) | ✅ built (`adhar-block` `tags`; missing in v0.1.66) | ✅ built (`adhar-block` `labels`) | n/a in compute mode (no block CSI) |
@@ -159,9 +159,8 @@ rows to *live*. Known specifics to watch:
   least-verified part of managed mode.
 - **Civo**: compute mode installs NEITHER the CCM nor the CSI driver — see the
   two rows above and `civoComputeHasExternalCCM` in `platform/providers/civo/compute.go`.
-  It writes kube-system/`civo-api-access` (API key, region, cluster id) for
-  anything adhar-controlplane that wants to call Civo, and makes node-local `adhar-local`
-  the default StorageClass. The pinned CCM/CSI manifest URLs were removed on
+  It writes no API credential into the cluster (nothing there would read it),
+  and makes node-local `adhar-local` the default StorageClass. The pinned CCM/CSI manifest URLs were removed on
   2026-10-06: nothing applied them, and their presence read as "this provider
   installs a CCM" to both humans and
   `TestProvidersEnableTheExternalCCMOnEveryJoinPath`.
@@ -456,7 +455,7 @@ providers:
 | Provider | `clusterMode: compute` | `clusterMode: managed` |
 | --- | --- | --- |
 | digitalocean | Droplets + kubeadm | Managed DOKS |
-| civo | Instances + kubeadm | Managed k3s (sizes come from the `*.kube.*` family — default `g4c.kube.small` — not the `g3.*` instance sizes) |
+| civo | Instances + kubeadm (the shipped mode) | Managed k3s, thin workload clusters only (Civo-hosted control plane; sizes from the `*.kube.*` family — default `g4c.kube.small` — not the `g3.*` instance sizes) |
 | aws | EC2 + kubeadm | Managed EKS (needs the `aws` CLI for `eks get-token`) |
 | azure | VMs + kubeadm | Managed AKS (BYO CNI, Cilium from the bootstrap) |
 | gcp | GCE + kubeadm | Managed GKE (needs `gke-gcloud-auth-plugin`) |
@@ -872,7 +871,7 @@ Use Workload Identity for Crossplane credentials. `clusterMode: managed` on
 the provider switches to GKE (zonal, one node pool per node group). Compute
 mode is live-verified; no GKE run is recorded. Full page: [GCP_PROVIDER.md](GCP_PROVIDER.md).
 
-### Civo (instances; k3s via `clusterMode: managed`)
+### Civo (instances + kubeadm; k3s via `clusterMode: managed`)
 
 ```bash
 export CIVO_TOKEN="…"
@@ -884,9 +883,10 @@ providers:
     type: civo
     region: LON1
     useEnvironment: true             # reads CIVO_TOKEN
-    clusterMode: managed             # the shipped mode; see CIVO_PROVIDER.md
+    clusterMode: compute             # the shipped mode; see CIVO_PROVIDER.md
     config:
-      workerMachineType: g4c.kube.small   # managed pools take *.kube.* sizes
+      controlPlaneMachineType: g3.2xlarge # instance sizes in compute mode
+      workerMachineType: g3.2xlarge
 environments:
   dev:
     type: non-production
@@ -896,8 +896,8 @@ environments:
       - { key: nodeCount, value: "3" }
 ```
 
-Sweet spot: fast, cheap dev/staging. Live runs so far are partial — see
-[§2](#2-verification-status-what-is-proven-where) and
+Sweet spot: fast, cheap dev/staging. Compute mode is live-verified with the full
+profile — see [§2](#2-verification-status-what-is-proven-where) and
 [CIVO_PROVIDER.md](CIVO_PROVIDER.md).
 
 ## 9. Configuration resolution

@@ -3,7 +3,6 @@ package civo
 import (
 	"context"
 	"fmt"
-	"log"
 
 	"adhar-io/adhar/platform/types"
 )
@@ -36,11 +35,6 @@ func (p *Provider) CompleteExistingCluster(ctx context.Context, spec *types.Clus
 	ready, err := p.waitForCivoClusterReady(ctx, id)
 	if err != nil {
 		return fmt.Errorf("Civo cluster %s did not become ready: %w", spec.Name, err)
-	}
-	if ready.KubeConfig != "" {
-		if err := p.saveKubeconfig(spec.Name, ready.KubeConfig); err != nil {
-			log.Printf("Warning: failed to save kubeconfig: %v", err)
-		}
 	}
 	p.clusters[ready.ID] = p.civoToCluster(ready)
 	return nil

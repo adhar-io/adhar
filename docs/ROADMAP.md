@@ -12,7 +12,7 @@ package enablement in `adhar stack list`.
 ## Current focus
 
 - Release the fixes from the 2026-12-10 acceptance runs (controller release, then a stack push).
-- Close the Civo managed row and the remaining batch/workflow open items.
+- Close the remaining batch/workflow open items and run `clusterMode: provided` live.
 - Keep local startup predictable while preserving production parity.
 
 ## Phase 0 — Local Excellence
@@ -35,8 +35,8 @@ package enablement in `adhar stack list`.
 | GCP (kubeadm on GCE) | ✅&nbsp;live | Real LB, autoscaling, full profile, clean `adhar down` ([GCP_PROVIDER.md](GCP_PROVIDER.md)) |
 | Azure (kubeadm on VMs) | ✅&nbsp;live | Full profile on kubeadm VMs, autoscaling (scale-up, orphaned-VM join); needs a 4+ vCPU control plane — a 2-vCPU one collapsed under the full profile ([AZURE_PROVIDER.md](AZURE_PROVIDER.md)) |
 | AWS (kubeadm on EC2) | ✅&nbsp;live | Full profile on kubeadm EC2, AI gateway and agents live (2026-10-09). Re-verified 2026-12-10 in `ap-southeast-2`: 85/85 apps Synced/Healthy, short node names, autoscaling up to `maxWorkers`, Volcano batch canary, Temporal restore drill, and an `adhar down` that leaves no VPC, instance, volume, IP or load balancer ([AWS_PROVIDER.md](AWS_PROVIDER.md)) |
-| Civo | 🟡&nbsp;partial | Managed k3s loses its API server early in the GitOps phase: third time on 2026-12-10, with the control-plane reservation and Cilium-restart fixes in place. k3s stays up (kubelet answers) while 6443 stops accepting, even from the node; no SSH on Civo managed, cause open. Host-network edge not yet live-verified ([CIVO_PROVIDER.md](CIVO_PROVIDER.md)) |
-| Managed Kubernetes (`clusterMode: managed`: EKS / AKS / GKE / DOKS) | ✅&nbsp;live | Live on GKE (2026-12-09), AKS, DOKS and EKS (2026-12-10): `adhar up` (AKS 84/84 and EKS 90/90 apps Synced/Healthy), trusted TLS, Keycloak SSO and Harbor pulls; `adhar down` removes the cluster, disks and IPs. DOKS needs DigitalOcean's HA control plane (now the default). On EKS, `adhar down` left the VPC behind; the fix (wait for the load balancer's interfaces, read the VPC back before reporting success) is shared by both AWS modes and verified live on AWS kubeadm (2026-12-10). Civo k3s is tracked in the Civo row. Gap: `adhar down` leaves DNS records until the next `adhar up` |
+| Civo (kubeadm on instances) | ✅&nbsp;live | Compute mode, full profile (2026-12-14, `mum1`, 1 + 3 × g3.2xlarge): 85/85 apps Healthy, every URL served from the nodes through the host-network Cilium Gateway with a Let's Encrypt certificate, edge DNS through external-dns. Civo **managed** k3s is not usable for the platform's own cluster: its control plane is hosted by Civo, not selectable in size, and froze in 7 of 7 bring-ups during the bulk CRD apply, so the preflight now warns (and refuses HA) in that mode; it remains for thin workload clusters. Civo exposes no prices, so `adhar cost` reads OpenCost ([CIVO_PROVIDER.md](CIVO_PROVIDER.md)) |
+| Managed Kubernetes (`clusterMode: managed`: EKS / AKS / GKE / DOKS) | ✅&nbsp;live | Live on GKE (2026-12-09), AKS, DOKS and EKS (2026-12-10): `adhar up` (AKS 84/84 and EKS 90/90 apps Synced/Healthy), trusted TLS, Keycloak SSO and Harbor pulls; `adhar down` removes the cluster, disks and IPs. DOKS needs DigitalOcean's HA control plane (now the default). On EKS, `adhar down` left the VPC behind; the fix (wait for the load balancer's interfaces, read the VPC back before reporting success) is shared by both AWS modes and verified live on AWS kubeadm (2026-12-10). Civo k3s is tracked in the Civo row (not usable for the platform cluster). Gap: `adhar down` leaves DNS records until the next `adhar up` |
 | Install onto an existing cluster (`clusterMode: provided`) | 🟡&nbsp;partial | Built and unit-tested (`platform/providers/provided.go`, `examples/provided-config.yaml`); no live run recorded |
 | Bring your own hosts (`custom`) | 🟡&nbsp;partial | Render-verified ([CUSTOM_PROVIDER.md](CUSTOM_PROVIDER.md)) |
 | Identity, SSO, edge TLS | ✅&nbsp;live | Keycloak SSO across apps; cert-manager + external-dns; per-app oauth2-proxy sessions |
@@ -111,7 +111,7 @@ package enablement in `adhar stack list`.
 Derived from the open items recorded in the provider guide, the ADRs and the designs:
 
 1. **Release** the acceptance fixes (gameday app kind, project repo Job, event relay lease, catalogue diff), then a signed platform image for game-day and Temporal step runs.
-2. **Providers**: the Civo managed-k3s fixes and host-network edge, and a `clusterMode: provided` run.
+2. **Providers**: a `clusterMode: provided` run; a live scale-up and scale-down on Civo compute (the 2026-12-14 cluster sat at its quota ceiling); the `provider-civo` Cluster composition has not yet run live.
 3. **Multi-master control plane** for compute-mode clusters (load balancer + stacked etcd).
 4. **Batch / workflows open items**: A2.6 scale-up, A2.10, AQ.8; team CLI access to argo-server; tenant memoization (design 0026).
 5. **DataPlane `composite` mode on EKS**: bootstrap the plane identity with AWS credentials (the provider kubeconfig carries only an `aws` exec plugin).

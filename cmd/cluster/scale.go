@@ -103,6 +103,7 @@ func scaleCluster(cmd *cobra.Command, name string) error {
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "● Cluster %s scaled to %d workers\n", name, workers)
+	refreshEdgeAfterScale(context.Background(), cmd.OutOrStdout(), prov, clusterID)
 	return nil
 }
 

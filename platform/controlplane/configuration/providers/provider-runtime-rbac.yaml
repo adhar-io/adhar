@@ -203,6 +203,19 @@ rules:
   - apiGroups: ["platform.adhar.io"]
     resources: ["dataplanes"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The Civo Cluster composition (compositions/cluster/civo-k3s.yaml): the
+  # community provider-civo has only cluster-scoped kinds, which a namespaced
+  # Cluster XR may not compose, so both go through Objects — the cluster
+  # itself and its own per-region ProviderConfig. The CRD's plural is not
+  # verifiable offline, so both spellings controller-gen could produce are
+  # named. The ProviderConfig is composed without the Delete policy (the
+  # cluster's deletion needs it), so no delete is granted on it.
+  - apiGroups: ["cluster.civo.crossplane.io"]
+    resources: ["civokubernetes", "civokuberneteses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["civo.crossplane.io"]
+    resources: ["providerconfigs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
   - apiGroups: ["agentgateway.dev"]
     resources: ["agentgatewaypolicies"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

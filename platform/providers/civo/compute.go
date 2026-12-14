@@ -155,9 +155,71 @@ func (p *Provider) ensureComputeNetwork(clusterName string) (string, error) {
 	return network.ID, nil
 }
 
+// userInstanceTags are the configuration's tags (config.tags) an instance
+// carries beside the platform's own. A tag in the platform's namespace is
+// dropped: `adhar-cluster-<name>` and `adhar-role-*` are how a cluster finds
+// its instances, so a configured one would enrol the instance into another
+// cluster, or make a worker read as the control plane.
+func (p *Provider) userInstanceTags() []string {
+	var out []string
+	for _, t := range p.config.Tags {
+		t = strings.TrimSpace(t)
+		if t == "" || strings.HasPrefix(t, computeClusterTagPrefix) || strings.HasPrefix(t, "adhar-role-") {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// userFirewallRules are the configuration's own rules (config.firewall_rules),
+// added to the cluster firewall beside the platform's. Each is reconciled by
+// its label like the built-in ones, so a rule without one is named by its
+// content: two runs agree on it and it is created once.
+func (p *Provider) userFirewallRules() []civogo.FirewallRuleConfig {
+	var out []civogo.FirewallRuleConfig
+	for _, r := range p.config.FirewallRules {
+		var cidrs []string
+		for _, c := range strings.Split(r.Cidr, ",") {
+			if c = strings.TrimSpace(c); c != "" {
+				cidrs = append(cidrs, c)
+			}
+		}
+		if len(cidrs) == 0 {
+			cidrs = []string{"0.0.0.0/0"}
+		}
+		dir := strings.ToLower(r.Direction)
+		if dir == "" {
+			dir = "ingress"
+		}
+		proto := strings.ToLower(r.Protocol)
+		if proto == "" {
+			proto = "tcp"
+		}
+		end := r.EndPort
+		if end == "" {
+			end = r.StartPort
+		}
+		label := r.Label
+		if label == "" {
+			label = fmt.Sprintf("user-%s-%s-%s-%s", dir, proto, r.StartPort, end)
+		}
+		out = append(out, civogo.FirewallRuleConfig{Direction: dir, Protocol: proto, StartPort: r.StartPort, EndPort: end, Cidr: cidrs, Label: label})
+	}
+	return out
+}
+
+// retiredComputeFirewallRules are rules earlier releases created and this one
+// removes from an existing firewall, by label.
+var retiredComputeFirewallRules = map[string]bool{
+	"nodeports-tcp": true,
+	"nodeports-udp": true,
+}
+
 // ensureComputeFirewall creates the cluster firewall on the given network:
-// SSH + Kubernetes API + HTTP/HTTPS + NodePort range from anywhere, everything
-// between cluster members (network CIDR), all egress.
+// SSH + Kubernetes API + HTTP/HTTPS from anywhere, everything (ICMP included)
+// between cluster members (network CIDR), all egress. The NodePort range is
+// NOT public: see retiredComputeFirewallRules.
 //
 // 80 and 443 are open because compute mode reaches the platform edge on the
 // NODES: there is no Civo CCM in this mode and therefore no load balancer, so
@@ -174,13 +236,19 @@ func (p *Provider) ensureComputeFirewall(clusterName, networkID string) (string,
 	// gateway-http/gateway-https rules below would have reached new clusters
 	// only, and `adhar up` on the cluster that needed them most — one already
 	// built and unreachable — would have changed nothing.
+	//
+	// A failed listing is an error, never "no firewall": creating one on that
+	// guess gives the cluster a second firewall of the same name, and the next
+	// run reconciles whichever the API happens to list first.
 	var fwID string
-	if fws, err := p.client.ListFirewalls(); err == nil {
-		for _, fw := range fws {
-			if fw.Name == fwName {
-				fwID = fw.ID
-				break
-			}
+	fws, err := p.client.ListFirewalls()
+	if err != nil {
+		return "", fmt.Errorf("listing Civo firewalls to find %s: %w", fwName, err)
+	}
+	for _, fw := range fws {
+		if fw.Name == fwName {
+			fwID = fw.ID
+			break
 		}
 	}
 
@@ -214,20 +282,38 @@ func (p *Provider) ensureComputeFirewall(clusterName, networkID string) (string,
 		// The platform edge, served by the host-network Cilium Gateway.
 		{Protocol: "tcp", StartPort: "80", EndPort: "80", Cidr: anywhere, Label: "gateway-http"},
 		{Protocol: "tcp", StartPort: "443", EndPort: "443", Cidr: anywhere, Label: "gateway-https"},
-		{Protocol: "tcp", StartPort: "30000", EndPort: "32767", Cidr: anywhere, Label: "nodeports-tcp"},
-		{Protocol: "udp", StartPort: "30000", EndPort: "32767", Cidr: anywhere, Label: "nodeports-udp"},
 		{Protocol: "tcp", StartPort: "1", EndPort: "65535", Cidr: []string{networkCIDR}, Label: "cluster-internal-tcp"},
 		{Protocol: "udp", StartPort: "1", EndPort: "65535", Cidr: []string{networkCIDR}, Label: "cluster-internal-udp"},
+		// Cilium's node health checks ping every other node; without ICMP
+		// between members `cilium-health` reports them unreachable.
+		{Protocol: "icmp", Cidr: []string{networkCIDR}, Label: "cluster-internal-icmp"},
 		{Direction: "egress", Protocol: "tcp", StartPort: "1", EndPort: "65535", Cidr: anywhere, Label: "egress-tcp"},
 		{Direction: "egress", Protocol: "udp", StartPort: "1", EndPort: "65535", Cidr: anywhere, Label: "egress-udp"},
+		{Direction: "egress", Protocol: "icmp", Cidr: anywhere, Label: "egress-icmp"},
 	}
+	rules = append(rules, p.userFirewallRules()...)
 	// Which rules this firewall already has, by label. Civo has no upsert, and
-	// creating a duplicate rule is an error, so existing labels are skipped.
+	// creating a duplicate rule is an error, so existing labels are skipped. A
+	// failed listing stops here: guessing "none" re-creates every rule, and
+	// Civo refuses the first duplicate.
+	current, err := p.client.ListFirewallRules(fwID)
+	if err != nil {
+		return "", fmt.Errorf("listing the rules of Civo firewall %s: %w", fwName, err)
+	}
 	existing := map[string]bool{}
-	if current, err := p.client.ListFirewallRules(fwID); err == nil {
-		for _, rule := range current {
-			existing[rule.Label] = true
+	for _, rule := range current {
+		if retiredComputeFirewallRules[rule.Label] {
+			// The NodePort range was open to the internet. The edge is the
+			// host-network Gateway on 80/443, so no NodePort is meant to be
+			// public — and every one becomes public anyway: live on Civo
+			// (2026-12-14) that was Airbyte's unauthenticated connector
+			// builder on :31089. A firewall built before this is closed here.
+			if _, err := p.client.DeleteFirewallRule(fwID, rule.ID); err != nil && !civoNotFound(err) {
+				return "", fmt.Errorf("removing retired rule %s from Civo firewall %s: %w", rule.Label, fwName, err)
+			}
+			continue
 		}
+		existing[rule.Label] = true
 	}
 
 	for i := range rules {
@@ -264,7 +350,11 @@ func (p *Provider) computeDiskImageID() (string, error) {
 // it is ACTIVE with a public IP.
 func (p *Provider) createComputeInstance(ctx context.Context, name, networkID, firewallID, sshKeyID, imageID, size, userData string, tags []string) (*civogo.Instance, error) {
 	config := &civogo.InstanceConfig{
-		Count:            1,
+		Count: 1,
+		// The configuration's own tags as well (config.tags): parsed and then
+		// dropped by compute mode until 2026-12-14, while managed mode applied
+		// them.
+		Tags:             append(append([]string{}, tags...), p.userInstanceTags()...),
 		Hostname:         name,
 		Size:             size,
 		Region:           p.config.Region,
@@ -274,7 +364,6 @@ func (p *Provider) createComputeInstance(ctx context.Context, name, networkID, f
 		InitialUser:      computeSSHUser,
 		SSHKeyID:         sshKeyID,
 		Script:           userData,
-		Tags:             tags,
 		FirewallID:       firewallID,
 	}
 
@@ -616,6 +705,41 @@ func (p *Provider) computeClusterFromInstances(clusterName string, instances []c
 	}
 }
 
+// controlPlaneVersion asks the control-plane node for its Kubernetes version
+// (a variable so tests need no SSH).
+var controlPlaneVersion = provider.ControlPlaneVersion
+
+// computeClusterVersion is the version the control plane RUNS, asked of the
+// master over SSH. Civo's instances say nothing about what kubeadm installed
+// on them, and the version the cluster was created at is stale after the first
+// `adhar cluster upgrade`, so the master is the only source correct by
+// construction; it is the one the scale path already uses for a new worker.
+// Empty when this machine holds no SSH key for the cluster (a teammate's
+// laptop) or the master does not answer: an unknown version is shown as
+// unknown, never guessed.
+func computeClusterVersion(clusterName string, instances []civogo.Instance) string {
+	var masterIP string
+	for i := range instances {
+		if isComputeMaster(&instances[i]) && instances[i].PublicIP != "" {
+			masterIP = instances[i].PublicIP
+			break
+		}
+	}
+	if masterIP == "" {
+		return ""
+	}
+	signer, err := provider.LoadClusterSSHKey(clusterName)
+	if err != nil {
+		return ""
+	}
+	v, err := controlPlaneVersion(signer, computeSSHUser, masterIP)
+	if err != nil {
+		log.Printf("Could not read the Kubernetes version of %s from its control plane: %v", clusterName, err)
+		return ""
+	}
+	return v
+}
+
 // listComputeClusters discovers compute-mode clusters from instance tags.
 func (p *Provider) listComputeClusters() ([]*types.Cluster, error) {
 	all, err := p.client.ListAllInstances()
@@ -915,7 +1039,10 @@ func civoGroupMembersSize(group provider.GroupNaming, byName map[string]civogo.I
 // the default group is `workers`, or `worker` on a legacy cluster), so the count
 // is real, and new instances take the cluster's own scheme. Civo compute clusters used to reach
 // the managed node-pool API here and fail with "pool not found".
-func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroupName string, desired int) error {
+//
+// sizeOverride pins the size a NEW node takes (AddNodeGroup's instanceType);
+// none keeps the group's own.
+func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroupName string, desired int, sizeOverride ...string) error {
 	name := computeClusterName(clusterID)
 	instances, err := p.computeClusterInstances(name)
 	if err != nil {
@@ -955,9 +1082,6 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 		log.Printf("Node group %s of %s already at %d workers", nodeGroupName, name, desired)
 		return nil
 	}
-	// Instances change below even when a later step fails.
-	defer p.clearClustersFromCache(clusterID)
-
 	// A worker that never joined has no node to drain: delete the instance
 	// only. RetireWorker by its name could drain a real node that shares it.
 	for _, inst := range civoInstancesToDiscard(plan.Discard, workers, joined, now) {
@@ -985,6 +1109,9 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 		}
 		// An EMPTY batch pool takes the pool's own size (scaleWorkerSize).
 		size := p.config.scaleWorkerSize(nodeGroupName, civoGroupMembersSize(group, byName))
+		if len(sizeOverride) > 0 && sizeOverride[0] != "" {
+			size = sizeOverride[0]
+		}
 		// The node-prep script of the running control plane's minor, so a
 		// scaled cluster cannot skew.
 		minor := provider.K8sMinorFromVersion("")

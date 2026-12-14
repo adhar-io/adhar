@@ -7,7 +7,13 @@
 #     Alloy, Grafana, the console, the oauth2-proxies behind the public routes,
 #     Kargo's and Argo Rollouts' analysis, the components talking to each other);
 #   - the kube-apiserver entity (the API server's service proxy: `adhar cost`);
-#   - the host entity (kubelet probes).
+#   - the host entity (kubelet probes);
+#   - for Prometheus only, the remote-node entity: on a kubeadm cluster the API
+#     server runs on the control-plane node's host network, so its proxy reaches
+#     a Prometheus on a WORKER as `remote-node`, not as `kube-apiserver` — and
+#     `adhar cost` timed out on every compute-mode cluster (Civo, 2026-12-14:
+#     `dial tcp 10.244.3.227:9090: i/o timeout`). The event bridge admits it
+#     for the same reason (kafka-operator/manifests/events-bus.yaml).
 # A CiliumNetworkPolicy, not a Kubernetes NetworkPolicy, because only Cilium can
 # name the kube-apiserver and host entities. Guard:
 # TestObservabilityBackendsAdmitOnlyThePlatformNamespace.
@@ -33,6 +39,7 @@ spec:
     - fromEntities:
         - kube-apiserver
         - host
+        - remote-node
 ---
 # Alertmanager takes an alert from anyone who can POST it, labels and all; the console files it by them.
 apiVersion: cilium.io/v2
