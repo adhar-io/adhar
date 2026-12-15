@@ -31,6 +31,8 @@ func batchNode(name string, cp bool, cpu, mem string, taints ...corev1.Taint) *c
 // choice and the autoscaler's maxWorkers were each reverted and a row seen failing.
 func TestBatchQueuesAreSizedFromTheClustersWorkers(t *testing.T) {
 	noSchedule := corev1.Taint{Key: "node-role.kubernetes.io/control-plane", Effect: corev1.TaintEffectNoSchedule}
+	notReady := corev1.Taint{Key: corev1.TaintNodeNotReady, Effect: corev1.TaintEffectNoSchedule}
+	notReadyExec := corev1.Taint{Key: corev1.TaintNodeNotReady, Effect: corev1.TaintEffectNoExecute}
 	cases := []struct {
 		name        string
 		nodes       []*corev1.Node
@@ -74,6 +76,19 @@ func TestBatchQueuesAreSizedFromTheClustersWorkers(t *testing.T) {
 			name:  "a single schedulable control-plane node",
 			nodes: []*corev1.Node{batchNode("kind", true, "10", "15Gi")},
 			want:  config.BatchScheduler{CeilingCPU: "3", CeilingMemory: "3Gi", ProdDeservedCPU: "3", ProdDeservedMemory: "3Gi", Derived: true},
+		},
+		{
+			// Measured before Cilium: every node is not-ready, and the control
+			// plane keeps its own taint. The workers are still the batch room.
+			name: "a cluster with no CNI yet is measured through its startup taints",
+			nodes: []*corev1.Node{
+				batchNode("cp", true, "3500m", "13Gi", noSchedule, notReady),
+				batchNode("w1", false, "7900m", "31Gi", notReady, notReadyExec),
+				batchNode("w2", false, "7900m", "31Gi", notReady, corev1.Taint{Key: "node.cilium.io/agent-not-ready", Effect: corev1.TaintEffectNoSchedule}),
+				batchNode("w3", false, "7900m", "31Gi", corev1.Taint{Key: "node.cloudprovider.kubernetes.io/uninitialized", Effect: corev1.TaintEffectNoSchedule}),
+				batchNode("w4", false, "7900m", "31Gi", corev1.Taint{Key: corev1.TaintNodeNetworkUnavailable, Effect: corev1.TaintEffectNoSchedule}),
+			},
+			want: config.BatchScheduler{CeilingCPU: "9", CeilingMemory: "24Gi", ProdDeservedCPU: "4500m", ProdDeservedMemory: "7Gi", Derived: true},
 		},
 		{
 			name:  "no schedulable node yet falls back to the reference sizing",

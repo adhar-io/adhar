@@ -47,6 +47,9 @@ func (p *Provider) instanceIPs(ctx context.Context, instanceName, zone string) (
 // is zero when GCP reports none it can parse — an undatable worker is never
 // judged an orphan (see gcpWorkerVMs).
 func (p *Provider) instanceDetails(ctx context.Context, instanceName, zone string) (privateIP, publicIP string, created time.Time, err error) {
+	if p.instanceClient == nil {
+		return "", "", time.Time{}, fmt.Errorf("instance client not initialized")
+	}
 	inst, err := p.instanceClient.Get(ctx, &computepb.GetInstanceRequest{Project: p.config.ProjectID, Zone: zone, Instance: instanceName})
 	if err != nil {
 		return "", "", time.Time{}, err

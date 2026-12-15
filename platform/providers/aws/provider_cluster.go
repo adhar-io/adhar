@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"golang.org/x/crypto/ssh"
 
 	provider "adhar-io/adhar/platform/providers"
 	"adhar-io/adhar/platform/types"
@@ -32,8 +33,12 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		return p.createManagedCluster(ctx, spec)
 	}
 
-	if spec.ControlPlane.Replicas > 1 || spec.ControlPlane.HighAvailability {
-		return nil, fmt.Errorf("HA control plane not yet supported: self-managed AWS clusters run a single control-plane node")
+	// A highly available control plane (controlPlaneReplicas 3/5/7, or
+	// enableHAMode): refuse an unusable count before anything is created.
+	if provider.IsHAControlPlane(spec) {
+		if err := provider.ValidateControlPlaneCount(provider.ControlPlaneCount(spec)); err != nil {
+			return nil, err
+		}
 	}
 
 	// Quota preflight, before a single resource exists. A new AWS account has a
@@ -99,7 +104,9 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 
 	log.Printf("⇄ Step 3/3: Configuring cluster endpoint and domain management...\n")
 	// Update cluster endpoint with actual infrastructure details
-	if len(infrastructure.MasterNodes) > 0 {
+	if lb := infrastructure.apiLoadBalancer(); lb != nil {
+		cluster.Endpoint = provider.APIEndpointURL(lb.DNSName)
+	} else if len(infrastructure.MasterNodes) > 0 {
 		masterIP := infrastructure.MasterNodes[0].PublicIP
 		if masterIP != "" {
 			cluster.Endpoint = fmt.Sprintf("https://%s:6443", masterIP)
@@ -167,8 +174,18 @@ func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName 
 	}
 	log.Printf("● Security group created: %s\n", sgID)
 
+	// A highly available control plane stands behind an NLB that must exist
+	// before `kubeadm init`: its DNS name is the controlPlaneEndpoint.
+	var apiLB *apiLoadBalancer
+	if provider.IsHAControlPlane(spec) {
+		apiLB, err = p.ensureAPILoadBalancer(ctx, clusterName, vpcID, publicSubnetID, spec.Tags)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create the API load balancer: %w", err)
+		}
+	}
+
 	// Create master nodes
-	log.Printf("⎔ Creating master nodes (%d instances)...\n", spec.ControlPlane.Replicas)
+	log.Printf("⎔ Creating master nodes (%d instances)...\n", provider.ControlPlaneCount(spec))
 	// A NEW cluster: CreateCluster runs only when no cluster of this name exists
 	// (provider.ProvisionEnvironment reuses an existing one), so it gets simple
 	// names. A cluster built earlier keeps its own (awsNamingFromMasters).
@@ -191,13 +208,15 @@ func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName 
 		log.Printf("● Worker nodes created: %d instances\n", len(workerNodes))
 	}
 
-	return &ClusterInfrastructure{
+	infra := &ClusterInfrastructure{
 		VPCId:          vpcID,
 		SubnetIds:      []string{publicSubnetID, privateSubnetID},
 		SecurityGroups: []string{sgID},
 		MasterNodes:    masterNodes,
 		WorkerNodes:    workerNodes,
-	}, nil
+	}
+	infra.setAPILoadBalancer(apiLB)
+	return infra, nil
 }
 
 // setupKubernetesCluster bootstraps Kubernetes on the created infrastructure
@@ -211,7 +230,7 @@ func (p *Provider) setupKubernetesCluster(ctx context.Context, spec *types.Clust
 		return fmt.Errorf("no master nodes found")
 	}
 	if len(infrastructure.MasterNodes) > 1 {
-		return fmt.Errorf("HA control plane not yet supported")
+		return p.setupHAKubernetesCluster(ctx, spec, cluster, infrastructure)
 	}
 
 	signer, err := provider.LoadClusterSSHKey(cluster.Name)
@@ -250,8 +269,36 @@ func (p *Provider) setupKubernetesCluster(ctx context.Context, spec *types.Clust
 		return fmt.Errorf("failed to initialize primary master: %w", err)
 	}
 
-	joined := provider.KubeadmJoinedNodes(signer, awsSSHUser, primaryMaster.PublicIP)
-	for i, worker := range infrastructure.WorkerNodes {
+	if err := p.joinWorkers(ctx, signer, naming, primaryMaster.PublicIP, infrastructure.WorkerNodes, joinCmd); err != nil {
+		return err
+	}
+
+	if err := p.installCloudIntegration(signer, primaryMaster.PublicIP, spec.Name, spec.ClusterInstallID); err != nil {
+		return err
+	}
+	log.Printf("● Kubernetes cluster setup complete!\n")
+
+	cluster.Endpoint = fmt.Sprintf("https://%s:6443", primaryMaster.PublicIP)
+
+	// Setup domain management if configured
+	if spec.Domain != nil {
+		err := p.setupDomainManagementBasic(ctx, spec, cluster)
+		if err != nil {
+			log.Printf("▲ Warning: Failed to setup domain management: %v\n", err)
+		} else {
+			log.Printf("● Domain management configured\n")
+		}
+	}
+
+	return nil
+}
+
+// joinWorkers joins every worker not yet in the cluster with joinCmd, read
+// through the control plane at masterIP. The join command names the API
+// endpoint: a control plane's own address, or the API load balancer's.
+func (p *Provider) joinWorkers(ctx context.Context, signer ssh.Signer, naming awsNodeNaming, masterIP string, workers []NodeInfo, joinCmd string) error {
+	joined := provider.KubeadmJoinedNodes(signer, awsSSHUser, masterIP)
+	for i, worker := range workers {
 		if joined.Has(worker.InstanceId, worker.PublicIP, worker.PrivateIP) {
 			log.Printf("▸ Worker node %s is already part of the cluster; skipping prep/join\n", worker.InstanceId)
 			continue
@@ -274,24 +321,6 @@ func (p *Provider) setupKubernetesCluster(ctx context.Context, spec *types.Clust
 			return fmt.Errorf("failed to join worker node %s: %w", worker.InstanceId, err)
 		}
 	}
-
-	if err := p.installCloudIntegration(signer, primaryMaster.PublicIP, spec.Name, spec.ClusterInstallID); err != nil {
-		return err
-	}
-	log.Printf("● Kubernetes cluster setup complete!\n")
-
-	cluster.Endpoint = fmt.Sprintf("https://%s:6443", primaryMaster.PublicIP)
-
-	// Setup domain management if configured
-	if spec.Domain != nil {
-		err := p.setupDomainManagementBasic(ctx, spec, cluster)
-		if err != nil {
-			log.Printf("▲ Warning: Failed to setup domain management: %v\n", err)
-		} else {
-			log.Printf("● Domain management configured\n")
-		}
-	}
-
 	return nil
 }
 
@@ -504,6 +533,10 @@ func (p *Provider) cleanupPartialInfrastructure(ctx context.Context, clusterName
 		log.Printf("Warning: Failed to cleanup instances: %v", err)
 	}
 
+	// 1b. The API load balancer of a highly available control plane, before
+	// the subnet it sits in and the VPC.
+	p.cleanupAPILoadBalancer(ctx, clusterName)
+
 	// 2. Try to delete security groups
 	err = p.deleteClusterSecurityGroups(ctx, clusterName)
 	if err != nil {
@@ -576,25 +609,19 @@ func (p *Provider) UpdateCluster(ctx context.Context, clusterID string, spec *ty
 		return fmt.Errorf("failed to get cluster infrastructure: %w", err)
 	}
 
-	// Handle control plane scaling
+	// Handle control plane scaling. A spec that names no control-plane count
+	// leaves it alone; a change goes through the HA operations — a new control
+	// plane joins etcd and the API load balancer, a departing one leaves both
+	// before its instance is terminated.
 	currentMasterCount := len(infrastructure.MasterNodes)
-	desiredMasterCount := spec.ControlPlane.Replicas
+	desiredMasterCount := desiredControlPlanes(spec.ControlPlane.Replicas, spec.ControlPlane.HighAvailability)
 
 	log.Printf("Current cluster state: %d masters, %d workers", currentMasterCount, len(infrastructure.WorkerNodes))
 	log.Printf("Desired control plane replicas: %d", desiredMasterCount)
 
-	// Scale master nodes if needed
-	if desiredMasterCount > currentMasterCount {
-		log.Printf("Scaling up master nodes from %d to %d", currentMasterCount, desiredMasterCount)
-		err = p.scaleUpMasterNodes(ctx, infrastructure, spec, desiredMasterCount-currentMasterCount)
-		if err != nil {
-			return fmt.Errorf("failed to scale up master nodes: %w", err)
-		}
-	} else if desiredMasterCount < currentMasterCount {
-		log.Printf("Scaling down master nodes from %d to %d", currentMasterCount, desiredMasterCount)
-		err = p.scaleDownMasterNodes(ctx, infrastructure, currentMasterCount-desiredMasterCount)
-		if err != nil {
-			return fmt.Errorf("failed to scale down master nodes: %w", err)
+	if desiredMasterCount > 0 && desiredMasterCount != currentMasterCount {
+		if err := p.scaleControlPlanes(ctx, clusterName, infrastructure, spec, desiredMasterCount); err != nil {
+			return fmt.Errorf("failed to scale the control plane from %d to %d: %w", currentMasterCount, desiredMasterCount, err)
 		}
 	}
 
@@ -638,15 +665,17 @@ func (p *Provider) GetCluster(ctx context.Context, clusterID string) (*types.Clu
 		return nil, fmt.Errorf("failed to get cluster infrastructure: %w", err)
 	}
 
-	// Determine endpoint from master nodes
+	// The endpoint: the API load balancer of a highly available control
+	// plane, else the (one) control plane's own address.
 	endpoint := "https://api.kubernetes.local:6443" // Default
-	if len(infrastructure.MasterNodes) > 0 {
-		masterIP := infrastructure.MasterNodes[0].PublicIP
-		if masterIP != "" {
-			endpoint = fmt.Sprintf("https://%s:6443", masterIP)
-		} else if infrastructure.MasterNodes[0].PrivateIP != "" {
-			endpoint = fmt.Sprintf("https://%s:6443", infrastructure.MasterNodes[0].PrivateIP)
+	apiDNS := ""
+	if len(infrastructure.MasterNodes) > 1 {
+		if lb, err := p.findAPILoadBalancer(ctx, clusterName); err == nil && lb != nil {
+			apiDNS = lb.DNSName
 		}
+	}
+	if e := clusterEndpoint(apiDNS, sortedMasters(infrastructure.MasterNodes)); e != "" {
+		endpoint = e
 	}
 
 	return &types.Cluster{
@@ -747,14 +776,14 @@ func (p *Provider) GetKubeconfig(ctx context.Context, clusterID string) (string,
 		return "", fmt.Errorf("failed to find master nodes: %w", err)
 	}
 
-	masterIP := ""
+	hasPublic := false
 	for _, master := range masters {
 		if master.PublicIP != "" {
-			masterIP = master.PublicIP
+			hasPublic = true
 			break
 		}
 	}
-	if masterIP == "" {
+	if !hasPublic {
 		return "", fmt.Errorf("no running master node with a public IP found for cluster %s", clusterName)
 	}
 
@@ -763,7 +792,9 @@ func (p *Provider) GetKubeconfig(ctx context.Context, clusterID string) (string,
 		return "", err
 	}
 
-	return provider.FetchAdminKubeconfig(signer, awsSSHUser, masterIP)
+	// Any control plane that answers: on a highly available cluster admin.conf
+	// names the API load balancer, so one machine being down loses nothing.
+	return adminKubeconfigFromAny(signer, masters)
 }
 
 // generateKubeconfig fetches and saves the kubeconfig for a cluster

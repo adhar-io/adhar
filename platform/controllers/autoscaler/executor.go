@@ -218,6 +218,14 @@ func providerMapFor(spec *clusterSpec) map[string]interface{} {
 	if spec.Region != "" {
 		cfg["region"] = spec.Region
 	}
+	// Bring-your-own hosts are reached with the operator's key on the
+	// operator's machine; in here only the cluster's own key exists, and the
+	// provider finds it by the cluster's name.
+	if strings.EqualFold(spec.Provider, "custom") && spec.ClusterName != "" {
+		if _, set := cfg["clusterName"]; !set {
+			cfg["clusterName"] = spec.ClusterName
+		}
+	}
 	// Keep the node size in the nested config section the providers read, so a
 	// node added by the autoscaler matches the ones `adhar up` created.
 	if spec.Size != "" {

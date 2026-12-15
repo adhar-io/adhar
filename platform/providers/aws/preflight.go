@@ -229,10 +229,9 @@ func quotaFitHint(spec *types.ClusterSpec, limit float64) string {
 	if spec == nil || len(spec.NodeGroups) != 1 {
 		return ""
 	}
-	cpRep := spec.ControlPlane.Replicas
-	if cpRep == 0 {
-		cpRep = 1
-	}
+	// Every control plane of a highly available one (provider.ControlPlaneCount:
+	// three for enableHAMode without a count).
+	cpRep := provider.ControlPlaneCount(spec)
 	ng := spec.NodeGroups[0]
 	return provider.QuotaFitHint(limit, float64(cpRep*vcpusForInstanceType(spec.ControlPlane.InstanceType)),
 		float64(vcpusForInstanceType(ng.InstanceType)), ng.Replicas, "vCPU")
@@ -356,10 +355,9 @@ func neededVCPUs(spec *types.ClusterSpec) int {
 		return 0
 	}
 	total := 0
-	cpRep := spec.ControlPlane.Replicas
-	if cpRep == 0 {
-		cpRep = 1
-	}
+	// Every control plane of a highly available one (provider.ControlPlaneCount:
+	// three for enableHAMode without a count).
+	cpRep := provider.ControlPlaneCount(spec)
 	total += cpRep * vcpusForInstanceType(spec.ControlPlane.InstanceType)
 
 	for _, ng := range spec.NodeGroups {

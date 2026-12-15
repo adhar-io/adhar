@@ -286,7 +286,7 @@ func TestDeleteComputeClusterKeepsTheEvidenceAdharDownNeeds(t *testing.T) {
 			tags := &fakeTags{counts: map[string]int{"adhar-cluster-adhar": 1}}
 			st := &fakeStorage{vols: []godo.Volume{vol("named", "pvc-named", []string{"adhar-cluster-adhar"})}}
 			p := &Provider{config: &Config{Region: "blr1", KeepClusterVolumes: tc.keep}, clusters: map[string]*types.Cluster{},
-				client: &godo.Client{Storage: st, Droplets: emptyDroplets{}, Tags: tags, Firewalls: emptyFirewalls{}, VPCs: emptyVPCs{}, Keys: emptyKeys{}}}
+				client: &godo.Client{Storage: st, Droplets: emptyDroplets{}, Tags: tags, Firewalls: emptyFirewalls{}, VPCs: emptyVPCs{}, Keys: emptyKeys{}, LoadBalancers: &fakeLBs{}}}
 			if err := p.deleteComputeCluster(context.Background(), "adhar"); err != nil {
 				t.Fatal(err)
 			}

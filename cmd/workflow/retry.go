@@ -35,9 +35,11 @@ terminated: the same run object continues, re-running the steps that failed and
 keeping the ones that succeeded. --restart-successful together with
 --node-field-selector (for example templateName=deploy) re-runs succeeded steps
 that match as well, and is how a succeeded run is retried. A run that has not
-ended is refused.
+ended is refused. The selector names ONE step (id, name, displayName or
+templateName); a selector matching several is refused with their ids.
 
-argo-server serves this; the CLI reaches it through the API server as you.`,
+argo-server serves this; the CLI asks the console for it with your platform
+sign-in, and the console checks that you may update runs in the namespace.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := checkOutput(); err != nil {
@@ -71,8 +73,9 @@ var resubmitCmd = &cobra.Command{
 	Long: `Start a NEW run from what an earlier run was started from, with its arguments
 (each -p overrides one), labelled as resubmitted from it. The earlier run is
 untouched. --memoized reuses the cached outputs of steps that declare
-memoization; only argo-server can do that, the plain resubmit is a create made
-with your kubeconfig.`,
+memoization (the adhar-workflow-memo cache every environment namespace has);
+only argo-server can do that, so the CLI asks the console for it with your
+platform sign-in. The plain resubmit is a create made with your kubeconfig.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := checkOutput(); err != nil {
@@ -94,6 +97,7 @@ with your kubeconfig.`,
 		if machineReadable() {
 			return printMachine(workflows.Summarize(wf))
 		}
+		warn(wf)
 		say("Resubmitted %s/%s as %s.", ns, name, wf.GetName())
 		say("  adhar workflow watch %s/%s", wf.GetNamespace(), wf.GetName())
 		return nil
@@ -119,7 +123,10 @@ func retry(c context.Context, cl *clients, ns, name string, o workflows.RetryOpt
 	if err := retryable(wf, o); err != nil {
 		return nil, fmt.Errorf("%s/%s %w", ns, name, err)
 	}
-	a, err := cl.argoServer()
+	if o, err = byNodeID(wf, o); err != nil {
+		return nil, err
+	}
+	a, err := cl.argoGate(c)
 	if err != nil {
 		return nil, cl.argoFail(c, err)
 	}
@@ -127,7 +134,25 @@ func retry(c context.Context, cl *clients, ns, name string, o workflows.RetryOpt
 	if err != nil {
 		return nil, cl.argoFail(c, fmt.Errorf("retrying %s/%s: %w", ns, name, err))
 	}
-	return out, nil
+	return cl.reread(c, out), nil
+}
+
+// byNodeID resolves --node-field-selector against the run to the one step it
+// names: the console retries a step by its id only.
+func byNodeID(wf *unstructured.Unstructured, o workflows.RetryOptions) (workflows.RetryOptions, error) {
+	if o.NodeFieldSelector == "" {
+		return o, nil
+	}
+	nodes, err := workflows.Nodes(wf)
+	if err != nil {
+		return o, err
+	}
+	n, err := workflows.ResolveNodeSelector(nodes, o.NodeFieldSelector)
+	if err != nil {
+		return o, err
+	}
+	o.NodeFieldSelector = "id=" + n.ID
+	return o, nil
 }
 
 // retryable is argo-server's own rule (v4.1.6 FormulateRetryWorkflow), read
@@ -155,7 +180,7 @@ func resubmit(c context.Context, cl *clients, ns, name string, memoized bool, pa
 		return nil, err
 	}
 	if memoized {
-		a, err := cl.argoServer()
+		a, err := cl.argoGate(c)
 		if err != nil {
 			return nil, cl.argoFail(c, err)
 		}
@@ -163,7 +188,7 @@ func resubmit(c context.Context, cl *clients, ns, name string, memoized bool, pa
 		if err != nil {
 			return nil, cl.argoFail(c, fmt.Errorf("resubmitting %s/%s: %w", ns, name, err))
 		}
-		return out, nil
+		return cl.reread(c, out), nil
 	}
 	if err := checkResubmitParams(c, cl, prev, params); err != nil {
 		return nil, err

@@ -173,7 +173,8 @@ globalSettings:
   defaultHost: platform.adhar.io        # your DigitalOcean-hosted zone — every URL derives from it
   defaultHttpPort: 80
   defaultHttpsPort: 443                 # 443 behind a cloud LB, so URLs carry no port
-  enableHAMode: true                    # ArgoCD 2x + redis-ha 3x, CNPG 2 instances, PDBs
+  enableHAMode: true                    # ArgoCD 2x + redis-ha 3x, CNPG 2 instances, PDBs — and, in compute
+                                        # mode, 3 control planes behind an API load balancer (see below)
   email: admin@platform.adhar.io        # Let's Encrypt (ACME) account
   # dnsProvider: digitalocean           # derived from the provider; set only to override
 
@@ -214,6 +215,7 @@ environments:
       - { key: name,      value: adhar-mgmt }     # Cilium cluster-mesh name only; the cluster is `adhar` unless --name
       - { key: nodeSize,  value: s-8vcpu-16gb }   # overrides workerMachineType for this env
       - { key: nodeCount, value: "3" }            # workers at creation; the autoscaler grows it
+      # - { key: controlPlaneReplicas, value: "3" }  # 1, 3, 5 or 7; wins over enableHAMode (which means 3)
       # - { key: kubeVersion,  value: v1.37.0 }   # pin the Kubernetes version for this environment
       # - { key: podCIDR,      value: 10.244.0.0/16 }   # must differ per cluster if you mesh them
       # - { key: clusterMeshId, value: "1" }      # Cilium cluster ID, unique per meshed cluster
@@ -234,13 +236,14 @@ environments:
 | Field | Meaning |
 |---|---|
 | `globalSettings.defaultHost` | The DNS zone. Every hostname is `<app>.<defaultHost>`; the wildcard certificate covers `*.<defaultHost>`. |
-| `globalSettings.enableHAMode` | Selects the HA manifest variants: ArgoCD application-controller ×2 + redis-ha ×3 + HPAs/PDBs, CNPG clusters at 2 instances, Crossplane HA. |
+| `globalSettings.enableHAMode` | Selects the HA manifest variants: ArgoCD application-controller ×2 + redis-ha ×3 + HPAs/PDBs, CNPG clusters at 2 instances, Crossplane HA. In compute mode it **also** gives the cluster 3 control planes behind an API load balancer, unless `controlPlaneReplicas` says otherwise — see [Highly available control plane](#highly-available-control-plane-compute-mode). |
 | `globalSettings.email` | ACME registration address for Let's Encrypt. |
 | `providers.digitalocean.config.controlPlaneMachineType` / `workerMachineType` | Droplet sizes for the control plane and the workers (defaults `m-4vcpu-32gb` and `g-8vcpu-32gb`). The older single `droplet_size` key is still read. |
 | `providers.digitalocean.primary` | Only the primary cloud's Crossplane provider packages are installed. Each extra upjet family registers hundreds of CRDs (AWS+Azure+GCP ≈ 3 000) and pushed a single control plane into API-server timeouts. |
 | `providers.digitalocean.config.reuse_existing_vpc` | Reuse a VPC whose CIDR matches instead of creating a new one. **Required if you intend to mesh two clusters** (see §4.5). |
 | `providers.digitalocean.config.vpc_cidr` | The VPC range. Clusters that will be meshed must share a VPC; clusters that will not should not overlap. |
 | `clusterConfig.nodeSize` (or `machineType`) | Worker size for this environment; wins over `workerMachineType`. |
+| `clusterConfig.controlPlaneReplicas` | Control planes (compute mode): 1, 3, 5 or 7 — an even count or more than 7 is refused before anything is created. Set, it wins over `enableHAMode`; `"1"` keeps a single control plane on an HA platform. |
 | `clusterConfig.nodeCount` | Workers at **creation** (default 2). Re-running `adhar up` adopts existing droplets by name, so keep it equal to the live count when autoscaling is off; with autoscaling on it is only the starting point. |
 | `clusterConfig.kubeVersion` (or `version`) | Pins Kubernetes for this environment. See [version precedence](#kubernetes-version). |
 | `clusterConfig.podCIDR` | Pod network for this cluster. Two clusters in a Cilium mesh **must not overlap**. |
@@ -302,6 +305,76 @@ it — see [Provider guide: `provided`](PROVIDER_GUIDE.md#provided--install-onto
 > the `Cluster` workload-cluster flow ([§4.4](#44-workload-clusters-doks-through-crossplane)),
 > which provisions real DOKS clusters, but a full platform bootstrap **onto**
 > DOKS has not been run end to end.
+
+### Highly available control plane (compute mode)
+
+With `controlPlaneReplicas` of 3, 5 or 7 — or `enableHAMode: true` and no
+count, which means 3 — a compute-mode cluster gets that many kubeadm control
+planes with **stacked etcd** behind a DigitalOcean Load Balancer, instead of one
+control-plane droplet on its own address. Losing one control plane (two, of
+five) then stops nothing: the API stays reachable and etcd keeps quorum.
+
+| | |
+|---|---|
+| Control-plane droplets | `<cluster>-cp-0` … `<cluster>-cp-<n-1>`, tagged `adhar-cluster-<cluster>` and `adhar-role-master`, size `controlPlaneMachineType` |
+| API load balancer | `adhar-<cluster>-api`, in the cluster's VPC and region, TCP 6443 → 6443 (TLS passes through to the API server), health check `tcp:6443`, tagged `adhar-cluster-<cluster>` |
+| Endpoint | the load balancer's IP: kubeadm's `controlPlaneEndpoint`, every certificate's SANs, every kubeconfig and the workers' join |
+| etcd | one member per control plane, peering over the **VPC** addresses |
+
+How it is built, in order:
+
+1. The API load balancer is created first, empty, and Adhar waits until it is
+   `active` with an address. Droplets are added to it **by ID, one at a time**,
+   never through a tag selector: a tag would send API traffic to a control plane
+   whose API server is not up yet.
+2. The control-plane droplets and the workers are created (or adopted by name
+   on a re-run).
+3. `kubeadm init` on `cp-0` with the load balancer as endpoint; `cp-0` goes
+   behind the load balancer **before** init, because init itself talks to the
+   endpoint.
+4. Each further control plane joins with `--control-plane` and goes behind the
+   load balancer only **after** it has joined.
+5. The workers join through the load balancer; the DigitalOcean CCM and CSI
+   are installed as on a single control plane.
+
+The firewall needs no extra rule: it already opens 6443 to everywhere (the
+load balancer's health checks and forwarded connections come from
+DigitalOcean's addresses) and every port between droplets of the cluster and
+within the VPC, which covers etcd's 2379–2380.
+
+**Day 2.**
+
+- **Growing** (3 → 5): raise `controlPlaneReplicas` and re-run `adhar up`. The
+  missing `cp-3`, `cp-4` are created and joined; existing members are left
+  alone.
+- **Shrinking** (5 → 3): the highest-numbered control planes are retired one
+  at a time. Each leaves etcd through `cp-0`, its node is deleted, it leaves
+  the load balancer, then its droplet is deleted. A shrink that would take
+  etcd below quorum — 3 → 1, for instance — is refused before anything is
+  touched.
+- **Upgrades**: `adhar cluster upgrade` runs `kubeadm upgrade apply` on `cp-0`,
+  then `kubeadm upgrade node` on every other control plane one at a time, then
+  the workers.
+- **Worker scaling** (`adhar cluster scale`, the node autoscaler) never counts,
+  drains or removes a control plane. The quota preflight counts every control
+  plane.
+- **Teardown** deletes the API load balancer by name and by the cluster tag,
+  even when no droplet of the cluster is left to match it by, and before the
+  VPC.
+
+**A single-control-plane cluster cannot become HA in place.** Its certificates
+and every kubeconfig name the one droplet's address. A cluster that has control
+planes but no `adhar-<cluster>-api` load balancer was built that way, and asking
+it for 3 is refused before a droplet is created. Keep
+`controlPlaneReplicas: "1"` for it, or build a new cluster. This matters for
+an existing cluster built with `enableHAMode: true`: before HA control planes
+that flag meant a single control plane, and now it asks for three.
+
+The load balancer costs one small DigitalOcean Load Balancer. The extra control
+planes are droplets at `controlPlaneMachineType`.
+
+> Built and unit-tested against godo fakes (2026-12-15); not yet run against a
+> live DigitalOcean account.
 
 ### Kubernetes version
 
@@ -1085,12 +1158,14 @@ someone else, so the browser shows a stranger's certificate.
 
 ## 6. Known limits (verified run)
 
-- **Single control plane.** `enableHAMode: true` makes the *platform* highly
-  available (ArgoCD ×2, redis-ha ×3, CNPG 2 instances, PDBs) but the Kubernetes
-  control plane is still one node; multi-master is the next step. One control
-  plane copes with the full profile plus **one** cloud's Crossplane providers; it
-  did not cope with all five clouds' providers (≈3 000 CRDs pushed the API server
-  into timeouts).
+- **The verified run had a single control plane.** In compute mode
+  `enableHAMode: true` now ALSO builds 3 control planes behind an API load
+  balancer (see [Highly available control plane](#highly-available-control-plane-compute-mode));
+  that path has not been run live yet. One control plane copes with the full
+  profile plus **one** cloud's Crossplane providers; it did not cope with all
+  five clouds' providers (≈3 000 CRDs pushed the API server into timeouts).
+  More control planes do not change that, because every API server serves
+  every CRD.
 - Kubernetes version, highest precedence first: an explicit
   `adhar up --kube-version v1.36.4` (it applies to every provider, not just
   Kind), then the environment's own `kubeVersion` / `version` entry in
@@ -1140,6 +1215,7 @@ someone else, so the browser shows a stranger's certificate.
 | VPC | `adhar-<cluster>-vpc`, or an existing one when `reuse_existing_vpc: true` | CIDR from `vpc_cidr`. Meshed clusters must share it. |
 | Firewall | `adhar-<cluster>-fw` | Opens the Kubernetes API, node ports and — for a mesh — VXLAN 8472/udp across the VPC CIDR. |
 | Load balancer | one, created by the DO cloud-controller-manager for the Cilium Gateway Service | Ports 80/443. Its IP is what every DNS record points at. |
+| API load balancer | `adhar-<cluster>-api`, only with several control planes | TCP 6443 to the control-plane droplets; its IP is the cluster's API endpoint. Tagged `adhar-cluster-<cluster>`, deleted by `adhar down`. |
 | Block volumes | `pvc-<uuid>`, tagged `adhar-cluster-id:<install id>` (the CSI driver's `--do-tag`; clusters from before install ids used `adhar-cluster-<cluster>`) | Only claims that ask for a block class (`adhar-block` / `do-block-storage`) — the default class is node-local `adhar-local`. The verified run, with block storage as the default, made ~55. **7 per droplet maximum.** |
 | SSH key | `adhar-<cluster>` | Private half at `~/.adhar/clusters/<cluster>/id_ed25519`; also mirrored into the cluster as `adhar-cluster-ssh` so the node autoscaler can `kubeadm join` new workers. |
 | DNS records | one `A` per platform hostname, plus ACME `TXT` during issuance | Written by external-dns with `--txt-owner-id=adhar-<defaultHost, dots as dashes>`, policy `upsert-only`. |

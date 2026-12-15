@@ -113,6 +113,9 @@ func (p *Provider) removeComputeWorker(clusterID, nodeName string) error {
 	}
 	log.Printf("Removing worker %q (instance %s) from cluster %q", nodeName, target.Hostname, name)
 	if err := provider.RetireWorker(signer, computeSSHUser, masterIP, civoInstanceNodeName(*target, joined)); err != nil {
+		if provider.IsRetireRefused(err) {
+			return err
+		}
 		log.Printf("Warning: %v", err)
 	}
 	if _, err := p.client.DeleteInstance(target.ID); err != nil && !civoNotFound(err) {

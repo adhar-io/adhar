@@ -297,7 +297,7 @@ func TestEngineIsInferredFromTheReference(t *testing.T) {
 	resetDurableFlags()
 	submitFrom = ""
 
-	// An Argo approval still goes to argo-server, as the caller.
+	// An Argo approval still goes to argo-server, through the console gate.
 	nodes := map[string]interface{}{"n1": waitingNode("n1", "approve")}
 	if _, err := d.dc.Resource(workflows.WorkflowGVR).Namespace("team").Create(context.Background(), run("rel", "team", "Running", nil, nodes), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

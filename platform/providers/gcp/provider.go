@@ -86,6 +86,11 @@ type ResourceTracker struct {
 	ForwardingRules []string  `json:"forwardingRules"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
+
+	// APIAddress is the API load balancer address of a highly available
+	// control plane (api_lb.go): the cluster's endpoint. Empty for a single
+	// control plane, whose endpoint is the machine's own address.
+	APIAddress string `json:"apiAddress,omitempty"`
 }
 
 // NodeInfo represents information about a cluster node
@@ -356,6 +361,16 @@ type Provider struct {
 	// volumeAPI, when set, replaces the disk and instance clients for the
 	// volume step (volumes.go). Tests set it.
 	volumeAPI gcpVolumeAPI
+
+	// The API load balancer of a highly available control plane (api_lb.go).
+	// Built non-fatally: only a cluster with more than one control plane needs
+	// them, and it refuses before creating anything when they are missing.
+	regionHealthChecksClient    *compute.RegionHealthChecksClient
+	regionBackendServicesClient *compute.RegionBackendServicesClient
+	instanceGroupsClient        *compute.InstanceGroupsClient
+	// apiLBCloud, when set, replaces those clients (and the address and
+	// forwarding-rule ones) for the API load balancer. Tests set it.
+	apiLBCloud gcpAPILBCloud
 
 	// Resource tracking for clusters
 	clusters         map[string]*ClusterInfrastructure
@@ -706,6 +721,22 @@ func NewProvider(config *Config) (*Provider, error) {
 		return nil, fmt.Errorf("failed to create snapshot client: %w", err)
 	}
 
+	// The API load balancer of a highly available control plane. Non-fatal:
+	// a single-control-plane cluster never touches them, and a highly
+	// available one refuses up front when they are missing (apiLB).
+	regionHealthChecksClient, rhcErr := compute.NewRegionHealthChecksRESTClient(ctx, opts...)
+	if rhcErr != nil {
+		log.Printf("WARNING: highly available control planes unavailable (region health checks client: %v)", rhcErr)
+	}
+	regionBackendServicesClient, rbsErr := compute.NewRegionBackendServicesRESTClient(ctx, opts...)
+	if rbsErr != nil {
+		log.Printf("WARNING: highly available control planes unavailable (region backend services client: %v)", rbsErr)
+	}
+	instanceGroupsClient, igErr := compute.NewInstanceGroupsRESTClient(ctx, opts...)
+	if igErr != nil {
+		log.Printf("WARNING: highly available control planes unavailable (instance groups client: %v)", igErr)
+	}
+
 	provider := &Provider{
 		config:                 config,
 		computeClient:          computeClient,
@@ -733,6 +764,10 @@ func NewProvider(config *Config) (*Provider, error) {
 		snapshotClient:         snapshotClient,
 		clusters:               make(map[string]*ClusterInfrastructure),
 		resourceTrackers:       make(map[string]*ResourceTracker),
+
+		regionHealthChecksClient:    regionHealthChecksClient,
+		regionBackendServicesClient: regionBackendServicesClient,
+		instanceGroupsClient:        instanceGroupsClient,
 	}
 
 	// Load persisted state
@@ -879,6 +914,15 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	if err := p.validateClusterSpec(spec); err != nil {
 		return nil, fmt.Errorf("invalid cluster specification: %w", err)
 	}
+	// More than one control plane: N stacked-etcd control planes behind an API
+	// load balancer (control_plane_ha.go, api_lb.go). Everything that can
+	// refuse it does so here, before anything is created.
+	ha := provider.IsHAControlPlane(spec)
+	if ha {
+		if err := p.checkHAControlPlane(spec); err != nil {
+			return nil, err
+		}
+	}
 
 	// Check regional quota BEFORE creating anything. Without this the first
 	// build of this cluster created a VPC, a subnet, five firewall rules, a
@@ -904,6 +948,16 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	}
 	naming := gcpNaming{cluster: spec.Name, legacy: legacyNames}
 
+	// The API address is reserved FIRST: it is the cluster's endpoint, and a
+	// create that stops anywhere after this leaves an address that teardown
+	// finds and a re-run reads as "built highly available".
+	var apiIP string
+	if ha {
+		if apiIP, err = p.ensureAPIAddress(ctx, spec.Name); err != nil {
+			return nil, err
+		}
+	}
+
 	// Create cluster infrastructure
 	infrastructure, err := p.createClusterInfrastructure(ctx, spec.Name, spec, naming)
 	if err != nil {
@@ -923,6 +977,7 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		Networks:      []string{infrastructure.NetworkName},
 		Subnets:       []string{infrastructure.SubnetName},
 		FirewallRules: infrastructure.FirewallRules,
+		APIAddress:    apiIP,
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}
@@ -953,21 +1008,39 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		return nil, fmt.Errorf("no control-plane instance was created")
 	}
 	master := infrastructure.MasterNodes[0]
-	if err := provider.WaitForNodePrep(ctx, signer, gcpSSHUser, master.PublicIP, 15*time.Minute); err != nil {
-		return nil, fmt.Errorf("control-plane node not ready: %w", err)
-	}
-	// External cloud provider: the kubelet defers node initialisation to
-	// cloud-provider-gcp, installed right after the joins.
-	//
-	// Under the simple scheme the node is named after its instance (identity,
-	// kubeadmName): GCE's hostname is an FQDN, and the GCE CCM's load balancer
-	// maps nodes to instances by name.
-	if err := provider.EnableExternalCloudProvider(signer, gcpSSHUser, master.PublicIP, master.PrivateIP, true, false, naming.identity(master.InstanceName)...); err != nil {
-		return nil, fmt.Errorf("control plane %s: %w", master.InstanceName, err)
-	}
-	joinCmd, err := provider.KubeadmInitMaster(signer, gcpSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, naming.kubeadmName(master.InstanceName)...)
-	if err != nil {
-		return nil, err
+	var joinCmd, endpoint string
+	if ha {
+		// The load balancer exists before `kubeadm init`: the core puts the
+		// first control plane behind it, inits it with the load balancer as
+		// controlPlaneEndpoint, joins the others THROUGH it and only then adds
+		// each to it (kubeadm_ha.go). Workers join through it too.
+		if _, err := p.ensureAPILoadBalancer(ctx, spec.Name, p.config.Zone, infrastructure.NetworkName); err != nil {
+			return nil, fmt.Errorf("failed to create the API load balancer: %w", err)
+		}
+		joinCmd, err = bootstrapHAControlPlane(ctx, signer, gcpSSHUser,
+			p.haBootstrap(signer, spec, p.config.Zone, apiIP, naming, infrastructure.MasterNodes))
+		if err != nil {
+			return nil, err
+		}
+		endpoint = provider.APIEndpointURL(apiIP)
+	} else {
+		if err := provider.WaitForNodePrep(ctx, signer, gcpSSHUser, master.PublicIP, 15*time.Minute); err != nil {
+			return nil, fmt.Errorf("control-plane node not ready: %w", err)
+		}
+		// External cloud provider: the kubelet defers node initialisation to
+		// cloud-provider-gcp, installed right after the joins.
+		//
+		// Under the simple scheme the node is named after its instance (identity,
+		// kubeadmName): GCE's hostname is an FQDN, and the GCE CCM's load balancer
+		// maps nodes to instances by name.
+		if err := provider.EnableExternalCloudProvider(signer, gcpSSHUser, master.PublicIP, master.PrivateIP, true, false, naming.identity(master.InstanceName)...); err != nil {
+			return nil, fmt.Errorf("control plane %s: %w", master.InstanceName, err)
+		}
+		joinCmd, err = provider.KubeadmInitMaster(signer, gcpSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, naming.kubeadmName(master.InstanceName)...)
+		if err != nil {
+			return nil, err
+		}
+		endpoint = fmt.Sprintf("https://%s:6443", master.PublicIP)
 	}
 	joined := provider.KubeadmJoinedNodes(signer, gcpSSHUser, master.PublicIP)
 	for _, w := range infrastructure.WorkerNodes {
@@ -991,11 +1064,6 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	log.Printf("Kubernetes bootstrapped on cluster %s; nodes stay NotReady until the platform bootstrap installs Cilium", spec.Name)
 
 	// Return cluster information
-	var endpoint string
-	if len(infrastructure.MasterNodes) > 0 {
-		endpoint = fmt.Sprintf("https://%s:6443", infrastructure.MasterNodes[0].PublicIP)
-	}
-
 	cluster := &types.Cluster{
 		ID:        clusterID,
 		Name:      spec.Name,
@@ -1028,6 +1096,9 @@ func (p *Provider) validateClusterSpec(spec *types.ClusterSpec) error {
 	if spec.ControlPlane.Replicas <= 0 {
 		spec.ControlPlane.Replicas = 1 // Default to 1 master node
 	}
+	// A bare `highAvailability: true` means DefaultHAControlPlanes: written
+	// back so createMasterNodes builds, and the quota check counts, every one.
+	spec.ControlPlane.Replicas = gcpControlPlaneReplicas(spec)
 	spec.ControlPlane.InstanceType = p.config.controlPlaneSize(spec)
 	return nil
 }
@@ -1065,7 +1136,7 @@ func (c *Config) scaleWorkerSize(nodeGroup, groupType, membersType string) strin
 // CPUS metric (gcpCountsAgainstRegionalCPUS).
 func (c *Config) regionalCPUs(spec *types.ClusterSpec) int64 {
 	var total int64
-	cp := spec.ControlPlane.Replicas
+	cp := gcpControlPlaneReplicas(spec)
 	if cp <= 0 {
 		cp = 1
 	}
@@ -1087,7 +1158,7 @@ func (c *Config) regionalCPUs(spec *types.ClusterSpec) int64 {
 // plannedCPUs is the vCPU total of a spec with each node at its own size; ok is
 // false when any size's vCPU count cannot be read from its name.
 func (c *Config) plannedCPUs(spec *types.ClusterSpec) (total int64, detail string, ok bool) {
-	cp := spec.ControlPlane.Replicas
+	cp := gcpControlPlaneReplicas(spec)
 	if cp <= 0 {
 		cp = 1
 	}
@@ -1283,6 +1354,47 @@ func (p *Provider) createSubnet(ctx context.Context, networkName, subnetName, cl
 func (p *Provider) createFirewallRules(ctx context.Context, clusterName, networkName string) ([]string, error) {
 	log.Printf("Creating firewall rules for cluster: %s", clusterName)
 
+	var firewallRules []string
+	for _, rule := range p.firewallRuleSpecs(clusterName, networkName) {
+		name := rule.GetName()
+		op, err := p.firewallClient.Insert(ctx, &computepb.InsertFirewallRequest{
+			Project:          p.config.ProjectID,
+			FirewallResource: rule,
+		})
+		if err != nil {
+			// Idempotent: re-running provisioning over a partially created
+			// cluster must not fail on a rule that already exists.
+			if isAlreadyExists(err) {
+				log.Printf("Firewall rule %s already exists; keeping it", name)
+				firewallRules = append(firewallRules, name)
+				continue
+			}
+			return nil, fmt.Errorf("failed to create firewall rule %s: %w", name, err)
+		}
+		operationName := op.Name()
+		if err := p.waitForGlobalOperation(ctx, &operationName); err != nil {
+			return nil, fmt.Errorf("failed to wait for firewall rule %s: %w", name, err)
+		}
+		firewallRules = append(firewallRules, name)
+	}
+
+	log.Printf("Successfully created firewall rules: %v", firewallRules)
+	return firewallRules, nil
+}
+
+// firewallRuleSpecs are a cluster's firewall rules. A highly available
+// control plane needs no rule of its own — these already carry it:
+//
+//   - API load balancer → 6443 on every control plane: a passthrough load
+//     balancer keeps the client's source address, so this is allow-k8s-api
+//     (admin ranges, which a highly available spec requires to be open —
+//     checkHAControlPlane — because workers arrive from their public
+//     addresses), and its health checks come from Google's ranges, which
+//     allow-health-checks admits on every port;
+//   - etcd peers 2379-2380 and the kubelet's 10250 between control planes:
+//     members advertise their PRIVATE address, which allow-internal admits on
+//     every port from the node subnet.
+func (p *Provider) firewallRuleSpecs(clusterName, networkName string) []*computepb.Firewall {
 	networkURL := fmt.Sprintf("projects/%s/global/networks/%s", p.config.ProjectID, networkName)
 	tag := instanceTag(clusterName)
 
@@ -1377,33 +1489,7 @@ func (p *Provider) createFirewallRules(ctx context.Context, clusterName, network
 			Direction:    &ingress,
 		},
 	}
-
-	var firewallRules []string
-	for _, rule := range rules {
-		name := rule.GetName()
-		op, err := p.firewallClient.Insert(ctx, &computepb.InsertFirewallRequest{
-			Project:          p.config.ProjectID,
-			FirewallResource: rule,
-		})
-		if err != nil {
-			// Idempotent: re-running provisioning over a partially created
-			// cluster must not fail on a rule that already exists.
-			if isAlreadyExists(err) {
-				log.Printf("Firewall rule %s already exists; keeping it", name)
-				firewallRules = append(firewallRules, name)
-				continue
-			}
-			return nil, fmt.Errorf("failed to create firewall rule %s: %w", name, err)
-		}
-		operationName := op.Name()
-		if err := p.waitForGlobalOperation(ctx, &operationName); err != nil {
-			return nil, fmt.Errorf("failed to wait for firewall rule %s: %w", name, err)
-		}
-		firewallRules = append(firewallRules, name)
-	}
-
-	log.Printf("Successfully created firewall rules: %v", firewallRules)
-	return firewallRules, nil
+	return rules
 }
 
 // discoverClusterResources rebuilds a ResourceTracker by asking the project what
@@ -1457,8 +1543,16 @@ func (p *Provider) discoverClusterResources(ctx context.Context, clusterID strin
 		tracker.Networks = append(tracker.Networks, p.config.VPCName)
 	}
 
-	if len(tracker.Instances) == 0 && len(tracker.FirewallRules) == 0 {
-		return nil, fmt.Errorf("no instances or firewall rules found for cluster %q in project %s zone %s", name, p.config.ProjectID, p.config.Zone)
+	// The API load balancer of a highly available control plane: its address
+	// is reserved before anything else, so a create that stopped early — or a
+	// teardown that stopped after the instances — may have left nothing else.
+	apiRemnant := false
+	if ip, found := p.apiLBRemnant(ctx, name); found {
+		tracker.APIAddress, apiRemnant = ip, true
+	}
+
+	if len(tracker.Instances) == 0 && len(tracker.FirewallRules) == 0 && !apiRemnant {
+		return nil, fmt.Errorf("no instances, firewall rules or API load balancer found for cluster %q in project %s zone %s", name, p.config.ProjectID, p.config.Zone)
 	}
 	log.Printf("Discovered %d instance(s) and %d firewall rule(s) for cluster %s",
 		len(tracker.Instances), len(tracker.FirewallRules), name)
@@ -1505,6 +1599,9 @@ func mergeTracker(dst, src *ResourceTracker) {
 	dst.FirewallRules = unionStrings(dst.FirewallRules, src.FirewallRules)
 	dst.Subnets = unionStrings(dst.Subnets, src.Subnets)
 	dst.Networks = unionStrings(dst.Networks, src.Networks)
+	if dst.APIAddress == "" {
+		dst.APIAddress = src.APIAddress
+	}
 	if dst.Zone == "" {
 		dst.Zone = src.Zone
 	}
@@ -1673,7 +1770,7 @@ func (p *Provider) readQuotas(ctx context.Context) (limits, usage map[string]flo
 // when it fits. Pure, so the models pool's skip decision and the create-time
 // check are the same sum.
 func (c *Config) quotaProblems(spec *types.ClusterSpec, limits, usage map[string]float64) []string {
-	nodes := int64(spec.ControlPlane.Replicas)
+	nodes := int64(gcpControlPlaneReplicas(spec))
 	for _, group := range spec.NodeGroups {
 		nodes += int64(group.Replicas)
 	}
@@ -1759,6 +1856,31 @@ func (c *Config) quotaProblems(spec *types.ClusterSpec, limits, usage map[string
 				problems = append(problems, fmt.Sprintf(
 					"%s: need %d vCPU, %.0f available of %.0f limit in this region — request a quota increase or use another machine family",
 					metric, need, available, limit))
+			}
+		}
+	}
+	// A highly available control plane reserves a static external address for
+	// its API load balancer, and that address is IN USE once its forwarding
+	// rule exists — beside every node's ephemeral external address and the one
+	// the Gateway's load balancer takes after the bootstrap. Checked for a
+	// highly available spec only: a single control plane's sums are unchanged.
+	if provider.IsHAControlPlane(spec) {
+		for _, need := range []struct {
+			metric string
+			n      int64
+			what   string
+		}{
+			{"STATIC_ADDRESSES", 1, "the API load balancer's address"},
+			{"IN_USE_ADDRESSES", nodes + 2, fmt.Sprintf("%d nodes, the API load balancer and the Gateway's load balancer", nodes)},
+		} {
+			limit, ok := limits[need.metric]
+			if !ok {
+				continue
+			}
+			if available := limit - usage[need.metric]; float64(need.n) > available {
+				problems = append(problems, fmt.Sprintf(
+					"%s: need %d (%s), %.0f available of %.0f limit in this region — request a quota increase",
+					need.metric, need.n, need.what, available, limit))
 			}
 		}
 	}
@@ -2782,6 +2904,18 @@ func (p *Provider) DeleteCluster(ctx context.Context, clusterID string) error {
 		wg.Wait()
 	}
 
+	// The API load balancer of a highly available control plane, found by
+	// name and label whether or not the tracker remembers it (api_lb.go). It
+	// goes BEFORE the network: its instance group belongs to the network, and a
+	// leftover group makes the network delete fail on "resource in use".
+	// Absent pieces are success, so this costs a single-control-plane cluster
+	// a handful of reads.
+	lbZone := tracker.Zone
+	if lbZone == "" {
+		lbZone = p.config.Zone
+	}
+	errors = append(errors, p.deleteAPILoadBalancer(ctx, extractClusterName(clusterID), lbZone)...)
+
 	// Delete firewall rules
 	log.Printf("Deleting firewall rules for cluster: %s", clusterID)
 	for _, ruleName := range tracker.FirewallRules {
@@ -3200,6 +3334,11 @@ func (p *Provider) GetCluster(ctx context.Context, clusterID string) (*types.Clu
 			if master.PublicIP != "" {
 				endpoint = fmt.Sprintf("https://%s:6443", master.PublicIP)
 			}
+			// A highly available control plane is reached through its API
+			// load balancer, never one member's address.
+			if hasTracker && tracker.APIAddress != "" {
+				endpoint = provider.APIEndpointURL(tracker.APIAddress)
+			}
 		}
 		if infrastructure.Metadata != nil {
 			if v, ok := infrastructure.Metadata["cluster-version"]; ok {
@@ -3607,6 +3746,9 @@ func (p *Provider) scaleWorkers(ctx context.Context, clusterID, nodeGroupName, m
 		// instance name: draining the instance name drained nothing.
 		if node := retireNodeName(joined, name, infra.WorkerNodes); node != "" {
 			if err := provider.RetireWorker(signer, gcpSSHUser, masterIP, node); err != nil {
+				if provider.IsRetireRefused(err) {
+					return err
+				}
 				log.Printf("Warning: %v", err)
 			}
 		} else {
@@ -4203,6 +4345,20 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 	if len(infrastructure.MasterNodes) == 0 || infrastructure.MasterNodes[0].PublicIP == "" {
 		return fmt.Errorf("no reachable control-plane instance for cluster %s", clusterName)
 	}
+	// A highly available control plane upgrades every member: the first via
+	// `kubeadm upgrade apply`, each other one via `kubeadm upgrade node`
+	// (otherControlPlaneIPs). A cluster without an API load balancer is
+	// upgraded exactly as before — through its first control plane only (a
+	// cluster from before HA support may carry masters that never joined).
+	masterIP := infrastructure.MasterNodes[0].PublicIP
+	var otherControlPlaneIPs []string
+	if _, ha, lbErr := p.apiLBAddress(ctx, clusterName); lbErr != nil {
+		return lbErr
+	} else if ha {
+		if masterIP, otherControlPlaneIPs, err = upgradeTargets(infrastructure.MasterNodes); err != nil {
+			return fmt.Errorf("cluster %s: %w", clusterName, err)
+		}
+	}
 	signer, err := provider.LoadClusterSSHKey(clusterName)
 	if err != nil {
 		return err
@@ -4214,7 +4370,7 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 			workerIPs = append(workerIPs, w.PublicIP)
 		}
 	}
-	if err := provider.KubeadmUpgradeCluster(ctx, signer, gcpSSHUser, infrastructure.MasterNodes[0].PublicIP, workerIPs, version); err != nil {
+	if err := provider.KubeadmUpgradeCluster(ctx, signer, gcpSSHUser, masterIP, workerIPs, version, otherControlPlaneIPs...); err != nil {
 		return fmt.Errorf("kubeadm upgrade of cluster %s failed: %w", clusterName, err)
 	}
 	log.Printf("Successfully upgraded cluster %s to %s", clusterName, version)

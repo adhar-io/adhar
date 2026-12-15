@@ -268,6 +268,9 @@ type NodeInfo struct {
 	AvailabilityZone string
 	InstanceType     string
 	Role             string // "master" or "worker"
+	// SubnetID is the subnet the instance is in; a control plane added by a
+	// scale-up goes where its peers are (the API load balancer's subnet).
+	SubnetID string
 	// CreatedAt is the instance's EC2 LaunchTime; zero when unknown. A scale
 	// decision never discards a worker it cannot date.
 	CreatedAt time.Time
@@ -304,6 +307,9 @@ type Provider struct {
 	// volumeAPI, when set, replaces ec2Client for the volume step (volumes.go).
 	// Tests set it; in a real run it is nil and the EC2 client is used.
 	volumeAPI ec2VolumeAPI
+	// lbAPI, when set, replaces elbv2Client for the API load balancer of a
+	// highly available control plane (ha_control_plane.go). Tests set it.
+	lbAPI apiLoadBalancerAPI
 }
 
 // Config holds AWS provider configuration

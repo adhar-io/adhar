@@ -432,7 +432,7 @@ func WaitForNodePrep(ctx context.Context, signer ssh.Signer, user, ip string, de
 	waitCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	for {
-		out, err := SSHRun(signer, user, ip, "test -f "+KubeadmCloudInitMarker+" && echo ready", 30*time.Second)
+		out, err := sshRun(signer, user, ip, "test -f "+KubeadmCloudInitMarker+" && echo ready", 30*time.Second)
 		if err == nil && strings.Contains(out, "ready") {
 			return nil
 		}
@@ -519,7 +519,7 @@ func ApplyControlPlaneLeaseArgs(signer ssh.Signer, user, publicIP string) error 
 	for _, component := range []string{"kube-controller-manager", "kube-scheduler"} {
 		for _, name := range names {
 			cmd := staticPodFlagCommand(component, name, ControlPlaneLeaseArgs[name])
-			if out, err := SSHRun(signer, user, publicIP, cmd, 2*time.Minute); err != nil {
+			if out, err := sshRun(signer, user, publicIP, cmd, 2*time.Minute); err != nil {
 				return fmt.Errorf("failed to set %s flag --%s: %w (output: %s)", component, name, err, LastLines(out, 5))
 			}
 		}
@@ -542,7 +542,7 @@ func ApplyAPIServerExtraArgs(signer ssh.Signer, user, publicIP string, args map[
 		// with a different value is treated as already-configured rather than
 		// added a second time — two copies of the same apiserver flag is a
 		// start-up error.
-		if out, err := SSHRun(signer, user, publicIP, apiServerFlagCommand(name, args[name]), 2*time.Minute); err != nil {
+		if out, err := sshRun(signer, user, publicIP, apiServerFlagCommand(name, args[name]), 2*time.Minute); err != nil {
 			return fmt.Errorf("failed to set apiserver flag --%s: %w (output: %s)", name, err, LastLines(out, 5))
 		}
 	}
@@ -579,7 +579,7 @@ func KubeadmInitMaster(signer ssh.Signer, user, publicIP, privateIP, podCIDR str
 		podCIDR = KubeadmPodCIDR
 	}
 	initCmd := kubeadmInitCommand(publicIP, privateIP, podCIDR, nodeNameArg(nodeName...), apiServerExtraArgs)
-	if out, err := SSHRun(signer, user, publicIP, initCmd, 15*time.Minute); err != nil {
+	if out, err := sshRun(signer, user, publicIP, initCmd, 15*time.Minute); err != nil {
 		return "", fmt.Errorf("kubeadm init failed: %w (output: %s)", err, LastLines(out, 15))
 	}
 
@@ -592,8 +592,7 @@ func KubeadmInitMaster(signer ssh.Signer, user, publicIP, privateIP, podCIDR str
 	// Cloud node hostnames are generally not DNS-resolvable by the API
 	// server; prefer node IPs so `kubectl logs/exec` work. Static-pod edit is
 	// idempotent (delete + single re-insert).
-	addrFix := `grep -q kubelet-preferred-address-types /etc/kubernetes/manifests/kube-apiserver.yaml || sed -i 's|    - kube-apiserver|    - kube-apiserver\n    - --kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname|' /etc/kubernetes/manifests/kube-apiserver.yaml`
-	if out, err := SSHRun(signer, user, publicIP, addrFix, 2*time.Minute); err != nil {
+	if out, err := sshRun(signer, user, publicIP, apiServerAddressPreferenceFix, 2*time.Minute); err != nil {
 		return "", fmt.Errorf("failed to set apiserver kubelet address preference: %w (output: %s)", err, LastLines(out, 5))
 	}
 
@@ -604,12 +603,19 @@ func KubeadmInitMaster(signer ssh.Signer, user, publicIP, privateIP, podCIDR str
 		return "", err
 	}
 
-	joinCmd, err := SSHRun(signer, user, publicIP, "kubeadm token create --print-join-command", 2*time.Minute)
+	joinCmd, err := sshRun(signer, user, publicIP, "kubeadm token create --print-join-command", 2*time.Minute)
 	if err != nil {
 		return "", fmt.Errorf("failed to create kubeadm join token: %w", err)
 	}
 	return strings.TrimSpace(joinCmd), nil
 }
+
+// apiServerAddressPreferenceFix makes the API server reach kubelets by node IP:
+// cloud node hostnames are generally not DNS-resolvable by the API server, and
+// `kubectl logs/exec` go through it. Idempotent (grep guard). Every control
+// plane needs it — a joined one's manifest is generated from the cluster's
+// ClusterConfiguration, which this edit is not part of.
+const apiServerAddressPreferenceFix = `grep -q kubelet-preferred-address-types /etc/kubernetes/manifests/kube-apiserver.yaml || sed -i 's|    - kube-apiserver|    - kube-apiserver\n    - --kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname|' /etc/kubernetes/manifests/kube-apiserver.yaml`
 
 // kubeadmInitConfigPath holds kubeadmInitConfigYAML on the control plane, next
 // to node prep's marker. It stays after init as the record of how the node was
@@ -772,7 +778,7 @@ func (j JoinedNodes) NodeName(name string, addrs ...string) string {
 // KubeadmJoinedNodes queries the control plane for the registered nodes. A
 // failure yields an empty set (every worker is then processed as before).
 func KubeadmJoinedNodes(signer ssh.Signer, user, masterIP string) JoinedNodes {
-	out, err := SSHRun(signer, user, masterIP,
+	out, err := sshRun(signer, user, masterIP,
 		`kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes -o jsonpath='{range .items[*]}{.metadata.name}{range .status.addresses[*]} {.address}{end}{"\n"}{end}'`,
 		2*time.Minute)
 	if err != nil {
@@ -903,7 +909,7 @@ var kubeletTuning = []struct{ Key, Line string }{
 // first. A failure is returned but is never fatal to the caller: a node that pulls
 // serially is slow, not broken.
 func TuneImagePulls(signer ssh.Signer, user, ip string) error {
-	if out, err := SSHRun(signer, user, ip, imagePullTuningCommand(), 2*time.Minute); err != nil {
+	if out, err := sshRun(signer, user, ip, imagePullTuningCommand(), 2*time.Minute); err != nil {
 		return fmt.Errorf("tuning image pulls on %s: %w (output: %s)", ip, err, LastLines(out, 5))
 	}
 	return nil
@@ -947,7 +953,7 @@ func KubeadmJoinWorker(signer ssh.Signer, user, ip, joinCmd string, nodeName ...
 	if name := nodeNameArg(nodeName...); name != "" && !strings.Contains(joinCmd, "--node-name") {
 		joinCmd += " --node-name=" + name
 	}
-	if out, err := SSHRun(signer, user, ip, "test -f /etc/kubernetes/kubelet.conf || "+joinCmd, 10*time.Minute); err != nil {
+	if out, err := sshRun(signer, user, ip, "test -f /etc/kubernetes/kubelet.conf || "+joinCmd, 10*time.Minute); err != nil {
 		return fmt.Errorf("kubeadm join failed on %s: %w (output: %s)", ip, err, LastLines(out, 15))
 	}
 	// Parallel image pulls, now that kubeadm has written the kubelet config. Slow
@@ -962,7 +968,7 @@ func KubeadmJoinWorker(signer ssh.Signer, user, ip, joinCmd string, nodeName ...
 // FetchAdminKubeconfig reads /etc/kubernetes/admin.conf from the control
 // plane and rewrites loopback endpoints to the public IP.
 func FetchAdminKubeconfig(signer ssh.Signer, user, masterIP string) (string, error) {
-	out, err := SSHRun(signer, user, masterIP, "cat /etc/kubernetes/admin.conf", 2*time.Minute)
+	out, err := sshRun(signer, user, masterIP, "cat /etc/kubernetes/admin.conf", 2*time.Minute)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch admin kubeconfig: %w", err)
 	}
@@ -992,33 +998,57 @@ func LastLines(s string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// KubeadmUpgradeCluster performs an in-place minor/patch upgrade of a
-// single-control-plane compute cluster: control plane first via
-// `kubeadm upgrade apply`, then kubelet/kubectl on every node. Workers are
-// upgraded via `kubeadm upgrade node` after the control plane. The package
-// stream is switched to the target minor so apt can see the target version.
 // aptLockWait makes apt WAIT for the dpkg lock rather than fail on it. See the
 // note in the node-prep script: unattended-upgrades holds that lock on a fresh
 // Ubuntu machine, and an upgrade runs against nodes that may be running it too.
 const aptLockWait = "-o DPkg::Lock::Timeout=600"
 
-func KubeadmUpgradeCluster(ctx context.Context, signer ssh.Signer, user, masterIP string, workerIPs []string, targetVersion string) error {
+// KubeadmUpgradeCluster performs an in-place minor/patch upgrade of a compute
+// cluster: the first control plane via `kubeadm upgrade apply`, then
+// kubelet/kubectl on it; then every OTHER control plane of a highly available
+// cluster (otherControlPlaneIPs) via `kubeadm upgrade node`, one at a time and
+// each drained first; then the workers via `kubeadm upgrade node`. The package
+// stream is switched to the target minor so apt can see the target version.
+// With no otherControlPlaneIPs the steps are exactly the single-control-plane
+// ones they always were.
+func KubeadmUpgradeCluster(ctx context.Context, signer ssh.Signer, user, masterIP string, workerIPs []string, targetVersion string, otherControlPlaneIPs ...string) error {
 	minor := K8sMinorFromVersion(targetVersion)
 	repoSwitch := fmt.Sprintf(
 		"curl -fsSL https://pkgs.k8s.io/core:/stable:/v%[1]s/deb/Release.key | gpg --dearmor --yes -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg && "+
 			"echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v%[1]s/deb/ /' >/etc/apt/sources.list.d/kubernetes.list && "+
 			"apt-get "+aptLockWait+" update", minor)
+	kubeadmPkg := "apt-mark unhold kubeadm && apt-get " + aptLockWait + " install -y kubeadm && apt-mark hold kubeadm"
+	kubeletPkg := "apt-mark unhold kubelet kubectl && apt-get " + aptLockWait + " install -y kubelet kubectl && apt-mark hold kubelet kubectl && systemctl restart kubelet"
+
+	// A highly available control plane is upgraded one member at a time, each
+	// drained first, so the other members keep serving (and etcd keeps its
+	// quorum) throughout. A single control plane is upgraded exactly as before:
+	// there is nowhere to drain it to.
+	ha := len(otherControlPlaneIPs) > 0
 
 	// Control plane: upgrade kubeadm, apply, then kubelet.
 	steps := []string{
 		repoSwitch,
-		"apt-mark unhold kubeadm && apt-get " + aptLockWait + " install -y kubeadm && apt-mark hold kubeadm",
+		kubeadmPkg,
 		fmt.Sprintf("kubeadm upgrade apply -y v%s", strings.TrimPrefix(targetVersion, "v")),
-		"apt-mark unhold kubelet kubectl && apt-get " + aptLockWait + " install -y kubelet kubectl && apt-mark hold kubelet kubectl && systemctl restart kubelet",
+		kubeletPkg,
+	}
+	if ha {
+		steps = controlPlaneUpgradeSteps(repoSwitch, kubeadmPkg, fmt.Sprintf("kubeadm upgrade apply -y v%s", strings.TrimPrefix(targetVersion, "v")), kubeletPkg)
 	}
 	for _, cmd := range steps {
-		if out, err := SSHRun(signer, user, masterIP, cmd, 20*time.Minute); err != nil {
+		if out, err := sshRun(signer, user, masterIP, cmd, 20*time.Minute); err != nil {
 			return fmt.Errorf("control-plane upgrade step failed: %w (output: %s)", err, LastLines(out, 15))
+		}
+	}
+
+	// The other control planes: `kubeadm upgrade node`, one at a time, after the
+	// first one's `upgrade apply` moved the cluster's configuration.
+	for _, ip := range otherControlPlaneIPs {
+		for _, cmd := range controlPlaneUpgradeSteps(repoSwitch, kubeadmPkg, "kubeadm upgrade node", kubeletPkg) {
+			if out, err := sshRun(signer, user, ip, cmd, 20*time.Minute); err != nil {
+				return fmt.Errorf("control plane %s upgrade step failed: %w (output: %s)", ip, err, LastLines(out, 15))
+			}
 		}
 	}
 
@@ -1026,17 +1056,24 @@ func KubeadmUpgradeCluster(ctx context.Context, signer ssh.Signer, user, masterI
 	for _, ip := range workerIPs {
 		wSteps := []string{
 			repoSwitch,
-			"apt-mark unhold kubeadm && apt-get " + aptLockWait + " install -y kubeadm && apt-mark hold kubeadm",
+			kubeadmPkg,
 			"kubeadm upgrade node",
-			"apt-mark unhold kubelet kubectl && apt-get " + aptLockWait + " install -y kubelet kubectl && apt-mark hold kubelet kubectl && systemctl restart kubelet",
+			kubeletPkg,
 		}
 		for _, cmd := range wSteps {
-			if out, err := SSHRun(signer, user, ip, cmd, 20*time.Minute); err != nil {
+			if out, err := sshRun(signer, user, ip, cmd, 20*time.Minute); err != nil {
 				return fmt.Errorf("worker %s upgrade step failed: %w (output: %s)", ip, err, LastLines(out, 15))
 			}
 		}
 	}
 	return nil
+}
+
+// controlPlaneUpgradeSteps are the steps of ONE member of a highly available
+// control plane: its kubeadm, then the drain, the upgrade itself, the kubelet,
+// and the uncordon — so at most one member is ever out of service.
+func controlPlaneUpgradeSteps(repoSwitch, kubeadmPkg, upgrade, kubeletPkg string) []string {
+	return []string{repoSwitch, kubeadmPkg, controlPlaneDrainCommand(), upgrade, kubeletPkg, controlPlaneUncordonCommand()}
 }
 
 // ─── Self-managed worker lifecycle, shared by every raw-compute provider ────
@@ -1224,7 +1261,7 @@ func writeKubeletArgs(signer ssh.Signer, user, ip, args string) error {
 	}
 	flags := "KUBELET_EXTRA_ARGS=" + args
 	marker := strings.Fields(args)[0]
-	_, err := SSHRun(signer, user, ip,
+	_, err := sshRun(signer, user, ip,
 		"grep -q -- '"+marker+"' /etc/default/kubelet 2>/dev/null || { echo '"+flags+"' >> /etc/default/kubelet && systemctl restart kubelet; }", 2*time.Minute)
 	return err
 }
@@ -1233,7 +1270,7 @@ func writeKubeletArgs(signer ssh.Signer, user, ip, args string) error {
 // the `kubeadm join …` line a new worker runs. Tokens expire (24h), so a
 // scale-up hours after `adhar up` must not reuse the bootstrap one.
 func JoinCommand(signer ssh.Signer, user, masterIP string) (string, error) {
-	out, err := SSHRun(signer, user, masterIP, "kubeadm token create --print-join-command", 2*time.Minute)
+	out, err := sshRun(signer, user, masterIP, "kubeadm token create --print-join-command", 2*time.Minute)
 	if err != nil {
 		return "", fmt.Errorf("creating a kubeadm join token on %s: %w", masterIP, err)
 	}
@@ -1245,11 +1282,19 @@ func JoinCommand(signer ssh.Signer, user, masterIP string) (string, error) {
 // without stranding pods or leaving a NotReady ghost node behind. A failed
 // drain is reported, not fatal: the node is going away regardless, and the
 // pods it still holds are rescheduled once the Node object is gone.
+//
+// Except a node that holds node-local volumes: those pods are NOT rescheduled,
+// because their data is that machine's disk. RetireWorker refuses such a node
+// (and one whose volumes it cannot read) with a *RetireRefusedError, which
+// every caller must return rather than log — see IsRetireRefused.
 func RetireWorker(signer ssh.Signer, user, masterIP, nodeName string) error {
+	if err := refuseNodeLocalData(signer, user, masterIP, nodeName); err != nil {
+		return err
+	}
 	drain := fmt.Sprintf(
 		"kubectl --kubeconfig /etc/kubernetes/admin.conf drain %[1]s --ignore-daemonsets --delete-emptydir-data --timeout=5m || true; "+
 			"kubectl --kubeconfig /etc/kubernetes/admin.conf delete node %[1]s --ignore-not-found", nodeName)
-	out, err := SSHRun(signer, user, masterIP, drain, 10*time.Minute)
+	out, err := sshRun(signer, user, masterIP, drain, 10*time.Minute)
 	if err != nil {
 		return fmt.Errorf("retiring node %s: %w (%s)", nodeName, err, LastLines(out, 5))
 	}
@@ -1283,7 +1328,7 @@ func WorkerScalePlan(prefix string, current []string, desired int) (add, remove 
 func ControlPlaneVersion(signer ssh.Signer, user, masterIP string) (string, error) {
 	// kubeadm is the component that will install the packages, so its own
 	// version is the one to match. `-o short` prints e.g. "v1.37.1".
-	out, err := SSHRun(signer, user, masterIP, "kubeadm version -o short", 2*time.Minute)
+	out, err := sshRun(signer, user, masterIP, "kubeadm version -o short", 2*time.Minute)
 	if err == nil {
 		if v := strings.TrimSpace(out); strings.HasPrefix(v, "v") {
 			return v, nil
@@ -1291,7 +1336,7 @@ func ControlPlaneVersion(signer ssh.Signer, user, masterIP string) (string, erro
 	}
 	// Fall back to the kubelet: a control plane can be healthy with kubeadm
 	// missing from PATH, and the kubelet version is equally authoritative.
-	out, ferr := SSHRun(signer, user, masterIP, "kubelet --version", 2*time.Minute)
+	out, ferr := sshRun(signer, user, masterIP, "kubelet --version", 2*time.Minute)
 	if ferr != nil {
 		if err != nil {
 			return "", fmt.Errorf("reading the control-plane version from %s: %w", masterIP, err)

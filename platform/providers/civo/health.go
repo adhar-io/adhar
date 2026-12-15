@@ -63,8 +63,15 @@ func (p *Provider) GetClusterHealth(ctx context.Context, clusterID string) (*typ
 				degrade("degraded")
 			}
 			components["instance/"+inst.Hostname] = types.ComponentHealth{Status: s, Message: inst.Status}
-			if isComputeMaster(&inst) && inst.PublicIP != "" {
+			if isComputeMaster(&inst) && inst.PublicIP != "" && endpoint == "" {
 				endpoint = inst.PublicIP
+			}
+		}
+		// A highly available control plane is probed where its clients reach
+		// it: the API load balancer.
+		if len(sortedComputeMasters(instances)) > 1 {
+			if lb, err := p.findComputeAPILB(computeClusterName(clusterID)); err == nil && lb != nil && lb.PublicIP != "" {
+				endpoint = lb.PublicIP
 			}
 		}
 	} else {

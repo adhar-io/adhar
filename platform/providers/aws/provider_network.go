@@ -148,43 +148,7 @@ func (p *Provider) createSecurityGroups(ctx context.Context, vpcID, clusterName 
 	sgID := *sgResult.GroupId
 
 	// Add ingress rules for Kubernetes cluster
-	ingressRules := []ec2types.IpPermission{
-		// SSH access
-		{
-			IpProtocol: aws.String("tcp"),
-			FromPort:   aws.Int32(22),
-			ToPort:     aws.Int32(22),
-			IpRanges:   []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
-		},
-		// Kubernetes API server
-		{
-			IpProtocol: aws.String("tcp"),
-			FromPort:   aws.Int32(6443),
-			ToPort:     aws.Int32(6443),
-			IpRanges:   []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
-		},
-		// NodePort Services
-		{
-			IpProtocol: aws.String("tcp"),
-			FromPort:   aws.Int32(30000),
-			ToPort:     aws.Int32(32767),
-			IpRanges:   []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
-		},
-		{
-			IpProtocol: aws.String("udp"),
-			FromPort:   aws.Int32(30000),
-			ToPort:     aws.Int32(32767),
-			IpRanges:   []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
-		},
-		// Unrestricted traffic between cluster members (etcd, kubelet,
-		// Cilium VXLAN/Geneve/health, etc.)
-		{
-			IpProtocol: aws.String("-1"),
-			UserIdGroupPairs: []ec2types.UserIdGroupPair{
-				{GroupId: aws.String(sgID)},
-			},
-		},
-	}
+	ingressRules := clusterIngressRules(sgID)
 
 	_, err = p.ec2Client.AuthorizeSecurityGroupIngress(ctx, &ec2.AuthorizeSecurityGroupIngressInput{
 		GroupId:       aws.String(sgID),
@@ -1982,4 +1946,51 @@ func (p *Provider) deleteVPCWithRetry(ctx context.Context, vpcID string) error {
 	}
 
 	return fmt.Errorf("failed to delete VPC %s after %d attempts", vpcID, maxRetries)
+}
+
+// clusterIngressRules are the cluster security group's ingress rules. A highly
+// available control plane needs nothing more: its API load balancer (ip
+// targets, client-IP preservation off) reaches 6443 from its own private
+// addresses and health-checks it there, which the 6443 rule admits, and etcd
+// (2379-2380) and the kubelet (10250) between control planes are covered by
+// the all-traffic rule within the group. TestClusterIngressRulesServeAnHAControlPlane
+// pins both.
+func clusterIngressRules(sgID string) []ec2types.IpPermission {
+	return []ec2types.IpPermission{
+		// SSH access
+		{
+			IpProtocol: aws.String("tcp"),
+			FromPort:   aws.Int32(22),
+			ToPort:     aws.Int32(22),
+			IpRanges:   []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
+		},
+		// Kubernetes API server
+		{
+			IpProtocol: aws.String("tcp"),
+			FromPort:   aws.Int32(6443),
+			ToPort:     aws.Int32(6443),
+			IpRanges:   []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
+		},
+		// NodePort Services
+		{
+			IpProtocol: aws.String("tcp"),
+			FromPort:   aws.Int32(30000),
+			ToPort:     aws.Int32(32767),
+			IpRanges:   []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
+		},
+		{
+			IpProtocol: aws.String("udp"),
+			FromPort:   aws.Int32(30000),
+			ToPort:     aws.Int32(32767),
+			IpRanges:   []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
+		},
+		// Unrestricted traffic between cluster members (etcd, kubelet,
+		// Cilium VXLAN/Geneve/health, etc.)
+		{
+			IpProtocol: aws.String("-1"),
+			UserIdGroupPairs: []ec2types.UserIdGroupPair{
+				{GroupId: aws.String(sgID)},
+			},
+		},
+	}
 }

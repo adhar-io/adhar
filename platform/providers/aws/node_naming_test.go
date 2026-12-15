@@ -193,9 +193,12 @@ func TestAWSNamingIsWiredThroughEveryPath(t *testing.T) {
 			t.Errorf("ScaleNodeGroup lacks %q", want)
 		}
 	}
-	for _, fn := range []string{"scaleUpMasterNodes", "scaleUpWorkerNodes"} {
-		if !strings.Contains(awsMethodSource(t, "provider_compute.go", fn), "awsNamingFromMasters(clusterName, infrastructure.MasterNodes)") {
-			t.Errorf("%s adds machines to an EXISTING cluster and must keep its scheme", fn)
+	for _, c := range []struct{ file, fn string }{
+		{"ha_control_plane_ops.go", "scaleControlPlanes"},
+		{"provider_compute.go", "scaleUpWorkerNodes"},
+	} {
+		if !strings.Contains(awsMethodSource(t, c.file, c.fn), "awsNamingFromMasters(clusterName, infrastructure.MasterNodes)") {
+			t.Errorf("%s adds machines to an EXISTING cluster and must keep its scheme", c.fn)
 		}
 	}
 	infra := awsMethodSource(t, "provider_cluster.go", "createClusterInfrastructure")
@@ -209,21 +212,32 @@ func TestAWSNamingIsWiredThroughEveryPath(t *testing.T) {
 		"masterID, masterNode, err := naming.identity(primaryMaster)",
 		"true, false, masterID)",
 		"spec.ControlPlane.APIServer.ExtraArgs, masterNode)",
-		"workerID, workerNode, err := naming.identity(worker)",
-		"provider.WorkerRegistration(worker.Name), workerID)",
-		"joinCmd, workerNode)",
+		"p.joinWorkers(ctx, signer, naming, primaryMaster.PublicIP, infrastructure.WorkerNodes, joinCmd)",
 	} {
 		if !strings.Contains(setup, want) {
 			t.Errorf("setupKubernetesCluster lacks %q: kubelet and kubeadm must register the node under the scheme's name", want)
 		}
 	}
-	for _, fn := range []string{"runWorkerInstance", "createMasterNodes", "getClusterInfrastructure", "nodeGroupInstances", "getClusterMasterNodes"} {
+	workers := awsMethodSource(t, "provider_cluster.go", "joinWorkers")
+	for _, want := range []string{
+		"workerID, workerNode, err := naming.identity(worker)",
+		"provider.WorkerRegistration(worker.Name), workerID)",
+		"joinCmd, workerNode)",
+	} {
+		if !strings.Contains(workers, want) {
+			t.Errorf("joinWorkers lacks %q: kubelet and kubeadm must register the node under the scheme's name", want)
+		}
+	}
+	for _, fn := range []string{"runWorkerInstance", "createNamedMasterNodes", "getClusterInfrastructure", "nodeGroupInstances", "getClusterMasterNodes"} {
 		if !strings.Contains(awsMethodSource(t, "provider_compute.go", fn), "instanceZone(") {
 			t.Errorf("%s builds NodeInfo without the availability zone; a simple-named node joined from it has no providerID", fn)
 		}
 	}
-	if !strings.Contains(awsMethodSource(t, "provider_compute.go", "createMasterNodes"), "Name:             nodeName,") {
-		t.Error("createMasterNodes must record the master's Name tag, the identity its node registers under")
+	if !strings.Contains(awsMethodSource(t, "provider_compute.go", "createNamedMasterNodes"), "Name:             nodeName,") {
+		t.Error("createNamedMasterNodes must record the master's Name tag, the identity its node registers under")
+	}
+	if !strings.Contains(awsMethodSource(t, "provider_compute.go", "createMasterNodes"), "naming.controlPlaneName(i)") {
+		t.Error("createMasterNodes must name control planes by the cluster's scheme")
 	}
 	if m := awsMethodSource(t, "provider_compute.go", "getClusterMasterNodes"); !strings.Contains(m, `aws.ToString(tag.Key) == "Name"`) ||
 		!strings.Contains(m, "node.Name = aws.ToString(tag.Value)") {

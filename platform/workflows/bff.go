@@ -50,13 +50,9 @@ var ErrNoPlatformToken = errors.New("reading durable workflow runs needs your pl
 
 // NewTemporalBFF builds the client. consoleURL is the console's public origin.
 func NewTemporalBFF(consoleURL, token string, hc *http.Client) (*TemporalBFF, error) {
-	u, err := url.Parse(strings.TrimRight(consoleURL, "/"))
-	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return nil, fmt.Errorf("console URL %q is not an http(s) origin", consoleURL)
-	}
-	if u.Scheme == "http" && u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" {
-		// A bearer never crosses the network in clear text.
-		return nil, fmt.Errorf("console URL %q is not https", consoleURL)
+	origin, err := consoleOrigin(consoleURL)
+	if err != nil {
+		return nil, err
 	}
 	token = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(token), "Bearer "))
 	if token == "" {
@@ -65,7 +61,7 @@ func NewTemporalBFF(consoleURL, token string, hc *http.Client) (*TemporalBFF, er
 	if hc == nil {
 		hc = http.DefaultClient
 	}
-	return &TemporalBFF{base: u.Scheme + "://" + u.Host + TemporalBFFPath, http: hc, token: token}, nil
+	return &TemporalBFF{base: origin + TemporalBFFPath, http: hc, token: token}, nil
 }
 
 // ConsoleURLFromIssuer derives the console's origin from the platform realm's

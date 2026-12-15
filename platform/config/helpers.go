@@ -27,6 +27,12 @@ func (c *ConfigProviderConfig) ToProviderMap() map[string]interface{} {
 	if c.KubeContext != "" {
 		result["kubeContext"] = c.KubeContext
 	}
+	if c.Edge != "" {
+		result["edge"] = c.Edge
+	}
+	if len(c.EdgeAddresses) > 0 {
+		result["edgeAddresses"] = append([]string{}, c.EdgeAddresses...)
+	}
 	if len(c.VPCConfig) > 0 {
 		result["vpcConfig"] = c.VPCConfig
 	}

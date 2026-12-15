@@ -223,6 +223,12 @@ func ensureClusterSpecConfigMap(
 	if len(gatewayAddresses) > 0 {
 		data[globals.ClusterSpecGatewayAddressesKey] = strings.Join(gatewayAddresses, ",")
 	}
+	// How a provided cluster's edge is reached: the controllers cannot tell a
+	// cluster with a load balancer from one without, and only the operator
+	// knows (the provider block's `edge:`).
+	if pfactory.ClusterModeIsProvided(clusterMode) {
+		data[globals.ClusterSpecGatewayExposureKey] = environmentGatewayExposure(envConfig)
+	}
 
 	// The provider map, minus credentials, so the controller constructs the
 	// provider exactly as the CLI does.
@@ -460,4 +466,23 @@ func clusterMeshSpecFromConfig(envConfig *config.ResolvedEnvironmentConfig) *v1a
 		return nil
 	}
 	return spec
+}
+
+// environmentGatewayExposure reads the provider block's `edge:` (top level or
+// nested `config:`), normalised; anything unreadable is the default
+// (loadBalancer) — NewProvidedProvider has already refused a misspelt value.
+func environmentGatewayExposure(envConfig *config.ResolvedEnvironmentConfig) string {
+	if envConfig == nil || envConfig.ProviderConfig == nil {
+		return pfactory.GatewayExposureLoadBalancer
+	}
+	m := envConfig.ProviderConfig.ToProviderMap()
+	raw, _ := m["edge"].(string)
+	if nested, ok := m["config"].(map[string]interface{}); ok && raw == "" {
+		raw, _ = nested["edge"].(string)
+	}
+	exposure, err := pfactory.ParseGatewayExposure(raw)
+	if err != nil {
+		return pfactory.GatewayExposureLoadBalancer
+	}
+	return exposure
 }

@@ -191,6 +191,11 @@ func (p *Provider) sweepOrphanedVolumes(ctx context.Context, clusterName string)
 // that knows only one of them leaves the other running and the VPC undeletable.
 func (p *Provider) sweepLoadBalancers(ctx context.Context, clusterName, vpcID string) []string {
 	var problems []string
+	// The API load balancer of a highly available control plane first: found
+	// by name and confirmed by tag, it needs no tracker, and its target group
+	// must go AFTER it (sweepELBv2 deletes target groups first, which AWS
+	// refuses for one a listener still forwards to).
+	problems = append(problems, p.sweepAPILoadBalancer(ctx, clusterName)...)
 	problems = append(problems, p.sweepELBv2(ctx, clusterName, vpcID)...)
 	problems = append(problems, p.sweepClassicELB(ctx, clusterName, vpcID)...)
 	return problems
@@ -615,10 +620,8 @@ func (p *Provider) runningVCPUs(ctx context.Context) int {
 // plannedNodeCount is how many EC2 instances a spec will create: the control plane
 // (at least one) plus every node group's replicas.
 func plannedNodeCount(spec *types.ClusterSpec) int {
-	masters := spec.ControlPlane.Replicas
-	if masters <= 0 {
-		masters = 1
-	}
+	// Every control plane, three for enableHAMode without a count.
+	masters := provider.ControlPlaneCount(spec)
 	// Exactly Replicas workers per group. A zero-replica group creates nothing —
 	// both create paths skip it — so counting one for it would make the preflight
 	// refuse clusters that fit.

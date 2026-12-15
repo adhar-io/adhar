@@ -180,7 +180,7 @@ func listRuns(c context.Context, cl *clients, namespace string, window time.Dura
 		}
 	}
 	if listArchived {
-		a, err := cl.argoServer()
+		a, err := cl.argoGate(c)
 		if err != nil {
 			return nil, cl.argoFail(c, err)
 		}

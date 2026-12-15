@@ -591,6 +591,16 @@
           "type": "string",
           "description": "clusterMode: provided only - the context inside that kubeconfig to install onto. Defaults to the file's current context. It is reduced to this one context before anything uses it, so the rest of your kubeconfig is never carried into the platform."
         },
+        "edge": {
+          "type": "string",
+          "enum": ["loadBalancer", "hostNetwork"],
+          "description": "clusterMode: provided only - how the platform edge is reached. loadBalancer (default): the cluster gives the Gateway's LoadBalancer Service an address. hostNetwork: Envoy binds :80/:443 on every node, for a cluster with no load-balancer implementation; needs the platform's own Cilium (a cluster with no CNI) or the operator's Cilium with gatewayAPI.hostNetwork.enabled=true, and 80/443 open to the nodes."
+        },
+        "edgeAddresses": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "clusterMode: provided with edge: hostNetwork only - the PUBLIC addresses DNS should point at (the nodes', or your own load balancer's). Default: the nodes' ExternalIP addresses."
+        },
         "config": {
           "type": "object",
           "description": "Provider-specific configuration. Shape varies per provider.",

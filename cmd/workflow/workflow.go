@@ -10,13 +10,16 @@ you may not use this file except in compliance with the License.
 // objects and the same actions as the console's Workflows area, with nothing
 // invented beside them.
 //
-// Two paths, one identity. Everything that is a Kubernetes object — list,
+// Two paths, one person. Everything that is a Kubernetes object — list,
 // get, watch, submit, stop, suspend, resume, terminate, resubmit, delete,
 // logs, crons — goes through the caller's kubeconfig. What only argo-server
-// serves — retry, memoized resubmit, approve/reject and the archive — goes to
-// argo-server through the API server's service proxy, carrying the caller's
-// own bearer, so argo-server (auth-mode client) acts as the caller and never
-// as itself (platform/workflows.ArgoServer).
+// serves — retry, memoized resubmit, approve/reject and the archive — goes
+// through the console's gate with the caller's platform token
+// (platform/workflows.ArgoGate): the console asks the caller's Kubernetes RBAC
+// and the approver rule first, then calls argo-server for them. The CLI never
+// reaches argo-server itself for these: the API server's service proxy needs
+// `services/proxy`, and argo-server applies no approver rule (design 0026
+// drift 19).
 package workflow
 
 import (
@@ -30,6 +33,7 @@ import (
 	"strings"
 	"time"
 
+	"adhar-io/adhar/cmd/auth"
 	"adhar-io/adhar/cmd/helpers"
 	"adhar-io/adhar/globals"
 	"adhar-io/adhar/platform/workflows"
@@ -52,7 +56,7 @@ import (
 const via = "adhar CLI"
 
 // exitNeedsToken is the exit code of an argo-server action whose caller has no
-// bearer to act with (design 0026 §9).
+// platform token the console accepts (design 0026 §9).
 const exitNeedsToken = 3
 
 var (
@@ -66,19 +70,21 @@ var (
 	stdout io.Writer = os.Stdout
 )
 
-// argoAPI is what the commands use of argo-server.
+// argoAPI is what the commands use of argo-server, through the console's gate
+// (workflows.ArgoGate).
 type argoAPI interface {
-	Retry(ctx context.Context, namespace, name string, o workflows.RetryOptions) (*unstructured.Unstructured, error)
-	ResubmitMemoized(ctx context.Context, namespace, name string, params map[string]string) (*unstructured.Unstructured, error)
-	Decide(ctx context.Context, namespace, name string, d workflows.Decision) (*unstructured.Unstructured, error)
+	Retry(ctx context.Context, namespace, name string, o workflows.RetryOptions) (*workflows.GateRun, error)
+	ResubmitMemoized(ctx context.Context, namespace, name string, params map[string]string) (*workflows.GateRun, error)
+	Decide(ctx context.Context, namespace, name, nodeID, decision, comment string) (*workflows.GateDecision, error)
 	ArchiveList(ctx context.Context, q workflows.ArchiveQuery) ([]unstructured.Unstructured, string, error)
 	ArchiveGet(ctx context.Context, namespace, uid string) (*unstructured.Unstructured, error)
-	ArchiveRetry(ctx context.Context, namespace, uid string, o workflows.RetryOptions) (*unstructured.Unstructured, error)
-	ArchiveResubmit(ctx context.Context, namespace, uid string, memoized bool, params map[string]string) (*unstructured.Unstructured, error)
+	ArchiveRetry(ctx context.Context, namespace, uid string, o workflows.RetryOptions) (*workflows.GateRun, error)
+	ArchiveResubmit(ctx context.Context, namespace, uid string, memoized bool, params map[string]string) (*workflows.GateRun, error)
 }
 
 // clients are what a command talks to. argo is built on first use, so a
-// command that needs only the kubeconfig never fails for want of argo-server.
+// command that needs only the kubeconfig never fails for want of a platform
+// sign-in.
 type clients struct {
 	dc        dynamic.Interface
 	cs        kubernetes.Interface
@@ -115,15 +121,12 @@ var connect = func(cmd *cobra.Command) (*clients, error) {
 	return &clients{dc: dc, cs: cs, cfg: cfg, namespace: ns}, nil
 }
 
-// argoServer returns the argo-server client for this cluster.
-func (c *clients) argoServer() (argoAPI, error) {
+// argoGate returns the console's gate for this caller.
+func (c *clients) argoGate(cx context.Context) (argoAPI, error) {
 	if c.argo != nil {
 		return c.argo, nil
 	}
-	if c.cfg == nil {
-		return nil, errors.New("no cluster configuration to reach argo-server through")
-	}
-	a, err := workflows.NewArgoServer(c.cfg, globals.AdharSystemNamespace, tokenFlag)
+	a, err := connectGate(cx)
 	if err != nil {
 		return nil, err
 	}
@@ -131,31 +134,74 @@ func (c *clients) argoServer() (argoAPI, error) {
 	return a, nil
 }
 
-// argoErr turns "no usable bearer" into exit 3 (design 0026 §9) — the
-// kubeconfig has none, or argo-server found that the API server rejects the
-// one it was given — and leaves every other error alone.
+// connectGate builds the console gate from the caller's platform token
+// (--token, else `adhar auth login`'s session) and the console's origin;
+// replaceable by tests.
+var connectGate = func(cx context.Context) (argoAPI, error) {
+	token, err := platformToken(cx, workflows.ErrNoGateToken)
+	if err != nil {
+		return nil, err
+	}
+	base, err := consoleURL(cx)
+	if err != nil {
+		return nil, err
+	}
+	return workflows.NewArgoGate(base, token, nil)
+}
+
+// platformToken is --token, else the platform session's access token; none is
+// `missing`.
+func platformToken(cx context.Context, missing error) (string, error) {
+	if t := strings.TrimSpace(tokenFlag); t != "" {
+		return t, nil
+	}
+	t, err := auth.PlatformToken(cx)
+	if err != nil || strings.TrimSpace(t) == "" {
+		return "", missing
+	}
+	return t, nil
+}
+
+// consoleURL is --console-url, else $ADHAR_CONSOLE_URL, else derived from the
+// platform sign-in's issuer (https://keycloak.<host> → https://console.<host>).
+func consoleURL(cx context.Context) (string, error) {
+	if consoleURLFlag != "" {
+		return consoleURLFlag, nil
+	}
+	if u := os.Getenv("ADHAR_CONSOLE_URL"); u != "" {
+		return u, nil
+	}
+	_, issuer := auth.PlatformIdentity(cx)
+	return workflows.ConsoleURLFromIssuer(issuer)
+}
+
+// argoErr turns "no platform token the console accepts" into exit 3 (design
+// 0026 §9) — there is no sign-in, or the console refused the token (expired,
+// or not one issued to the CLI) — and leaves every other error alone: a
+// refusal of the ACTION (the caller's RBAC, the approver rule) is the console
+// saying no, not a token problem.
 func argoErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, workflows.ErrNoBearer) {
+	if errors.Is(err, workflows.ErrNoGateToken) {
 		return helpers.ExitCode(exitNeedsToken, err)
 	}
-	var ae *workflows.APIError
-	if errors.As(err, &ae) && ae.Status == http.StatusUnauthorized && !ae.Proxy {
+	var ge *workflows.GateError
+	if errors.As(err, &ge) && ge.Status == http.StatusUnauthorized {
 		return helpers.ExitCode(exitNeedsToken, err)
 	}
 	return err
 }
 
-// argoFail is argoErr, except that "no bearer" is first checked against
-// whether argo-server exists at all: on a cluster without the argo-workflows
-// package (the local profile's default) a client-certificate kubeconfig would
-// otherwise be told to find a token for a server that is not there. Only a
-// definite NotFound changes the answer; a caller who may not read Services
-// keeps the token message.
+// argoFail is argoErr, except that "no platform token" is first checked
+// against whether argo-server exists at all: on a cluster without the
+// argo-workflows package (the local profile's default) a caller would
+// otherwise be told to sign in for a server that is not there. Only a definite
+// NotFound changes the answer; a caller who may not read Services keeps the
+// sign-in message.
 func (c *clients) argoFail(cx context.Context, err error) error {
-	if errors.Is(err, workflows.ErrNoBearer) && c.cs != nil {
+	if errors.Is(err, workflows.ErrNoGateToken) && c.cs != nil {
 		_, gerr := c.cs.CoreV1().Services(globals.AdharSystemNamespace).Get(cx, workflows.ArgoServerService, metav1.GetOptions{})
 		if apierrors.IsNotFound(gerr) {
 			return fmt.Errorf("argo-server is not running on this cluster (no Service %s/%s; the argo-workflows package is off), so retry, approvals and the archive are unavailable here",
@@ -178,10 +224,11 @@ the same actions the console's Workflows area offers, on the same objects.
 
 Runs, templates and schedules are read and changed with your kubeconfig, as you.
 Retry, memoized resubmit, approve/reject and the archive are served only by
-argo-server; the CLI reaches it through the API server's service proxy and
-hands it your own bearer, so it acts with exactly your rights. A kubeconfig
-that signs in with a client certificate has no bearer: pass
---token "$(adhar auth token)", or those commands exit 3.
+argo-server; the CLI asks the console for them with your platform sign-in
+(` + "`adhar auth login`" + `), and the console checks your Kubernetes rights in the
+run's namespace — and, for an approval, that you are one of its approvers —
+before argo-server acts. Without a sign-in (or --token "$(adhar auth token)"),
+or with one the console no longer accepts, those commands exit 3.
 
 A run is named NAME or NAMESPACE/NAME. The namespace defaults to -n, then the
 kubeconfig context's namespace, then the ` + globals.DefaultEnvironment() + ` environment.
@@ -204,7 +251,7 @@ Examples:
 func init() {
 	WorkflowCmd.PersistentFlags().StringVarP(&namespaceFlag, "namespace", "n", "", "Namespace (default: the kubeconfig context's, then the "+globals.DefaultEnvironment()+" environment)")
 	WorkflowCmd.PersistentFlags().StringVarP(&outputFlag, "output", "o", "table", "Output format (table, json, yaml)")
-	WorkflowCmd.PersistentFlags().StringVar(&tokenFlag, "token", "", "Bearer token for argo-server actions when the kubeconfig has none (e.g. \"$(adhar auth token)\")")
+	WorkflowCmd.PersistentFlags().StringVar(&tokenFlag, "token", "", "Platform token for the actions that go through the console (default: your `adhar auth login` session; e.g. \"$(adhar auth token)\")")
 
 	WorkflowCmd.AddCommand(listCmd, getCmd, watchCmd, submitCmd, logsCmd,
 		stopCmd, suspendCmd, resumeCmd, terminateCmd, deleteCmd,
@@ -250,6 +297,38 @@ func parseRef(ref, defaultNamespace string) (namespace, name string) {
 		return ns, n
 	}
 	return defaultNamespace, ref
+}
+
+// reread reads the run an action through the gate created or changed, as the
+// caller, so the output shows it as list and get do; when it cannot be read
+// (yet), it is what the console reported. The console's warning travels along.
+func (c *clients) reread(cx context.Context, r *workflows.GateRun) *unstructured.Unstructured {
+	out := r.Object()
+	if c.dc != nil {
+		if wf, err := c.dc.Resource(workflows.WorkflowGVR).Namespace(r.Namespace).Get(cx, r.Name, metav1.GetOptions{}); err == nil {
+			out = wf
+		}
+	}
+	if r.Warning != "" {
+		anns := out.GetAnnotations()
+		if anns == nil {
+			anns = map[string]string{}
+		}
+		anns[gateWarning] = r.Warning
+		out.SetAnnotations(anns)
+	}
+	return out
+}
+
+// gateWarning carries the console's warning from reread to warn; it never
+// leaves the process.
+const gateWarning = "adhar.io/cli-gate-warning"
+
+// warn prints the console's warning about an action that took.
+func warn(wf *unstructured.Unstructured) {
+	if w := wf.GetAnnotations()[gateWarning]; w != "" {
+		say("%s", helpers.CreateWarning(w))
+	}
 }
 
 // getRun reads one run with a message that says where it looked.
@@ -299,45 +378,6 @@ func whoAmI(c context.Context, cs kubernetes.Interface) (workflows.Identity, err
 		return workflows.Identity{}, errors.New("the API server did not say who you are")
 	}
 	return workflows.Identity{Username: u.Username, Groups: u.Groups}, nil
-}
-
-// actor is who argo-server will act as, and so who a decision is signed by
-// and checked against: the kubeconfig's user, unless --token hands
-// argo-server another bearer — then it is that token's user. Asking the
-// kubeconfig instead would sign "approved by kubernetes-admin" for a decision
-// argo-server made as the token's owner, and test separation of duties
-// against the wrong person.
-func (c *clients) actor(cx context.Context) (workflows.Identity, error) {
-	tok := strings.TrimSpace(tokenFlag)
-	if tok == "" {
-		return whoAmI(cx, c.cs)
-	}
-	who, err := tokenIdentity(cx, c.cfg, tok)
-	if err != nil {
-		if apierrors.IsUnauthorized(err) {
-			return workflows.Identity{}, helpers.ExitCode(exitNeedsToken, fmt.Errorf("the API server does not accept the --token bearer, so argo-server would not either: %w", err))
-		}
-		return workflows.Identity{}, err
-	}
-	return who, nil
-}
-
-// tokenIdentity asks the API server who a bearer token belongs to, with no
-// other credential attached. Replaceable by tests.
-var tokenIdentity = func(cx context.Context, cfg *rest.Config, token string) (workflows.Identity, error) {
-	if cfg == nil {
-		return workflows.Identity{}, errors.New("no cluster configuration to check the --token bearer against")
-	}
-	anon := rest.AnonymousClientConfig(cfg)
-	if len(token) > 7 && strings.EqualFold(token[:7], "bearer ") {
-		token = strings.TrimSpace(token[7:])
-	}
-	anon.BearerToken = token
-	cs, err := kubernetes.NewForConfig(anon)
-	if err != nil {
-		return workflows.Identity{}, err
-	}
-	return whoAmI(cx, cs)
 }
 
 func machineReadable() bool {

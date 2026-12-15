@@ -12,6 +12,7 @@ package adharplatform
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -22,11 +23,11 @@ import (
 	"adhar-io/adhar/platform/utils/files"
 )
 
-// renderVolcanoSeed renders one of core/volcano's seed-time templates exactly as
+// renderVolcanoSeed renders one of the Volcano seed-time templates exactly as
 // stageStack does (same engine, same data type) and returns its one object.
 func renderVolcanoSeed(t *testing.T, name string, spec v1alpha1.BuildCustomizationSpec) map[string]any {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(stackPackagesDir(t), volcanoDir, "manifests", name))
+	raw, err := os.ReadFile(filepath.Join(stackPackagesDir(t), volcanoSeedDir(name), name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +40,20 @@ func renderVolcanoSeed(t *testing.T, name string, spec v1alpha1.BuildCustomizati
 		t.Fatalf("%s renders %d objects; want 1", name, len(docs))
 	}
 	return docs[0]
+}
+
+// batchVolcanoManifestDir is the manifestPath of the adhar-batch-volcano
+// element (TestQueueBindingIsSyncedWhereVolcanoIs pins it in both appsets).
+const batchVolcanoManifestDir = "core/adhar-batch/manifests/volcano"
+
+// volcanoSeedDir is where a Volcano seed template ships: the root queue with the
+// engine, the descriptor in the adhar-batch-volcano element (FU-13), so that
+// switching that element off removes the descriptor alone (A2.10).
+func volcanoSeedDir(name string) string {
+	if name == "scheduler-descriptor.yaml.tmpl" {
+		return batchVolcanoManifestDir
+	}
+	return filepath.Join(volcanoDir, "manifests")
 }
 
 // volcanoRootQueue is the root Queue as a platform with this spec is seeded.
@@ -133,14 +148,13 @@ func TestStagedStackCarriesTheBatchSizing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	dir := filepath.Join(staged, "packages", "core", "volcano", "manifests")
 	for _, gone := range []string{"root-queue.yaml.tmpl", "scheduler-descriptor.yaml.tmpl"} {
-		if _, err := os.Stat(filepath.Join(dir, gone)); err == nil {
+		if _, err := os.Stat(filepath.Join(staged, "packages", volcanoSeedDir(gone), gone)); err == nil {
 			t.Errorf("the staged stack still holds the template %s", gone)
 		}
 	}
 	read := func(name string) map[string]any {
-		b, err := os.ReadFile(filepath.Join(dir, name))
+		b, err := os.ReadFile(filepath.Join(staged, "packages", volcanoSeedDir(name+".tmpl"), name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,5 +176,38 @@ func TestStagedStackCarriesTheBatchSizing(t *testing.T) {
 	}
 	if got := toString(dig(d, "data", "prodDeservedMemory")); got != "9Gi" {
 		t.Errorf("staged descriptor prodDeservedMemory = %q, want the configured 9Gi", got)
+	}
+}
+
+// FU-13: A2.10 takes every BatchJob back to the native path by removing the
+// descriptor, and does it by switching off the element that ships it. Shipped
+// in core/volcano, that element was the whole engine, whose cascade deletion
+// wedges on the root queue's child queues and cannot be cancelled (EKS,
+// 2026-12-10). The descriptor must live in adhar-batch-volcano and nowhere else:
+// two copies would leave one behind, and the composition would stay on Volcano.
+func TestTheSchedulerDescriptorShipsAloneInTheBatchVolcanoElement(t *testing.T) {
+	root := stackPackagesDir(t)
+	if _, err := os.Stat(filepath.Join(root, batchVolcanoManifestDir, "scheduler-descriptor.yaml.tmpl")); err != nil {
+		t.Fatalf("adhar-batch-volcano ships no descriptor: %v", err)
+	}
+	var holders []string
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.Contains(path, ".yaml") {
+			return nil
+		}
+		b, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return nil
+		}
+		for _, doc := range manifestDocs(string(b)) {
+			if doc["kind"] == "ConfigMap" && dig(doc, "metadata", "name") == "adhar-batch-scheduler" {
+				rel, _ := filepath.Rel(root, filepath.Dir(path))
+				holders = append(holders, rel)
+			}
+		}
+		return nil
+	})
+	if len(holders) != 1 || holders[0] != batchVolcanoManifestDir {
+		t.Errorf("ConfigMap adhar-batch-scheduler ships in %v; want only %s", holders, batchVolcanoManifestDir)
 	}
 }

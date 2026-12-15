@@ -1,0 +1,521 @@
+{
+  "crd": "routetableassociations.ec2.aws.m.upbound.io",
+  "group": "ec2.aws.m.upbound.io",
+  "kind": "RouteTableAssociation",
+  "spec": {
+    "properties": {
+      "forProvider": {
+        "properties": {
+          "gatewayId": {
+            "type": "string"
+          },
+          "gatewayIdRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "gatewayIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "region": {
+            "type": "string"
+          },
+          "routeTableId": {
+            "type": "string"
+          },
+          "routeTableIdRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "routeTableIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "subnetId": {
+            "type": "string"
+          },
+          "subnetIdRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "subnetIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "region"
+        ],
+        "type": "object"
+      },
+      "initProvider": {
+        "properties": {
+          "gatewayId": {
+            "type": "string"
+          },
+          "gatewayIdRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "gatewayIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "routeTableId": {
+            "type": "string"
+          },
+          "routeTableIdRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "routeTableIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "subnetId": {
+            "type": "string"
+          },
+          "subnetIdRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "subnetIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "managementPolicies": {
+        "default": [
+          "*"
+        ],
+        "items": {
+          "enum": [
+            "Observe",
+            "Create",
+            "Update",
+            "Delete",
+            "LateInitialize",
+            "*"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "providerConfigRef": {
+        "default": {
+          "kind": "ClusterProviderConfig",
+          "name": "default"
+        },
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "writeConnectionSecretToRef": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "forProvider"
+    ],
+    "type": "object"
+  },
+  "version": "v1beta1"
+}

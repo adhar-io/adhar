@@ -62,6 +62,13 @@ type ClusterInfrastructure struct {
 	WorkerNodes              []NodeInfo `json:"workerNodes"`
 	LoadBalancerName         string     `json:"loadBalancerName"`
 	PublicIPName             string     `json:"publicIPName"`
+	// APIAddress is the API load balancer's public address on a highly
+	// available control plane, "" on a single one.
+	APIAddress string `json:"apiAddress,omitempty"`
+
+	// retiringControlPlanes are the control planes a re-run with fewer of them
+	// takes out after the rest are joined (planControlPlanes).
+	retiringControlPlanes []string
 
 	// naming is how this cluster's VMs are named: decided once, from what the
 	// resource group already holds, before any VM is created.
@@ -611,6 +618,10 @@ type Provider struct {
 	// volumeAPI, when set, replaces the disk and VM clients for the volume step
 	// (volumes.go). Tests set it.
 	volumeAPI azureVolumeAPI
+	// apiLBAPI, when set, replaces the public IP, load balancer and NIC clients
+	// for the API load balancer of a highly available control plane
+	// (api_loadbalancer.go). Tests set it.
+	apiLBAPI azureAPILBAPI
 }
 
 // Config holds Azure provider configuration for manual clusters
@@ -1046,6 +1057,15 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	if len(infrastructure.MasterNodes) > 0 && infrastructure.MasterNodes[0].PublicIP != "" {
 		cluster.Endpoint = fmt.Sprintf("https://%s:6443", infrastructure.MasterNodes[0].PublicIP)
 	}
+	// A highly available control plane is reached through its API load
+	// balancer; the first control plane's own address is kept for SSH.
+	if infrastructure.APIAddress != "" {
+		cluster.Endpoint = provider.APIEndpointURL(infrastructure.APIAddress)
+		cluster.Metadata["apiLoadBalancer"] = infrastructure.LoadBalancerName
+		if len(infrastructure.MasterNodes) > 0 {
+			cluster.Metadata[controlPlaneIPKey] = haMachines(infrastructure.MasterNodes, infrastructure.naming)[0].PublicIP
+		}
+	}
 
 	// Store cluster infrastructure
 	p.clusters[cluster.ID] = cluster
@@ -1060,6 +1080,13 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		NetworkSecurityGroups: []string{infrastructure.NetworkSecurityGroupName},
 		CreatedAt:             time.Now(),
 		UpdatedAt:             time.Now(),
+	}
+
+	// The API load balancer and its address are found again by name on a
+	// teardown, but a tracker that names them needs no search to find them.
+	if infrastructure.LoadBalancerName != "" {
+		resourceTracker.LoadBalancers = append(resourceTracker.LoadBalancers, infrastructure.LoadBalancerName)
+		resourceTracker.PublicIPs = append(resourceTracker.PublicIPs, infrastructure.PublicIPName)
 	}
 
 	// Add VMs to resource tracker
@@ -1087,26 +1114,48 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	if len(infrastructure.MasterNodes) == 0 {
 		return nil, fmt.Errorf("no control-plane VM was created")
 	}
-	master := infrastructure.MasterNodes[0]
-	if master.PublicIP == "" {
-		return nil, fmt.Errorf("control-plane VM %s has no public IP", master.VMName)
-	}
-	if err := provider.WaitForNodePrep(ctx, signer, azureSSHUser, master.PublicIP, 15*time.Minute); err != nil {
-		return nil, fmt.Errorf("control-plane node not ready: %w", err)
-	}
-	// External cloud provider: the kubelet defers node initialisation to
-	// cloud-provider-azure, installed right after the joins.
-	//
-	// The node registers under its VM name (simple-named clusters), which is
-	// what cloud-provider-azure maps back to the VM; a legacy cluster keeps the
-	// machine's hostname, which on Azure is that same VM name.
 	naming := infrastructure.naming
-	if err := provider.EnableExternalCloudProvider(signer, azureSSHUser, master.PublicIP, master.PrivateIP, true, false, naming.identity(master.VMName)...); err != nil {
-		return nil, fmt.Errorf("control plane %s: %w", master.VMName, err)
-	}
-	joinCmd, err := provider.KubeadmInitMaster(signer, azureSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, naming.nodeName(master.VMName)...)
-	if err != nil {
-		return nil, err
+	var master NodeInfo
+	var joinCmd string
+	if infrastructure.APIAddress != "" {
+		// Highly available: every control plane behind the API load balancer,
+		// joined with its own fresh certificate key; workers join through the
+		// load balancer. Then retire any control plane a smaller spec no longer
+		// asks for, through a surviving one.
+		machines := haMachines(infrastructure.MasterNodes, naming)
+		for _, n := range infrastructure.MasterNodes {
+			if n.VMName == machines[0].Name {
+				master = n
+			}
+		}
+		if joinCmd, err = p.bootstrapHAControlPlanes(ctx, signer, spec, infrastructure); err != nil {
+			return nil, err
+		}
+		if len(infrastructure.retiringControlPlanes) > 0 {
+			if err := p.retireControlPlanes(ctx, signer, infrastructure.ResourceGroupName, naming, master.PublicIP, infrastructure.retiringControlPlanes); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		master = infrastructure.MasterNodes[0]
+		if master.PublicIP == "" {
+			return nil, fmt.Errorf("control-plane VM %s has no public IP", master.VMName)
+		}
+		if err := provider.WaitForNodePrep(ctx, signer, azureSSHUser, master.PublicIP, 15*time.Minute); err != nil {
+			return nil, fmt.Errorf("control-plane node not ready: %w", err)
+		}
+		// External cloud provider: the kubelet defers node initialisation to
+		// cloud-provider-azure, installed right after the joins.
+		//
+		// The node registers under its VM name (simple-named clusters), which is
+		// what cloud-provider-azure maps back to the VM; a legacy cluster keeps the
+		// machine's hostname, which on Azure is that same VM name.
+		if err := provider.EnableExternalCloudProvider(signer, azureSSHUser, master.PublicIP, master.PrivateIP, true, false, naming.identity(master.VMName)...); err != nil {
+			return nil, fmt.Errorf("control plane %s: %w", master.VMName, err)
+		}
+		if joinCmd, err = provider.KubeadmInitMaster(signer, azureSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, naming.nodeName(master.VMName)...); err != nil {
+			return nil, err
+		}
 	}
 	joined := provider.KubeadmJoinedNodes(signer, azureSSHUser, master.PublicIP)
 	for _, w := range infrastructure.WorkerNodes {
@@ -1142,11 +1191,13 @@ func (p *Provider) validateClusterSpec(spec *types.ClusterSpec) error {
 	if spec.Name == "" {
 		return fmt.Errorf("cluster name is required")
 	}
-	if spec.ControlPlane.Replicas <= 0 {
-		spec.ControlPlane.Replicas = 1 // Default to 1 master node
-	}
-	if spec.ControlPlane.Replicas > 1 {
-		return fmt.Errorf("HA control plane not yet supported for the Azure provider: requested %d control-plane replicas, only 1 is supported", spec.ControlPlane.Replicas)
+	// One control plane unless the spec asks for more (or for high
+	// availability, which means DefaultHAControlPlanes). Several sit behind the
+	// API load balancer (api_loadbalancer.go); an even count or more than
+	// MaxControlPlanes is refused before anything is created.
+	spec.ControlPlane.Replicas = provider.ControlPlaneCount(spec)
+	if err := provider.ValidateControlPlaneCount(spec.ControlPlane.Replicas); err != nil {
+		return err
 	}
 	spec.ControlPlane.InstanceType = p.config.controlPlaneSize(spec)
 	return nil
@@ -1237,6 +1288,32 @@ func (p *Provider) createClusterInfrastructure(ctx context.Context, clusterName 
 		return nil, err
 	}
 	infrastructure.naming = naming
+
+	// Control planes: decide growth/shrink and refuse what cannot be done in
+	// place BEFORE a VM is created, then put the API load balancer in front of
+	// a highly available control plane before its first `kubeadm init`, which
+	// reaches the API through it.
+	existingCPs, err := p.existingControlPlanes(ctx, resourceGroupName, naming)
+	if err != nil {
+		return nil, err
+	}
+	apiAddress, err := p.apiLoadBalancerAddress(ctx, resourceGroupName, clusterName)
+	if err != nil {
+		return nil, err
+	}
+	retiring, err := planControlPlanes(naming, existingCPs, spec.ControlPlane.Replicas, apiAddress != "")
+	if err != nil {
+		return nil, err
+	}
+	infrastructure.retiringControlPlanes = retiring
+	if spec.ControlPlane.Replicas > 1 || apiAddress != "" {
+		if apiAddress, err = p.ensureAPILoadBalancer(ctx, resourceGroupName, clusterName); err != nil {
+			return nil, fmt.Errorf("failed to create the API load balancer: %w", err)
+		}
+		infrastructure.APIAddress = apiAddress
+		infrastructure.LoadBalancerName = apiLoadBalancerName(clusterName)
+		infrastructure.PublicIPName = apiPublicIPName(clusterName)
+	}
 
 	// Create master nodes
 	masterNodes, err := p.createMasterNodes(ctx, resourceGroupName, vnetName, subnetName, nsgName, clusterName, spec, sshPubKey, startupScript, naming)
@@ -1393,12 +1470,17 @@ func (p *Provider) createSubnet(ctx context.Context, resourceGroupName, vnetName
 	return nil
 }
 
-// createNetworkSecurityGroup creates network security group with Kubernetes rules
-func (p *Provider) createNetworkSecurityGroup(ctx context.Context, resourceGroupName, nsgName string) error {
-	log.Printf("Creating network security group: %s", nsgName)
-
-	// Define security rules for Kubernetes
-	securityRules := []*armnetwork.SecurityRule{
+// clusterSecurityRules are the inbound rules every node's NIC carries.
+//
+// A highly available control plane needs nothing beyond them: its API load
+// balancer forwards 6443 with the CLIENT's address as the source (covered by
+// Kubernetes-API, from anywhere), the balancer's health probe arrives from the
+// AzureLoadBalancer service tag that Azure's default AllowAzureLoadBalancerInBound
+// rule admits, and the control planes reach each other's etcd (2379-2380) and
+// kubelets (10250) on their private addresses (Internal-Cluster).
+// TestHAControlPlaneTrafficIsAdmittedByTheNSG pins all three.
+func clusterSecurityRules() []*armnetwork.SecurityRule {
+	return []*armnetwork.SecurityRule{
 		{
 			Name: stringPtr("SSH"),
 			Properties: &armnetwork.SecurityRulePropertiesFormat{
@@ -1472,6 +1554,13 @@ func (p *Provider) createNetworkSecurityGroup(ctx context.Context, resourceGroup
 			},
 		},
 	}
+}
+
+// createNetworkSecurityGroup creates network security group with Kubernetes rules
+func (p *Provider) createNetworkSecurityGroup(ctx context.Context, resourceGroupName, nsgName string) error {
+	log.Printf("Creating network security group: %s", nsgName)
+
+	securityRules := clusterSecurityRules()
 
 	nsg := armnetwork.SecurityGroup{
 		Location: &p.config.Location,
@@ -1805,6 +1894,11 @@ func (p *Provider) createNetworkInterface(ctx context.Context, resourceGroupName
 			},
 		},
 		Tags: clusterTags(clusterName, nil),
+	}
+	// A re-run re-applies every NIC: keep the load-balancer memberships the NIC
+	// already has (keepBackendPools).
+	if existing, err := p.networkInterfaceClient.Get(ctx, resourceGroupName, nicName, nil); err == nil {
+		keepBackendPools(&nic, &existing.Interface)
 	}
 
 	poller, err := p.networkInterfaceClient.BeginCreateOrUpdate(ctx, resourceGroupName, nicName, nic, nil)
@@ -2250,8 +2344,18 @@ func (p *Provider) discoverExistingClusters(ctx context.Context) ([]*types.Clust
 		// and not merely listed. Without it the node autoscaler had nothing to
 		// SSH to and could not add a worker at all.
 		endpoint := ""
-		if ip := p.masterPublicIPFor(ctx, masterVM); ip != "" {
-			endpoint = fmt.Sprintf("https://%s:6443", ip)
+		masterIP := p.masterPublicIPFor(ctx, masterVM)
+		if masterIP != "" {
+			endpoint = fmt.Sprintf("https://%s:6443", masterIP)
+		}
+		// A highly available control plane is reached through its API load
+		// balancer, and over SSH on a control plane's own address.
+		apiAddress := ""
+		if masterVM != nil && masterVM.ID != nil {
+			if addr, err := p.apiLoadBalancerAddress(ctx, resourceGroupFromID(*masterVM.ID), clusterName); err == nil && addr != "" {
+				apiAddress = addr
+				endpoint = provider.APIEndpointURL(addr)
+			}
 		}
 
 		cluster := &types.Cluster{
@@ -2279,6 +2383,10 @@ func (p *Provider) discoverExistingClusters(ctx context.Context) ([]*types.Clust
 				"discovered":     true, // Mark as discovered (not tracked in state)
 			},
 		}
+		if apiAddress != "" && masterIP != "" {
+			cluster.Metadata[controlPlaneIPKey] = masterIP
+			cluster.Metadata["apiLoadBalancer"] = apiLoadBalancerName(clusterName)
+		}
 
 		discoveredClusters = append(discoveredClusters, cluster)
 		log.Printf("Discovered existing cluster: %s with %d VMs (%d masters, %d workers)",
@@ -2294,6 +2402,9 @@ func (p *Provider) AddNodeGroup(ctx context.Context, clusterID string, nodeGroup
 		return p.managedAddNodeGroup(ctx, clusterID, nodeGroup)
 	}
 	log.Printf("Adding node group %s to cluster %s", nodeGroup.Name, clusterID)
+	if err := refuseControlPlaneGroup(nodeGroup.Name); err != nil {
+		return nil, err
+	}
 
 	cluster, exists := p.clusters[clusterID]
 	if !exists {
@@ -2308,7 +2419,7 @@ func (p *Provider) AddNodeGroup(ctx context.Context, clusterID string, nodeGroup
 	}
 	startupScript := provider.KubeadmNodePrepScript(provider.K8sMinorFromVersion(cluster.Version))
 
-	masterIP := masterIPFromEndpoint(cluster.Endpoint)
+	masterIP := controlPlaneSSHIP(cluster)
 	if masterIP == "" {
 		return nil, fmt.Errorf("cannot add node group to cluster %s: control-plane public IP unknown", clusterID)
 	}
@@ -2445,6 +2556,9 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 	// real, not a stub. (This used to log "Successfully scaled" without
 	// touching a VM.)
 	log.Printf("Scaling node group %s in cluster %s to %d replicas", nodeGroupName, clusterID, replicas)
+	if err := refuseControlPlaneGroup(nodeGroupName); err != nil {
+		return err
+	}
 
 	// Resolved from the CLOUD when local state has no record.
 	//
@@ -2476,12 +2590,12 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 	// one is ever invisible to the plan (doubling the group) or an orphan.
 	naming := namingFor(cluster.Name, tracker.VirtualMachines)
 	group := naming.group(nodeGroupName)
-	add, remove := group.Plan(tracker.VirtualMachines, replicas)
+	add, remove := group.Plan(workerVMs(naming, tracker.VirtualMachines), replicas)
 	signer, sshPubKey, err := provider.EnsureClusterSSHKey(cluster.Name)
 	if err != nil {
 		return fmt.Errorf("failed to load cluster SSH key: %w", err)
 	}
-	masterIP := masterIPFromEndpoint(cluster.Endpoint)
+	masterIP := controlPlaneSSHIP(cluster)
 	if masterIP == "" {
 		return fmt.Errorf("cannot scale cluster %s: control-plane public IP unknown", clusterID)
 	}
@@ -2563,6 +2677,9 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 
 	for _, vmName := range remove {
 		if err := provider.RetireWorker(signer, azureSSHUser, masterIP, vmName); err != nil {
+			if provider.IsRetireRefused(err) {
+				return err
+			}
 			log.Printf("Warning: %v", err)
 		}
 		poller, err := p.virtualMachineClient.BeginDelete(ctx, tracker.ResourceGroup, vmName, nil)
@@ -3234,7 +3351,7 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 	if err != nil {
 		return fmt.Errorf("failed to get cluster %s: %w", clusterID, err)
 	}
-	masterIP := masterIPFromEndpoint(cluster.Endpoint)
+	masterIP := controlPlaneSSHIP(cluster)
 	if masterIP == "" {
 		return fmt.Errorf("control-plane public IP unknown for cluster %s", clusterID)
 	}
@@ -3243,10 +3360,40 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 		return err
 	}
 
-	// Resolve worker public IPs from the tracked VM names (<vm>-pip resources).
-	var workerIPs []string
-	if tracker, ok := p.resourceTrackers[clusterID]; ok {
+	// Resolve worker public IPs from the tracked VM names (<vm>-pip resources),
+	// and on a highly available control plane every control plane but the one
+	// the upgrade starts on: `kubeadm upgrade node` must run on each of them
+	// before any worker moves, or their API servers stay a minor behind.
+	var workerIPs, otherCPIPs []string
+	_, ha := cluster.Metadata[controlPlaneIPKey]
+	tracker, ok := p.resourceTrackers[clusterID]
+	if !ok && ha {
+		// No local state (an adhar-controlplane caller): the control planes
+		// must still all be found, so rediscover them rather than upgrade one.
+		t, err := p.trackerFor(ctx, clusterID)
+		if err != nil {
+			return fmt.Errorf("cannot upgrade cluster %s: its control planes could not be listed: %w", cluster.Name, err)
+		}
+		tracker, ok = t, true
+	}
+	if ok {
 		naming := namingFor(cluster.Name, tracker.VirtualMachines)
+		if ha {
+			first := ""
+			for _, vm := range tracker.VirtualMachines {
+				if naming.isControlPlane(vm) && p.publicIPOf(ctx, tracker.ResourceGroup, vm) == masterIP {
+					first = vm
+				}
+			}
+			for _, vm := range otherControlPlanes(naming, tracker.VirtualMachines, first) {
+				ip := p.publicIPOf(ctx, tracker.ResourceGroup, vm)
+				if ip == "" {
+					return fmt.Errorf("cannot upgrade cluster %s: the public IP of control plane %s is unknown, and upgrading "+
+						"the others without it would leave its API server a version behind", cluster.Name, vm)
+				}
+				otherCPIPs = append(otherCPIPs, ip)
+			}
+		}
 		for _, vmName := range tracker.VirtualMachines {
 			if !naming.isWorker(vmName) {
 				continue
@@ -3260,7 +3407,7 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 		}
 	}
 
-	if err := provider.KubeadmUpgradeCluster(ctx, signer, azureSSHUser, masterIP, workerIPs, version); err != nil {
+	if err := provider.KubeadmUpgradeCluster(ctx, signer, azureSSHUser, masterIP, workerIPs, version, otherCPIPs...); err != nil {
 		return fmt.Errorf("kubeadm upgrade of cluster %s failed: %w", cluster.Name, err)
 	}
 	log.Printf("Successfully upgraded cluster %s to %s", cluster.Name, version)
@@ -3667,7 +3814,7 @@ func (p *Provider) GetKubeconfig(ctx context.Context, clusterID string) (string,
 		return p.managedKubeconfig(ctx, clusterID)
 	}
 
-	masterIP := masterIPFromEndpoint(cluster.Endpoint)
+	masterIP := controlPlaneSSHIP(cluster)
 	if masterIP == "" {
 		// Endpoint unknown (e.g. discovered cluster): resolve the first master's
 		// public IP resource created by createVirtualMachine.
@@ -3802,11 +3949,33 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// publicIPOf is the address of a node's own public IP (`<vm>-pip`), "" when it
+// cannot be read.
+func (p *Provider) publicIPOf(ctx context.Context, rg, vm string) string {
+	api, err := p.apiLBClient()
+	if err != nil {
+		return ""
+	}
+	pip, err := api.getPublicIP(ctx, rg, vm+"-pip")
+	if err != nil {
+		return ""
+	}
+	return publicIPAddress(pip)
+}
+
 // masterPublicIP returns the public IP attached to a master VM, read from the
 // NIC's public-IP association.
 func (p *Provider) masterPublicIPFor(ctx context.Context, vm *armcompute.VirtualMachine) string {
 	if vm == nil || vm.Properties == nil || vm.Properties.NetworkProfile == nil {
 		return ""
+	}
+	// The NIC and its address live in the VM's own group, which is the
+	// configured one only when one is configured (else `<cluster>-rg`).
+	rg := p.config.ResourceGroup
+	if vm.ID != nil {
+		if g := resourceGroupFromID(*vm.ID); g != "" {
+			rg = g
+		}
 	}
 	for _, ni := range vm.Properties.NetworkProfile.NetworkInterfaces {
 		if ni == nil || ni.ID == nil {
@@ -3816,7 +3985,7 @@ func (p *Provider) masterPublicIPFor(ctx context.Context, vm *armcompute.Virtual
 		if nicName == "" || p.networkInterfaceClient == nil {
 			continue
 		}
-		nic, err := p.networkInterfaceClient.Get(ctx, p.config.ResourceGroup, nicName, nil)
+		nic, err := p.networkInterfaceClient.Get(ctx, rg, nicName, nil)
 		if err != nil || nic.Properties == nil {
 			continue
 		}
@@ -3828,7 +3997,7 @@ func (p *Provider) masterPublicIPFor(ctx context.Context, vm *armcompute.Virtual
 			if pipName == "" || p.publicIPClient == nil {
 				continue
 			}
-			pip, err := p.publicIPClient.Get(ctx, p.config.ResourceGroup, pipName, nil)
+			pip, err := p.publicIPClient.Get(ctx, rg, pipName, nil)
 			if err != nil || pip.Properties == nil || pip.Properties.IPAddress == nil {
 				continue
 			}

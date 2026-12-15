@@ -143,7 +143,7 @@ func gcpDiskNeeds(spec *types.ClusterSpec, cpGB, defaultGB int64, cpType, defaul
 		}
 		out[gcpDiskMetric(diskType)] += int64(n) * gb
 	}
-	cp := spec.ControlPlane.Replicas
+	cp := gcpControlPlaneReplicas(spec)
 	if cp <= 0 {
 		cp = 1
 	}
@@ -191,7 +191,7 @@ func gcpDiskShape(spec *types.ClusterSpec, cpGB, defaultGB int64, cpType, defaul
 			parts = append(parts, fmt.Sprintf("%d x %d GB %s (%s)", n, gb, dt, what))
 		}
 	}
-	cp := spec.ControlPlane.Replicas
+	cp := gcpControlPlaneReplicas(spec)
 	if cp <= 0 {
 		cp = 1
 	}
@@ -265,7 +265,7 @@ func (c *Config) familyCPUs(spec *types.ClusterSpec) map[string]int64 {
 			}
 		}
 	}
-	cp := spec.ControlPlane.Replicas
+	cp := gcpControlPlaneReplicas(spec)
 	if cp <= 0 {
 		cp = 1
 	}

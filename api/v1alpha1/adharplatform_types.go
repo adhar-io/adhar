@@ -558,7 +558,7 @@ type BuildCustomizationSpec struct {
 	// against the cluster by `adhar up` (config.ResolveBatchScheduler, design 0025
 	// D17): the batch ceiling, which is Volcano's root queue adhar-batch, and every
 	// team's prod leaf queue share. They are rendered at seed time into
-	// core/volcano's root-queue.yaml.tmpl and scheduler-descriptor.yaml.tmpl, so a
+	// core/volcano's root-queue.yaml.tmpl and adhar-batch's scheduler descriptor, so a
 	// cluster's queues are sized for that cluster rather than for a reference one.
 	// Kubernetes quantities. Empty (a platform created before these existed)
 	// renders the reference values the templates name.

@@ -65,7 +65,10 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 	if err != nil {
 		return fmt.Errorf("failed to get cluster infrastructure: %w", err)
 	}
-	if len(infrastructure.MasterNodes) == 0 || infrastructure.MasterNodes[0].PublicIP == "" {
+	// The first control plane in index order runs `kubeadm upgrade apply`; on a
+	// highly available cluster every other one follows with `upgrade node`.
+	firstMaster, otherMasters := controlPlaneUpgradeOrder(infrastructure.MasterNodes)
+	if firstMaster == "" {
 		return fmt.Errorf("no reachable control-plane instance for cluster %s", clusterName)
 	}
 	signer, err := provider.LoadClusterSSHKey(clusterName)
@@ -78,7 +81,7 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 			workerIPs = append(workerIPs, w.PublicIP)
 		}
 	}
-	if err := provider.KubeadmUpgradeCluster(ctx, signer, awsSSHUser, infrastructure.MasterNodes[0].PublicIP, workerIPs, version); err != nil {
+	if err := provider.KubeadmUpgradeCluster(ctx, signer, awsSSHUser, firstMaster, workerIPs, version, otherMasters...); err != nil {
 		return fmt.Errorf("kubeadm upgrade of cluster %s failed: %w", clusterName, err)
 	}
 	log.Printf("Successfully upgraded cluster %s to %s", clusterName, version)

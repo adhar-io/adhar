@@ -424,8 +424,12 @@ func (p *Provider) buildComputeCluster(ctx context.Context, spec *types.ClusterS
 	name := computeClusterName(spec.Name)
 	log.Printf("Creating self-managed Kubernetes cluster %q on Civo instances", name)
 
-	if spec.ControlPlane.Replicas > 1 || spec.ControlPlane.HighAvailability {
-		return nil, fmt.Errorf("compute mode currently supports a single control-plane node; HA control planes require a load balancer and stacked etcd and are not implemented yet")
+	// One control plane, or an odd number behind an API load balancer
+	// (compute_ha.go). An even or oversized count is refused here, before any
+	// instance exists.
+	controlPlanes := provider.ControlPlaneCount(spec)
+	if err := provider.ValidateControlPlaneCount(controlPlanes); err != nil {
+		return nil, err
 	}
 
 	// Quota preflight, before a single instance exists. Civo's limits are
@@ -478,15 +482,29 @@ func (p *Provider) buildComputeCluster(ctx context.Context, spec *types.ClusterS
 		}
 	}
 
-	// Control-plane instance
-	masterSize := p.config.controlPlaneSize(spec)
-	if master == nil {
-		master, err = p.createComputeInstance(ctx, naming.masterName(), networkID, firewallID, sshKeyID, imageID, masterSize, userData, []string{tag, computeMasterTag})
-		if err != nil {
+	// Control-plane instance(s). A highly available control plane is created
+	// together with its API load balancer; a single one exactly as before.
+	var ha *haControlPlane
+	haInfra := haComputeInfra{name: name, tag: tag, networkID: networkID, firewallID: firewallID, sshKeyID: sshKeyID,
+		imageID: imageID, userData: userData, signer: signer, naming: naming, existing: existing}
+	if controlPlanes > 1 {
+		if ha, err = p.provisionHAControlPlane(ctx, spec, haInfra); err != nil {
 			return nil, err
 		}
+		master = ha.cps[0]
 	} else {
-		log.Printf("Adopting existing control-plane instance %s", master.Hostname)
+		if err := singleControlPlaneShrinkRefusal(name, existing); err != nil {
+			return nil, err
+		}
+		masterSize := p.config.controlPlaneSize(spec)
+		if master == nil {
+			master, err = p.createComputeInstance(ctx, naming.masterName(), networkID, firewallID, sshKeyID, imageID, masterSize, userData, []string{tag, computeMasterTag})
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			log.Printf("Adopting existing control-plane instance %s", master.Hostname)
+		}
 	}
 
 	// Worker instances (default pool when the spec declares none)
@@ -525,28 +543,37 @@ func (p *Provider) buildComputeCluster(ctx context.Context, spec *types.ClusterS
 		workerInstances = append(workerInstances, instance)
 	}
 
-	// Wait for node preparation, then drive kubeadm over SSH.
-	if err := provider.WaitForNodePrep(ctx, signer, computeSSHUser, master.PublicIP, 15*time.Minute); err != nil {
-		return nil, fmt.Errorf("control-plane node not ready: %w", err)
-	}
+	var joinCmd string
+	if ha != nil {
+		// Every control plane prepared, initialised or joined, and behind the
+		// API load balancer; the join command names the load balancer.
+		if joinCmd, err = p.bootstrapHAControlPlane(ctx, spec, haInfra, ha); err != nil {
+			return nil, err
+		}
+	} else {
+		// Wait for node preparation, then drive kubeadm over SSH.
+		if err := provider.WaitForNodePrep(ctx, signer, computeSSHUser, master.PublicIP, 15*time.Minute); err != nil {
+			return nil, fmt.Errorf("control-plane node not ready: %w", err)
+		}
 
-	// NO cloud provider, and therefore no CSI startup taint — the same answer the
-	// workers get, from the same constant. This passed a hardcoded `true` while
-	// civoComputeHasExternalCCM three hundred lines up said false and
-	// cloud_integration.go installed no CCM, so the control plane registered with
-	// node.cloudprovider.kubernetes.io/uninitialized:NoSchedule and kept it: that
-	// taint is lifted by a cloud-controller-manager and by nothing else. Measured
-	// on a live mum1 bring-up (2026-10-06) — the master sat unschedulable, CoreDNS
-	// and the platform's own namespace stayed Pending, and `adhar up` never got
-	// past Cilium. The comment this replaces promised "the Civo
-	// cloud-controller-manager installed right after the joins", which stopped
-	// being true when compute mode dropped the CCM.
-	if err := provider.EnableExternalCloudProvider(signer, computeSSHUser, master.PublicIP, master.PrivateIP, civoComputeHasExternalCCM, civoComputeHasExternalCCM, naming.identity(master.Hostname)...); err != nil {
-		return nil, fmt.Errorf("control plane %s: %w", master.Hostname, err)
-	}
-	joinCmd, err := provider.KubeadmInitMaster(signer, computeSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, naming.nodeName(master.Hostname)...)
-	if err != nil {
-		return nil, err
+		// NO cloud provider, and therefore no CSI startup taint — the same answer the
+		// workers get, from the same constant. This passed a hardcoded `true` while
+		// civoComputeHasExternalCCM three hundred lines up said false and
+		// cloud_integration.go installed no CCM, so the control plane registered with
+		// node.cloudprovider.kubernetes.io/uninitialized:NoSchedule and kept it: that
+		// taint is lifted by a cloud-controller-manager and by nothing else. Measured
+		// on a live mum1 bring-up (2026-10-06) — the master sat unschedulable, CoreDNS
+		// and the platform's own namespace stayed Pending, and `adhar up` never got
+		// past Cilium. The comment this replaces promised "the Civo
+		// cloud-controller-manager installed right after the joins", which stopped
+		// being true when compute mode dropped the CCM.
+		if err := provider.EnableExternalCloudProvider(signer, computeSSHUser, master.PublicIP, master.PrivateIP, civoComputeHasExternalCCM, civoComputeHasExternalCCM, naming.identity(master.Hostname)...); err != nil {
+			return nil, fmt.Errorf("control plane %s: %w", master.Hostname, err)
+		}
+		joinCmd, err = provider.KubeadmInitMaster(signer, computeSSHUser, master.PublicIP, master.PrivateIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, naming.nodeName(master.Hostname)...)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	joined := provider.KubeadmJoinedNodes(signer, computeSSHUser, master.PublicIP)
@@ -573,6 +600,10 @@ func (p *Provider) buildComputeCluster(ctx context.Context, spec *types.ClusterS
 	if err := p.installCloudIntegration(signer, master.PublicIP, name, tag); err != nil {
 		return nil, err
 	}
+	endpoint := fmt.Sprintf("https://%s:6443", master.PublicIP)
+	if ha != nil {
+		endpoint = provider.APIEndpointURL(ha.lb.PublicIP)
+	}
 	cluster := &types.Cluster{
 		ID:        tag,
 		Name:      name,
@@ -580,7 +611,7 @@ func (p *Provider) buildComputeCluster(ctx context.Context, spec *types.ClusterS
 		Region:    p.config.Region,
 		Version:   k8sMinor,
 		Status:    types.ClusterStatusRunning,
-		Endpoint:  fmt.Sprintf("https://%s:6443", master.PublicIP),
+		Endpoint:  endpoint,
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 		Metadata: map[string]interface{}{
@@ -590,6 +621,10 @@ func (p *Provider) buildComputeCluster(ctx context.Context, spec *types.ClusterS
 			"masterIP":    master.PublicIP,
 			"workerNodes": len(workerInstances),
 		},
+	}
+	if ha != nil {
+		cluster.Metadata["controlPlanes"] = len(ha.cps)
+		cluster.Metadata["apiLoadBalancer"] = ha.lb.PublicIP
 	}
 	p.clusters[cluster.ID] = cluster
 
@@ -625,27 +660,46 @@ func isComputeMaster(instance *civogo.Instance) bool {
 	return false
 }
 
-// computeMasterIP finds the public IP of the cluster's control-plane instance.
+// computeMasterIP finds the public IP of the cluster's control-plane instance
+// — the FIRST by name on a highly available cluster (`<cluster>-cp-0`, the one
+// that ran `kubeadm init`), so every caller acts through the same member.
 func (p *Provider) computeMasterIP(clusterName string) (string, error) {
-	instances, err := p.computeClusterInstances(clusterName)
+	ips, err := p.computeMasterIPs(clusterName)
 	if err != nil {
 		return "", err
 	}
-	for i := range instances {
-		if isComputeMaster(&instances[i]) {
-			if instances[i].PublicIP == "" {
-				return "", fmt.Errorf("control-plane instance %s has no public IP", instances[i].Hostname)
-			}
-			return instances[i].PublicIP, nil
-		}
-	}
-	return "", fmt.Errorf("no control-plane instance found for cluster %s", clusterName)
+	return ips[0], nil
 }
 
-// computeGetKubeconfig fetches admin.conf from the control-plane node and
-// rewrites the server endpoint to the public IP.
+// computeMasterIPs is the public IP of every control-plane instance, first
+// control plane first.
+func (p *Provider) computeMasterIPs(clusterName string) ([]string, error) {
+	instances, err := p.computeClusterInstances(clusterName)
+	if err != nil {
+		return nil, err
+	}
+	masters := sortedComputeMasters(instances)
+	if len(masters) == 0 {
+		return nil, fmt.Errorf("no control-plane instance found for cluster %s", clusterName)
+	}
+	ips := make([]string, 0, len(masters))
+	for _, m := range masters {
+		if m.PublicIP == "" {
+			return nil, fmt.Errorf("control-plane instance %s has no public IP", m.Hostname)
+		}
+		ips = append(ips, m.PublicIP)
+	}
+	return ips, nil
+}
+
+// fetchAdminKubeconfig is provider.FetchAdminKubeconfig (a variable for tests).
+var fetchAdminKubeconfig = provider.FetchAdminKubeconfig
+
+// computeGetKubeconfig fetches admin.conf from a control-plane node. On a
+// highly available cluster it already names the API load balancer, and any
+// member can serve it: one that does not answer is skipped for the next.
 func (p *Provider) computeGetKubeconfig(clusterName string) (string, error) {
-	masterIP, err := p.computeMasterIP(clusterName)
+	ips, err := p.computeMasterIPs(clusterName)
 	if err != nil {
 		return "", err
 	}
@@ -653,7 +707,15 @@ func (p *Provider) computeGetKubeconfig(clusterName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return provider.FetchAdminKubeconfig(signer, computeSSHUser, masterIP)
+	var last error
+	for _, ip := range ips {
+		kc, err := fetchAdminKubeconfig(signer, computeSSHUser, ip)
+		if err == nil {
+			return kc, nil
+		}
+		last = err
+	}
+	return "", last
 }
 
 // computeClusterFromInstances summarizes a compute cluster from its instances.
@@ -756,9 +818,22 @@ func (p *Provider) listComputeClusters() ([]*types.Cluster, error) {
 		}
 	}
 
+	// A highly available cluster's endpoint is its API load balancer, not
+	// whichever control plane the instance list happens to name.
+	var apiLBs map[string]string
+	for name := range byCluster {
+		if len(sortedComputeMasters(byCluster[name])) > 1 {
+			apiLBs = p.computeAPIEndpoints()
+			break
+		}
+	}
 	var clusters []*types.Cluster
 	for name, instances := range byCluster {
-		clusters = append(clusters, p.computeClusterFromInstances(name, instances))
+		c := p.computeClusterFromInstances(name, instances)
+		if ip := apiLBs[name]; ip != "" && len(sortedComputeMasters(instances)) > 1 {
+			c.Endpoint = provider.APIEndpointURL(ip)
+		}
+		clusters = append(clusters, c)
 	}
 	return clusters, nil
 }
@@ -982,30 +1057,47 @@ func (p *Provider) upgradeComputeCluster(ctx context.Context, clusterID, version
 	if err != nil {
 		return err
 	}
-	var masterIP string
-	var workerIPs []string
-	for i := range instances {
-		if instances[i].PublicIP == "" {
-			continue
-		}
-		if isComputeMaster(&instances[i]) {
-			masterIP = instances[i].PublicIP
-		} else {
-			workerIPs = append(workerIPs, instances[i].PublicIP)
-		}
-	}
-	if masterIP == "" {
-		return fmt.Errorf("no reachable control-plane instance for cluster %s", name)
+	masterIP, otherControlPlanes, workerIPs, err := computeUpgradeTargets(name, instances)
+	if err != nil {
+		return err
 	}
 	signer, err := provider.LoadClusterSSHKey(name)
 	if err != nil {
 		return err
 	}
-	if err := provider.KubeadmUpgradeCluster(ctx, signer, computeSSHUser, masterIP, workerIPs, version); err != nil {
+	if err := kubeadmUpgradeCluster(ctx, signer, computeSSHUser, masterIP, workerIPs, version, otherControlPlanes...); err != nil {
 		return fmt.Errorf("kubeadm upgrade of cluster %s failed: %w", name, err)
 	}
 	log.Printf("Successfully upgraded cluster %q to %s", name, version)
 	return nil
+}
+
+// kubeadmUpgradeCluster is provider.KubeadmUpgradeCluster (a variable for tests).
+var kubeadmUpgradeCluster = provider.KubeadmUpgradeCluster
+
+// computeUpgradeTargets splits a compute cluster's instances for an upgrade:
+// the first control plane (`kubeadm upgrade apply`), every other control plane
+// (`kubeadm upgrade node`, one at a time) and the workers. A control plane with
+// no public address stops the upgrade — skipping it would leave a member on the
+// old version behind a load balancer that keeps sending it requests.
+func computeUpgradeTargets(name string, instances []civogo.Instance) (string, []string, []string, error) {
+	masters := sortedComputeMasters(instances)
+	if len(masters) == 0 || masters[0].PublicIP == "" {
+		return "", nil, nil, fmt.Errorf("no reachable control-plane instance for cluster %s", name)
+	}
+	var others, workers []string
+	for _, m := range masters[1:] {
+		if m.PublicIP == "" {
+			return "", nil, nil, fmt.Errorf("control plane %s of cluster %s has no public IP; it cannot be upgraded", m.Hostname, name)
+		}
+		others = append(others, m.PublicIP)
+	}
+	for i := range instances {
+		if !isComputeMaster(&instances[i]) && instances[i].PublicIP != "" {
+			workers = append(workers, instances[i].PublicIP)
+		}
+	}
+	return masters[0].PublicIP, others, workers, nil
 }
 
 // civoGroupMembersSize is the size a new worker of a node group takes: the size
@@ -1138,6 +1230,9 @@ func (p *Provider) scaleComputeWorkers(ctx context.Context, clusterID, nodeGroup
 	}
 	for _, host := range plan.Remove {
 		if err := provider.RetireWorker(signer, computeSSHUser, masterIP, civoInstanceNodeName(byName[host], joined)); err != nil {
+			if provider.IsRetireRefused(err) {
+				return err
+			}
 			log.Printf("Warning: %v", err)
 		}
 		if _, err := p.client.DeleteInstance(byName[host].ID); err != nil {

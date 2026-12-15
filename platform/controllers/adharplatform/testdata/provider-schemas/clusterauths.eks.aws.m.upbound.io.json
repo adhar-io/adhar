@@ -1,0 +1,150 @@
+{
+  "crd": "clusterauths.eks.aws.m.upbound.io",
+  "group": "eks.aws.m.upbound.io",
+  "kind": "ClusterAuth",
+  "spec": {
+    "properties": {
+      "forProvider": {
+        "properties": {
+          "clusterName": {
+            "type": "string"
+          },
+          "clusterNameRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "clusterNameSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "refreshPeriod": {
+            "default": "10m0s",
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "region"
+        ],
+        "type": "object"
+      },
+      "managementPolicies": {
+        "default": [
+          "*"
+        ],
+        "items": {
+          "enum": [
+            "Observe",
+            "Create",
+            "Update",
+            "Delete",
+            "LateInitialize",
+            "*"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "providerConfigRef": {
+        "default": {
+          "kind": "ClusterProviderConfig",
+          "name": "default"
+        },
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "writeConnectionSecretToRef": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "forProvider"
+    ],
+    "type": "object"
+  },
+  "version": "v1beta1"
+}

@@ -150,12 +150,15 @@ func isGCPWorkerName(cluster, instance string) bool {
 }
 
 // controlPlaneCandidates are the names a cluster's control plane may carry,
-// simple first: up to three replicas, under both schemes.
+// simple first: every replica a control plane may have (provider.
+// MaxControlPlanes — a highly available cluster of five or seven has members
+// past index 3, and a rediscovered cluster missing them would be upgraded and
+// scaled without them), under both schemes.
 func controlPlaneCandidates(cluster string) []string {
 	var out []string
 	for _, legacy := range []bool{false, true} {
 		n := gcpNaming{cluster: cluster, legacy: legacy}
-		for i := 0; i <= 3; i++ {
+		for i := 0; i < provider.MaxControlPlanes; i++ {
 			out = append(out, n.controlPlane(i))
 		}
 	}
@@ -177,7 +180,7 @@ func (p *Provider) clusterUsesLegacyNames(ctx context.Context, cluster, zone str
 		return false, nil
 	}
 	legacy := gcpNaming{cluster: cluster, legacy: true}
-	for i := 0; i <= 3; i++ {
+	for i := 0; i < provider.MaxControlPlanes; i++ {
 		_, err := p.instanceClient.Get(ctx, &computepb.GetInstanceRequest{
 			Project:  p.config.ProjectID,
 			Zone:     zone,

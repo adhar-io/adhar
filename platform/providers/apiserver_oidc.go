@@ -265,7 +265,7 @@ func RunAPIServerOIDC(signer ssh.Signer, user, host string, cfg APIServerOIDC) (
 	// base64 through the SSH command line: the script contains quotes, a
 	// heredoc and $-expansions that must reach the node's shell untouched.
 	cmd := "echo " + base64.StdEncoding.EncodeToString([]byte(script)) + " | base64 -d | sudo bash"
-	out, runErr := SSHRun(signer, user, host, cmd, 6*time.Minute)
+	out, runErr := sshRun(signer, user, host, cmd, 6*time.Minute)
 	line := ""
 	for _, l := range strings.Split(out, "\n") {
 		if strings.HasPrefix(l, "ADHAR_OIDC: ") {
@@ -326,15 +326,8 @@ func EnableClusterOIDCFromREST(ctx context.Context, prov Provider, clusterName s
 	if err != nil {
 		return "", fmt.Errorf("listing control-plane nodes: %w", err)
 	}
-	host := ""
-	for _, n := range nodes.Items {
-		for _, a := range n.Status.Addresses {
-			if a.Type == corev1.NodeExternalIP && host == "" {
-				host = a.Address
-			}
-		}
-	}
-	if host == "" {
+	hosts := controlPlaneExternalAddresses(nodes.Items)
+	if len(hosts) == 0 {
 		return "", fmt.Errorf("no control-plane node with an external address")
 	}
 	issuer, err := keycloakIssuer(ctx, rc)
@@ -345,9 +338,17 @@ func EnableClusterOIDCFromREST(ctx context.Context, prov Provider, clusterName s
 	if err != nil {
 		return "", err
 	}
-	line, err := RunAPIServerOIDC(signer, sshProv.ComputeSSHUser(), host, APIServerOIDC{IssuerURL: issuer})
-	if err != nil {
-		return line, err
+	// EVERY control plane: each API server reads its own copy of the
+	// authentication config, and a highly available cluster whose other
+	// members still lacked the issuer would accept a platform login on one
+	// request and refuse it on the next, depending on where the load balancer
+	// sent it.
+	var line string
+	for _, host := range hosts {
+		line, err = RunAPIServerOIDC(signer, sshProv.ComputeSSHUser(), host, APIServerOIDC{IssuerURL: issuer})
+		if err != nil {
+			return line, err
+		}
 	}
 	if spec != nil && spec.Name != "" {
 		patch := fmt.Sprintf(`{"data":{%q:%q}}`, APIServerOIDCMarkerKey, issuer)
@@ -356,6 +357,21 @@ func EnableClusterOIDCFromREST(ctx context.Context, prov Provider, clusterName s
 		}
 	}
 	return line, nil
+}
+
+// controlPlaneExternalAddresses is the first external address of every
+// control-plane node, in the order the API listed them.
+func controlPlaneExternalAddresses(nodes []corev1.Node) []string {
+	var hosts []string
+	for _, n := range nodes {
+		for _, a := range n.Status.Addresses {
+			if a.Type == corev1.NodeExternalIP && a.Address != "" {
+				hosts = append(hosts, a.Address)
+				break
+			}
+		}
+	}
+	return hosts
 }
 
 // keycloakIssuer is the platform realm's issuer URL, from the hostname of the

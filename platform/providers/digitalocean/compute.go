@@ -303,10 +303,6 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 	name := computeClusterName(spec.Name)
 	log.Printf("Creating self-managed Kubernetes cluster %q on DigitalOcean droplets", name)
 
-	if spec.ControlPlane.Replicas > 1 || spec.ControlPlane.HighAvailability {
-		return nil, fmt.Errorf("compute mode currently supports a single control-plane node; HA control planes require a load balancer and stacked etcd and are not implemented yet")
-	}
-
 	k8sMinor := provider.K8sMinorFromVersion(spec.Version)
 	userData := provider.KubeadmNodePrepScript(k8sMinor)
 	tag := computeClusterTag(name)
@@ -343,6 +339,15 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 	// plane and a second set of workers beside them.
 	naming := computeNamingFor(name, existing)
 
+	// A highly available control plane — several control planes behind an
+	// API load balancer — or a cluster that already HAS several (whatever the
+	// spec now says: shrinking it is planned, and refused if etcd could lose
+	// quorum) takes its own path. One control plane on its own address is
+	// built exactly as it always was, below.
+	if wantsHAControlPlane(spec, existing) {
+		return p.createHAComputeCluster(ctx, spec, name, naming, existing, existingByName, vpcUUID, key.ID, signer, userData, k8sMinor)
+	}
+
 	// Adopt already-provisioned droplets so an interrupted `adhar up` can be
 	// re-run without duplicating infrastructure; kubeadm init/join and the
 	// cloud-integration steps below are individually idempotent. The control
@@ -360,40 +365,9 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 	masterIP, _ := master.PublicIPv4()
 	masterPrivateIP, _ := master.PrivateIPv4()
 
-	// Worker droplets (default pool when the spec declares none)
-	type workerReq struct {
-		name string
-		size string
-	}
-	var workers []workerReq
-	for _, ng := range spec.NodeGroups {
-		size := p.config.workerSize(ng.InstanceType, "", false)
-		count := ng.Replicas
-		if count <= 0 {
-			count = 1
-		}
-		for _, wn := range naming.createNames(ng.Name, count) {
-			workers = append(workers, workerReq{wn, size})
-		}
-	}
-	if len(workers) == 0 {
-		for _, wn := range naming.defaultWorkers() {
-			workers = append(workers, workerReq{wn, p.config.workerSize("", "", false)})
-		}
-	}
-
-	workerDroplets := make([]*godo.Droplet, 0, len(workers))
-	for _, w := range workers {
-		if d := existingByName[w.name]; d != nil {
-			log.Printf("Adopting existing worker droplet %s", w.name)
-			workerDroplets = append(workerDroplets, d)
-			continue
-		}
-		d, err := p.createComputeDroplet(ctx, w.name, vpcUUID, key.ID, w.size, userData, []string{tag, computeWorkerTag})
-		if err != nil {
-			return nil, err
-		}
-		workerDroplets = append(workerDroplets, d)
+	workerDroplets, err := p.ensureComputeWorkers(ctx, spec, naming, existingByName, vpcUUID, key.ID, tag, userData)
+	if err != nil {
+		return nil, err
 	}
 
 	// Wait for node preparation, then drive kubeadm over SSH.
@@ -409,24 +383,8 @@ func (p *Provider) createComputeCluster(ctx context.Context, spec *types.Cluster
 		return nil, err
 	}
 
-	// Adopted workers that are already registered need no SSH at all.
-	joined := provider.KubeadmJoinedNodes(signer, computeSSHUser, masterIP)
-	for _, d := range workerDroplets {
-		ip, _ := d.PublicIPv4()
-		privIP, _ := d.PrivateIPv4()
-		if joined.Has(d.Name, ip, privIP) {
-			log.Printf("Worker %s is already part of the cluster; skipping prep/join", d.Name)
-			continue
-		}
-		if err := provider.WaitForNodePrep(ctx, signer, computeSSHUser, ip, 15*time.Minute); err != nil {
-			return nil, fmt.Errorf("worker %s not ready: %w", d.Name, err)
-		}
-		if err := provider.EnableWorkerKubelet(signer, computeSSHUser, ip, privIP, true, true, provider.WorkerRegistration(d.Name), naming.identity(d.Name)...); err != nil {
-			return nil, fmt.Errorf("worker %s: %w", d.Name, err)
-		}
-		if err := provider.KubeadmJoinWorker(signer, computeSSHUser, ip, joinCmd, naming.nodeName(d.Name)...); err != nil {
-			return nil, fmt.Errorf("worker %s: %w", d.Name, err)
-		}
+	if err := p.joinComputeWorkers(ctx, signer, masterIP, joinCmd, workerDroplets, naming); err != nil {
+		return nil, err
 	}
 
 	if err := p.installDOCloudIntegration(signer, masterIP, vpcUUID, computeVolumeTag(tag, spec.ClusterInstallID)); err != nil {
@@ -539,6 +497,13 @@ func (p *Provider) computeClusterFromDroplets(clusterName string, droplets []god
 		}
 		if t, err := time.Parse(time.RFC3339, d.Created); err == nil && (created.IsZero() || t.Before(created)) {
 			created = t
+		}
+	}
+	// A highly available control plane is reached through its API load
+	// balancer, never through whichever control plane was listed last.
+	if masters := len(sortedMasters(droplets)); masters > 1 {
+		if ep := p.computeAPIEndpoint(clusterName); ep != "" {
+			endpoint = ep
 		}
 	}
 	return &types.Cluster{
@@ -746,10 +711,14 @@ func (p *Provider) deleteComputeCluster(ctx context.Context, clusterName string)
 // load balancer behind, and in that same shared-VPC case a VPC match would have
 // swept up a *sibling* cluster's load balancer. A load balancer is this
 // cluster's when every droplet behind it is.
+//
+// The cluster's own API load balancer (a highly available control plane) is
+// matched DELIBERATELY, by its name or the cluster tag it was created with —
+// not by its droplets: on a cluster rediscovered after a teardown that deleted
+// the droplets and then failed, it fronts no droplet at all, and the droplet
+// match would leave it billing (and holding the VPC) for ever. So the listing
+// runs even when no droplet is known.
 func (p *Provider) deleteComputeLoadBalancers(ctx context.Context, name string, clusterDroplets map[int]bool) {
-	if len(clusterDroplets) == 0 {
-		return
-	}
 	lbs, _, err := p.client.LoadBalancers.List(ctx, &godo.ListOptions{PerPage: 200})
 	if err != nil {
 		log.Printf("Warning: listing load balancers: %v", err)
@@ -757,7 +726,7 @@ func (p *Provider) deleteComputeLoadBalancers(ctx context.Context, name string, 
 	}
 	var deleted []string
 	for _, lb := range lbs {
-		if !ownedByCluster(lb.DropletIDs, clusterDroplets) {
+		if !isComputeAPILoadBalancer(lb, name) && !ownedByCluster(lb.DropletIDs, clusterDroplets) {
 			continue
 		}
 		if _, err := p.client.LoadBalancers.Delete(ctx, lb.ID); err != nil {
@@ -906,25 +875,7 @@ func (p *Provider) upgradeComputeCluster(ctx context.Context, clusterID, version
 	if err != nil {
 		return err
 	}
-	var masterIP string
-	var workerIPs []string
-	for _, d := range droplets {
-		ip, _ := d.PublicIPv4()
-		if ip == "" {
-			continue
-		}
-		isMaster := false
-		for _, t := range d.Tags {
-			if t == computeMasterTag {
-				isMaster = true
-			}
-		}
-		if isMaster {
-			masterIP = ip
-		} else {
-			workerIPs = append(workerIPs, ip)
-		}
-	}
+	masterIP, otherMasters, workerIPs := upgradeTargets(droplets)
 	if masterIP == "" {
 		return fmt.Errorf("no reachable control-plane droplet for cluster %s", name)
 	}
@@ -932,7 +883,7 @@ func (p *Provider) upgradeComputeCluster(ctx context.Context, clusterID, version
 	if err != nil {
 		return err
 	}
-	if err := provider.KubeadmUpgradeCluster(ctx, signer, computeSSHUser, masterIP, workerIPs, version); err != nil {
+	if err := kubeadmUpgradeCluster(ctx, signer, computeSSHUser, masterIP, workerIPs, version, otherMasters...); err != nil {
 		return fmt.Errorf("kubeadm upgrade of cluster %s failed: %w", name, err)
 	}
 	log.Printf("Successfully upgraded cluster %q to %s", name, version)
@@ -1093,6 +1044,9 @@ func (p *Provider) retireComputeWorker(ctx context.Context, signer ssh.Signer, m
 	// provider), then the droplet. A failed drain is logged, not fatal: the
 	// droplet is going away regardless.
 	if err := provider.RetireWorker(signer, computeSSHUser, masterIP, nodeName); err != nil {
+		if provider.IsRetireRefused(err) {
+			return err
+		}
 		log.Printf("Warning: %v", err)
 	}
 	if _, err := p.client.Droplets.Delete(ctx, d.ID); err != nil {
@@ -1412,4 +1366,69 @@ func (p *Provider) deleteDOKSVolumes(ctx context.Context, clusterDroplets map[in
 		}
 		log.Printf("Deleted volume %s (%d GiB) — attached to a node of this DOKS cluster", v.Name, v.SizeGigaBytes)
 	}
+}
+
+// ensureComputeWorkers creates (or adopts, by name) the spec's worker
+// droplets — the default pool when the spec declares none.
+func (p *Provider) ensureComputeWorkers(ctx context.Context, spec *types.ClusterSpec, naming computeNaming, existingByName map[string]*godo.Droplet,
+	vpcUUID string, keyID int, tag, userData string) ([]*godo.Droplet, error) {
+	type workerReq struct {
+		name string
+		size string
+	}
+	var workers []workerReq
+	for _, ng := range spec.NodeGroups {
+		size := p.config.workerSize(ng.InstanceType, "", false)
+		count := ng.Replicas
+		if count <= 0 {
+			count = 1
+		}
+		for _, wn := range naming.createNames(ng.Name, count) {
+			workers = append(workers, workerReq{wn, size})
+		}
+	}
+	if len(workers) == 0 {
+		for _, wn := range naming.defaultWorkers() {
+			workers = append(workers, workerReq{wn, p.config.workerSize("", "", false)})
+		}
+	}
+
+	workerDroplets := make([]*godo.Droplet, 0, len(workers))
+	for _, w := range workers {
+		if d := existingByName[w.name]; d != nil {
+			log.Printf("Adopting existing worker droplet %s", w.name)
+			workerDroplets = append(workerDroplets, d)
+			continue
+		}
+		d, err := p.createComputeDroplet(ctx, w.name, vpcUUID, keyID, w.size, userData, []string{tag, computeWorkerTag})
+		if err != nil {
+			return nil, err
+		}
+		workerDroplets = append(workerDroplets, d)
+	}
+	return workerDroplets, nil
+}
+
+// joinComputeWorkers prepares and joins every worker droplet not yet in the
+// cluster. Adopted workers that are already registered need no SSH at all.
+func (p *Provider) joinComputeWorkers(ctx context.Context, signer ssh.Signer, masterIP, joinCmd string, workerDroplets []*godo.Droplet, naming computeNaming) error {
+	joined := provider.KubeadmJoinedNodes(signer, computeSSHUser, masterIP)
+	for _, d := range workerDroplets {
+		ip, _ := d.PublicIPv4()
+		privIP, _ := d.PrivateIPv4()
+		if joined.Has(d.Name, ip, privIP) {
+			log.Printf("Worker %s is already part of the cluster; skipping prep/join", d.Name)
+			continue
+		}
+		if err := provider.WaitForNodePrep(ctx, signer, computeSSHUser, ip, 15*time.Minute); err != nil {
+			return fmt.Errorf("worker %s not ready: %w", d.Name, err)
+		}
+		if err := provider.EnableWorkerKubelet(signer, computeSSHUser, ip, privIP, true, true, provider.WorkerRegistration(d.Name), naming.identity(d.Name)...); err != nil {
+			return fmt.Errorf("worker %s: %w", d.Name, err)
+		}
+		if err := provider.KubeadmJoinWorker(signer, computeSSHUser, ip, joinCmd, naming.nodeName(d.Name)...); err != nil {
+			return fmt.Errorf("worker %s: %w", d.Name, err)
+		}
+	}
+	return nil
 }

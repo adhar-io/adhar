@@ -56,10 +56,11 @@ step waiting it may be left out. ` + "`adhar workflow get`" + ` lists the waitin
 
 The decision is recorded on the step as "<approved|rejected> by <you> via adhar
 CLI", with your comment, and in the step's decision/comment/approver outputs
-where it declares them; "you" is who the API server says you are, never a flag.
-A step's declared approvers and forbidSelfApproval are applied exactly as the
-console applies them. argo-server records and resumes; the CLI reaches it
-through the API server as you.`
+where it declares them; "you" is the person your platform sign-in names, never
+a flag. The CLI asks the console for the decision: the console checks that you
+may update runs in the namespace and applies the step's declared approvers and
+forbidSelfApproval — the same rule, in the same place, as a decision made in
+the console — and only then does argo-server record and resume it.`
 
 func init() {
 	for _, c := range []*cobra.Command{approveCmd, rejectCmd} {
@@ -77,37 +78,40 @@ func decideCommand(cmd *cobra.Command, ref, decision string) error {
 		return err
 	}
 	ns, name := parseRef(ref, c.namespaceOf())
-	node, wf, err := decide(ctx(cmd), c, ns, name, decideNode, decision, decideComment)
+	node, rec, wf, err := decide(ctx(cmd), c, ns, name, decideNode, decision, decideComment)
 	if err != nil {
 		return err
 	}
 	if machineReadable() {
-		return printMachine(map[string]interface{}{"namespace": ns, "name": name, "node": node.ID, "decision": decision, "run": workflows.Summarize(wf)})
+		return printMachine(map[string]interface{}{"namespace": ns, "name": name, "node": node.ID, "decision": decision, "approver": rec.Approver, "message": rec.Message, "run": workflows.Summarize(wf)})
 	}
 	word := "Approved"
 	if decision == workflows.DecisionReject {
 		word = "Rejected"
 	}
-	say("%s %s on %s/%s.", word, node.Label(), ns, name)
+	say("%s %s on %s/%s as %s.", word, node.Label(), ns, name, dash(rec.Approver))
 	return nil
 }
 
-// decide applies the approver policy and records the decision.
-func decide(c context.Context, cl *clients, ns, name, nodeRef, decision, comment string) (workflows.Node, *unstructured.Unstructured, error) {
+// decide names the waiting step and asks the console to record the decision.
+// Which step is the CLI's to work out (a person names it by display name);
+// whether the caller may decide it is the console's (RBAC as the caller, the
+// approver rule), so a refusal comes back from there.
+func decide(c context.Context, cl *clients, ns, name, nodeRef, decision, comment string) (workflows.Node, *workflows.GateDecision, *unstructured.Unstructured, error) {
 	wf, err := getRun(c, cl.dc, ns, name)
 	if err != nil {
-		return workflows.Node{}, nil, err
+		return workflows.Node{}, nil, nil, err
 	}
 	nodes, err := workflows.Nodes(wf)
 	if err != nil {
-		return workflows.Node{}, nil, err
+		return workflows.Node{}, nil, nil, err
 	}
 	var node workflows.Node
 	if nodeRef == "" {
 		waiting := workflows.WaitingNodes(nodes)
 		switch len(waiting) {
 		case 0:
-			return workflows.Node{}, nil, fmt.Errorf("no step of %s/%s is waiting for a decision", ns, name)
+			return workflows.Node{}, nil, nil, fmt.Errorf("no step of %s/%s is waiting for a decision", ns, name)
 		case 1:
 			node = waiting[0]
 		default:
@@ -115,29 +119,21 @@ func decide(c context.Context, cl *clients, ns, name, nodeRef, decision, comment
 			for _, n := range waiting {
 				ids = append(ids, n.Label()+" ("+n.ID+")")
 			}
-			return workflows.Node{}, nil, fmt.Errorf("%d steps are waiting; name one with --node: %s", len(waiting), strings.Join(ids, ", "))
+			return workflows.Node{}, nil, nil, fmt.Errorf("%d steps are waiting; name one with --node: %s", len(waiting), strings.Join(ids, ", "))
 		}
 	} else if node, err = workflows.FindNode(nodes, nodeRef); err != nil {
-		return workflows.Node{}, nil, err
+		return workflows.Node{}, nil, nil, err
 	}
-	who, err := cl.actor(c)
+	if !node.Waiting() {
+		return workflows.Node{}, nil, nil, fmt.Errorf("step %s of %s/%s is not waiting for a decision", node.Label(), ns, name)
+	}
+	a, err := cl.argoGate(c)
 	if err != nil {
-		return workflows.Node{}, nil, err
+		return workflows.Node{}, nil, nil, cl.argoFail(c, err)
 	}
-	if err := workflows.CheckEligible(node, wf.GetAnnotations()[workflows.AnnotationSubmittedBy], who); err != nil {
-		return workflows.Node{}, nil, err
-	}
-	d, err := workflows.BuildDecision(node, decision, comment, who, via)
+	rec, err := a.Decide(c, ns, name, node.ID, decision, comment)
 	if err != nil {
-		return workflows.Node{}, nil, err
+		return workflows.Node{}, nil, nil, cl.argoFail(c, err)
 	}
-	a, err := cl.argoServer()
-	if err != nil {
-		return workflows.Node{}, nil, cl.argoFail(c, err)
-	}
-	out, err := a.Decide(c, ns, name, d)
-	if err != nil {
-		return workflows.Node{}, nil, cl.argoFail(c, err)
-	}
-	return node, out, nil
+	return node, rec, cl.reread(c, &workflows.GateRun{Name: name, Namespace: ns, UID: string(wf.GetUID())}), nil
 }

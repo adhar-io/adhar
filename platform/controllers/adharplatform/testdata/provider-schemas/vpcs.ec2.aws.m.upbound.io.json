@@ -1,0 +1,305 @@
+{
+  "crd": "vpcs.ec2.aws.m.upbound.io",
+  "group": "ec2.aws.m.upbound.io",
+  "kind": "VPC",
+  "spec": {
+    "properties": {
+      "forProvider": {
+        "properties": {
+          "assignGeneratedIpv6CidrBlock": {
+            "type": "boolean"
+          },
+          "cidrBlock": {
+            "type": "string"
+          },
+          "enableDnsHostnames": {
+            "type": "boolean"
+          },
+          "enableDnsSupport": {
+            "type": "boolean"
+          },
+          "enableNetworkAddressUsageMetrics": {
+            "type": "boolean"
+          },
+          "instanceTenancy": {
+            "type": "string"
+          },
+          "ipv4IpamPoolId": {
+            "type": "string"
+          },
+          "ipv4IpamPoolIdRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "ipv4IpamPoolIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "ipv4NetmaskLength": {
+            "type": "number"
+          },
+          "ipv6CidrBlock": {
+            "type": "string"
+          },
+          "ipv6CidrBlockNetworkBorderGroup": {
+            "type": "string"
+          },
+          "ipv6IpamPoolId": {
+            "type": "string"
+          },
+          "ipv6NetmaskLength": {
+            "type": "number"
+          },
+          "region": {
+            "type": "string"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          }
+        },
+        "required": [
+          "region"
+        ],
+        "type": "object"
+      },
+      "initProvider": {
+        "properties": {
+          "assignGeneratedIpv6CidrBlock": {
+            "type": "boolean"
+          },
+          "cidrBlock": {
+            "type": "string"
+          },
+          "enableDnsHostnames": {
+            "type": "boolean"
+          },
+          "enableDnsSupport": {
+            "type": "boolean"
+          },
+          "enableNetworkAddressUsageMetrics": {
+            "type": "boolean"
+          },
+          "instanceTenancy": {
+            "type": "string"
+          },
+          "ipv4IpamPoolId": {
+            "type": "string"
+          },
+          "ipv4IpamPoolIdRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "ipv4IpamPoolIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "ipv4NetmaskLength": {
+            "type": "number"
+          },
+          "ipv6CidrBlock": {
+            "type": "string"
+          },
+          "ipv6CidrBlockNetworkBorderGroup": {
+            "type": "string"
+          },
+          "ipv6IpamPoolId": {
+            "type": "string"
+          },
+          "ipv6NetmaskLength": {
+            "type": "number"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          }
+        },
+        "type": "object"
+      },
+      "managementPolicies": {
+        "default": [
+          "*"
+        ],
+        "items": {
+          "enum": [
+            "Observe",
+            "Create",
+            "Update",
+            "Delete",
+            "LateInitialize",
+            "*"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "providerConfigRef": {
+        "default": {
+          "kind": "ClusterProviderConfig",
+          "name": "default"
+        },
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "writeConnectionSecretToRef": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "forProvider"
+    ],
+    "type": "object"
+  },
+  "version": "v1beta1"
+}

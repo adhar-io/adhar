@@ -188,7 +188,7 @@ func resolveAutoDiskTypes(spec *types.ClusterSpec, diskGB, cpDiskGB int64, limit
 		workersFull += full * diskGB
 		nodesFull += full
 	}
-	cp := int64(spec.ControlPlane.Replicas)
+	cp := int64(gcpControlPlaneReplicas(spec))
 	if cp <= 0 {
 		cp = 1
 	}

@@ -83,6 +83,22 @@ providers:
     # platform lands on the wrong cluster. The kubeconfig is reduced to it.
     kubeconfig: ~/.kube/config        # default: $KUBECONFIG, then ~/.kube/config
     kubeContext: my-existing-cluster
+    # How the platform edge (the Cilium Gateway) is reached. loadBalancer (the
+    # default): the cluster gives a LoadBalancer Service an address — a cloud's
+    # controller, MetalLB, kube-vip. hostNetwork: it cannot, so Envoy binds
+    # :80/:443 on every node and DNS points at the nodes. With hostNetwork on a
+    # cluster whose Cilium is yours, enable it there first — Envoy must also be
+    # allowed to bind :80/:443, or the Gateway is Programmed and nothing listens:
+    #   helm upgrade cilium cilium/cilium --reuse-values \
+    #     --set gatewayAPI.hostNetwork.enabled=true \
+    #     --set envoy.securityContext.capabilities.keepCapNetBindService=true \
+    #     --set 'envoy.securityContext.capabilities.envoy={NET_ADMIN,SYS_ADMIN,NET_BIND_SERVICE}'
+    # (the preflight refuses otherwise); with no CNI the platform's Cilium does it.
+    # edge: hostNetwork
+    # The PUBLIC addresses DNS should carry when they are not the nodes' own
+    # ExternalIPs — nodes behind a NAT, floating IPs, your own load balancer.
+    # Without it the nodes' ExternalIP addresses are used.
+    # edgeAddresses: [203.0.113.10, 203.0.113.11]
 
 # ─── 3. Environment templates ───────────────────────────────────────────────
 # Defaults every environment inherits (its own entries win). coreServices is

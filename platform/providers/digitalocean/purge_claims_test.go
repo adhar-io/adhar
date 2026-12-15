@@ -111,7 +111,7 @@ func TestAdharDownStillPurgesWhenItFindsTheCluster(t *testing.T) {
 				config:   &Config{Region: "blr1", KeepClusterVolumes: true, PurgeOrphanedVolumes: tc.purge},
 				clusters: map[string]*types.Cluster{},
 				client: &godo.Client{Storage: snapshotStorage{st}, Droplets: emptyDroplets{}, Tags: tags,
-					Firewalls: emptyFirewalls{}, VPCs: emptyVPCs{}, Keys: emptyKeys{}},
+					Firewalls: emptyFirewalls{}, VPCs: emptyVPCs{}, Keys: emptyKeys{}, LoadBalancers: &fakeLBs{}},
 			}
 			if err := p.deleteComputeCluster(context.Background(), "adhar"); err != nil {
 				t.Fatal(err)

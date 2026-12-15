@@ -31,9 +31,10 @@ var archiveCmd = &cobra.Command{
 	Short: "Read finished runs from argo-server's archive",
 	Long: `Finished runs are archived for 60 days; the live objects are deleted a day after
 success and three days after a failure. The archive is served by argo-server,
-which the CLI reaches through the API server as you, ONE namespace at a time:
-it is never asked with a field selector, and a run is shown only from the
-namespace it belongs to.`,
+which the CLI asks through the console with your platform sign-in, ONE
+namespace at a time: the console checks that you may list runs there, never
+forwards a field selector, and a run is shown only from the namespace it
+belongs to.`,
 }
 
 var archiveListCmd = &cobra.Command{
@@ -67,11 +68,15 @@ var archiveListCmd = &cobra.Command{
 			return err
 		}
 		ns := c.namespaceOf()
-		a, err := c.argoServer()
+		a, err := c.argoGate(ctx(cmd))
 		if err != nil {
 			return c.argoFail(ctx(cmd), err)
 		}
-		items, cont, err := a.ArchiveList(ctx(cmd), workflows.ArchiveQuery{Namespace: ns, Labels: labels, Limit: archiveLimit, Continue: archiveContinue})
+		q := workflows.ArchiveQuery{Namespace: ns, Labels: labels, Limit: archiveLimit, Continue: archiveContinue}
+		if window > 0 {
+			q.Since = now().Add(-window)
+		}
+		items, cont, err := a.ArchiveList(ctx(cmd), q)
 		if err != nil {
 			return c.argoFail(ctx(cmd), fmt.Errorf("reading the archive of %s: %w", ns, err))
 		}
@@ -122,7 +127,7 @@ var archiveGetCmd = &cobra.Command{
 			return err
 		}
 		ns, uid := parseRef(args[0], c.namespaceOf())
-		a, err := c.argoServer()
+		a, err := c.argoGate(ctx(cmd))
 		if err != nil {
 			return c.argoFail(ctx(cmd), err)
 		}
@@ -171,14 +176,26 @@ one with ` + "`adhar workflow retry`" + ` instead.`,
 			return err
 		}
 		ns, uid := parseRef(args[0], c.namespaceOf())
-		a, err := c.argoServer()
+		a, err := c.argoGate(ctx(cmd))
 		if err != nil {
 			return c.argoFail(ctx(cmd), err)
 		}
-		wf, err := a.ArchiveRetry(ctx(cmd), ns, uid, workflows.RetryOptions{RestartSuccessful: archiveRetryRestartSuccessful, NodeFieldSelector: archiveRetryNodeSelector, Parameters: params})
+		o := workflows.RetryOptions{RestartSuccessful: archiveRetryRestartSuccessful, NodeFieldSelector: archiveRetryNodeSelector, Parameters: params}
+		if o.NodeFieldSelector != "" {
+			// The selector is resolved against the archived run's own steps.
+			prev, err := a.ArchiveGet(ctx(cmd), ns, uid)
+			if err != nil {
+				return c.argoFail(ctx(cmd), fmt.Errorf("reading archived run %s in %s: %w", uid, ns, err))
+			}
+			if o, err = byNodeID(prev, o); err != nil {
+				return err
+			}
+		}
+		r, err := a.ArchiveRetry(ctx(cmd), ns, uid, o)
 		if err != nil {
 			return c.argoFail(ctx(cmd), fmt.Errorf("retrying archived run %s in %s: %w", uid, ns, err))
 		}
+		wf := c.reread(ctx(cmd), r)
 		if machineReadable() {
 			return printMachine(workflows.Summarize(wf))
 		}
@@ -209,17 +226,19 @@ steps that declare memoization.`,
 			return err
 		}
 		ns, uid := parseRef(args[0], c.namespaceOf())
-		a, err := c.argoServer()
+		a, err := c.argoGate(ctx(cmd))
 		if err != nil {
 			return c.argoFail(ctx(cmd), err)
 		}
-		wf, err := a.ArchiveResubmit(ctx(cmd), ns, uid, archiveResubmitMemoized, params)
+		r, err := a.ArchiveResubmit(ctx(cmd), ns, uid, archiveResubmitMemoized, params)
 		if err != nil {
 			return c.argoFail(ctx(cmd), fmt.Errorf("resubmitting archived run %s in %s: %w", uid, ns, err))
 		}
+		wf := c.reread(ctx(cmd), r)
 		if machineReadable() {
 			return printMachine(workflows.Summarize(wf))
 		}
+		warn(wf)
 		say("Resubmitted archived run %s as %s/%s.", uid, wf.GetNamespace(), wf.GetName())
 		say("  adhar workflow watch %s/%s", wf.GetNamespace(), wf.GetName())
 		return nil
@@ -239,7 +258,7 @@ func init() {
 	archiveListCmd.Flags().StringVar(&archiveSince, "since", "", "Only runs created within this window (e.g. 7d)")
 	archiveListCmd.Flags().StringVar(&archiveTemplate, "template", "", "Only runs of this WorkflowTemplate")
 	archiveListCmd.Flags().StringVar(&archivePhase, "phase", "", "Only runs that ended Succeeded, Failed or Error")
-	archiveListCmd.Flags().IntVar(&archiveLimit, "limit", 50, "At most this many runs (≤ 500)")
+	archiveListCmd.Flags().IntVar(&archiveLimit, "limit", 50, "At most this many runs (≤ 100)")
 	archiveListCmd.Flags().StringVar(&archiveContinue, "continue", "", "Continue a previous listing")
 	archiveCmd.AddCommand(archiveListCmd, archiveGetCmd)
 }

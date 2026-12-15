@@ -1,0 +1,985 @@
+{
+  "crd": "nodegroups.eks.aws.m.upbound.io",
+  "group": "eks.aws.m.upbound.io",
+  "kind": "NodeGroup",
+  "spec": {
+    "properties": {
+      "forProvider": {
+        "properties": {
+          "amiType": {
+            "type": "string"
+          },
+          "capacityType": {
+            "type": "string"
+          },
+          "clusterName": {
+            "type": "string"
+          },
+          "clusterNameRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "clusterNameSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "diskSize": {
+            "type": "number"
+          },
+          "forceUpdateVersion": {
+            "type": "boolean"
+          },
+          "instanceTypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          },
+          "launchTemplate": {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "nodeRepairConfig": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "nodeRoleArn": {
+            "type": "string"
+          },
+          "nodeRoleArnRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "nodeRoleArnSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "region": {
+            "type": "string"
+          },
+          "releaseVersion": {
+            "type": "string"
+          },
+          "remoteAccess": {
+            "properties": {
+              "ec2SshKey": {
+                "type": "string"
+              },
+              "sourceSecurityGroupIdRefs": {
+                "items": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "type": "string"
+                    },
+                    "policy": {
+                      "properties": {
+                        "resolution": {
+                          "default": "Required",
+                          "enum": [
+                            "Required",
+                            "Optional"
+                          ],
+                          "type": "string"
+                        },
+                        "resolve": {
+                          "enum": [
+                            "Always",
+                            "IfNotPresent"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "sourceSecurityGroupIdSelector": {
+                "properties": {
+                  "matchControllerRef": {
+                    "type": "boolean"
+                  },
+                  "matchLabels": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "sourceSecurityGroupIds": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              }
+            },
+            "type": "object"
+          },
+          "scalingConfig": {
+            "properties": {
+              "desiredSize": {
+                "type": "number"
+              },
+              "maxSize": {
+                "type": "number"
+              },
+              "minSize": {
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "subnetIdRefs": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "policy": {
+                  "properties": {
+                    "resolution": {
+                      "default": "Required",
+                      "enum": [
+                        "Required",
+                        "Optional"
+                      ],
+                      "type": "string"
+                    },
+                    "resolve": {
+                      "enum": [
+                        "Always",
+                        "IfNotPresent"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "subnetIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "subnetIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-kubernetes-list-type": "set"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          },
+          "taint": {
+            "items": {
+              "properties": {
+                "effect": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "updateConfig": {
+            "properties": {
+              "maxUnavailable": {
+                "type": "number"
+              },
+              "maxUnavailablePercentage": {
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "version": {
+            "type": "string"
+          },
+          "versionRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "versionSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "region"
+        ],
+        "type": "object"
+      },
+      "initProvider": {
+        "properties": {
+          "amiType": {
+            "type": "string"
+          },
+          "capacityType": {
+            "type": "string"
+          },
+          "diskSize": {
+            "type": "number"
+          },
+          "forceUpdateVersion": {
+            "type": "boolean"
+          },
+          "instanceTypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          },
+          "launchTemplate": {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "nodeRepairConfig": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "nodeRoleArn": {
+            "type": "string"
+          },
+          "nodeRoleArnRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "nodeRoleArnSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "releaseVersion": {
+            "type": "string"
+          },
+          "remoteAccess": {
+            "properties": {
+              "ec2SshKey": {
+                "type": "string"
+              },
+              "sourceSecurityGroupIdRefs": {
+                "items": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "type": "string"
+                    },
+                    "policy": {
+                      "properties": {
+                        "resolution": {
+                          "default": "Required",
+                          "enum": [
+                            "Required",
+                            "Optional"
+                          ],
+                          "type": "string"
+                        },
+                        "resolve": {
+                          "enum": [
+                            "Always",
+                            "IfNotPresent"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "sourceSecurityGroupIdSelector": {
+                "properties": {
+                  "matchControllerRef": {
+                    "type": "boolean"
+                  },
+                  "matchLabels": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "sourceSecurityGroupIds": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              }
+            },
+            "type": "object"
+          },
+          "scalingConfig": {
+            "properties": {
+              "desiredSize": {
+                "type": "number"
+              },
+              "maxSize": {
+                "type": "number"
+              },
+              "minSize": {
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "subnetIdRefs": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "policy": {
+                  "properties": {
+                    "resolution": {
+                      "default": "Required",
+                      "enum": [
+                        "Required",
+                        "Optional"
+                      ],
+                      "type": "string"
+                    },
+                    "resolve": {
+                      "enum": [
+                        "Always",
+                        "IfNotPresent"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "subnetIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "subnetIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-kubernetes-list-type": "set"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          },
+          "taint": {
+            "items": {
+              "properties": {
+                "effect": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "updateConfig": {
+            "properties": {
+              "maxUnavailable": {
+                "type": "number"
+              },
+              "maxUnavailablePercentage": {
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "version": {
+            "type": "string"
+          },
+          "versionRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "versionSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "managementPolicies": {
+        "default": [
+          "*"
+        ],
+        "items": {
+          "enum": [
+            "Observe",
+            "Create",
+            "Update",
+            "Delete",
+            "LateInitialize",
+            "*"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "providerConfigRef": {
+        "default": {
+          "kind": "ClusterProviderConfig",
+          "name": "default"
+        },
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "writeConnectionSecretToRef": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "forProvider"
+    ],
+    "type": "object"
+  },
+  "version": "v1beta1"
+}

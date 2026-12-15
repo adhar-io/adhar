@@ -728,7 +728,7 @@ func resolveGatewayAddresses(ctx context.Context, result *pfactory.ProvisionResu
 	if err != nil {
 		return nil
 	}
-	if !pfactory.GatewayHostNetworkRequired(envConfig.ResolvedProvider, mode) {
+	if !pfactory.GatewayHostNetworkFor(envConfig.ResolvedProvider, mode, environmentGatewayExposure(envConfig)) {
 		return nil
 	}
 	source, ok := result.Provider.(pfactory.GatewayAddressProvider)

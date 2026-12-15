@@ -171,6 +171,15 @@ spec:
           config:
             inPath: ./src/dev/config.yaml
             outPath: ./src/test/config.yaml
+        # The copy carries dev's identity with its packages: without this the
+        # promoted file says `environment: dev` (BYO, 2026-12-15), and the next
+        # promotion carries that on. TestPromotionKeepsEachEnvironmentsIdentity.
+        - uses: yaml-update
+          config:
+            path: ./src/test/config.yaml
+            updates:
+              - key: environment
+                value: test
         - uses: git-commit
           config:
             path: ./src
@@ -210,6 +219,15 @@ spec:
           config:
             inPath: ./src/test/config.yaml
             outPath: ./src/prod/config.yaml
+        # The copy carries test's identity with its packages: without this the
+        # promoted file says `environment: test` (BYO, 2026-12-15), and the next
+        # promotion carries that on. TestPromotionKeepsEachEnvironmentsIdentity.
+        - uses: yaml-update
+          config:
+            path: ./src/prod/config.yaml
+            updates:
+              - key: environment
+                value: prod
         - uses: git-commit
           config:
             path: ./src

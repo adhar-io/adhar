@@ -73,10 +73,9 @@ func doDropletQuota(limit, existing, need int, known bool) provider.GPUQuota {
 func specDroplets(spec *types.ClusterSpec, managed bool) int {
 	n := 0
 	if !managed {
-		n = spec.ControlPlane.Replicas
-		if n < 1 {
-			n = 1
-		}
+		// Every control plane: a highly available cluster has several, and a
+		// spec may ask for HA without a count (provider.ControlPlaneCount).
+		n = provider.ControlPlaneCount(spec)
 	}
 	for _, g := range spec.NodeGroups {
 		if g.Replicas > 0 {

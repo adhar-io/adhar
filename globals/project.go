@@ -167,6 +167,13 @@ const (
 	// public zone resolve and never connect.
 	ClusterSpecGatewayAddressesKey = "gatewayPublicAddresses"
 
+	// ClusterSpecGatewayExposureKey holds how a PROVIDED cluster's edge is
+	// reached ("loadBalancer" or "hostNetwork", the provider block's `edge:`).
+	// Clusters the platform builds decide that from the provider and mode
+	// alone (provider.GatewayHostNetworkRequired); a provided cluster is the
+	// operator's, and only they know whether it has a load balancer.
+	ClusterSpecGatewayExposureKey = "gatewayExposure"
+
 	// ClusterSpecInstallIDKey holds the cluster's install id: generated once by
 	// `adhar up` before the cluster was created, handed to its CSI driver so
 	// every block volume carries it (adhar.io/cluster-id on EBS,

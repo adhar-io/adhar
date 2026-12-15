@@ -309,7 +309,7 @@ func TestCreateAndJoinPathsUseTheClustersNaming(t *testing.T) {
 		}
 	}
 	scale := funcBody(t, src, "ScaleNodeGroup")
-	if !strings.Contains(scale, "naming := namingFor(cluster.Name, tracker.VirtualMachines)") || !strings.Contains(scale, "add, remove := group.Plan(tracker.VirtualMachines, replicas)") {
+	if !strings.Contains(scale, "naming := namingFor(cluster.Name, tracker.VirtualMachines)") || !strings.Contains(scale, "add, remove := group.Plan(workerVMs(naming, tracker.VirtualMachines), replicas)") {
 		t.Error("ScaleNodeGroup must plan under the cluster's own naming, counting both forms")
 	}
 	existing := funcBody(t, azureFile(t, "node_names.go"), "existingNaming")

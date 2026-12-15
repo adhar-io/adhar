@@ -567,8 +567,9 @@ func (r *AdharPlatformReconciler) gatewayHostNetworkRequired(ctx context.Context
 	if err := r.Get(ctx, key, cm); err != nil {
 		return false
 	}
-	return provider.GatewayHostNetworkRequired(
+	return provider.GatewayHostNetworkFor(
 		cm.Data["provider"],
 		cm.Data[globals.ClusterSpecClusterModeKey],
+		cm.Data[globals.ClusterSpecGatewayExposureKey],
 	)
 }

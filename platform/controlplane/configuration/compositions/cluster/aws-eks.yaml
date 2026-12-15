@@ -11,6 +11,12 @@ spec:
     kind: Cluster
   mode: Pipeline
   pipeline:
+    # Validated against provider-aws-{eks,ec2,iam} v2.0.0 by
+    # platform/controllers/adharplatform/cluster_composition_eks_test.go. In the
+    # namespaced (.m) v2 APIs every one-item Terraform block (vpcConfig,
+    # accessConfig, encryptionConfig, scalingConfig) is an OBJECT; the one-item
+    # lists this template used to render were refused by the API server, so no
+    # EKS Cluster XR ever composed anything.
     - step: render-eks
       functionRef:
         name: function-go-templating
@@ -29,13 +35,14 @@ spec:
             {{- $aws := default (dict) (get $providerSettings "aws") -}}
             {{- $conn := default (dict) $xr.spec.writeConnectionSecretToRef -}}
             {{- $secretName := default (printf "%s-kubeconfig" $xr.metadata.name) (index $conn "name") -}}
-            {{- $secretNamespace := default "adhar-system" (index $conn "namespace") -}}
             {{- $access := default "Public" $cp.endpointAccess -}}
             {{- $providerConfig := dig "spec" "providerConfigRef" "name" "default" $xr -}}
             {{- $tags := default (dict) $params.tags -}}
             {{- $loggingTypes := default (list) (get $aws "loggingTypes") -}}
             {{- $securityGroups := default (list) (get $aws "securityGroupIds") -}}
-            {{- $kmsKeyArn := default "" (get $aws "kmsKeyArn") -}}
+            {{- /* The XRD names the key encryptionConfigKeyArn; kmsKeyArn is what
+                   this template read before, and the XRD prunes it. */ -}}
+            {{- $kmsKeyArn := default (default "" (get $aws "kmsKeyArn")) (get $aws "encryptionConfigKeyArn") -}}
             {{- /* Namespaced (v2) MRs have no spec.deletionPolicy — the field was
                    removed from the .m schemas; the equivalent is managementPolicies
                    without Delete. Setting deletionPolicy fails schema validation
@@ -44,6 +51,18 @@ spec:
             {{- $orphan := eq (default "Delete" $params.deletionPolicy) "Orphan" -}}
             {{- $clusterRoleArn := index $iam "clusterRoleARN" -}}
             {{- $nodeRoleArn := index $iam "nodeRoleARN" -}}
+            {{- /* EKS needs subnets in two availability zones, and a DataPlane's
+                   XR names none: without networkConfig.subnetIds the composition
+                   builds a public two-subnet VPC of its own. The zones default to
+                   <region>a and <region>b; a region that lacks one of those for
+                   the account (ap-northeast-1 has no b) takes the first node
+                   pool's availabilityZones. */ -}}
+            {{- $ownNetwork := not $network.subnetIds -}}
+            {{- $zones := list (printf "%sa" $params.region) (printf "%sb" $params.region) -}}
+            {{- with $params.nodePools }}{{ $first := index . 0 }}{{ if ge (len (default (list) $first.availabilityZones)) 2 }}{{ $zones = $first.availabilityZones }}{{ end }}{{ end -}}
+            {{- $subnetCIDRs := list "10.100.0.0/18" "10.100.64.0/18" -}}
+            {{- /* EKS taint effects are spelled NO_SCHEDULE etc., not as in Kubernetes. */ -}}
+            {{- $taintEffects := dict "NoSchedule" "NO_SCHEDULE" "PreferNoSchedule" "PREFER_NO_SCHEDULE" "NoExecute" "NO_EXECUTE" -}}
             {{- if not $clusterRoleArn }}
             ---
             apiVersion: iam.aws.m.upbound.io/v1beta1
@@ -120,6 +139,163 @@ spec:
               managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
               {{- end }}
             {{- end }}
+            {{- if $ownNetwork }}
+            ---
+            apiVersion: ec2.aws.m.upbound.io/v1beta1
+            kind: VPC
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: eks-vpc
+              labels:
+                feature: cluster
+                provider: aws
+            spec:
+              forProvider:
+                region: {{ quote $params.region }}
+                cidrBlock: 10.100.0.0/16
+                enableDnsSupport: true
+                enableDnsHostnames: true
+                tags:
+                  Name: {{ quote $xr.metadata.name }}
+                  {{- range $k, $v := $tags }}
+                  {{- if ne $k "Name" }}
+                  {{ $k }}: {{ quote $v }}
+                  {{- end }}
+                  {{- end }}
+              providerConfigRef:
+                name: {{ quote $providerConfig }}
+                kind: ClusterProviderConfig
+              {{- if $orphan }}
+              managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
+              {{- end }}
+            ---
+            apiVersion: ec2.aws.m.upbound.io/v1beta1
+            kind: InternetGateway
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: eks-igw
+              labels:
+                feature: cluster
+                provider: aws
+            spec:
+              forProvider:
+                region: {{ quote $params.region }}
+                vpcIdSelector:
+                  matchControllerRef: true
+                tags:
+                  Name: {{ quote $xr.metadata.name }}
+              providerConfigRef:
+                name: {{ quote $providerConfig }}
+                kind: ClusterProviderConfig
+              {{- if $orphan }}
+              managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
+              {{- end }}
+            ---
+            apiVersion: ec2.aws.m.upbound.io/v1beta1
+            kind: RouteTable
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: eks-public-routes
+              labels:
+                feature: cluster
+                provider: aws
+            spec:
+              forProvider:
+                region: {{ quote $params.region }}
+                vpcIdSelector:
+                  matchControllerRef: true
+                tags:
+                  Name: {{ printf "%s-public" $xr.metadata.name | quote }}
+              providerConfigRef:
+                name: {{ quote $providerConfig }}
+                kind: ClusterProviderConfig
+              {{- if $orphan }}
+              managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
+              {{- end }}
+            ---
+            apiVersion: ec2.aws.m.upbound.io/v1beta1
+            kind: Route
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: eks-default-route
+              labels:
+                feature: cluster
+                provider: aws
+            spec:
+              forProvider:
+                region: {{ quote $params.region }}
+                destinationCidrBlock: 0.0.0.0/0
+                gatewayIdSelector:
+                  matchControllerRef: true
+                routeTableIdSelector:
+                  matchControllerRef: true
+              providerConfigRef:
+                name: {{ quote $providerConfig }}
+                kind: ClusterProviderConfig
+              {{- if $orphan }}
+              managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
+              {{- end }}
+            {{- range $i, $zone := $zones }}
+            {{- if lt $i 2 }}
+            ---
+            apiVersion: ec2.aws.m.upbound.io/v1beta1
+            kind: Subnet
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: eks-subnet-{{ $i }}
+              labels:
+                feature: cluster
+                provider: aws
+                role: eks-subnet
+                adhar.io/eks-subnet: {{ quote (toString $i) }}
+            spec:
+              forProvider:
+                region: {{ quote $params.region }}
+                availabilityZone: {{ quote $zone }}
+                cidrBlock: {{ index $subnetCIDRs $i | quote }}
+                # Public subnets: managed nodes need a public address to reach
+                # the EKS endpoint and the registries without a NAT gateway.
+                mapPublicIpOnLaunch: true
+                vpcIdSelector:
+                  matchControllerRef: true
+                tags:
+                  Name: {{ printf "%s-%s" $xr.metadata.name $zone | quote }}
+                  kubernetes.io/role/elb: "1"
+              providerConfigRef:
+                name: {{ quote $providerConfig }}
+                kind: ClusterProviderConfig
+              {{- if $orphan }}
+              managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
+              {{- end }}
+            ---
+            apiVersion: ec2.aws.m.upbound.io/v1beta1
+            kind: RouteTableAssociation
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: eks-subnet-{{ $i }}-routes
+              labels:
+                feature: cluster
+                provider: aws
+            spec:
+              forProvider:
+                region: {{ quote $params.region }}
+                routeTableIdSelector:
+                  matchControllerRef: true
+                # A selector resolves to the FIRST match: without the index
+                # label both associations would name the same subnet.
+                subnetIdSelector:
+                  matchControllerRef: true
+                  matchLabels:
+                    adhar.io/eks-subnet: {{ quote (toString $i) }}
+              providerConfigRef:
+                name: {{ quote $providerConfig }}
+                kind: ClusterProviderConfig
+              {{- if $orphan }}
+              managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
+              {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             ---
             apiVersion: eks.aws.m.upbound.io/v1beta1
             kind: Cluster
@@ -132,7 +308,18 @@ spec:
             spec:
               forProvider:
                 region: {{ quote $params.region }}
+                {{- if $params.version }}
                 version: {{ quote $params.version }}
+                {{- end }}
+                # Access entries, with the identity that creates the cluster —
+                # the platform's AWS credentials, through Crossplane — as its
+                # cluster-admin. The DataPlane controller bootstraps its own
+                # ServiceAccount on the plane as that same identity; EKS's
+                # default (CONFIG_MAP, no creator entry) would leave it with no
+                # way in at all.
+                accessConfig:
+                  authenticationMode: API_AND_CONFIG_MAP
+                  bootstrapClusterCreatorAdminPermissions: true
                 {{- if $clusterRoleArn }}
                 roleArn: {{ quote $clusterRoleArn }}
                 {{- else }}
@@ -149,43 +336,73 @@ spec:
                 {{- end }}
                 {{- if $kmsKeyArn }}
                 encryptionConfig:
-                  - provider:
-                      keyArn: {{ quote $kmsKeyArn }}
-                    resources:
-                      - secrets
+                  provider:
+                    keyArn: {{ quote $kmsKeyArn }}
+                  resources:
+                    - secrets
                 {{- end }}
                 vpcConfig:
-                  - endpointPublicAccess: {{ or (eq $access "Public") (eq $access "PublicAndPrivate") }}
-                    endpointPrivateAccess: {{ ne $access "Public" }}
-                    {{- if $network.subnetIds }}
-                    subnetIds:
-                    {{- range $network.subnetIds }}
-                      - {{ quote . }}
-                    {{- end }}
-                    {{- end }}
-                    {{- if $securityGroups }}
-                    securityGroupIds:
-                    {{- range $securityGroups }}
-                      - {{ quote . }}
-                    {{- end }}
-                    {{- end }}
+                  endpointPublicAccess: {{ or (eq $access "Public") (eq $access "PublicAndPrivate") }}
+                  endpointPrivateAccess: {{ ne $access "Public" }}
+                  {{- if $ownNetwork }}
+                  subnetIdSelector:
+                    matchControllerRef: true
+                    matchLabels:
+                      role: eks-subnet
+                  {{- else }}
+                  subnetIds:
+                  {{- range $network.subnetIds }}
+                    - {{ quote . }}
+                  {{- end }}
+                  {{- end }}
+                  {{- if $securityGroups }}
+                  securityGroupIds:
+                  {{- range $securityGroups }}
+                    - {{ quote . }}
+                  {{- end }}
+                  {{- end }}
                 {{- if $tags }}
                 tags:
                 {{- range $k, $v := $tags }}
                   {{ $k }}: {{ quote $v }}
                 {{- end }}
                 {{- end }}
-              # A namespaced (.m) MR writes its connection Secret into its OWN
-              # namespace (the XR's); the ref takes a name only, and a namespace
-              # here fails strict decoding, so the XR composes nothing.
-              writeConnectionSecretToRef:
-                name: {{ quote $secretName }}
+              # No writeConnectionSecretToRef: provider-aws-eks v2's Cluster
+              # publishes no connection details at all (its Terraform resource
+              # has no kubeconfig). The kubeconfig comes from the ClusterAuth
+              # below, and two MRs writing one Secret would fight over it.
               providerConfigRef:
                 name: {{ quote $providerConfig }}
                 kind: ClusterProviderConfig
               {{- if $orphan }}
               managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
               {{- end }}
+            ---
+            # The kubeconfig of <xr>-kubeconfig: endpoint, CA and a bearer token
+            # minted by the provider as the platform's AWS identity (the cluster
+            # creator, admin through the access entry above), refreshed every
+            # refreshPeriod — a token lives at most 15 minutes. The DataPlane
+            # controller uses it once, to create its own ServiceAccount on the
+            # plane (platform/controllers/dataplane/plane_identity.go).
+            apiVersion: eks.aws.m.upbound.io/v1beta1
+            kind: ClusterAuth
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: eks-cluster-auth
+              labels:
+                feature: cluster
+                provider: aws
+            spec:
+              forProvider:
+                region: {{ quote $params.region }}
+                refreshPeriod: 10m0s
+                clusterNameSelector:
+                  matchControllerRef: true
+              writeConnectionSecretToRef:
+                name: {{ quote $secretName }}
+              providerConfigRef:
+                name: {{ quote $providerConfig }}
+                kind: ClusterProviderConfig
             {{- range $index, $pool := $params.nodePools }}
             ---
             apiVersion: eks.aws.m.upbound.io/v1beta1
@@ -210,19 +427,21 @@ spec:
                   matchLabels:
                     role: eks-node
                 {{- end }}
-                {{- if $network.subnetIds }}
+                {{- if $ownNetwork }}
+                subnetIdSelector:
+                  matchControllerRef: true
+                  matchLabels:
+                    role: eks-subnet
+                {{- else }}
                 subnetIds:
                 {{- range $network.subnetIds }}
                   - {{ quote . }}
                 {{- end }}
-                {{- else }}
-                subnetIdSelector:
-                  matchControllerRef: true
                 {{- end }}
                 scalingConfig:
-                  - desiredSize: {{ default 1 $pool.count }}
-                    minSize: {{ default (default 1 $pool.count) $pool.minCount }}
-                    maxSize: {{ default (default 1 $pool.count) $pool.maxCount }}
+                  desiredSize: {{ default 1 $pool.count }}
+                  minSize: {{ default (default 1 $pool.count) $pool.minCount }}
+                  maxSize: {{ default (default 1 $pool.count) $pool.maxCount }}
                 instanceTypes:
                   - {{ quote $pool.instanceType }}
                 {{- if $pool.taints }}
@@ -232,7 +451,7 @@ spec:
                     {{- if .value }}
                     value: {{ quote .value }}
                     {{- end }}
-                    effect: {{ quote .effect }}
+                    effect: {{ get $taintEffects .effect | default .effect | quote }}
                 {{- end }}
                 {{- end }}
                 {{- if $pool.labels }}
@@ -253,7 +472,10 @@ spec:
                 capacityType: ON_DEMAND
                 {{- end }}
                 {{- $poolTags := default (dict) $pool.tags -}}
-                {{- $allTags := merge (dict) $tags $poolTags -}}
+                {{- /* A pool's own tag wins over the cluster-wide one. */ -}}
+                {{- $allTags := dict -}}
+                {{- range $k, $v := $tags }}{{ $_ := set $allTags $k $v }}{{ end -}}
+                {{- range $k, $v := $poolTags }}{{ $_ := set $allTags $k $v }}{{ end -}}
                 {{- if $allTags }}
                 tags:
                 {{- range $k, $v := $allTags }}

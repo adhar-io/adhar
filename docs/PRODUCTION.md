@@ -54,7 +54,7 @@ workload profile landed 5/5 Healthy on it, and teardown left no paid resources.
 
 | Component | Recommended production shape | What Adhar gives you today |
 | --- | --- | --- |
-| Control plane | Managed control plane (rely on the provider SLA), or multiple masters once supported | Compute-mode (kubeadm) clusters run **1 control-plane node**; the providers reject more (multi-master needs a load balancer + stacked etcd and is not implemented yet) |
+| Control plane | Managed control plane (rely on the provider SLA), or ≥ 3 masters with stacked etcd behind an API load balancer | Compute mode (kubeadm): **1 control plane**, or 3/5/7 behind a cloud API load balancer with stacked etcd — `enableHAMode: true` means 3, `controlPlaneReplicas` sets the count (see below). `custom` hosts: an odd `masterIPs` list behind your own `controlPlaneEndpoint` |
 | Platform node pool | 3× 4 vCPU / 16 GB across ≥ 2 zones, autoscaling enabled | Worker count and size come from your config (default 2 workers of 8 vCPU); node autoscaling is available. Keep the control plane at ≥ 4 vCPU — a 2-vCPU master collapses under the platform's ~600 CRDs |
 | ArgoCD | ≥ 2 replicas for server/repo-server; HA Redis | HA mode: application controller ×2, server and repo-server autoscaled 2–5, redis-ha ×3 + haproxy ×3, PDBs |
 | Gitea | ≥ 2 replicas; external PostgreSQL via CNPG | HA mode: Gitea stays at **1 replica** behind a PDB; its database is the CNPG cluster `gitea-db` with 2 instances |
@@ -66,8 +66,52 @@ workload profile landed 5/5 Healthy on it, and teardown left no paid resources.
 Set `globalSettings.enableHAMode: true` (or pass `--ha` to `adhar up`) to
 select the HA manifest variants listed in the last column. HA mode also adds
 the CNPG operator to the foundation (ahead of Gitea) so `gitea-db` can be a
-replicated CNPG cluster. It does **not** add control-plane nodes. Anti-affinity
-across zones for every stateful service is still on you.
+replicated CNPG cluster. Anti-affinity across zones for every stateful
+service is still on you.
+
+### Highly available control plane (compute mode)
+
+In `clusterMode: compute` on AWS, Azure, GCP, DigitalOcean and Civo,
+`enableHAMode: true` **also** gives the cluster three kubeadm control planes with
+stacked etcd behind an API load balancer, instead of one control-plane machine on
+its own address. `clusterConfig` key `controlPlaneReplicas` sets the count
+explicitly and wins over `enableHAMode` (`"1"` keeps one control plane on an HA
+platform). Managed and provided clusters are unaffected: the cloud, or you, run
+their control planes.
+
+| Cloud | API load balancer (TCP 6443 passthrough, health check on 6443) |
+| --- | --- |
+| AWS | Network Load Balancer `<cluster>-api` + target group `<cluster>-api-tg` (IP targets, one AZ) |
+| Azure | Standard Load Balancer `<cluster>-api-lb` on public IP `<cluster>-api-pip` |
+| GCP | regional external passthrough NLB: address `<cluster>-api-ip`, forwarding rule, backend service and health check `<cluster>-api-*` |
+| DigitalOcean | Load Balancer `adhar-<cluster>-api` in the cluster VPC |
+| Civo | load balancer `adhar-<cluster>-api` in the cluster network, sharing its firewall |
+| custom | yours: `controlPlaneEndpoint` (HAProxy, a hardware LB, keepalived/kube-vip) |
+
+The load balancer's address is kubeadm's `controlPlaneEndpoint`: it is in the API
+certificate, in every kubeconfig (including the one `adhar up` saves) and in the
+workers' join. The first control plane is behind it from `kubeadm init`; the others
+are added only after they joined. Firewalls open 6443 from the load balancer and
+etcd (2379-2380) and the kubelet (10250) between control planes. Teardown deletes
+the load balancer, finding it by name and tag even on a rediscovered cluster.
+
+Rules that protect etcd's quorum, all enforced before anything is created:
+
+- the count is **odd** (1, 3, 5, 7) — an even count tolerates no more failures
+  than the odd count below it and slows every write;
+- a reduction may remove at most **(n-1)/2** control planes (5 → 3 is fine,
+  3 → 1 is refused); removed members leave etcd before their machine is deleted;
+- a cluster **built with one control plane cannot become highly available in
+  place** — its certificates and kubeconfigs name that machine's own address —
+  so build a new one (Adhar reads the endpoint kubeadm was initialised with and
+  refuses);
+- scaling and the node autoscaler only ever touch workers; `adhar cluster
+  upgrade` runs `kubeadm upgrade apply` on the first control plane and `kubeadm
+  upgrade node` on each other one in turn, with a drain.
+
+Size: every control plane is a full `controlPlaneMachineType` machine, and the
+quota preflight counts all of them (plus the load balancer). Three 4-vCPU control
+planes cost what one 12-vCPU one does, and survive losing a machine.
 
 > HA changes which foundation manifests are used. Two defects only ever
 > appeared in the HA variant — see

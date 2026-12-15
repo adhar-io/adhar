@@ -401,6 +401,30 @@ func decide(s Snapshot) Decision {
 			return d
 		}
 	}
+	// --- Below the floor -----------------------------------------------------
+	//
+	// minWorkers is a floor in both directions. Read only as a scale-down limit,
+	// raising it on a running cluster changed nothing: on a BYO cluster
+	// (2026-12-15) minWorkers went from 3 to 4 with three workers and the
+	// autoscaler kept reporting "at or above the scale-down threshold" for as
+	// long as anyone watched. A worker lost outside the autoscaler (a CLI
+	// scale-down, a machine that died) is the same case. Like the models pool's
+	// floor, it counts the machines that EXIST, cordoned ones included: an
+	// operator draining a node for maintenance must not buy another.
+	if have, floor := existingWorkers(s.Nodes), min(spec.MinWorkers, spec.MaxWorkers); have < floor {
+		if !cooledDown(s.Status.LastScaleUp, s.Now, spec.ScaleUpCooldown.Duration) {
+			d.Reason = fmt.Sprintf("%d worker(s) is below minWorkers=%d; waiting out the %s scale-up cooldown",
+				have, spec.MinWorkers, spec.ScaleUpCooldown.Duration)
+			return d
+		}
+		d.Action = ActionScaleUp
+		d.Workers = have
+		d.ScaleUpBy = floor - have
+		d.Reason = fmt.Sprintf("%d worker(s) is below minWorkers=%d; restoring the floor (%d→%d)",
+			have, spec.MinWorkers, have, floor)
+		return d
+	}
+
 	// An opted-in gang that needs more workers than maxWorkers leaves room for
 	// is not bought a part of its gang, and the cluster does not shrink under it
 	// either: the same hold a pending pod at maxWorkers gets.
@@ -542,6 +566,20 @@ func IsWorker(n corev1.Node) bool {
 		return false
 	}
 	return true
+}
+
+// existingWorkers counts the worker machines that exist — cordoned or not
+// Ready included, only those being deleted left out.
+func existingWorkers(nodes []corev1.Node) int32 {
+	var n int32
+	for _, node := range nodes {
+		_, cp := node.Labels[controlPlaneLabel]
+		_, legacy := node.Labels[legacyMasterLabel]
+		if !cp && !legacy && node.DeletionTimestamp == nil {
+			n++
+		}
+	}
+	return n
 }
 
 func schedulableWorkers(nodes []corev1.Node) []corev1.Node {

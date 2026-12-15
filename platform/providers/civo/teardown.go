@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	provider "adhar-io/adhar/platform/providers"
 	"adhar-io/adhar/platform/types"
 
 	"github.com/civo/civogo"
@@ -207,6 +208,12 @@ func loadBalancerBelongsToCluster(lb civogo.LoadBalancer, id clusterIdentity) bo
 		return true
 	}
 	if lb.Name == id.name {
+		return true
+	}
+	// The API load balancer of a highly available compute control plane, by
+	// its exact name: found even when the instances whose addresses it
+	// forwards to are already gone (a teardown re-run).
+	if lb.Name == computeAPILBName(id.name) {
 		return true
 	}
 	for _, pool := range lb.InstancePool {
@@ -407,10 +414,9 @@ func plannedInstanceSizes(spec *types.ClusterSpec, controlFallback, fallbackSize
 	if spec != nil && spec.ControlPlane.InstanceType != "" {
 		control = spec.ControlPlane.InstanceType
 	}
-	replicas := 1
-	if spec != nil && spec.ControlPlane.Replicas > 1 {
-		replicas = spec.ControlPlane.Replicas
-	}
+	// Every control plane: three for a highly available one, even when the
+	// spec says so only through HighAvailability.
+	replicas := provider.ControlPlaneCount(spec)
 	plan := make([]string, 0, replicas+2)
 	for i := 0; i < replicas; i++ {
 		plan = append(plan, control)

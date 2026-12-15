@@ -433,6 +433,13 @@ func azureResourceBelongsToCluster(name string, tags map[string]*string, cluster
 	if clusterName == "" {
 		return false
 	}
+	// A resource that names its cluster (the API load balancer of a highly
+	// available control plane carries adharCluster) belongs to THAT cluster:
+	// managedBy alone would hand `adhar-dev-api-lb` to a teardown of `adhar`
+	// sharing the resource group.
+	if c := tagValue(tags, azureClusterTag); c != "" {
+		return c == clusterName
+	}
 	if v, ok := tags["managedBy"]; ok && v != nil && *v == "adhar-platform" {
 		return true
 	}
@@ -833,10 +840,8 @@ func (p *Provider) vmSizeCores(ctx context.Context, location, vmSize string) int
 // plannedNodeCount is how many VMs a spec will create: the control plane (at
 // least one) plus every node group's replicas.
 func plannedNodeCount(spec *types.ClusterSpec) int {
-	masters := spec.ControlPlane.Replicas
-	if masters <= 0 {
-		masters = 1
-	}
+	// Every control plane of a highly available one is a VM.
+	masters := provider.ControlPlaneCount(spec)
 	// Exactly Replicas workers per group. A zero-replica group creates nothing —
 	// both create paths skip it — so counting one for it would make the preflight
 	// refuse clusters that fit.

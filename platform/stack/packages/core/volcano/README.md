@@ -25,7 +25,7 @@ controllers and scheduler run on narrowed RBAC (D20).
 | `manifests/install.yaml` | **Generated.** Never edit it by hand. |
 | `manifests/admission-certs.yaml` | cert-manager CA and serving certificate for the webhooks, replacing the chart's helm-hook Job. Ten years, because the binary reads its certificate once at start-up. |
 | `manifests/root-queue.yaml.tmpl` | `Queue adhar-batch`, the parent of every `<org>-<team>-<tier>` leaf. Its `capability` and `deserved` are the cluster's batch ceiling, rendered at seed time (D17): `globalSettings.batch.capacity`, or 30% of the CPU and 20% of the memory of `maxWorkers × worker allocatable` as `adhar up` measures it (`config.ResolveBatchScheduler`). A platform whose seed data predates those fields renders the reference-cluster values (22 CPU / 24 GiB). |
-| `manifests/scheduler-descriptor.yaml.tmpl` | `ConfigMap adhar-batch-scheduler` (design D7): `scheduler`, `version`, `gang`, `rootQueue`, `prodDeservedCPU`, `prodDeservedMemory`, rendered at seed time beside the root queue. Its presence is what makes the `BatchJob` composition take the Volcano path and the Team composition compose leaf queues; prod's share defaults to the larger of 4500m / 7Gi and a quarter of the ceiling (D17), 5500m / 7Gi on the reference cluster. |
+| `../adhar-batch/manifests/volcano/scheduler-descriptor.yaml.tmpl` | `ConfigMap adhar-batch-scheduler` (design D7): `scheduler`, `version`, `gang`, `rootQueue`, `prodDeservedCPU`, `prodDeservedMemory`, rendered at seed time like the root queue. It ships in the `adhar-batch-volcano` element, NOT in this package (FU-13, 2026-12-15), so that switching that element off removes it alone (A2.10). Its presence is what makes the `BatchJob` composition take the Volcano path and the Team composition compose leaf queues; prod's share defaults to the larger of 4500m / 7Gi and a quarter of the ceiling (D17), 5500m / 7Gi on the reference cluster. |
 | `manifests/alerts.yaml` | A component is down, or the API server cannot call a webhook. |
 | `manifests/servicemonitor.yaml` | Scrapes the scheduler and the controllers. |
 | `manifests/dashboard.yaml` | The Volcano Dashboard (volcano-sh/dashboard v0.2.0, images pinned by digest) at `https://volcano.<host>` — queues, Volcano jobs, PodGroups and their pods, and the platform's Volcano tile in the Console's App drawer. **Read-only** RBAC: upstream lets its backend create pods and delete queues as its own ServiceAccount, which behind a shared sign-in would hand those rights to whoever reaches the page; queues belong to the Team composition and runs to the BatchJob API, so its write buttons answer 403. A NetworkPolicy admits only the sign-in proxy, so nothing in the cluster can call it around the sign-in. |
@@ -77,10 +77,13 @@ scheduler's node and ConfigMap writes. Two consequences to know:
 
 ## Removing Volcano (A2.10)
 
-Delete the `adhar-batch-scheduler` descriptor first. Every `BatchJob` on `scheduler: auto` (the
-default) then renders the native path on its next reconcile, partitioned jobs as an Indexed Job
-without a gang (design §4.5), with no edit to the `BatchJob`. One that names
-`scheduler: volcano` explicitly reports `PrerequisitesReady=False` until it is changed. Then
+Remove the `adhar-batch-scheduler` descriptor first, by switching the `adhar-batch-volcano`
+element off (`enabled: "false"` in the ApplicationSet); that element ships the descriptor and the
+queue-binding policies, and nothing of the engine, so its Application deletes cleanly. Every
+`BatchJob` on `scheduler: auto` (the default) then renders the native path on its next reconcile,
+partitioned jobs as an Indexed Job without a gang (design §4.5), with no edit to the `BatchJob`.
+One that names `scheduler: volcano` explicitly reports `PrerequisitesReady=False` until it is
+changed. Switching the element back on returns them to Volcano. To remove Volcano for good, then
 disable this package. In the other order, the composition keeps emitting `schedulerName:
 volcano` for a scheduler that is gone, and every new run stays Pending (design §13 F12).
 
@@ -93,6 +96,23 @@ deletes at once). Deleting a Team does NOT remove its leaves: the composition cr
 `Delete` on purpose, so a missing CRD cannot wedge the Team. To back out after a wedge, remove the
 Application's `resources-finalizer.argocd.argoproj.io`: the ApplicationSet recreates it and the sync
 restores what was deleted, while the scheduler and the queues stay running throughout.
+
+### Upgrading a cluster seeded before 2026-12-15
+
+The descriptor moved from this package to `adhar-batch-volcano` (FU-13). On a cluster that already
+has it, the push that carries the move hands the ConfigMap from one Application to the other, and
+if `volcano` prunes it before `adhar-batch-volcano` re-applies it, every `BatchJob` reads no
+descriptor for up to one reconcile and a running Volcano Job can be swapped for an Indexed Job.
+Pin it across the hand-over:
+
+```bash
+kubectl -n adhar-system annotate configmap adhar-batch-scheduler argocd.argoproj.io/sync-options=Prune=false
+# push (adhar upgrade), wait until adhar-batch-volcano is Synced and the ConfigMap's
+# argocd.argoproj.io/tracking-id names it, then:
+kubectl -n adhar-system annotate configmap adhar-batch-scheduler argocd.argoproj.io/sync-options-
+```
+
+A fresh `adhar up` seeds it in its new place and needs none of this.
 
 ## A2.8: what Volcano costs the API server
 

@@ -41,6 +41,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -82,8 +83,9 @@ var foreignCNIDaemonSets = map[string]string{
 // Compile-time proof that a provided cluster is usable everywhere a cloud one
 // is, and that its checks replace the cloud preflight.
 var (
-	_ Provider    = (*ProvidedProvider)(nil)
-	_ Preflighter = (*ProvidedProvider)(nil)
+	_ Provider               = (*ProvidedProvider)(nil)
+	_ Preflighter            = (*ProvidedProvider)(nil)
+	_ GatewayAddressProvider = (*ProvidedProvider)(nil)
 )
 
 // ProvidedProvider adopts an existing cluster through a kubeconfig.
@@ -103,6 +105,15 @@ type ProvidedProvider struct {
 	// adopted is set by CreateCluster, which adopts rather than creates.
 	adopted *types.Cluster
 
+	// edge is how the platform Gateway is reached: GatewayExposureLoadBalancer
+	// (the default: the cluster gives a LoadBalancer Service an address) or
+	// GatewayExposureHostNetwork (Envoy on :80/:443 of every node, for a cluster
+	// with no load-balancer implementation). edgeAddresses are the PUBLIC
+	// addresses DNS should point at in host-network mode; empty means the
+	// nodes' ExternalIP addresses.
+	edge          string
+	edgeAddresses []string
+
 	// client is the Kubernetes client for the provided cluster. An interface,
 	// and settable, so the checks below can be exercised against a fake cluster:
 	// every decision in this file is about what is ALREADY RUNNING somewhere,
@@ -117,12 +128,96 @@ func NewProvidedProvider(providerName, region string, config map[string]interfac
 	if err != nil {
 		return nil, err
 	}
+	edge, err := ParseGatewayExposure(providedConfigString(config, "edge", "gatewayExposure"))
+	if err != nil {
+		return nil, err
+	}
 	return &ProvidedProvider{
 		providerName:   strings.ToLower(strings.TrimSpace(providerName)),
 		region:         region,
 		kubeconfigPath: path,
 		kubeContext:    providedConfigString(config, "kubeContext", "kube_context", "context"),
+		edge:           edge,
+		edgeAddresses:  providedConfigStrings(config, "edgeAddresses", "edge_addresses"),
 	}, nil
+}
+
+// providedConfigStrings reads a list from the provider map (a YAML list or one
+// comma-separated string), top level or nested `config:`.
+func providedConfigStrings(config map[string]interface{}, keys ...string) []string {
+	sections := []map[string]interface{}{config}
+	if nested, ok := config["config"].(map[string]interface{}); ok {
+		sections = append(sections, nested)
+	}
+	for _, section := range sections {
+		for _, key := range keys {
+			var out []string
+			switch v := section[key].(type) {
+			case []interface{}:
+				for _, item := range v {
+					if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+						out = append(out, strings.TrimSpace(s))
+					}
+				}
+			case []string:
+				for _, item := range v {
+					if strings.TrimSpace(item) != "" {
+						out = append(out, strings.TrimSpace(item))
+					}
+				}
+			case string:
+				for _, item := range strings.Split(v, ",") {
+					if strings.TrimSpace(item) != "" {
+						out = append(out, strings.TrimSpace(item))
+					}
+				}
+			}
+			if len(out) > 0 {
+				return out
+			}
+		}
+	}
+	return nil
+}
+
+// GatewayExposure is how the platform edge is reached on this cluster; the CLI
+// records it for the controllers (globals.ClusterSpecGatewayExposureKey).
+func (p *ProvidedProvider) GatewayExposure() string {
+	if p.edge == "" {
+		return GatewayExposureLoadBalancer
+	}
+	return p.edge
+}
+
+// GatewayAddresses implements GatewayAddressProvider for `edge: hostNetwork`:
+// the configured edgeAddresses, else every node's ExternalIP. A cluster with
+// neither has no address anyone outside it can reach, and saying so here beats
+// a platform whose hostnames never resolve.
+func (p *ProvidedProvider) GatewayAddresses(ctx context.Context, _ string) ([]string, error) {
+	if len(p.edgeAddresses) > 0 {
+		return append([]string{}, p.edgeAddresses...), nil
+	}
+	clientset, err := p.clientset()
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("listing nodes for their external addresses: %w", err)
+	}
+	var out []string
+	for _, n := range nodes.Items {
+		for _, a := range n.Status.Addresses {
+			if a.Type == corev1.NodeExternalIP && a.Address != "" {
+				out = append(out, a.Address)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("edge: hostNetwork, but no node reports an ExternalIP and no edgeAddresses were given; " +
+			"set edgeAddresses in the provider block to the nodes' public addresses (or your own load balancer's)")
+	}
+	return out, nil
 }
 
 // providedConfigString reads a string from the provider map, looking at the top
@@ -459,10 +554,18 @@ func (p *ProvidedProvider) cniChecks(ctx context.Context, clientset kubernetes.I
 	}
 
 	if ciliumDS == nil {
-		return []Check{{
+		checks := []Check{{
 			Name: "container network", Status: CheckPass,
 			Detail: "no CNI installed; the platform will install Cilium (nodes stay NotReady until it is up)",
 		}}
+		if p.GatewayExposure() == GatewayExposureHostNetwork {
+			checks = append(checks, Check{
+				Name: "platform edge", Status: CheckPass,
+				Detail: "the platform's Cilium serves the Gateway on :80/:443 of every node (edge: hostNetwork); " +
+					"open 80 and 443 to the nodes",
+			})
+		}
+		return checks
 	}
 
 	checks := []Check{{
@@ -497,7 +600,89 @@ func (p *ProvidedProvider) cniChecks(ctx context.Context, clientset kubernetes.I
 			Detail: "the cluster's Cilium serves Gateway API",
 		})
 	}
+	// edge: hostNetwork on THEIR Cilium: the platform does not reconfigure a
+	// Cilium it did not install, so the host-network Gateway must already be on.
+	// Without it the Gateway asks for a LoadBalancer that never comes.
+	if err == nil && p.GatewayExposure() == GatewayExposureHostNetwork &&
+		cm.Data["gateway-api-hostnetwork-enabled"] != "true" {
+		checks = append(checks, Check{
+			Name: "platform edge", Status: CheckFail,
+			Detail: "edge: hostNetwork was asked for, but the cluster's Cilium does not serve Gateways on the host " +
+				"network (gateway-api-hostnetwork-enabled is not \"true\"), and the platform does not reconfigure a Cilium it did not install",
+			Fix: "helm upgrade cilium cilium/cilium --reuse-values " + ciliumHostNetworkHelmFlags +
+				", or drop `edge: hostNetwork` if the cluster has a load balancer",
+		})
+	}
+	// The setting alone is not enough: Envoy must also be ALLOWED to bind :80
+	// and :443. The chart grants NET_BIND_SERVICE to neither by default, and
+	// cilium-envoy-starter drops every capability before exec'ing Envoy unless
+	// told to keep it — so the Gateway reports Programmed on the node addresses
+	// while nothing listens (the platform's own Cilium hit exactly this on
+	// Civo, 2026-12-14; rewriteCiliumGatewayHostNetwork makes all three edits).
+	if err == nil && p.GatewayExposure() == GatewayExposureHostNetwork &&
+		cm.Data["gateway-api-hostnetwork-enabled"] == "true" {
+		if why := envoyCannotBindPrivilegedPorts(ctx, clientset, ciliumDS); why != "" {
+			checks = append(checks, Check{
+				Name: "platform edge", Status: CheckFail,
+				Detail: "the cluster's Cilium serves Gateways on the host network, but Envoy cannot bind :80/:443: " + why,
+				Fix:    "helm upgrade cilium cilium/cilium --reuse-values " + ciliumHostNetworkHelmFlags,
+			})
+		}
+	}
 	return checks
+}
+
+// ciliumHostNetworkHelmFlags are the chart values that make a host-network
+// Gateway actually listen on :80/:443 (hack/cilium/values.yaml documents the
+// capability pair).
+const ciliumHostNetworkHelmFlags = "--set gatewayAPI.hostNetwork.enabled=true " +
+	"--set envoy.securityContext.capabilities.keepCapNetBindService=true " +
+	`--set 'envoy.securityContext.capabilities.envoy={NET_ADMIN,SYS_ADMIN,NET_BIND_SERVICE}'`
+
+// envoyCannotBindPrivilegedPorts says why the cluster's Envoy cannot bind a
+// port below 1024, or "". With a cilium-envoy DaemonSet the container needs
+// NET_BIND_SERVICE and the starter needs --keep-cap-net-bind-service; with
+// Envoy embedded in the agent, the agent container needs the capability.
+func envoyCannotBindPrivilegedPorts(ctx context.Context, clientset kubernetes.Interface, agent *appsv1.DaemonSet) string {
+	hasCap := func(c corev1.Container) bool {
+		if c.SecurityContext == nil || c.SecurityContext.Capabilities == nil {
+			return false
+		}
+		for _, add := range c.SecurityContext.Capabilities.Add {
+			if strings.EqualFold(string(add), "NET_BIND_SERVICE") || strings.EqualFold(string(add), "CAP_NET_BIND_SERVICE") {
+				return true
+			}
+		}
+		return false
+	}
+	envoy, err := clientset.AppsV1().DaemonSets(agent.Namespace).Get(ctx, "cilium-envoy", metav1.GetOptions{})
+	if err != nil {
+		// Embedded Envoy runs inside the agent.
+		for _, c := range agent.Spec.Template.Spec.Containers {
+			if c.Name == "cilium-agent" {
+				if hasCap(c) {
+					return ""
+				}
+				return "Envoy is embedded in cilium-agent, which is not granted NET_BIND_SERVICE"
+			}
+		}
+		return "no cilium-envoy DaemonSet and no cilium-agent container to carry the capability"
+	}
+	for _, c := range envoy.Spec.Template.Spec.Containers {
+		if c.Name != "cilium-envoy" {
+			continue
+		}
+		if !hasCap(c) {
+			return "the cilium-envoy container is not granted NET_BIND_SERVICE"
+		}
+		for _, arg := range append(append([]string{}, c.Command...), c.Args...) {
+			if strings.Contains(arg, "--keep-cap-net-bind-service") {
+				return ""
+			}
+		}
+		return "cilium-envoy-starter drops NET_BIND_SERVICE before starting Envoy (no --keep-cap-net-bind-service)"
+	}
+	return "the cilium-envoy DaemonSet has no cilium-envoy container"
 }
 
 // CreateCluster ADOPTS the existing cluster. It creates nothing: the name and

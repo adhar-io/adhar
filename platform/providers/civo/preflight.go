@@ -45,7 +45,29 @@ func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []pro
 		c.Detail = "could not read the quota: " + err.Error()
 		return append(checks, c)
 	}
-	return append(checks, size.checks(q)...)
+	checks = append(checks, size.checks(q)...)
+	return append(checks, p.apiLoadBalancerChecks(spec, q)...)
+}
+
+// apiLoadBalancerChecks refuses a highly available compute cluster the account
+// has no load balancer left for. Unlike the Gateway's, the API load balancer
+// is not optional — no control plane is reachable without it — so a full
+// quota is a refusal, before a single instance bills. A re-run whose load
+// balancer already exists needs none.
+func (p *Provider) apiLoadBalancerChecks(spec *types.ClusterSpec, q *civogo.Quota) []provider.Check {
+	if p.config == nil || provider.ClusterModeIsManaged(p.config.ClusterMode) || !provider.IsHAControlPlane(spec) {
+		return nil
+	}
+	if lb, err := p.findComputeAPILB(spec.Name); err == nil && lb != nil {
+		return nil
+	}
+	if short := apiLBQuotaShortfall(q); short != "" {
+		return []provider.Check{{Name: "Civo load-balancer quota", Status: provider.CheckFail,
+			Detail: "a highly available control plane needs a load balancer for its API: " + short,
+			Fix:    civoQuotaRaise + " Or set controlPlaneReplicas: 1 (no load balancer)."}}
+	}
+	return []provider.Check{{Name: "Civo load-balancer quota", Status: provider.CheckPass,
+		Detail: fmt.Sprintf("room for the API load balancer of %d control planes", provider.ControlPlaneCount(spec))}}
 }
 
 // managedControlPlaneChecks refuses, before anything bills, a managed Civo
@@ -69,7 +91,7 @@ func (p *Provider) managedControlPlaneChecks(spec *types.ClusterSpec) []provider
 	if spec != nil && (spec.ControlPlane.HighAvailability || spec.ControlPlane.Replicas > 1) {
 		return []provider.Check{{Name: "Civo control plane", Status: provider.CheckFail,
 			Detail: "a highly available control plane was requested, and managed Civo has none: Civo hosts a single k3s server whose size cannot be chosen",
-			Fix:    "set `clusterMode: compute` (one kubeadm control plane on an instance you size), or drop `highAvailability` / control-plane replicas"}}
+			Fix:    "set `clusterMode: compute` (kubeadm control planes on instances you size — three behind a Civo load balancer when highly available), or drop `highAvailability` / control-plane replicas"}}
 	}
 	return []provider.Check{{Name: "Civo control plane", Status: provider.CheckFail,
 		Detail: "managed Civo hosts the k3s server off the cluster with a fixed memory ceiling (~1.6 GB); it dies permanently after ~60 of the platform's CRDs, while Civo keeps reporting the cluster ACTIVE",
@@ -166,12 +188,9 @@ func (p *Provider) fullSize(spec *types.ClusterSpec) civoFullSize {
 		*disk += n * diskOf[size]
 	}
 	if !managed {
-		cp, replicas := p.config.controlPlaneSize(nil), 1
+		cp, replicas := p.config.controlPlaneSize(nil), provider.ControlPlaneCount(spec)
 		if spec != nil && spec.ControlPlane.InstanceType != "" {
 			cp = spec.ControlPlane.InstanceType
-		}
-		if spec != nil && spec.ControlPlane.Replicas > 1 {
-			replicas = spec.ControlPlane.Replicas
 		}
 		add(cp, replicas, &s.fixedCPU, &s.fixedRAM, &s.fixedDisk)
 	}

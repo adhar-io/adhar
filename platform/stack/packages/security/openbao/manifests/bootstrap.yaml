@@ -514,7 +514,8 @@ data:
     # again on its own. Live on 2026-10-24 (AWS) the Job waited its 20 minutes,
     # the Keycloak client secret landed two minutes later, and OpenBao was left
     # with no OIDC method at all: the UI opened on ?with=token and nobody could
-    # sign in with Keycloak. This re-applies configure-oidc.sh every 10 minutes
+    # sign in with Keycloak. It also UNSEALS a restarted server first. This
+    # re-applies configure-oidc.sh every 5 minutes
     # from mounted Secrets (no kubectl, no Kubernetes API access), so the method
     # converges whenever its prerequisites arrive and config drift (a rotated
     # client secret, a hand-edited role) is corrected.
@@ -522,14 +523,32 @@ data:
     BAO_ADDR="http://openbao.adhar-system.svc.cluster.local:8200"
     export BAO_ADDR
     log() { echo "[openbao-oidc-reconcile] $*"; }
-    KEYS=/var/run/openbao/keys/init.json
+    KEYS="${OPENBAO_KEYS_FILE:-/var/run/openbao/keys/init.json}"
     if [ ! -s "${KEYS}" ]; then
       log "openbao-keys not present yet (OpenBao not initialised); the bootstrap Job does that"
       exit 0
     fi
-    if ! bao status -format=json 2>/dev/null | grep -q '"sealed"[[:space:]]*:[[:space:]]*false'; then
-      log "OpenBao is sealed or unreachable; nothing to do until the bootstrap Job unseals it"
-      exit 0
+    # A restarted server comes back SEALED (shamir seal), and the bootstrap Job
+    # that unsealed it is a Sync hook a converged app never runs again: on a BYO
+    # cluster (2026-12-15) openbao-0 moved node, came back sealed, and
+    # ClusterSecretStore/vault stayed InvalidProviderConfig for as long as anyone
+    # watched. The stored key is already mounted here, so unseal first.
+    STATUS="$(bao status -format=json 2>/dev/null || true)"
+    if ! echo "${STATUS}" | grep -q '"sealed"[[:space:]]*:[[:space:]]*false'; then
+      if ! echo "${STATUS}" | grep -q '"initialized"[[:space:]]*:[[:space:]]*true'; then
+        log "OpenBao is unreachable or not initialised; nothing to do until it answers"
+        exit 0
+      fi
+      UNSEAL_KEY="$(tr -d '\n' < "${KEYS}" | sed -n 's/.*"unseal_keys_b64":[[:space:]]*\[[[:space:]]*"\([^"]*\)".*/\1/p')"
+      if [ -z "${UNSEAL_KEY}" ]; then
+        log "ERROR: OpenBao is sealed and no unseal key could be parsed from openbao-keys"
+        exit 1
+      fi
+      log "OpenBao is sealed (a restarted server); unsealing with the stored key"
+      if ! bao operator unseal "${UNSEAL_KEY}" >/dev/null; then
+        log "ERROR: unsealing OpenBao failed"
+        exit 1
+      fi
     fi
     BAO_TOKEN="$(tr -d '\n' < "${KEYS}" | sed -n 's/.*"root_token":[[:space:]]*"\([^"]*\)".*/\1/p')"
     OIDC_SECRET="$(cat /var/run/openbao/oidc/OPENBAO_CLIENT_SECRET 2>/dev/null || true)"
@@ -603,8 +622,8 @@ spec:
             secretName: adhar-hf-token-seed
             optional: true
 ---
-# Keeps the OIDC (Keycloak) sign-in converged — see oidc-reconcile.sh above for
-# why a Sync hook alone cannot. Reads the root token, the Keycloak client
+# Unseals a restarted OpenBao and keeps the OIDC (Keycloak) sign-in converged —
+# see oidc-reconcile.sh above for why a Sync hook alone cannot. Reads the root token, the Keycloak client
 # secret and the platform CA from mounted Secrets (all optional, so it exists
 # harmlessly before any of them do); it has no ServiceAccount token and no
 # Kubernetes API access.
@@ -619,7 +638,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  schedule: "*/10 * * * *"
+  schedule: "*/5 * * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 2

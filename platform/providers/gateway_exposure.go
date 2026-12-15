@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"strings"
 )
 
@@ -58,6 +59,37 @@ func GatewayHostNetworkRequired(providerType, clusterMode string) bool {
 	default:
 		return false
 	}
+}
+
+// How a provided cluster's edge is reached (the provider block's `edge:`).
+const (
+	GatewayExposureLoadBalancer = "loadBalancer"
+	GatewayExposureHostNetwork  = "hostNetwork"
+)
+
+// ParseGatewayExposure validates `edge:`; empty means loadBalancer. A misspelt
+// value is refused rather than read as the default: the default asks for a
+// LoadBalancer, which on a cluster without one is a platform nobody can reach.
+func ParseGatewayExposure(v string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "loadbalancer", "load-balancer":
+		return GatewayExposureLoadBalancer, nil
+	case "hostnetwork", "host-network":
+		return GatewayExposureHostNetwork, nil
+	default:
+		return "", fmt.Errorf("edge: %q is not a platform edge mode (loadBalancer or hostNetwork)", v)
+	}
+}
+
+// GatewayHostNetworkFor is GatewayHostNetworkRequired with the provided-mode
+// answer: a cluster the platform does not own uses the host network only when
+// its operator said so (`edge: hostNetwork`), because whether it has a
+// load-balancer implementation is theirs to know, not ours to guess.
+func GatewayHostNetworkFor(providerType, clusterMode, exposure string) bool {
+	if ClusterModeIsProvided(clusterMode) {
+		return strings.EqualFold(strings.TrimSpace(exposure), GatewayExposureHostNetwork)
+	}
+	return GatewayHostNetworkRequired(providerType, clusterMode)
 }
 
 // normalizeProviderName folds the spellings a provider can arrive under.

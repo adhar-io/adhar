@@ -11,7 +11,7 @@
 #               tree together never holds more of the cluster
 #   deserved    the webhook refuses a set of leaves whose deserved shares sum past
 #               it, so it is the room the prod leaves' guaranteed shares
-#               (prodDeservedCPU/Memory in scheduler-descriptor.yaml) have to fit
+#               (prodDeservedCPU/Memory in core/adhar-batch/manifests/volcano/scheduler-descriptor.yaml) have to fit
 #               in: floor(ceiling / share) teams, per resource. An adhar-batch
 #               queue with no deserved would make every prod leaf QueueRejected.
 #

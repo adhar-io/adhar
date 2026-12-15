@@ -810,12 +810,11 @@ func buildClusterSpec(envConfig *config.ResolvedEnvironmentConfig, clusterName s
 	// Set defaults based on environment type
 	isProduction := envConfig.ResolvedType == config.EnvironmentTypeProduction
 
-	// Configure control plane. Single control-plane node for now: the
-	// compute-mode (kubeadm) providers bootstrap one control plane and reject
-	// >1 (HA control planes need a load balancer + stacked etcd — the roadmap's
-	// Phase 1 "next step"). Managed providers run their own managed control
-	// plane, so 1 is the right request here regardless. Platform-level HA
-	// (ArgoCD/Gitea replicas, CNPG) is driven separately by enableHAMode.
+	// Configure control plane. One control-plane machine by default; a
+	// compute-mode cluster on a cloud asked to be highly available gets
+	// DefaultHAControlPlanes behind an API load balancer (applyControlPlaneHA,
+	// after the clusterConfig loop). Managed providers run their own managed
+	// control plane, so 1 is the right request there regardless.
 	spec.ControlPlane = types.ControlPlaneSpec{
 		Replicas: 1,
 		// The control plane's machine size was never set here, so every provider
@@ -1004,6 +1003,10 @@ func buildClusterSpec(envConfig *config.ResolvedEnvironmentConfig, clusterName s
 	// step, documented in docs/DIGITALOCEAN_PROVIDER.md ("kubectl with your
 	// platform identity"), using provider.ApplyAPIServerExtraArgs with
 	// provider.APIServerOIDCArgs.
+	if err := applyControlPlaneHA(envConfig, spec); err != nil {
+		return nil, err
+	}
+
 	if oidcAuth {
 		return nil, fmt.Errorf(
 			"clusterConfig key %q cannot be set at cluster-creation time: the kube-apiserver would be "+
@@ -1014,6 +1017,51 @@ func buildClusterSpec(envConfig *config.ResolvedEnvironmentConfig, clusterName s
 	}
 
 	return spec, nil
+}
+
+// haControlPlaneProviders are the providers whose compute mode builds a highly
+// available control plane — N kubeadm control planes behind a cloud API load
+// balancer. `custom` is not among them: its control-plane count is the number
+// of masterIPs the operator listed (with their own controlPlaneEndpoint), not
+// something a setting can conjure; nor is kind.
+var haControlPlaneProviders = map[string]bool{
+	"aws": true, "azure": true, "gcp": true, "digitalocean": true, "civo": true,
+}
+
+// applyControlPlaneHA decides how many control planes a COMPUTE-mode cluster
+// gets and validates the count:
+//
+//   - `controlPlaneReplicas` in clusterConfig, when set, is the count (as it
+//     always was);
+//   - otherwise `globalSettings.enableHAMode: true` means DefaultHAControlPlanes
+//     — a highly available platform on a single control plane is not highly
+//     available: losing that one machine stops every controller the platform
+//     replicates;
+//   - otherwise one.
+//
+// HighAvailability is set exactly when there is more than one. Managed and
+// provided clusters are left alone: the cloud runs a managed control plane, and
+// a provided cluster's is the operator's. An even or oversized count is refused
+// here, before anything is created (ValidateControlPlaneCount).
+func applyControlPlaneHA(envConfig *config.ResolvedEnvironmentConfig, spec *types.ClusterSpec) error {
+	ptype := CanonicalProviderName(envProviderType(envConfig))
+	if !haControlPlaneProviders[ptype] {
+		return nil
+	}
+	mode, err := ParseClusterMode(buildProviderConfig(envConfig))
+	if err != nil || mode != ClusterModeCompute {
+		// A bad mode is reported where the provider is constructed.
+		return nil
+	}
+	explicit := clusterConfigString(envConfig, "controlPlaneReplicas") != ""
+	if !explicit && envConfig.GlobalSettings != nil && envConfig.GlobalSettings.EnableHAMode {
+		spec.ControlPlane.Replicas = DefaultHAControlPlanes
+	}
+	spec.ControlPlane.HighAvailability = spec.ControlPlane.Replicas > 1
+	if err := ValidateControlPlaneCount(spec.ControlPlane.Replicas); err != nil {
+		return fmt.Errorf("environment control plane: %w", err)
+	}
+	return nil
 }
 
 // envProviderType is the provider TYPE (aws, azure, …) of a resolved

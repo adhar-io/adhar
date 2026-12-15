@@ -43,6 +43,21 @@ const (
 	nodeReservedMemory   int64 = 1<<30 + 1536<<20 + 1<<30
 )
 
+// startupTaints are lifted by the node itself once it is up, so they say nothing
+// about whether a node is batch room. The sizing runs BEFORE the platform installs
+// Cilium, and on a cluster with no CNI yet every node carries
+// node.kubernetes.io/not-ready: counting them as tainted measured no worker at
+// all, and where the machine type cannot be estimated (custom hosts, a provided
+// cluster) the seed fell back to the reference 22 CPU — larger than the BYO
+// cluster's real 30% (9), which a later re-run then could not shrink to
+// (2026-12-15).
+var startupTaints = map[string]bool{
+	corev1.TaintNodeNotReady:                         true,
+	corev1.TaintNodeNetworkUnavailable:               true,
+	"node.cloudprovider.kubernetes.io/uninitialized": true,
+	"node.cilium.io/agent-not-ready":                 true,
+}
+
 // workerAllocatable reads the schedulable workers: how many, and the smallest
 // allocatable CPU and memory among them (the shape the autoscaler adds). A
 // cluster whose only schedulable nodes are control-plane nodes (Kind, a
@@ -57,6 +72,9 @@ func workerAllocatable(ctx context.Context, c client.Client) (workers int, cpuMi
 			return false
 		}
 		for _, t := range n.Spec.Taints {
+			if startupTaints[t.Key] {
+				continue
+			}
 			if t.Effect == corev1.TaintEffectNoSchedule || t.Effect == corev1.TaintEffectNoExecute {
 				return false
 			}

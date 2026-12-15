@@ -286,6 +286,103 @@ from the service-principal fields), the `cloud-provider-azure` chart, the
 startup-taint toleration, and `local-path-provisioner` with the **default**
 `adhar-local` StorageClass.
 
+### Highly available control plane (compute mode)
+
+With `clusterConfig.controlPlaneReplicas` of 3, 5 or 7 — or
+`globalSettings.enableHAMode: true` and no count, which means 3 — a compute-mode
+cluster gets that many kubeadm control planes with **stacked etcd** behind an
+Azure Standard Load Balancer, instead of one control-plane VM on its own
+address. An even count or more than 7 is refused before anything is created
+(two etcd members tolerate no failure at all). `controlPlaneReplicas: "1"` keeps
+a single control plane on an HA platform.
+
+| | |
+|---|---|
+| Control-plane VMs | `<cluster>-cp-0` … `<cluster>-cp-<n-1>` (or `<cluster>-master-N` on a cluster built before simple names), each with its own NIC and public IP, size `controlPlaneMachineType` |
+| API public IP | `<cluster>-api-pip`, Standard SKU, static, tagged `adharCluster=<cluster>` |
+| API load balancer | `<cluster>-api-lb`, Standard / Regional, in the cluster's resource group: one frontend on `<cluster>-api-pip`, backend pool `control-planes`, TCP probe on 6443 (every 5 s, 2 failures), one rule TCP 6443 → 6443 with floating IP off and **outbound SNAT disabled** |
+| Endpoint | `https://<api-pip>:6443`: kubeadm's `controlPlaneEndpoint`, the API server certificate's SANs, every kubeconfig and the workers' join |
+| etcd | one member per control plane, peering on the **private** (VNet) addresses |
+
+How it is built, in order:
+
+1. The API public IP and load balancer are created after the network and
+   **before** any VM. On a re-run they are found by name; a load balancer that
+   lost its pool or 6443 rule is re-applied.
+2. The control-plane VMs and the workers are created (or re-applied on a
+   re-run — a re-applied NIC keeps its load-balancer pools).
+3. `kubeadm init` on `cp-0` with the load balancer as endpoint; `cp-0`'s NIC
+   goes into the backend pool **before** init, because init itself reaches the
+   API through the endpoint.
+4. Each further control plane joins with `--control-plane` (a fresh
+   certificate key per join) and goes into the pool only **after** it joined.
+5. The workers join through the load balancer; the cloud-controller-manager and
+   the disk CSI driver are installed through `cp-0` exactly as on a single
+   control plane.
+
+Backend membership is per **NIC ip configuration** (`<vm>-nic`, ip
+configuration `internal`), added idempotently. A NIC ip configuration can sit
+in only one public load balancer's pool, so the CCM's own load balancer (named
+after the cluster, for Services) must never take a control plane: kubeadm labels
+control-plane nodes `node.kubernetes.io/exclude-from-external-load-balancers`,
+which cloud-provider-azure honours. Outbound SNAT is disabled on the API rule
+because every VM leaves through its own instance public IP.
+
+The NSG needs no extra rule. It already admits 6443 from anywhere (the load
+balancer forwards with the client's address as the source), the health probe
+arrives from the `AzureLoadBalancer` service tag that Azure's default
+`AllowAzureLoadBalancerInBound` rule admits, and the `Internal-Cluster` rule
+(VirtualNetwork → VirtualNetwork, every port) covers etcd's 2379–2380 and the
+kubelet's 10250 between control planes.
+
+**Reaching the control plane.** The load balancer forwards 6443 and nothing
+else, so the CLI never SSHes to the endpoint: the cluster records `cp-0`'s own
+public IP as `controlPlaneIP`, and `adhar cluster scale`, node groups,
+upgrades and `GetKubeconfig` use it. A cluster rediscovered from Azure (no
+local state, e.g. the in-cluster autoscaler) is recognised as HA by its
+`<cluster>-api-pip` and gets the same two addresses.
+
+**Day 2.**
+
+- **Growing** (3 → 5): raise `controlPlaneReplicas` and re-run `adhar up`. The
+  missing `cp-3`, `cp-4` are created and joined; existing members are left
+  alone.
+- **Shrinking** (5 → 3): after the remaining control planes are confirmed
+  joined, the highest-numbered ones are retired one at a time — drained and
+  removed from etcd through `cp-0`, the Node deleted, the NIC taken out of the
+  backend pool, then the VM (with its OS disk), NIC and public IP deleted. A
+  shrink that would take etcd below quorum — 3 → 1, or 7 → 3 in one step — is
+  refused before anything is touched; shrink one step at a time.
+- **Upgrades**: `adhar cluster upgrade` runs `kubeadm upgrade apply` on the
+  first control plane, then `kubeadm upgrade node` on every other control plane,
+  then the workers. An upgrade that cannot resolve another control plane's
+  address is refused rather than leaving that API server a version behind.
+- **Worker scaling** (`adhar cluster scale`, the node autoscaler) never counts,
+  drains, joins or removes a control plane, and refuses a node group named `cp`
+  or `master`. The quota preflight counts every control plane's vCPU.
+- **Teardown** removes the VMs, then the NICs (which hold the backend pool),
+  then the load balancers — `<cluster>-api-lb` included — then the public IPs
+  (`<cluster>-api-pip` included), then the NSG and VNet: Azure refuses to delete
+  a load balancer whose pool a NIC still references, or an address a frontend
+  still uses. A rebuilt tracker finds both by the cluster tag and name prefix;
+  an API load balancer tagged for a sibling cluster in the same resource group
+  (`adhar-dev-api-lb` while deleting `adhar`) is never taken.
+
+**A single-control-plane cluster cannot become HA in place.** Its certificates
+and every kubeconfig name the one VM's address. A cluster that has control
+planes but no `<cluster>-api-pip` was built that way, and asking it for 3 is
+refused before a VM is created. Keep `controlPlaneReplicas: "1"` for it, or
+build a new cluster. This matters for an existing cluster built with
+`enableHAMode: true`: that flag used to mean a single control plane on Azure,
+and now it asks for three.
+
+The load balancer costs one Standard Load Balancer rule plus a Standard public
+IP; the extra control planes are VMs at `controlPlaneMachineType` and count
+against the regional and family vCPU quota.
+
+> Built and unit-tested against fakes of the Azure network API (2026-12-15);
+> not yet run against a live subscription.
+
 ### Storage: why the default class is node-local, not Azure Disk
 
 An Azure VM accepts a fixed number of attached data disks and that number scales

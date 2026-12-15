@@ -104,6 +104,7 @@ provider:
     - routetableassociations.ec2.aws.m.upbound.io
     - clusters.eks.aws.m.upbound.io
     - nodegroups.eks.aws.m.upbound.io
+    - clusterauths.eks.aws.m.upbound.io
     - roles.iam.aws.m.upbound.io
     - instances.rds.aws.m.upbound.io
     - subnetgroups.rds.aws.m.upbound.io

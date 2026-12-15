@@ -15,9 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -30,8 +28,14 @@ import (
 //
 //	<api server>/api/v1/namespaces/<platform ns>/services/argo-server:web/proxy/api/v1/…
 //
-// No port-forward (nothing to leak or tear down) and no second address to
-// configure; the kubeconfig that reaches the cluster reaches the engine.
+// It is NOT how `adhar workflow` retries, resubmits, decides approvals or
+// reads the archive: those go through the console's gate (ArgoGate), which
+// asks the caller's RBAC and the approver rule first, because the proxy needs
+// `services/proxy` and argo-server enforces no approver policy (design 0026
+// drift 19). What remains here is a game-day checkpoint decision (`adhar
+// gameday`) and `adhar workflow trigger test`, which posts an event exactly as
+// a sender would — both platform-staff paths, since only cluster-admin holds
+// the proxy.
 //
 // The identity is the subtle part. argo-server runs --auth-mode=client: it
 // acts with the bearer token the request carries, so it never does more than
@@ -48,7 +52,7 @@ import (
 // A kubeconfig that authenticates with a client certificate has no bearer to
 // mirror; argo-server in client mode cannot act as a certificate. Those callers
 // pass a token they hold (`--token "$(adhar auth token)"`), or get
-// ErrNoBearer, which the CLI turns into exit 3.
+// ErrNoBearer.
 type ArgoServer struct {
 	base      string
 	http      *http.Client
@@ -115,45 +119,6 @@ func (b *bearerCookie) RoundTrip(req *http.Request) (*http.Response, error) {
 	return b.next.RoundTrip(r)
 }
 
-// RetryOptions are the knobs of a retry.
-type RetryOptions struct {
-	RestartSuccessful bool
-	NodeFieldSelector string
-	Parameters        map[string]string
-}
-
-// Retry retries a failed run in place: PUT /api/v1/workflows/{ns}/{name}/retry.
-func (a *ArgoServer) Retry(ctx context.Context, namespace, name string, o RetryOptions) (*unstructured.Unstructured, error) {
-	if err := validNames(namespace, name); err != nil {
-		return nil, err
-	}
-	body := map[string]interface{}{"name": name, "namespace": namespace}
-	if o.RestartSuccessful {
-		body["restartSuccessful"] = true
-	}
-	if o.NodeFieldSelector != "" {
-		body["nodeFieldSelector"] = o.NodeFieldSelector
-	}
-	if p := paramStrings(o.Parameters); len(p) > 0 {
-		body["parameters"] = p
-	}
-	return a.workflowCall(ctx, http.MethodPut, fmt.Sprintf("/api/v1/workflows/%s/%s/retry", namespace, name), body)
-}
-
-// ResubmitMemoized resubmits a run reusing its memoized outputs. Only
-// argo-server can do this; the plain resubmit is a create through the
-// kubeconfig (BuildResubmission).
-func (a *ArgoServer) ResubmitMemoized(ctx context.Context, namespace, name string, params map[string]string) (*unstructured.Unstructured, error) {
-	if err := validNames(namespace, name); err != nil {
-		return nil, err
-	}
-	body := map[string]interface{}{"name": name, "namespace": namespace, "memoized": true}
-	if p := paramStrings(params); len(p) > 0 {
-		body["parameters"] = p
-	}
-	return a.workflowCall(ctx, http.MethodPut, fmt.Sprintf("/api/v1/workflows/%s/%s/resubmit", namespace, name), body)
-}
-
 // Decide records a decision on a waiting node and resumes it: `set` (message
 // and supplied outputs) and then `resume`, both pinned to that one node.
 func (a *ArgoServer) Decide(ctx context.Context, namespace, name string, d Decision) (*unstructured.Unstructured, error) {
@@ -185,118 +150,6 @@ func (a *ArgoServer) Decide(ctx context.Context, namespace, name string, d Decis
 		return nil, fmt.Errorf("the decision is recorded but resuming the node failed (run `adhar workflow approve` again to resume it): %w", err)
 	}
 	return wf, nil
-}
-
-// ArchiveQuery filters the archive. Only label filters built here are sent:
-// never a field selector — GHSA-q65w-j2vp-47c4 was a cross-namespace read
-// through exactly that — and the namespace is always pinned.
-type ArchiveQuery struct {
-	Namespace string
-	Labels    map[string]string
-	Limit     int
-	Continue  string
-}
-
-// ArchiveList lists archived runs of one namespace.
-func (a *ArgoServer) ArchiveList(ctx context.Context, q ArchiveQuery) ([]unstructured.Unstructured, string, error) {
-	if errs := validation.IsDNS1123Label(q.Namespace); len(errs) > 0 {
-		return nil, "", fmt.Errorf("the archive is read one namespace at a time; %q is not a namespace", q.Namespace)
-	}
-	v := url.Values{}
-	v.Set("namespace", q.Namespace)
-	if sel := LabelSelector(q.Labels); sel != "" {
-		v.Set("listOptions.labelSelector", sel)
-	}
-	limit := q.Limit
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
-	v.Set("listOptions.limit", strconv.Itoa(limit))
-	if q.Continue != "" {
-		v.Set("listOptions.continue", q.Continue)
-	}
-	var out struct {
-		Items    []map[string]interface{} `json:"items"`
-		Metadata struct {
-			Continue string `json:"continue"`
-		} `json:"metadata"`
-	}
-	if err := a.do(ctx, http.MethodGet, "/api/v1/archived-workflows?"+v.Encode(), nil, &out); err != nil {
-		return nil, "", err
-	}
-	items := make([]unstructured.Unstructured, 0, len(out.Items))
-	for _, it := range out.Items {
-		u := unstructured.Unstructured{Object: it}
-		// Defence in depth: whatever the server returns, a row from another
-		// namespace is not shown.
-		if u.GetNamespace() != q.Namespace {
-			continue
-		}
-		items = append(items, u)
-	}
-	return items, out.Metadata.Continue, nil
-}
-
-// ArchiveGet reads one archived run, and reports it as not found unless it
-// belongs to namespace: a UID is guessable across namespaces, a namespace is
-// what the caller is authorised in.
-func (a *ArgoServer) ArchiveGet(ctx context.Context, namespace, uid string) (*unstructured.Unstructured, error) {
-	if errs := validation.IsDNS1123Label(namespace); len(errs) > 0 {
-		return nil, fmt.Errorf("%q is not a namespace", namespace)
-	}
-	if !validUID(uid) {
-		return nil, fmt.Errorf("%q is not a run UID", uid)
-	}
-	var obj map[string]interface{}
-	if err := a.do(ctx, http.MethodGet, fmt.Sprintf("/api/v1/archived-workflows/%s?namespace=%s", uid, url.QueryEscape(namespace)), nil, &obj); err != nil {
-		return nil, err
-	}
-	u := &unstructured.Unstructured{Object: obj}
-	if u.GetNamespace() != namespace {
-		return nil, &APIError{Status: http.StatusNotFound, Message: fmt.Sprintf("no archived run %s in %s", uid, namespace)}
-	}
-	return u, nil
-}
-
-// ArchiveRetry retries an archived run (one whose live object is gone):
-// PUT /api/v1/archived-workflows/{uid}/retry. The archived run is read first
-// and must belong to namespace (ArchiveGet), the console BFF's archiveAction
-// rule: argo-server would otherwise accept a guessed UID from another
-// namespace and act on it in the namespace the request names.
-func (a *ArgoServer) ArchiveRetry(ctx context.Context, namespace, uid string, o RetryOptions) (*unstructured.Unstructured, error) {
-	wf, err := a.ArchiveGet(ctx, namespace, uid)
-	if err != nil {
-		return nil, err
-	}
-	body := map[string]interface{}{"uid": uid, "name": wf.GetName(), "namespace": namespace}
-	if o.RestartSuccessful {
-		body["restartSuccessful"] = true
-	}
-	if o.NodeFieldSelector != "" {
-		body["nodeFieldSelector"] = o.NodeFieldSelector
-	}
-	if p := paramStrings(o.Parameters); len(p) > 0 {
-		body["parameters"] = p
-	}
-	return a.workflowCall(ctx, http.MethodPut, fmt.Sprintf("/api/v1/archived-workflows/%s/retry", uid), body)
-}
-
-// ArchiveResubmit starts a new run from an archived one:
-// PUT /api/v1/archived-workflows/{uid}/resubmit, namespace-pinned as
-// ArchiveRetry is.
-func (a *ArgoServer) ArchiveResubmit(ctx context.Context, namespace, uid string, memoized bool, params map[string]string) (*unstructured.Unstructured, error) {
-	wf, err := a.ArchiveGet(ctx, namespace, uid)
-	if err != nil {
-		return nil, err
-	}
-	body := map[string]interface{}{"uid": uid, "name": wf.GetName(), "namespace": namespace}
-	if memoized {
-		body["memoized"] = true
-	}
-	if p := paramStrings(params); len(p) > 0 {
-		body["parameters"] = p
-	}
-	return a.workflowCall(ctx, http.MethodPut, fmt.Sprintf("/api/v1/archived-workflows/%s/resubmit", uid), body)
 }
 
 // LabelSelector renders an equality selector with sorted keys.

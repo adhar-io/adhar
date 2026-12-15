@@ -67,6 +67,20 @@ func TestGatewayHostNetworkIsDecidedFromTheRecordedCloudFacts(t *testing.T) {
 			return cm
 		}(), false},
 		{"no ConfigMap at all", nil, false},
+		// A provided cluster follows the operator's `edge:` and nothing else —
+		// `custom` (no cloud) used to force the host network on a cluster that
+		// was only handed over.
+		{"provided, edge hostNetwork", func() *corev1.ConfigMap {
+			cm := clusterSpecCM("provided")
+			cm.Data[globals.ClusterSpecGatewayExposureKey] = "hostNetwork"
+			return cm
+		}(), true},
+		{"provided custom, no edge recorded", clusterSpecCM("provided"), false},
+		{"provided, edge loadBalancer", func() *corev1.ConfigMap {
+			cm := clusterSpecCM("provided")
+			cm.Data[globals.ClusterSpecGatewayExposureKey] = "loadBalancer"
+			return cm
+		}(), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			objs := []client.Object{}

@@ -33,7 +33,6 @@ import (
 	"strings"
 	"time"
 
-	"adhar-io/adhar/cmd/auth"
 	"adhar-io/adhar/cmd/helpers"
 	"adhar-io/adhar/platform/workflows"
 	"adhar-io/adhar/platform/workflows/durable"
@@ -66,25 +65,13 @@ var (
 // connectBFF builds the console read client; replaceable by tests.
 var connectBFF = func(cmd *cobra.Command) (*workflows.TemporalBFF, error) {
 	cx := ctx(cmd)
-	token := strings.TrimSpace(tokenFlag)
-	if token == "" {
-		t, err := auth.PlatformToken(cx)
-		if err != nil {
-			return nil, workflows.ErrNoPlatformToken
-		}
-		token = t
+	token, err := platformToken(cx, workflows.ErrNoPlatformToken)
+	if err != nil {
+		return nil, err
 	}
-	base := consoleURLFlag
-	if base == "" {
-		base = os.Getenv("ADHAR_CONSOLE_URL")
-	}
-	if base == "" {
-		_, issuer := auth.PlatformIdentity(cx)
-		u, err := workflows.ConsoleURLFromIssuer(issuer)
-		if err != nil {
-			return nil, err
-		}
-		base = u
+	base, err := consoleURL(cx)
+	if err != nil {
+		return nil, err
 	}
 	return workflows.NewTemporalBFF(base, token, &http.Client{Timeout: 0})
 }
@@ -125,7 +112,7 @@ func init() {
 	addFlag(submitCmd, "data", func() {
 		submitCmd.Flags().StringVarP(&submitData, "data", "d", "", "Temporal: a code-first run's input, JSON or @file.json")
 	})
-	WorkflowCmd.PersistentFlags().StringVar(&consoleURLFlag, "console-url", "", "Console origin for durable-run reads (default: $ADHAR_CONSOLE_URL, else derived from your adhar auth login issuer)")
+	WorkflowCmd.PersistentFlags().StringVar(&consoleURLFlag, "console-url", "", "Console origin for durable-run reads and argo-server actions (default: $ADHAR_CONSOLE_URL, else derived from your adhar auth login issuer)")
 }
 
 // addFlag adds a flag unless the command already has one by that name, so a

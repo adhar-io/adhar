@@ -2,14 +2,19 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // NodeLocalVolumes maps each node to one Bound PersistentVolume pinned to it by
@@ -72,4 +77,69 @@ func nodeLocalClaimsOf(pvs []corev1.PersistentVolume) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// RetireRefusedError is RetireWorker declining to remove a node whose loss
+// would lose data. It is not a failed drain: the caller must stop and leave
+// the machine running, never log it and delete the instance anyway.
+type RetireRefusedError struct {
+	Node   string
+	Reason string
+}
+
+func (e *RetireRefusedError) Error() string {
+	return fmt.Sprintf("not retiring node %s: %s", e.Node, e.Reason)
+}
+
+// IsRetireRefused reports whether err is RetireWorker refusing a node, which
+// a scale-down must return instead of deleting the machine.
+func IsRetireRefused(err error) bool {
+	var refused *RetireRefusedError
+	return errors.As(err, &refused)
+}
+
+// listPVCommand reads every PersistentVolume through the control plane's
+// admin kubeconfig. Stderr is discarded: an unavailable aggregated API makes
+// kubectl print discovery warnings there, and those must not corrupt the JSON.
+const listPVCommand = "kubectl --kubeconfig /etc/kubernetes/admin.conf get pv -o json 2>/dev/null"
+
+// refuseNodeLocalData returns a *RetireRefusedError when nodeName holds a
+// Bound node-local volume, or when the volumes cannot be read at all.
+//
+// The node autoscaler already never picks such a node (Snapshot.NodeLocalVolumes),
+// but `adhar cluster scale` retires by index, youngest first, and nothing
+// asked. On a BYO cluster (2026-12-15) a CLI scale-down from four workers to
+// three retired adhar-workers-3 while it held the local-path volumes of 24
+// pods; they sat Pending on volume node affinity until the host was joined
+// back. Not knowing is treated as "it might": a drain that cannot see the
+// volumes cannot promise their pods will come back.
+func refuseNodeLocalData(signer ssh.Signer, user, masterIP, nodeName string) error {
+	out, err := sshRun(signer, user, masterIP, listPVCommand, 2*time.Minute)
+	if err != nil {
+		return &RetireRefusedError{Node: nodeName, Reason: fmt.Sprintf(
+			"could not list the cluster's PersistentVolumes to check it for node-local data: %v", err)}
+	}
+	var list corev1.PersistentVolumeList
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		return &RetireRefusedError{Node: nodeName, Reason: fmt.Sprintf(
+			"could not read the cluster's PersistentVolumes to check it for node-local data: %v (%s)", err, LastLines(out, 3))}
+	}
+	var held []string
+	for _, pv := range list.Items {
+		if claim, ok := NodeLocalVolumes([]corev1.PersistentVolume{pv})[nodeName]; ok {
+			held = append(held, claim)
+		}
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	sort.Strings(held)
+	named := strings.Join(held, ", ")
+	if len(held) > 3 {
+		named = strings.Join(held[:3], ", ") + ", …"
+	}
+	return &RetireRefusedError{Node: nodeName, Reason: fmt.Sprintf(
+		"it holds %d node-local volume(s) (%s) whose data is that machine's disk and would be lost with it; "+
+			"move or delete those claims first, or let the node autoscaler shrink the cluster — it retires only nodes with no node-local volumes",
+		len(held), named)}
 }

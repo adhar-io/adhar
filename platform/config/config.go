@@ -118,6 +118,16 @@ type ConfigProviderConfig struct {
 	Kubeconfig  string `mapstructure:"kubeconfig" json:"kubeconfig,omitempty"`
 	KubeContext string `mapstructure:"kubeContext" json:"kubeContext,omitempty"`
 
+	// Edge and EdgeAddresses say how a PROVIDED cluster's platform edge is
+	// reached: "loadBalancer" (the default: the cluster gives a LoadBalancer
+	// Service an address) or "hostNetwork" (Envoy binds :80/:443 on every node,
+	// for a cluster with no load-balancer implementation), and in that mode the
+	// PUBLIC addresses DNS should point at (default: the nodes' ExternalIPs).
+	// Fields of their own because a key with no field is dropped by
+	// mapstructure, which is how `clusterMode` was once read as the default.
+	Edge          string   `mapstructure:"edge" json:"edge,omitempty"`
+	EdgeAddresses []string `mapstructure:"edgeAddresses" json:"edgeAddresses,omitempty"`
+
 	// VPCConfig is the provider-level network block (`vpcConfig: {cidr,
 	// subnetCidrs}`) the AWS configs carry. It had no field here, so mapstructure
 	// dropped it and the AWS provider built its hardcoded network whatever the

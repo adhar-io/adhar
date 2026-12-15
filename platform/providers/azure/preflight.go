@@ -412,10 +412,8 @@ func (p *Provider) quotaFitHint(ctx context.Context, spec *types.ClusterSpec, li
 	if spec == nil || len(spec.NodeGroups) != 1 {
 		return ""
 	}
-	cpReplicas := spec.ControlPlane.Replicas
-	if cpReplicas <= 0 {
-		cpReplicas = 1
-	}
+	// Every control plane of a highly available one costs its vCPU too.
+	cpReplicas := provider.ControlPlaneCount(spec)
 	ng := spec.NodeGroups[0]
 	cp := p.vmSizeCores(ctx, p.config.Location, p.config.controlPlaneSize(spec))
 	worker := p.vmSizeCores(ctx, p.config.Location, p.config.workerSize(ng.InstanceType, "", false))
@@ -446,10 +444,8 @@ func (p *Provider) plannedVCPUs(ctx context.Context, spec *types.ClusterSpec) (i
 	}
 
 	cpSize := p.config.controlPlaneSize(spec)
-	cpReplicas := spec.ControlPlane.Replicas
-	if cpReplicas <= 0 {
-		cpReplicas = 1
-	}
+	// Every control plane of a highly available one costs its vCPU too.
+	cpReplicas := provider.ControlPlaneCount(spec)
 	cpCores := cores(cpSize)
 	total := cpReplicas * cpCores
 	parts := []string{fmt.Sprintf("%d × %s at %d vCPU", cpReplicas, cpSize, cpCores)}

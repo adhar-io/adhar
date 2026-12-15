@@ -5,9 +5,16 @@ provider Adhar has no integration for. Adhar reaches the hosts over SSH and
 bootstraps Kubernetes with kubeadm — the same code path that is live-verified on
 DigitalOcean.
 
-> **Status: render-verified, not live-verified.** The kubeadm flow is shared with
-> the DigitalOcean path that has run end to end, but no full run against
-> bring-your-own hosts has been completed. See
+> **Status: live-verified (2026-12-15).** Five Ubuntu 22.04 hosts on a private
+> network (1 control plane + 4 workers, 8 vCPU / 32 GiB each, provisioned by hand
+> as plain VMs on Civo `mum1` with no Adhar integration involved) ran the full
+> production profile on kubeadm v1.37.4: platform ready in ~20 min, 84/85 apps
+> Healthy, every URL served from `edgeAddresses` with a Let's Encrypt
+> certificate and its records published by external-dns. A re-run of `adhar up`
+> was idempotent, the cluster's own SSH key was authorised on every host and
+> mirrored for the in-cluster autoscaler, a CLI scale-down retired a worker and
+> a scale-up joined it back, and the Volcano batch canary's preflight (A2.9)
+> passed against it. See
 > [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where).
 
 **Adhar never creates or deletes these machines.** It configures them. That has
@@ -22,7 +29,7 @@ two consequences worth stating plainly:
 | | |
 |---|---|
 | Provisioning model | kubeadm over SSH against hosts you provide |
-| Control plane | Exactly one host is supported today |
+| Control plane | One host, or an odd number (3, 5, 7) behind a `controlPlaneEndpoint` you provide (§2.1) |
 | Kubernetes | `globals.DefaultKubernetesVersion` (v1.37.0) unless pinned |
 
 ## 1. Host requirements
@@ -51,7 +58,9 @@ providers:
     primary: true
     config:
       masterIPs:
-        - 192.0.2.10           # exactly one control plane is supported
+        - 192.0.2.10           # one host, or 3 / 5 / 7 with controlPlaneEndpoint (§2.1)
+      # controlPlaneEndpoint: 192.0.2.100   # your TCP load balancer or virtual IP in front of
+      #                                     # every masterIPs host on 6443 (required with >1)
       workerIPs:
         - 192.0.2.11
         - 192.0.2.12
@@ -59,6 +68,10 @@ providers:
       sshUser: ubuntu
       sshKeyPath: ~/.ssh/id_ed25519       # passphrase-less
       sshPort: 22                         # only 22 is supported
+      # Only when the hosts are reached from the internet on OTHER addresses
+      # than the ones above (a NAT, a cloud's floating IPs, your own load
+      # balancer): what DNS should carry. Default: masterIPs + workerIPs.
+      # edgeAddresses: [203.0.113.10, 203.0.113.11]
 
 environmentTemplates:
   nonprod-defaults:
@@ -80,6 +93,77 @@ environments:
       - key: nodeCount
         value: "3"             # must match the number of workerIPs
 ```
+
+**Run `adhar up` from where the host addresses are reachable.** Adhar dials the
+`masterIPs`/`workerIPs` over SSH and the hosts join each other on the same
+addresses, so on a cloud that NATs public addresses (Civo, most VPCs) list the
+PRIVATE addresses, run `adhar up` from a machine inside that network (the
+control-plane host itself works), and put the public ones in `edgeAddresses`.
+
+**The cluster gets an SSH key of its own.** `adhar up` generates one per cluster
+(`~/.adhar/clusters/<name>/id_ed25519`), adds its public half to the SSH user's
+`authorized_keys` on every host with your key, and mirrors it into the cluster
+as Secret `adhar-system/adhar-cluster-ssh`. That is what lets the node
+autoscaler, which runs inside the cluster where your `sshKeyPath` does not
+exist, join and retire the listed hosts. A host added to `workerIPs` later is
+opened to it by the `adhar cluster scale` that first joins it. `adhar down`
+removes exactly that line again on every host (run it from the machine that
+holds `~/.adhar/clusters/<name>`; elsewhere it says which line to remove).
+
+### 2.1 Highly available control plane
+
+List three (or five, or seven) hosts in `masterIPs` and name the address in front
+of them as `controlPlaneEndpoint`, and Adhar builds a kubeadm control plane with
+**stacked etcd** on those hosts behind that address: `kubeadm init
+--control-plane-endpoint <endpoint>:6443 --upload-certs` on the first host, `kubeadm
+join --control-plane --certificate-key` on each of the others (a key minted fresh
+before each join), and every worker joins through the endpoint. The endpoint is in
+the API certificate's SANs and in every kubeconfig, so losing any one control plane
+(two, of five) leaves the API reachable and etcd at quorum.
+
+```yaml
+      masterIPs: [192.0.2.10, 192.0.2.20, 192.0.2.30]
+      controlPlaneEndpoint: 192.0.2.100      # or api.example.com, optionally :6443
+      workerIPs: [192.0.2.11, 192.0.2.12, 192.0.2.13]
+```
+
+**The endpoint is yours, as every load balancer is on this provider.** It can be
+HAProxy or nginx in TCP mode, a hardware load balancer, or a virtual IP the
+control-plane hosts hold themselves (keepalived, kube-vip). It must:
+
+- forward **TCP 6443** to port 6443 of every host in `masterIPs`, passing TLS
+  through (the API server terminates it), with a TCP or `/readyz` health check on
+  6443 so a dead control plane leaves the rotation;
+- already reach the **first** host when `adhar up` starts — that host's `kubeadm
+  init` reaches its own API through the endpoint (it waits up to 10 minutes for
+  the health check to turn green);
+- be reachable from every host and from where you run `adhar`; and
+- not be one of the control-plane hosts' own addresses (refused: that host's
+  failure would take the API with it).
+
+The control-plane hosts must reach each other on 2379-2380 (etcd), 6443 and 10250.
+
+What is checked before anything runs on a host: an odd number of control planes
+(`1, 3, 5, 7`), every host once, no host in both `masterIPs` and `workerIPs` (worker
+scaling would drain and reset it), the endpoint required with more than one, and on
+port 6443 only. A spec's `controlPlaneReplicas` is checked against `masterIPs` —
+the hosts are the control plane here, and `enableHAMode` does not change their
+number.
+
+A **single host with an endpoint** is initialised behind it too. Unlike a single
+host without one — whose certificates and kubeconfigs name the host itself, so it
+cannot grow in place — it can become highly available later: add two hosts to
+`masterIPs` and re-run `adhar up`; Adhar joins the new ones (the first host in
+the list must stay one already in the cluster, or the run is refused rather than
+initialising a second cluster on a new first host). Removing a control plane is
+manual: drain it, `kubeadm reset -f` on it, `etcdctl member remove` its member
+through another control plane, delete its Node, then take it out of `masterIPs`
+and your load balancer — never more than (n-1)/2 at once.
+
+`adhar cluster upgrade` runs `kubeadm upgrade apply` on the first host and
+`kubeadm upgrade node` on each other control plane, one at a time with a drain,
+then the workers. `adhar down` resets the workers, then the control planes, the
+first one last.
 
 `nodeIPs` is the legacy host list — its first entry is the control plane and the
 rest are workers — used only when `masterIPs` is empty; `username` is the legacy
@@ -112,9 +196,11 @@ The cloud providers get these from the cloud. On your own hosts you supply them:
 - **Ingress.** There is no load balancer to give the Gateway an address, so the
   Cilium Gateway runs in **host-network mode**: Envoy binds :80 and :443 on every
   host (control plane included), external-dns publishes the hosts' addresses
-  from `masterIPs`/`workerIPs`, and CoreDNS resolves `*.<defaultHost>` inside the
-  cluster to the nodes' internal addresses. Open 80/443 to the hosts. If they
-  sit behind a NAT or a load balancer of your own, point DNS at that instead.
+  from `masterIPs`/`workerIPs` — or `edgeAddresses` when set — and CoreDNS
+  resolves `*.<defaultHost>` inside the cluster to the nodes' internal
+  addresses. Open 80/443 to the hosts. Behind a NAT or a load balancer of your
+  own, list its addresses in `edgeAddresses` so DNS carries them: a private host
+  address in a public zone resolves and never connects.
 - **Storage.** There is no cloud block storage, so the create step installs the
   [local-path provisioner](https://github.com/rancher/local-path-provisioner)
   (pinned in `custom/cloud_integration.go`) and marks `local-path` the default

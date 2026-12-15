@@ -172,11 +172,18 @@ func TestComputePathsUseTheClustersNaming(t *testing.T) {
 		"master := existingMaster",
 		"naming.identity(master.Name)...",
 		"naming.nodeName(master.Name)...",
-		"naming.identity(d.Name)...",
-		"naming.nodeName(d.Name)...",
+		"p.ensureComputeWorkers(ctx, spec, naming,",
+		"p.joinComputeWorkers(ctx, signer, masterIP, joinCmd, workerDroplets, naming)",
 	} {
 		if !strings.Contains(create, want) {
 			t.Errorf("createComputeCluster lacks %q", want)
+		}
+	}
+	// The workers are created and joined by helpers the HA path shares.
+	join := fn("joinComputeWorkers")
+	for _, want := range []string{"naming.identity(d.Name)...", "naming.nodeName(d.Name)..."} {
+		if !strings.Contains(join, want) {
+			t.Errorf("joinComputeWorkers lacks %q", want)
 		}
 	}
 	scale := fn("scaleComputeWorkers")

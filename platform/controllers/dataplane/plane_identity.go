@@ -83,9 +83,15 @@ func carriesCredential(c *rest.Config) bool {
 }
 
 // withProviderCredential supplies the credential a provider-issued kubeconfig
-// leaves out. Only GKE does that today; any other cloud whose kubeconfig has
-// no credential is reported rather than tried anonymously.
+// cannot give the controller. GKE's kubeconfig leaves it out (a Google token
+// is added); an EKS kubeconfig delegates it to an exec plugin the controller
+// image does not have (a token is minted in process, eks_identity.go). Any
+// other exec plugin, and any other cloud whose kubeconfig has no credential,
+// is reported rather than tried anonymously.
 func (r *DataPlaneReconciler) withProviderCredential(ctx context.Context, dp *v1alpha1.DataPlane, cfg *rest.Config) error {
+	if cfg.ExecProvider != nil {
+		return r.withEKSToken(ctx, dp, cfg)
+	}
 	if carriesCredential(cfg) {
 		return nil
 	}

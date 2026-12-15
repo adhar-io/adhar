@@ -443,7 +443,8 @@ environments:
     autoscaling:
       enabled: true
       minWorkers: 3
-      maxWorkers: 10                # 4 + 10 × 8 = 84 vCPU of quota at full size
+      maxWorkers: 10                # 3 × 4 + 10 × 8 = 92 vCPU of quota at full size
+                                    # (enableHAMode: three control planes, below)
 ```
 
 `clusterConfig.nodeSize` is an EC2 instance type (`machineType`,
@@ -482,6 +483,85 @@ GCP provider booted 24.04 — so the same platform ran on two distro releases
 depending on the cloud, with different kernels and container runtimes underneath
 it, and a hardened image could not be used at all. Fixed 2026-09-26.
 
+### Highly available control plane (compute mode)
+
+In `clusterMode: compute` a cluster gets **one** control plane unless it asks for
+more. Either of these asks:
+
+```yaml
+globalSettings:
+  enableHAMode: true            # three control planes, unless clusterConfig says otherwise
+
+environments:
+  prod:
+    clusterConfig:
+      - key: controlPlaneReplicas
+        value: "3"              # or 5, or 7; an explicit value wins over enableHAMode
+```
+
+The count must be **odd and at most 7**: etcd needs a majority of its members, so
+four tolerate one failure exactly as three do, and two tolerate none. An even or
+larger count is refused before anything is created. Managed mode (EKS) ignores
+both settings — AWS runs that control plane.
+
+**What is built.** The control planes run kubeadm with stacked etcd behind an
+**internet-facing Network Load Balancer** named `<cluster>-api` (a cluster name too
+long for ELB's 32 characters is shortened and suffixed with a hash of the full
+name), created in the cluster's public subnet **before** `kubeadm init`:
+
+| Piece | Setting | Why |
+| --- | --- | --- |
+| Listener | TCP 6443 | the API server port, passed through (TLS ends on the API servers) |
+| Target group `<cluster>-api-tg` | TCP 6443, target type **ip**, health check TCP 6443 | control planes are registered by their **private** address |
+| Target group attribute | `preserve_client_ip.enabled=false` | a control plane reaches the API through the NLB too; with client-IP preservation (the default for instance targets) a target routed back to itself drops the reply — the NLB hairpin |
+| Target group attribute | `deregistration_delay.timeout_seconds=30` | a retired control plane leaves the rotation quickly |
+| Tags | `Cluster=<cluster>`, `adhar.io/role=api-server`, plus the spec's tags | the teardown matches them |
+
+`controlPlaneEndpoint` — and so every kubeconfig, every worker's join and the
+cluster's `Endpoint` — is `https://<nlb-dns-name>:6443`. The first control plane is
+registered before `kubeadm init`, every other one only after it has joined. The
+security group needs nothing new: it already admits 6443 from anywhere (the NLB's
+private addresses and health checks included) and all traffic between members of
+the group (etcd 2379-2380, kubelet 10250). `adhar` fetches the admin kubeconfig from
+the first control plane that answers, so one machine being down does not lose it.
+
+**Quota.** The preflight counts every control plane: three `r6i.xlarge` control
+planes are 12 vCPU before the first worker, and `plannedNodeCount` counts three
+instances. An NLB has its own per-region quota (50 by default) that the preflight
+does not check.
+
+**Scaling the control plane** (`UpdateCluster` with a new count) goes through
+etcd rather than around it. Growing creates only the missing `<cluster>-cp-<n>`
+instances beside their peers, joins each through an existing control plane with a
+freshly uploaded certificate key, and registers it with the NLB after the join.
+Shrinking first checks quorum — at most `(n-1)/2` control planes per operation and
+never an even remainder, so 5 → 3 is allowed and 3 → 1 is not — then retires the
+highest-numbered control planes one at a time through the lowest-numbered one
+(drain, `kubeadm reset`, etcd member removal, Node deletion), deregisters it from
+the NLB, and only then terminates the instance; a failed retirement stops before
+the machine is touched. A spec that names no count leaves the control plane alone.
+**A single-control-plane cluster cannot be grown in place**: its endpoint is its
+one machine's address, in the API server certificate and every kubeconfig, so it
+is refused — build a new cluster with `controlPlaneReplicas` set.
+
+**Upgrades** run `kubeadm upgrade apply` on `<cluster>-cp-0`, then `kubeadm upgrade
+node` on every other control plane one at a time (each drained first), then the
+workers. A control plane without a reachable address stops the upgrade rather than
+being skipped.
+
+**Teardown** deletes the NLB (its listener goes with it) and then its target group,
+before the security group, subnets and VPC, and waits for AWS to release the NLB's
+network interfaces. Both are found by their deterministic names and confirmed by
+the `Cluster` and `adhar.io/role` tags, so `adhar down` from a machine with no local
+state finds them, and a same-named load balancer of another cluster is never
+touched. A create that fails while building the infrastructure removes them
+too; one that fails later, during kubeadm, leaves the cluster for `adhar down`.
+
+**Limits.** The NLB and the control planes are in **one** subnet, so one
+availability zone: the control plane survives losing a machine, not the zone.
+The endpoint is public, like a single control plane's 6443 is. Not yet
+live-verified on AWS.
+
 ### Managed mode (EKS)
 
 The default is kubeadm on compute. One switch on the provider hands the control
@@ -503,6 +583,59 @@ control plane, one managed node group per `nodeGroups` entry and the
 running `adhar up` and wherever the kubeconfig is used. Teardown deletes the
 node groups, the cluster and the roles, then the shared tag-based network
 cleanup runs.
+
+### EKS data planes (`DataPlane` in `composite` mode)
+
+A `DataPlane` with `infrastructure: {mode: composite, provider: aws}` asks
+Crossplane for an EKS cluster through the `cluster-aws-eks` Composition
+(`platform/controlplane/configuration/compositions/cluster/aws-eks.yaml`), as the
+platform's AWS identity — the `aws-credentials` Secret in `adhar-system` that
+`adhar up` writes for the AWS `ClusterProviderConfig` (a `[default]`
+shared-credentials INI). What it composes:
+
+- **A network of its own** when the XR names no `networkConfig.subnetIds` (a
+  DataPlane never does): a `10.100.0.0/16` VPC with DNS support and hostnames,
+  an internet gateway, a public route table, and two public subnets
+  (`10.100.0.0/18`, `10.100.64.0/18`, tagged `kubernetes.io/role/elb=1`) in
+  `<region>a` and `<region>b`. A region where the account has no `b` zone
+  (`ap-northeast-1`, often `us-west-1`) takes the zones from the first node
+  pool's `availabilityZones`. With `subnetIds` given, none of this is composed.
+- **The cluster's IAM roles**, the EKS cluster and one managed node group per
+  node pool. The cluster runs `accessConfig.authenticationMode:
+  API_AND_CONFIG_MAP` with `bootstrapClusterCreatorAdminPermissions: true`, so
+  the identity that created it holds a cluster-admin **access entry** — the
+  provider's own default is CONFIG_MAP with no creator entry, which would lock
+  the platform out of the cluster it just paid for.
+- **A `ClusterAuth`** that publishes `<dp>-kubeconfig`: endpoint, CA and a
+  bearer token the provider mints as that same identity and refreshes every
+  10 minutes (a token lives at most 15). provider-aws-eks v2's `Cluster`
+  publishes no connection details at all.
+
+The DataPlane controller uses that kubeconfig **once**, to create its own
+`kube-system/adhar-dataplane` ServiceAccount (cluster-admin, long-lived token)
+and publish `<dp>-access`, which Argo CD, Karmada, the mesh and the
+observability phase all read. If the kubeconfig it is given authenticates
+through an exec plugin instead — `aws eks get-token` or
+`aws-iam-authenticator token`, which the controller image does not contain —
+the controller mints the same token in process (a SigV4-presigned
+`sts:GetCallerIdentity` URL bound to the cluster through the `x-k8s-aws-id`
+header, `k8s-aws-v1.` + unpadded base64url, re-minted a minute before its
+14-minute lifetime ends), taking the cluster from `--cluster-name` / `-i`, the
+region from `--region`, then the plugin's `AWS_REGION` / `AWS_DEFAULT_REGION`,
+then the DataPlane's `region`, and assuming `--role-arn` / `-r` when the plugin
+names one. Credentials come from `aws-credentials`, else from the pod's ambient
+AWS credentials (environment, IRSA, instance role); a Secret that exists but
+cannot be read or parsed is an error, never a silent switch to another
+identity. Any other exec plugin is refused by name rather than tried
+anonymously.
+
+The identity therefore needs, on top of the EKS permissions above,
+`ec2:CreateVpc`/`CreateSubnet`/`CreateInternetGateway`/`AttachInternetGateway`/
+`CreateRouteTable`/`CreateRoute`/`AssociateRouteTable` (and their Delete/Describe
+counterparts) for the composed network, and `sts:GetCallerIdentity` (allowed to
+every identity unless an SCP denies it). Deleting the DataPlane deletes the VPC
+last; a LoadBalancer Service left running on the plane holds network interfaces
+in its subnets until AWS releases them, so teardown can take several retries.
 
 What compute mode installs on the control plane after the first joins
 (`aws/cloud_integration.go`): the `aws-cloud-controller-manager` chart (on the
@@ -568,6 +701,7 @@ The controllers running **inside** the cluster create more, tagged
 | Created by | Resource | Removed by teardown |
 | --- | --- | --- |
 | provider | instances, ENIs, EIPs, NAT gateways, route tables, security groups, subnets, IGW, VPC, key pair | yes, in dependency order |
+| provider | the API Network Load Balancer `<cluster>-api` and target group `<cluster>-api-tg` of a highly available control plane | yes — found by name, confirmed by tag, NLB before target group, before the network |
 | cloud-controller-manager | one load balancer per `LoadBalancer` Service — **classic ELB or NLB**, both flavours are swept | yes |
 | load-balancer controller | target groups, and the `k8s-elb-*` security group | yes |
 | EBS CSI driver | one EBS volume per PersistentVolume, tagged `adhar.io/cluster-id=<install id>` (the driver's `--extra-tags`; EKS: the addon's `controller.extraVolumeTags`) | yes — after the instances are gone: listed, confirmed (or `--yes`), deleted and read back until EC2 says it is gone; `--keep-volumes` keeps them |

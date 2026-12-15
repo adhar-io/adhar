@@ -62,7 +62,8 @@ func TestCivoDefaultsOnlyWhenUnset(t *testing.T) {
 // What the shipped configurations build, in the mode each selects. The example
 // moved to compute mode on 2026-12-14 (managed Civo's hosted control plane
 // froze in 7 of 7 full-profile bring-ups; compute came up healthy), so its
-// machines are instances: an 8-vCPU control plane and three 8-vCPU workers.
+// machines are instances: 8-vCPU control planes (three: it sets enableHAMode)
+// and three 8-vCPU workers.
 // The local config.civo.yaml (gitignored) is checked in whichever mode it is
 // in, rather than pinned to one: it is the operator's own file.
 func TestCivoShippedConfigsBuildTheSameMachines(t *testing.T) {
@@ -97,8 +98,14 @@ func TestCivoShippedConfigsBuildTheSameMachines(t *testing.T) {
 				if w.controlPlane != "" && (cp != w.controlPlane || worker != w.worker) {
 					t.Errorf("control plane %s, worker %s; want %s and %s", cp, worker, w.controlPlane, w.worker)
 				}
-				if got := plannedInstanceSizes(spec, cp, worker, cfg.DefaultNodeCount); len(got) != 4 {
-					t.Errorf("planned instances = %v, want the control plane and 3 workers", got)
+				// The example sets enableHAMode: true, which in compute mode is
+				// three control planes behind an API load balancer (2026-12-15).
+				cps := provider.ControlPlaneCount(spec)
+				if file == "examples/civo-config.yaml" && cps != 3 {
+					t.Errorf("the example asks for HA: %d control planes, want 3", cps)
+				}
+				if got := plannedInstanceSizes(spec, cp, worker, cfg.DefaultNodeCount); len(got) != cps+3 {
+					t.Errorf("planned instances = %v, want %d control plane(s) and 3 workers", got, cps)
 				}
 			})
 		}

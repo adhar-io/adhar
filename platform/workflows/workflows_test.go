@@ -435,24 +435,24 @@ func TestArgoServerGoesThroughTheServiceProxyAsTheCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Retry(context.Background(), "team-dev", "r", RetryOptions{RestartSuccessful: true, NodeFieldSelector: "id=r-1", Parameters: map[string]string{"b": "2", "a": "1"}}); err != nil {
+	if _, err := a.Decide(context.Background(), "team-dev", "r", Decision{NodeFieldSelector: "id=r-1", Message: "m", Phase: PhaseFailed}); err != nil {
 		t.Fatal(err)
 	}
 	r := fp.requests[0]
-	if r.Method != http.MethodPut || r.URL.Path != proxyPrefix+"/api/v1/workflows/team-dev/r/retry" {
+	if r.Method != http.MethodPut || r.URL.Path != proxyPrefix+"/api/v1/workflows/team-dev/r/set" {
 		t.Errorf("request %s %s", r.Method, r.URL.Path)
 	}
 	if c, err := r.Cookie("authorization"); err != nil || c.Value != "Bearer caller-token" {
 		t.Errorf("argo-server must receive the caller's bearer in its cookie: %v %v", c, err)
 	}
-	if fp.bodies[0] != `{"name":"r","namespace":"team-dev","nodeFieldSelector":"id=r-1","parameters":["a=1","b=2"],"restartSuccessful":true}` {
-		t.Errorf("retry body %s", fp.bodies[0])
+	if fp.bodies[0] != `{"message":"m","name":"r","namespace":"team-dev","nodeFieldSelector":"id=r-1","phase":"Failed"}` {
+		t.Errorf("set body %s", fp.bodies[0])
 	}
 
 	// A client certificate is not a bearer: refused before sending.
 	certOnly, _ := NewArgoServer(&rest.Config{Host: srv.URL}, "adhar-system", "")
 	before := len(fp.requests)
-	if _, err := certOnly.Retry(context.Background(), "team-dev", "r", RetryOptions{}); !errors.Is(err, ErrNoBearer) {
+	if _, err := certOnly.Decide(context.Background(), "team-dev", "r", Decision{NodeFieldSelector: "id=r-1", Phase: PhaseFailed}); !errors.Is(err, ErrNoBearer) {
 		t.Errorf("no bearer: %v", err)
 	}
 	if len(fp.requests) != before {
@@ -460,7 +460,7 @@ func TestArgoServerGoesThroughTheServiceProxyAsTheCaller(t *testing.T) {
 	}
 	// ... unless the caller hands one in.
 	withToken, _ := NewArgoServer(&rest.Config{Host: srv.URL}, "adhar-system", "oidc-token")
-	if _, err := withToken.Retry(context.Background(), "team-dev", "r", RetryOptions{}); err != nil {
+	if _, err := withToken.Decide(context.Background(), "team-dev", "r", Decision{NodeFieldSelector: "id=r-1", Phase: PhaseFailed}); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := fp.requests[len(fp.requests)-1].Cookie("authorization"); c == nil || c.Value != "Bearer oidc-token" {
@@ -494,50 +494,6 @@ func TestDecideSetsThenResumesOneNode(t *testing.T) {
 	}
 	if len(fp.requests) != before+1 || !strings.HasSuffix(fp.requests[before].URL.Path, "/r/set") || !strings.Contains(fp.bodies[before], `"phase":"Failed"`) {
 		t.Errorf("a phase-setting decision must be one set and no resume: %d calls, %v", len(fp.requests)-before, fp.bodies[before:])
-	}
-}
-
-// The archive is read one namespace at a time with no field selector ever
-// sent (GHSA-q65w-j2vp-47c4), rows from another namespace are dropped, and an
-// archived run is "not found" unless it is in the namespace asked about.
-func TestArchiveIsPinnedToOneNamespace(t *testing.T) {
-	fp := &fakeProxy{t: t}
-	fp.respond = func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/archived-workflows") {
-			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"a","namespace":"team-dev","uid":"u1"}},{"metadata":{"name":"b","namespace":"other","uid":"u2"}}],"metadata":{"continue":"next"}}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"metadata":{"name":"b","namespace":"other","uid":"0123456789abcdef"}}`))
-	}
-	srv := httptest.NewServer(fp)
-	defer srv.Close()
-	a := NewArgoServerForTest(srv.URL+proxyPrefix, srv.Client())
-	items, cont, err := a.ArchiveList(context.Background(), ArchiveQuery{Namespace: "team-dev", Labels: map[string]string{LabelPhase: "Failed"}, Limit: 20})
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := fp.requests[0].URL.Query()
-	if q.Get("namespace") != "team-dev" || q.Get("listOptions.labelSelector") != LabelPhase+"=Failed" || q.Get("listOptions.limit") != "20" {
-		t.Errorf("query %v", q)
-	}
-	for k := range q {
-		if strings.Contains(strings.ToLower(k), "fieldselector") {
-			t.Errorf("a field selector was sent: %s", k)
-		}
-	}
-	if len(items) != 1 || items[0].GetName() != "a" || cont != "next" {
-		t.Errorf("items %v continue %q", items, cont)
-	}
-	if _, _, err := a.ArchiveList(context.Background(), ArchiveQuery{}); err == nil {
-		t.Error("an archive read without a namespace must be refused")
-	}
-	_, err = a.ArchiveGet(context.Background(), "team-dev", "0123456789abcdef")
-	var ae *APIError
-	if !errors.As(err, &ae) || ae.Status != http.StatusNotFound {
-		t.Errorf("an archived run of another namespace must read as not found: %v", err)
-	}
-	if _, err := a.ArchiveGet(context.Background(), "team-dev", "../../x"); err == nil {
-		t.Error("a UID that is not a UID must be refused")
 	}
 }
 
@@ -659,65 +615,5 @@ func TestDecisionSendsOnlySuppliedOutputs(t *testing.T) {
 	// the person's name without the API server's prefix.
 	if d.Message != "Approved by Bob via adhar CLI" {
 		t.Errorf("message %q", d.Message)
-	}
-}
-
-// Archive retry/resubmit read the archived run first and act only when it
-// belongs to the namespace asked for — the console's archiveAction rule — and
-// send argo-server the uid, the run's name and that namespace.
-func TestArchiveRetryAndResubmitArePinnedToTheirNamespace(t *testing.T) {
-	const uid = "0123456789abcdef"
-	fp := &fakeProxy{t: t}
-	owner := "team-dev"
-	fp.respond = func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			_, _ = w.Write([]byte(`{"metadata":{"name":"nightly-x","namespace":"` + owner + `","uid":"` + uid + `"}}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"metadata":{"name":"nightly-x","namespace":"team-dev"}}`))
-	}
-	srv := httptest.NewServer(fp)
-	defer srv.Close()
-	a := NewArgoServerForTest(srv.URL+proxyPrefix, srv.Client())
-	if _, err := a.ArchiveRetry(context.Background(), "team-dev", uid, RetryOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.ArchiveResubmit(context.Background(), "team-dev", uid, true, map[string]string{"env": "test"}); err != nil {
-		t.Fatal(err)
-	}
-	var puts []string
-	for i, r := range fp.requests {
-		if r.Method == http.MethodPut {
-			puts = append(puts, r.URL.Path+" "+fp.bodies[i])
-		}
-	}
-	if len(puts) != 2 ||
-		!strings.HasSuffix(strings.Fields(puts[0])[0], "/api/v1/archived-workflows/"+uid+"/retry") ||
-		!strings.Contains(puts[0], `"namespace":"team-dev"`) || !strings.Contains(puts[0], `"name":"nightly-x"`) || !strings.Contains(puts[0], `"uid":"`+uid+`"`) ||
-		!strings.HasSuffix(strings.Fields(puts[1])[0], "/resubmit") || !strings.Contains(puts[1], `"memoized":true`) || !strings.Contains(puts[1], `"env=test"`) {
-		t.Errorf("PUTs %v", puts)
-	}
-	// The same UID asked for through another namespace: not found, nothing sent.
-	owner = "other"
-	fp.requests, fp.bodies = nil, nil
-	for name, call := range map[string]func() error{
-		"retry": func() error {
-			_, err := a.ArchiveRetry(context.Background(), "team-dev", uid, RetryOptions{})
-			return err
-		},
-		"resubmit": func() error {
-			_, err := a.ArchiveResubmit(context.Background(), "team-dev", uid, false, nil)
-			return err
-		},
-	} {
-		var ae *APIError
-		if err := call(); !errors.As(err, &ae) || ae.Status != http.StatusNotFound {
-			t.Errorf("%s of another namespace's archived run: %v", name, err)
-		}
-	}
-	for _, r := range fp.requests {
-		if r.Method != http.MethodGet {
-			t.Errorf("%s %s reached argo-server for another namespace's run", r.Method, r.URL.Path)
-		}
 	}
 }

@@ -32,7 +32,7 @@ func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []pro
 	}
 	checks := []provider.Check{{Name: "credentials and API access", Status: provider.CheckPass,
 		Detail: "the Compute Engine API answered for project " + p.config.ProjectID}}
-	checks = append(checks, p.permissionCheck(ctx))
+	checks = append(checks, p.permissionCheck(ctx, spec))
 	if c, ok := p.volumeCheck(ctx, spec); ok {
 		checks = append(checks, c)
 	}
@@ -79,16 +79,43 @@ var gkePermissions = []gcpPermission{
 	{"iam.serviceAccounts.actAs", "roles/iam.serviceAccountUser"},
 }
 
+// haPermissions are what a highly available compute-mode control plane adds:
+// its API load balancer (api_lb.go). Asked only for such a spec, so a
+// single-control-plane create is checked exactly as before.
+var haPermissions = []gcpPermission{
+	{"compute.addresses.create", "roles/compute.loadBalancerAdmin"},
+	{"compute.addresses.use", "roles/compute.loadBalancerAdmin"},
+	{"compute.forwardingRules.create", "roles/compute.loadBalancerAdmin"},
+	{"compute.regionBackendServices.create", "roles/compute.loadBalancerAdmin"},
+	{"compute.regionBackendServices.use", "roles/compute.loadBalancerAdmin"},
+	{"compute.regionHealthChecks.create", "roles/compute.loadBalancerAdmin"},
+	{"compute.regionHealthChecks.useReadOnly", "roles/compute.loadBalancerAdmin"},
+	{"compute.instanceGroups.create", "roles/compute.instanceAdmin.v1"},
+	{"compute.instanceGroups.update", "roles/compute.instanceAdmin.v1"},
+	{"compute.instanceGroups.use", "roles/compute.instanceAdmin.v1"},
+}
+
 // requiredPermissions is what the create path of a mode uses.
 func requiredPermissions(managed bool) []gcpPermission {
+	return requiredPermissionsFor(managed, false)
+}
+
+// requiredPermissionsFor is requiredPermissions with the highly available
+// control plane's load balancer added when ha (compute mode only — a managed
+// control plane is the cloud's).
+func requiredPermissionsFor(managed, ha bool) []gcpPermission {
 	out := append([]gcpPermission(nil), computePermissions...)
 	if managed {
 		return append(out, gkePermissions...)
 	}
-	return append(out, kubeadmPermissions...)
+	out = append(out, kubeadmPermissions...)
+	if ha {
+		out = append(out, haPermissions...)
+	}
+	return out
 }
 
-func (p *Provider) permissionCheck(ctx context.Context) provider.Check {
+func (p *Provider) permissionCheck(ctx context.Context, spec *types.ClusterSpec) provider.Check {
 	const name = "IAM permissions for the create"
 	mode := "compute (kubeadm on Compute Engine)"
 	managed := p.isManagedMode()
@@ -99,7 +126,7 @@ func (p *Provider) permissionCheck(ctx context.Context) provider.Check {
 		return provider.Check{Name: name, Status: provider.CheckWarn,
 			Detail: "the Resource Manager API client could not be built, so the service account's permissions are unverified"}
 	}
-	want := requiredPermissions(managed)
+	want := requiredPermissionsFor(managed, spec != nil && provider.IsHAControlPlane(spec))
 	names := make([]string, 0, len(want))
 	for _, w := range want {
 		names = append(names, w.name)

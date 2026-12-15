@@ -208,6 +208,12 @@ the inputs that decide the result and outputs small (an artifact, not a
 parameter, for anything large). Deleting the ConfigMap clears the cache; the
 platform re-creates it empty.
 
+To run a failed workflow again while reusing every step that already succeeded,
+resubmit it memoized: `adhar workflow resubmit <run> --memoized` (or
+`adhar workflow archive resubmit <uid> --memoized` once the live run is gone),
+or **Resubmit → reuse results** in the console. Any member of a team that may
+submit runs in the namespace can do this; see [from the CLI](#cli-gate).
+
 ## Limiting concurrency (locks) {#locks}
 
 A semaphore or mutex keeps a number of runs or steps from overlapping. Locks
@@ -273,6 +279,33 @@ stop runs there; members with view access may read. Anywhere else you see
 nothing unless you hold a platform role. The console's Workflows pages remain
 the main way in; the native UI is there for what they do not show.
 
+## Retrying, approving and the archive from the CLI {#cli-gate}
+
+`adhar workflow retry`, `resubmit --memoized`, `approve`/`reject` and
+`archive list|get|retry|resubmit` (and `list --archived`) go through the
+console as you: the CLI sends your platform sign-in (`adhar auth login`, or
+`--token`) to `https://console.<domain>/api/workflows`, and the console makes
+the same checks it makes for its own pages. Those checks are your Kubernetes
+permission on the run, made as you, and, for a decision, the approval step's
+own rules: who may approve, and whether the run's submitter may. Nothing reaches argo-server
+unless both pass, and a refusal is printed as the console gives it. The
+console is found from your sign-in (`keycloak.<domain>` → `console.<domain>`);
+`--console-url` or `ADHAR_CONSOLE_URL` overrides it.
+
+Three differences from the Argo CLI follow from that:
+
+- `retry --node-field-selector` names **one** step: `id=<node id>`, or a single
+  `name=`, `displayName=` or `templateName=` that matches exactly one step. A
+  selector matching several steps is refused with their ids. Retry each one, or
+  retry the whole run.
+- `archive list` filters by phase, template and submitter only, and returns at
+  most 100 runs a page.
+- An approval's message is signed by the console: `Approved by <you> via adhar
+  CLI: <comment>`.
+
+The other commands (`submit`, `list`, `get`, `logs`, `stop`, `cron`, `trigger`)
+use your kubeconfig directly.
+
 ## Alerts on your templates
 
 Two alerts watch every saved template outside `adhar-system`, by namespace and
@@ -308,7 +341,9 @@ Runs count against the namespace's ResourceQuota like any pod.
 | `… where workflow definitions come from Git` | `kubectl apply` of a template or schedule in test/prod | publish it ([publishing](#gitops)) |
 | a run sits `Pending` with no pods | namespace parallelism (5) or quota | `adhar workflow list -n <ns>`; wait, or raise the Environment's limit |
 | a step fails at once with a ServiceAccount error | the workflow names a ServiceAccount that does not exist, or a reserved one | remove `serviceAccountName`; `adhar-workflow` is the default |
-| `needs a bearer token …` (exit 3) | the kubeconfig authenticates with a client certificate; argo-server acts only as a bearer | `--token "$(adhar auth token)"`, or use the console |
+| `… go through the console, as your platform sign-in, and there is none` or `the console did not accept your platform token` (exit 3) | retry, memoized resubmit, approve/reject and the archive act as your platform sign-in, and there is none or it expired | `adhar auth login`, or `--token "$(adhar auth token)"` ([from the CLI](#cli-gate)) |
+| `the console refused: …` | the console's check failed: no permission on the run in that namespace, you are not an approver of that step, or you submitted the run and the step asks for separation of duties | ask someone who may; the message names the rule |
+| `--node-field-selector … matches N steps` | the console re-runs one step at a time | name it with `id=<node id>` (listed in the message), or retry the whole run |
 | a webhook answers 503 | argo-server's event queue is full | the sender retries |
 | a subscription never fires | the event names another project, or the type/subject do not match | `adhar events tail --type <type>`; `adhar workflow trigger get <name>` |
 | a schedule shows `Stopped` | its `stopStrategy` fired | fix the template, then change the schedule in Git |

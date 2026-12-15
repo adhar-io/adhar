@@ -833,6 +833,8 @@ spec:
           - --activation
           - "nodegroups.eks.aws.m.upbound.io"
           - --activation
+          - "clusterauths.eks.aws.m.upbound.io"
+          - --activation
           - "roles.iam.aws.m.upbound.io"
           - --activation
           - "instances.rds.aws.m.upbound.io"

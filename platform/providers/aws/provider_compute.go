@@ -53,11 +53,19 @@ func (p *Provider) waitForInstanceIPs(ctx context.Context, instanceID string) (*
 // naming decides the Name tags (awsNodeNaming): simple for a new cluster, the
 // cluster's own scheme when it already exists.
 func (p *Provider) createMasterNodes(ctx context.Context, subnetID, sgID, clusterName string, spec *types.ClusterSpec, naming awsNodeNaming) ([]NodeInfo, error) {
-	replicas := spec.ControlPlane.Replicas
-	if replicas == 0 {
-		replicas = 1 // Default to 1 master node
+	// provider.ControlPlaneCount: Replicas, at least one, and three when the
+	// spec asks for high availability without a count.
+	replicas := provider.ControlPlaneCount(spec)
+	names := make([]string, 0, replicas)
+	for i := 0; i < replicas; i++ {
+		names = append(names, naming.controlPlaneName(i))
 	}
+	return p.createNamedMasterNodes(ctx, subnetID, sgID, clusterName, spec, names)
+}
 
+// createNamedMasterNodes creates one control-plane instance per name.
+func (p *Provider) createNamedMasterNodes(ctx context.Context, subnetID, sgID, clusterName string, spec *types.ClusterSpec, names []string) ([]NodeInfo, error) {
+	replicas := len(names)
 	log.Printf("Creating %d master nodes for cluster %s", replicas, clusterName)
 
 	// Get the correct Ubuntu 22.04 LTS AMI for the current region
@@ -83,9 +91,7 @@ func (p *Provider) createMasterNodes(ctx context.Context, subnetID, sgID, cluste
 	}
 
 	// Create the specified number of master nodes
-	for i := 0; i < replicas; i++ {
-		nodeName := naming.controlPlaneName(i)
-
+	for _, nodeName := range names {
 		// Create EC2 instance
 		runResult, err := p.ec2Client.RunInstances(ctx, &ec2.RunInstancesInput{
 			ImageId:             aws.String(amiID),
@@ -129,6 +135,7 @@ func (p *Provider) createMasterNodes(ctx context.Context, subnetID, sgID, cluste
 			CreatedAt:        aws.ToTime(inst.LaunchTime),
 			InstanceType:     instanceType,
 			Role:             "master",
+			SubnetID:         aws.ToString(inst.SubnetId),
 		})
 	}
 
@@ -344,6 +351,7 @@ func (p *Provider) getClusterInfrastructure(ctx context.Context, clusterName str
 				CreatedAt:        aws.ToTime(instance.LaunchTime),
 				InstanceType:     string(instance.InstanceType),
 				Role:             role,
+				SubnetID:         aws.ToString(instance.SubnetId),
 			}
 
 			if role == "master" {
@@ -555,65 +563,6 @@ func (p *Provider) cleanupAllAdharInstances(ctx context.Context) error {
 	return nil
 }
 
-// scaleUpMasterNodes adds new master nodes to the cluster
-func (p *Provider) scaleUpMasterNodes(ctx context.Context, infrastructure *ClusterInfrastructure, spec *types.ClusterSpec, count int) error {
-	if len(infrastructure.SubnetIds) == 0 || len(infrastructure.SecurityGroups) == 0 {
-		return fmt.Errorf("missing infrastructure information for scaling")
-	}
-
-	clusterName := extractClusterNameFromSG(infrastructure.SecurityGroups[0])
-	subnetID := infrastructure.SubnetIds[0] // Use first subnet
-	sgID := infrastructure.SecurityGroups[0]
-
-	// Create additional master nodes
-	newMasters, err := p.createMasterNodes(ctx, subnetID, sgID, clusterName, spec, awsNamingFromMasters(clusterName, infrastructure.MasterNodes))
-	if err != nil {
-		return fmt.Errorf("failed to create additional master nodes: %w", err)
-	}
-
-	// In a production environment, you would also need to:
-	// 1. Join the new masters to the existing cluster
-	// 2. Update the kubeconfig with new master endpoints
-	// 3. Update load balancer configuration if using one
-	// 4. Ensure etcd cluster is properly expanded
-
-	log.Printf("● Added %d master nodes", len(newMasters))
-	return nil
-}
-
-// scaleDownMasterNodes removes master nodes from the cluster
-func (p *Provider) scaleDownMasterNodes(ctx context.Context, infrastructure *ClusterInfrastructure, count int) error {
-	if count >= len(infrastructure.MasterNodes) {
-		return fmt.Errorf("cannot remove all master nodes - cluster would become unavailable")
-	}
-
-	// Select nodes to remove (remove the newest ones first)
-	nodesToRemove := infrastructure.MasterNodes[len(infrastructure.MasterNodes)-count:]
-
-	var instanceIds []string
-	for _, node := range nodesToRemove {
-		instanceIds = append(instanceIds, node.InstanceId)
-	}
-
-	log.Printf("Removing master nodes: %v", instanceIds)
-
-	// In a production environment, you would need to:
-	// 1. Drain the nodes first
-	// 2. Remove them from the etcd cluster
-	// 3. Update kubeconfig and load balancer
-
-	// Terminate the instances
-	_, err := p.ec2Client.TerminateInstances(ctx, &ec2.TerminateInstancesInput{
-		InstanceIds: instanceIds,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to terminate master instances: %w", err)
-	}
-
-	log.Printf("● Removed %d master nodes", count)
-	return nil
-}
-
 // scaleUpWorkerNodes adds new worker nodes to the cluster
 func (p *Provider) scaleUpWorkerNodes(ctx context.Context, infrastructure *ClusterInfrastructure, spec *types.ClusterSpec, count int) error {
 	if len(infrastructure.SubnetIds) == 0 || len(infrastructure.SecurityGroups) == 0 {
@@ -811,6 +760,9 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 		// node's is its private DNS name, not its Name tag, and retiring by the
 		// tag drained nothing and left a ghost.
 		if err := provider.RetireWorker(signer, awsSSHUser, masterIP, awsRegisteredNodeName(joined, naming, members[name])); err != nil {
+			if provider.IsRetireRefused(err) {
+				return err
+			}
 			log.Printf("Warning: %v", err)
 		}
 		if _, err := p.ec2Client.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: []string{members[name].InstanceId}}); err != nil {

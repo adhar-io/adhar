@@ -419,6 +419,107 @@ startup-taint toleration, and `local-path-provisioner` with the **default**
 node-local `adhar-local` StorageClass
 ([why node-local](PROVIDER_GUIDE.md#storage-node-local-by-default)).
 
+### Highly available control plane (compute mode)
+
+By default compute mode builds one control plane, and the cluster's API
+endpoint is that machine's own public address. To get several control planes,
+set `controlPlaneReplicas` in the environment's `clusterConfig`. Without it,
+`globalSettings.enableHAMode: true` gives three. The count must be odd and at
+most 7, because etcd needs a majority of its members to agree: 4 members
+tolerate no more failures than 3, and 2 tolerate none. A count of 1 builds
+exactly what it always did.
+
+```yaml
+environments:
+  prod:
+    clusterConfig:
+      controlPlaneReplicas: 3
+```
+
+**What it builds.** Each control plane is a kubeadm member with stacked etcd
+(`<cluster>-cp-0..N-1`). In front of them is a regional external passthrough
+Network Load Balancer on TCP 6443. Its address is the cluster's
+`controlPlaneEndpoint`: it is in the API server certificate, in every node's
+kubeconfig and in the one the CLI saves. Losing one control plane therefore
+changes nothing a client can see. It has five parts:
+
+| Resource | Name | Notes |
+| --- | --- | --- |
+| Static external address | `<cluster>-api-ip` | Reserved first, before any instance. Labelled `adhar-cluster=<cluster>` |
+| Forwarding rule | `<cluster>-api-fr` | TCP 6443 to the backend service. Labelled `adhar-cluster=<cluster>` |
+| Regional backend service | `<cluster>-api-be` | `EXTERNAL`, TCP, balancing mode `CONNECTION` |
+| Regional health check | `<cluster>-api-hc` | TCP 6443 |
+| Unmanaged instance group | `<cluster>-api-cp` | The control-plane instances, in the provider's zone |
+
+The backend service is used rather than a target pool because target pools
+only take legacy HTTP health checks. The API server serves HTTPS only, so a
+target pool could not tell a dead API server from a live one. The health check
+is TCP rather than HTTPS `/readyz`, because an API server with anonymous
+authentication turned off answers `/readyz` with 401.
+
+**Join order.** GCP's guest agent routes the forwarding rule's address locally
+on every backend, so a control plane's own traffic to the load balancer reaches
+its own API server. The first control plane therefore goes behind the load
+balancer before `kubeadm init`. Every other control plane joins through the
+load balancer and is added to it only after it serves. Workers join through the
+load balancer as well.
+
+**Firewall.** No new rule is needed.
+
+- `<cluster>-allow-k8s-api` admits 6443 from the admin ranges. A passthrough
+  load balancer keeps the client's source address.
+- `<cluster>-allow-health-checks` admits Google's health-check ranges.
+- `<cluster>-allow-internal` admits etcd (2379-2380) and the kubelet (10250)
+  between control planes on the node subnet.
+
+A highly available cluster is refused when `admin_source_ranges` restricts the
+API. Workers reach the load balancer from their own public addresses, so a
+restricted API would build a control plane no worker can join.
+
+**Before anything is created**, `adhar up` refuses if any of these is true:
+
+- the control-plane count is even, or greater than 7;
+- `admin_source_ranges` restricts the API;
+- the load-balancer clients could not be built;
+- the cluster name is too long to name the load balancer (at most 56
+  characters).
+
+The preflight also checks the load-balancer permissions (`compute.addresses.*`,
+`forwardingRules`, `regionBackendServices`, `regionHealthChecks` and
+`instanceGroups`; `roles/compute.admin` grants all of them). The quota check
+counts every control plane's vCPUs and disks, plus one `STATIC_ADDRESSES` and
+`IN_USE_ADDRESSES` for nodes + 2: the API address and the Gateway's.
+
+**Re-running `adhar up` on an existing cluster:**
+
+| Existing cluster | Configured count | What happens |
+| --- | --- | --- |
+| One control plane | 1 | Nothing changes. The cluster is not touched |
+| One control plane | More than 1 | **Refused.** Its certificates and kubeconfigs name the machine's own address, so it cannot become highly available in place. Build a new cluster |
+| Highly available | More than it has, e.g. 3 to 5 | Creates the missing control planes and joins each one through the load balancer. Existing members go first, so `kubeadm init` never runs on a new machine |
+| Highly available | Same as it has | Finishes an interrupted create and adds any member missing from the load balancer. Safe to repeat |
+| Highly available | Fewer than it has | Allowed only if etcd keeps its quorum. 5 to 3 is allowed. 3 to 1 is refused: it removes two members from a cluster that tolerates losing one |
+
+When control planes are removed, the highest-numbered one goes first. Its etcd
+member and node are removed through a surviving control plane. Only then is it
+taken out of the load balancer and its instance deleted.
+
+**Upgrade.** `adhar upgrade` runs `kubeadm upgrade apply` on the first control
+plane, then `kubeadm upgrade node` on each other control plane, one at a time.
+It refuses to start if any control plane has no reachable address, because a
+member left on the old version cannot be upgraded across the next minor.
+
+**Teardown.** `adhar down` deletes the load balancer after the instances and
+before the network, in this order: forwarding rule, backend service, health
+check, instance group, address. It finds each piece by name and by the
+`adhar-cluster` label. It follows the backend service, health check and instance
+group the found pieces reference. It deletes only resources marked as this
+cluster's, by label or description. A cluster whose only remnant is its API
+address is still discovered and removed.
+
+Not yet verified on a live GCP project. It is built and unit-tested against
+fakes.
+
 ## 4. Run it
 
 Section 1 must be complete first. `examples/gcp-config.yaml` is a working starting

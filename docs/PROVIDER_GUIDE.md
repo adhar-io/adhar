@@ -53,7 +53,7 @@ paths have run against real hardware.
 | **AWS — EC2 + kubeadm** | 🟡 **Live bring-ups; not every row verified** | Kubeadm clusters ran in ap-southeast-1 (October 2026): the CCM's host-network requirement, the 8 GB root-disk default and the scale path's cluster-name handling were each found and fixed on a live cluster, and the 2026-10-31 teardown that left six untagged EBS volumes is why volumes now carry an install id. No EKS (`clusterMode: managed`) run is recorded. See [AWS_PROVIDER.md](AWS_PROVIDER.md) |
 | **Civo** | ✅ **Live (compute)** | Compute mode (the shipped mode) ran the full production profile on `mum1` (2026-12-14): 85/85 apps Healthy, every URL served from the nodes through the host-network Gateway with a Let's Encrypt certificate. Managed k3s is refused by the preflight: Civo hosts the k3s server with a fixed memory ceiling, and a bare cluster loaded with only the platform's CRDs died at ~1.6 GB after ~60 of them (2026-12-15), the cause of all 7 failed bring-ups. See [CIVO_PROVIDER.md](CIVO_PROVIDER.md) |
 | **EKS, AKS, GKE** (`clusterMode: managed`) | ⚙️ **Built, unit-tested** | Create, kubeconfig, node groups, scale, upgrade, health and delete are implemented end to end; no live run is recorded. Treat first use as a bring-up exercise |
-| **`custom` (bring your own hosts)** | ⚙️ Render-verified | Same kubeadm flow over SSH against machines you own |
+| **`custom` (bring your own hosts)** | ✅ **Live-verified** | 2026-12-15: five hand-made Ubuntu VMs on a private network (1 + 4, kubeadm v1.37.4), full production profile in ~20 min (84/85 apps Healthy), the edge served from `edgeAddresses` with a Let's Encrypt certificate, an idempotent re-run, the cluster's own SSH key on every host for the in-cluster autoscaler, CLI scale-down and scale-up. Run `adhar up` from inside the hosts' network. See [CUSTOM_PROVIDER.md](CUSTOM_PROVIDER.md) |
 | **Kind (local)** | ✅ Exercised continuously | `make e2e` runs a full `adhar up` → verify → `adhar down` cycle |
 
 **Per-provider setup pages** — credentials, a complete configuration, the exact
@@ -90,6 +90,7 @@ unit-tested where it is pure; **live** means it ran on that cloud:
 | Node autoscaler (needs the two rows above) | ✅ live | built, unverified | ✅ live (1 + 2 → 1 + 4) | ✅ live | ran on the live cluster (2026-12-14) at its quota ceiling, so no scale was exercised |
 | Nodes pull kpack-built images from the adhar-controlplane Harbor (containerd certs.d) | ✅ live | ✅ shared node-prep | ✅ shared node-prep | ✅ shared node-prep | ✅ shared node-prep |
 | Upgrade (`adhar upgrade`, control plane then workers — shared `KubeadmUpgradeCluster`) | ✅ live | ✅ built | ✅ built | ✅ built | ✅ built |
+| HA control plane (3/5/7 kubeadm control planes, stacked etcd, API load balancer — shared `BootstrapHAControlPlane`) | ✅ built (DO LB) | ✅ built (NLB) | ✅ built (Standard LB) | ✅ built (regional NLB) | ✅ built (Civo LB) |
 | Managed-service mode (`clusterMode: managed`), same operations | ✅ DOKS live (via `Cluster`) | ✅ EKS built | ✅ AKS built (BYO CNI) | ✅ GKE built | ⛔ k3s refused by the preflight: the Civo-hosted control plane runs out of memory after ~60 of the platform's CRDs (measured 2026-12-15, [CIVO_PROVIDER.md](CIVO_PROVIDER.md)) |
 | Platform edge (Gateway address) | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer | ✅ CCM LoadBalancer (live) | ✅ CCM LoadBalancer (live) | ✅ **host-network Gateway** — no CCM in compute mode, so Envoy binds :80/:443 on every node, the firewall opens both, external-dns publishes the instances' public IPs and CoreDNS points `*.<host>` at a node-backed shim Service. **Live 2026-12-14** (the target annotation needed its own SSA field manager, `adhar-edge-dns`); the address list follows every scale; `clusterMode: managed` uses the ordinary LoadBalancer path |
 | Cleanup leaves no billed resources | ✅ live | ✅ built | ✅ built | ✅ **live** | ✅ built |
@@ -416,9 +417,25 @@ tagged with the cluster for discovery and cleanup. Clusters built before that
 naming keep their old names. Day-2 operations work identically everywhere: **in-place
 upgrades** (`kubeadm upgrade` — control plane first, then workers, package
 stream switched per minor) and **worker scaling** (scale-up provisions + joins;
-scale-down drains, removes the node, then deletes the instance). Single
-control-plane per cluster today; HA control planes (LB + stacked etcd) are on
-the roadmap.
+scale-down drains, removes the node, then deletes the instance).
+
+**Highly available control planes.** One control plane by default; with
+`clusterConfig` `controlPlaneReplicas` of 3, 5 or 7 — or `enableHAMode: true`,
+which means 3 in compute mode — every cloud builds that many control planes with
+stacked etcd behind an API load balancer of its own (AWS NLB, Azure Standard LB,
+GCP regional passthrough NLB, DigitalOcean LB, Civo LB; the `custom` provider uses
+the `controlPlaneEndpoint` you run). The shared core is
+`platform/providers/kubeadm_ha.go` (`BootstrapHAControlPlane`):
+`kubeadm init --control-plane-endpoint <lb>:6443 --upload-certs` on the first,
+the load balancer in its SANs; each other control plane joins with
+`--control-plane --certificate-key` (the key re-uploaded before every join — it
+expires after two hours) and is added to the load balancer only once it serves;
+workers and kubeconfigs use the endpoint. Upgrades run `upgrade apply` on the
+first and `upgrade node` on the others one at a time with a drain. Even counts,
+more than 7, a reduction past (n-1)/2, and turning a single-control-plane cluster
+into an HA one in place are all refused before anything is created. See
+[PRODUCTION.md §2](PRODUCTION.md#highly-available-control-plane-compute-mode) and
+each cloud's page for its load balancer.
 
 ### The three cluster modes
 
@@ -520,7 +537,8 @@ providers:
   custom:
     type: custom
     config:
-      masterIPs: ["203.0.113.10"]        # exactly one control-plane host
+      masterIPs: ["203.0.113.10"]        # one host, or 3/5/7 with controlPlaneEndpoint
+      # controlPlaneEndpoint: "203.0.113.100"   # your LB / VIP on 6443, required with >1 master
       workerIPs: ["203.0.113.11", "203.0.113.12"]
       sshUser: "root"                     # or a passwordless-sudo user
       sshKeyPath: "~/.ssh/id_ed25519"     # your key (passphrase-less)

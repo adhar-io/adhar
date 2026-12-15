@@ -111,7 +111,8 @@ globalSettings:
   defaultHost: platform.example.com
   defaultHttpPort: 80
   defaultHttpsPort: 443
-  enableHAMode: true
+  enableHAMode: true                   # HA platform manifests — and, in compute mode, 3 control
+                                       # planes behind a Civo load balancer (§2.1)
   email: admin@example.com
 
 providers:
@@ -151,6 +152,8 @@ environments:
         value: adhar-mgmt
       - key: nodeCount
         value: "3"
+      # - key: controlPlaneReplicas   # 1, 3, 5 or 7; wins over enableHAMode (which means 3)
+      #   value: "1"
     autoscaling:
       enabled: true
       minWorkers: 2
@@ -166,6 +169,48 @@ acted on (`disk_image`, `ssh_key_ids`, `reuse_existing_network`, and in managed
 mode `firewall_rules`) instead of dropping it silently. The legacy single `size` still sizes every node the
 role sizes above do not. Note that the node autoscaler can only grow compute-mode
 clusters (it creates an instance and kubeadm-joins it).
+
+### 2.1 Highly available control plane (compute mode)
+
+With `controlPlaneReplicas` of 3, 5 or 7 — or `enableHAMode: true` and no count,
+which means 3 — a compute cluster gets that many kubeadm control planes with
+**stacked etcd** behind a Civo load balancer, instead of one control-plane
+instance on its own address. Losing one control plane (two, of five) stops
+nothing: the API stays reachable through the load balancer and etcd keeps quorum.
+An even count, or more than 7, is refused before anything is created.
+
+| | |
+|---|---|
+| Control-plane instances | `<cluster>-cp-0` … `<cluster>-cp-<n-1>`, tagged `adhar-cluster-<cluster>` and `adhar-role-master`, size `controlPlaneMachineType` |
+| API load balancer | `adhar-<cluster>-api`, in the cluster's network, `round_robin`, one TCP backend per control plane: its **private** IP, 6443 → 6443, health check on 6443 (TLS passes through to the API server) |
+| Firewall | the load balancer uses the cluster's own firewall `adhar-<cluster>-fw`, which already opens 6443 to the internet and everything (etcd 2379-2380, the kubelet's 10250) inside the network |
+| Endpoint | the load balancer's public IP: kubeadm's `controlPlaneEndpoint`, the API certificate's SANs, every kubeconfig and the workers' `kubeadm join` |
+| etcd | one member per control plane, peering over the private network |
+
+How it is built, in order: `<cluster>-cp-0`, then the load balancer with cp-0 as
+its only backend (Adhar waits for its public IP), then the other control planes
+and the workers; every machine is prepared in parallel, `kubeadm init
+--control-plane-endpoint <lb>:6443 --upload-certs` runs on cp-0 (reaching its own
+API through the load balancer — hence the 10-minute API timeout while the health
+check turns green), and each other control plane joins with `--control-plane
+--certificate-key` (a key minted fresh before each join, since kubeadm's expires
+after two hours) and is added to the load balancer only **after** it serves.
+
+Day 2: `adhar cluster upgrade` runs `kubeadm upgrade apply` on cp-0 and `kubeadm
+upgrade node` on each other control plane, one at a time with a drain, then the
+workers. Scaling only ever touches workers. Re-running `adhar up` with a smaller
+odd count retires the youngest control planes one at a time — out of etcd through
+cp-0, out of the load balancer, then deleted — and refuses a reduction that could
+cost etcd its quorum (more than (n-1)/2 at once, so 3 → 1 is refused, 5 → 3 is
+not). Two things are refused outright: a cluster **built with one control plane
+cannot become highly available in place** (its certificates and kubeconfigs name
+that instance's own address; Adhar reads the endpoint kubeadm was initialised
+with over SSH before creating anything), and a single-control-plane run over a
+cluster that has several. Managed k3s has no HA control plane at all.
+
+The load balancer counts against the account's load-balancer quota; the preflight
+refuses a highly available compute cluster when none is left (§3, Quota
+preflight).
 
 ## 3. Run it
 
@@ -207,6 +252,7 @@ makes the network deletion fail and the next run inherits it:
 | Created by | Resource | Removed by teardown |
 | --- | --- | --- |
 | provider | instances, firewall, network, SSH key | yes |
+| provider (highly available control plane) | the API load balancer `adhar-<cluster>-api` | yes — by its exact name, so it is found on a re-run whose instances are already gone |
 | cloud-controller-manager | one load balancer per `LoadBalancer` Service | yes |
 | CSI driver (managed k3s) | volumes Civo stamped with this cluster's UUID (`ClusterID`) | yes — under `adhar down`, after the cluster is gone: deleted under the teardown's confirmation (or `--yes`) and read back; `--keep-volumes` keeps them. `adhar cluster delete` detaches and deletes them with the cluster |
 | CSI driver | unattached `pvc-*` volumes claimed by nobody | offered behind a confirmation typed at a terminal when no Kubernetes cluster and no platform instance is left in the region; or `--purge-orphaned-volumes` (unlisted) |
@@ -217,7 +263,10 @@ one of its instance names, one of its instance IPs, or its Civo cluster id. Pref
 matching was tried and is wrong in a way that matters — a load balancer called
 `adhar-mgmt-gateway` is indistinguishable from cluster `adhar` fronting a service
 called `mgmt-gateway`, so tearing down `adhar` would have deleted cluster
-`adhar-mgmt`'s load balancer and taken its traffic down with it.
+`adhar-mgmt`'s load balancer and taken its traffic down with it. The one name
+match is exact, not a prefix: `adhar-<cluster>-api`, the API load balancer
+Adhar itself creates — `adhar-adhar-api` can never be `adhar-mgmt`'s
+`adhar-adhar-mgmt-api`.
 
 ### Quota preflight
 
@@ -226,9 +275,11 @@ Civo's limits are per-account and modest by default, so `adhar up` reads them
 naming each exhausted limit: instances, CPU cores, RAM, disk and networks, each
 counted at `maxWorkers` — every node's ROOT disk counts against the disk quota, and
 on a compute cluster that is the limit reached first (a g3.2xlarge is 200 GB of a
-1000 GB account). The **load-balancer** quota is not checked: compute mode uses
-none, and on managed an exhausted one leaves the Gateway Service `Pending`, with
-no URL answering until a load balancer frees up. A token that cannot read the
+1000 GB account). The **load-balancer** quota is checked only for a highly
+available compute cluster, whose API load balancer is not optional (a re-run
+whose load balancer already exists needs none); a single-control-plane compute
+cluster uses none, and on managed an exhausted one leaves the Gateway Service
+`Pending`, with no URL answering until a load balancer frees up. A token that cannot read the
 quota logs a warning and proceeds.
 
 ## 4. What to watch on a first run
@@ -306,8 +357,9 @@ quota logs a warning and proceeds.
 
 ### 4.1 The edge in compute mode (host-network Gateway)
 
-Compute mode has no load balancer, so the Gateway is reachable on the nodes
-themselves. Three things inside Cilium have to agree, and the platform sets all
+Compute mode has no load balancer for the edge (a highly available control
+plane's API load balancer forwards 6443 only), so the Gateway is reachable on
+the nodes themselves. Three things inside Cilium have to agree, and the platform sets all
 three (`rewriteCiliumGatewayHostNetwork`) — the first attempt set only the first
 and produced a Gateway that reported `Programmed` while nothing listened on 443:
 

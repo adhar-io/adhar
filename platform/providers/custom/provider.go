@@ -96,6 +96,14 @@ func configFromMap(m map[string]interface{}) *Config {
 		MasterIPs: toStringSlice(get("masterIPs")),
 		WorkerIPs: toStringSlice(get("workerIPs")),
 		NodeIPs:   toStringSlice(get("nodeIPs")),
+
+		EdgeAddresses: toStringSlice(get("edgeAddresses")),
+	}
+	if ep, ok := get("controlPlaneEndpoint").(string); ok {
+		cfg.ControlPlaneEndpoint = ep
+	}
+	if name, ok := get("clusterName").(string); ok {
+		cfg.ClusterName = strings.TrimSpace(name)
 	}
 	if user, ok := get("sshUser").(string); ok {
 		cfg.SSHUser = user
@@ -186,13 +194,16 @@ func toStringSlice(v interface{}) []string {
 type Provider struct {
 	config *Config
 	signer ssh.Signer // lazily loaded from Config.SSHKeyPath
+
+	// runner replaces SSH in tests; nil in production.
+	runner func(ip, command string, timeout time.Duration) (string, error)
 }
 
 // Config holds Custom provider configuration. The hosts already exist and are
 // reachable over SSH on port 22 with the user's own private key; adhar never
 // provisions or deletes them.
 type Config struct {
-	MasterIPs  []string `json:"masterIPs"`  // Control-plane host IPs; exactly one is supported
+	MasterIPs  []string `json:"masterIPs"`  // Control-plane host IPs: one, or an odd number behind controlPlaneEndpoint
 	WorkerIPs  []string `json:"workerIPs"`  // Worker host IPs
 	SSHUser    string   `json:"sshUser"`    // SSH user (root, or a user with passwordless sudo); legacy key: "username"
 	SSHKeyPath string   `json:"sshKeyPath"` // Path to the user's passphrase-less SSH private key
@@ -201,6 +212,25 @@ type Config struct {
 	// NodeIPs is the legacy host list: the first entry is the master and the
 	// rest are workers. Used only when MasterIPs is empty.
 	NodeIPs []string `json:"nodeIPs"`
+
+	// ControlPlaneEndpoint is the address (IP or DNS name, optionally :6443)
+	// of the operator's TCP load balancer or virtual IP in front of every
+	// host in masterIPs. Required with more than one; with it the control
+	// plane is initialised behind it (control_plane_ha.go).
+	ControlPlaneEndpoint string `json:"controlPlaneEndpoint,omitempty"`
+
+	// EdgeAddresses are the PUBLIC addresses DNS should point the platform
+	// hostnames at, when they are not the host addresses above — hosts behind
+	// a NAT (a cloud's floating IPs, an office router) or behind the
+	// operator's own load balancer. Empty: the host addresses.
+	EdgeAddresses []string `json:"edgeAddresses"`
+
+	// ClusterName selects the cluster's OWN SSH key (see clusterKeySigner)
+	// when sshKeyPath cannot be read — which is always the case inside the
+	// cluster, where the adhar-controlplane autoscaler runs: the operator's key
+	// path names a file on their machine. The autoscaler sets it; an operator
+	// never needs to.
+	ClusterName string `json:"clusterName,omitempty"`
 }
 
 // NewProvider creates a new Custom provider instance
@@ -218,8 +248,13 @@ func NewProvider(config *Config) (*Provider, error) {
 	if len(config.MasterIPs) == 0 {
 		return nil, fmt.Errorf("at least one control-plane host IP is required (masterIPs)")
 	}
-	if len(config.MasterIPs) > 1 {
-		return nil, fmt.Errorf("exactly one control-plane host is supported; HA control planes require a load balancer and stacked etcd and are not implemented yet")
+	endpoint, err := parseControlPlaneEndpoint(config.ControlPlaneEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	config.ControlPlaneEndpoint = endpoint
+	if err := validateControlPlanes(config); err != nil {
+		return nil, err
 	}
 	if config.SSHUser == "" {
 		return nil, fmt.Errorf("SSH user is required (sshUser)")
@@ -253,23 +288,39 @@ func (p *Provider) Region() string {
 	return "on-premises"
 }
 
-// masterIP returns the (single) control-plane host IP.
+// masterIP returns the first control-plane host IP: the only one, or the one
+// a highly available control plane was initialised on.
 func (p *Provider) masterIP() string {
 	return p.config.MasterIPs[0]
 }
 
-// allIPs returns the master followed by all workers.
+// allIPs returns every control plane followed by every worker.
 func (p *Provider) allIPs() []string {
-	return append([]string{p.masterIP()}, p.config.WorkerIPs...)
+	return append(append([]string{}, p.config.MasterIPs...), p.config.WorkerIPs...)
 }
 
-// sshSigner loads (once) the user's private key configured via sshKeyPath.
+// sshSigner loads (once) the user's private key configured via sshKeyPath or,
+// where that file does not exist, the cluster's own key.
+//
+// The operator's key lives on the operator's machine. The node autoscaler runs
+// INSIDE the cluster, where that path names nothing, so until 2026-12-15 every
+// scaling decision it took on a bring-your-own cluster failed at this read and
+// the hosts listed in workerIPs could only ever be joined from a laptop. The
+// cluster key (clusterKeySigner) is authorised on every host at creation and
+// mirrored into the cluster by `adhar up` (Secret adhar-cluster-ssh), which the
+// autoscaler materialises under the cluster's state directory.
 func (p *Provider) sshSigner() (ssh.Signer, error) {
 	if p.signer != nil {
 		return p.signer, nil
 	}
 	data, err := os.ReadFile(p.config.SSHKeyPath)
 	if err != nil {
+		if os.IsNotExist(err) && p.config.ClusterName != "" {
+			if signer, cerr := clusterKeySigner(p.config.ClusterName); cerr == nil {
+				p.signer = signer
+				return signer, nil
+			}
+		}
 		return nil, fmt.Errorf("failed to read SSH private key %s: %w", p.config.SSHKeyPath, err)
 	}
 	signer, err := ssh.ParsePrivateKey(data)
@@ -283,9 +334,80 @@ func (p *Provider) sshSigner() (ssh.Signer, error) {
 	return signer, nil
 }
 
+// clusterKeySigner reads the cluster's own SSH key from its state directory
+// WITHOUT generating one: a key nobody authorised opens nothing, and generating
+// it here would hide that behind an authentication failure on every host.
+func clusterKeySigner(clusterName string) (ssh.Signer, error) {
+	dir, err := provider.ClusterStateDir(clusterName)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "id_ed25519"))
+	if err != nil {
+		return nil, err
+	}
+	return ssh.ParsePrivateKey(data)
+}
+
+// authorizeClusterKey adds the cluster's own public key to the SSH user's
+// authorized_keys on a host, once. It runs with the operator's key, so a host
+// is only ever opened to the cluster by someone who could already reach it,
+// and only the hosts of this cluster are: the key is generated per cluster.
+func (p *Provider) authorizeClusterKey(ip, publicKey string) error {
+	script, err := authorizedKeysScript(true, userHome(p.config.SSHUser), p.config.SSHUser, publicKey)
+	if err != nil {
+		return fmt.Errorf("on %s: %w", ip, err)
+	}
+	if out, err := p.run(ip, script, time.Minute); err != nil {
+		return fmt.Errorf("authorising the cluster key on %s: %w (output: %s)", ip, err, provider.LastLines(out, 5))
+	}
+	return nil
+}
+
+// revokeClusterKey removes the cluster's public key from the SSH user's
+// authorized_keys on a host, leaving every other line as it was.
+func (p *Provider) revokeClusterKey(ip, publicKey string) error {
+	script, err := authorizedKeysScript(false, userHome(p.config.SSHUser), p.config.SSHUser, publicKey)
+	if err != nil {
+		return fmt.Errorf("on %s: %w", ip, err)
+	}
+	if out, err := p.run(ip, script, time.Minute); err != nil {
+		return fmt.Errorf("revoking the cluster key on %s: %w (output: %s)", ip, err, provider.LastLines(out, 5))
+	}
+	return nil
+}
+
+// userHome is the shell expression for an account's home directory on a host.
+func userHome(user string) string {
+	return fmt.Sprintf("$(getent passwd %s | cut -d: -f6)", user)
+}
+
+// authorizedKeysScript adds (add=true) or removes one public key line in
+// <home>/.ssh/authorized_keys, leaving every other line as it was. Adding is
+// idempotent; owner, when set, keeps the file and directory the account's
+// (the script runs under sudo). The key is refused before it reaches a shell
+// command unless it is a single line with no quote.
+func authorizedKeysScript(add bool, home, owner, publicKey string) (string, error) {
+	key := strings.TrimSpace(publicKey)
+	if key == "" || strings.ContainsAny(key, "'\n") {
+		return "", fmt.Errorf("refusing a malformed cluster key")
+	}
+	chown := ""
+	if owner != "" {
+		chown = fmt.Sprintf(` && chown %[1]s "$h/.ssh" "$f"`, owner)
+	}
+	if add {
+		return fmt.Sprintf(`h=%[1]s && [ -n "$h" ] && f="$h/.ssh/authorized_keys" && mkdir -p "$h/.ssh" && chmod 700 "$h/.ssh" && touch "$f" && chmod 600 "$f"%[3]s && { grep -qxF '%[2]s' "$f" || echo '%[2]s' >> "$f"; }`, home, key, chown), nil
+	}
+	return fmt.Sprintf(`h=%[1]s && f="$h/.ssh/authorized_keys" && [ -f "$f" ] || exit 0; grep -vxF '%[2]s' "$f" > "$f.adhar"; cat "$f.adhar" > "$f" && rm -f "$f.adhar"`, home, key), nil
+}
+
 // run executes a command on a host via the shared SSH helper (which wraps the
 // command in sudo when the user is not root).
 func (p *Provider) run(ip, command string, timeout time.Duration) (string, error) {
+	if p.runner != nil {
+		return p.runner(ip, command, timeout)
+	}
 	signer, err := p.sshSigner()
 	if err != nil {
 		return "", err
@@ -345,8 +467,8 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	if spec.Provider != "custom" {
 		return nil, fmt.Errorf("provider mismatch: expected custom, got %s", spec.Provider)
 	}
-	if spec.ControlPlane.Replicas > 1 || spec.ControlPlane.HighAvailability {
-		return nil, fmt.Errorf("the custom provider currently supports a single control-plane node; HA control planes require a load balancer and stacked etcd and are not implemented yet")
+	if err := p.checkSpecControlPlanes(spec); err != nil {
+		return nil, err
 	}
 
 	signer, err := p.sshSigner()
@@ -355,23 +477,42 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	}
 
 	masterIP := p.masterIP()
-	log.Printf("Bootstrapping Kubernetes with kubeadm on user-supplied hosts: master %s, %d worker(s)", masterIP, len(p.config.WorkerIPs))
+	log.Printf("Bootstrapping Kubernetes with kubeadm on user-supplied hosts: %d control plane(s) from %s, %d worker(s)", len(p.config.MasterIPs), masterIP, len(p.config.WorkerIPs))
+
+	// The cluster's own key, authorised on every host, so the adhar-controlplane
+	// autoscaler can join and retire them without the operator's key.
+	_, clusterPub, err := provider.EnsureClusterSSHKey(spec.Name)
+	if err != nil {
+		return nil, err
+	}
 
 	k8sMinor := provider.K8sMinorFromVersion(spec.Version)
 	for _, ip := range p.allIPs() {
 		log.Printf("Preparing host %s (containerd + kubeadm %s)", ip, k8sMinor)
+		if err := p.authorizeClusterKey(ip, clusterPub); err != nil {
+			return nil, err
+		}
 		if err := p.prepareHost(ip, k8sMinor); err != nil {
 			return nil, err
 		}
 	}
 
-	// Node names are decided from what the control plane already lists: a fresh
-	// cluster (nothing to list yet) takes simple names, one built before them
-	// keeps its hostnames (hostNodeNames).
-	masterNode, _ := hostNodeNames(spec.Name, masterIP, nil, provider.KubeadmJoinedNodes(signer, p.config.SSHUser, masterIP))
-	joinCmd, err := provider.KubeadmInitMaster(signer, p.config.SSHUser, masterIP, masterIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, masterNode)
-	if err != nil {
-		return nil, err
+	var joinCmd string
+	if p.endpointMode() {
+		// Behind the operator's load balancer or virtual IP: every control
+		// plane initialised or joined, and the join command names the endpoint.
+		if joinCmd, err = p.bootstrapControlPlanes(ctx, signer, spec); err != nil {
+			return nil, err
+		}
+	} else {
+		// Node names are decided from what the control plane already lists: a
+		// fresh cluster (nothing to list yet) takes simple names, one built
+		// before them keeps its hostnames (hostNodeNames).
+		masterNode, _ := hostNodeNames(spec.Name, masterIP, nil, provider.KubeadmJoinedNodes(signer, p.config.SSHUser, masterIP))
+		joinCmd, err = provider.KubeadmInitMaster(signer, p.config.SSHUser, masterIP, masterIP, provider.PodCIDROrDefault(spec), spec.ControlPlane.APIServer.ExtraArgs, masterNode)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	joined := provider.KubeadmJoinedNodes(signer, p.config.SSHUser, masterIP)
@@ -407,13 +548,14 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		Region:    "on-premises",
 		Version:   k8sMinor,
 		Status:    types.ClusterStatusRunning,
-		Endpoint:  fmt.Sprintf("https://%s:6443", masterIP),
+		Endpoint:  p.apiEndpointURL(),
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 		Metadata: map[string]interface{}{
-			"mode":        "byo-kubeadm",
-			"masterIP":    masterIP,
-			"workerNodes": len(p.config.WorkerIPs),
+			"mode":          "byo-kubeadm",
+			"masterIP":      masterIP,
+			"controlPlanes": len(p.config.MasterIPs),
+			"workerNodes":   len(p.config.WorkerIPs),
 		},
 	}
 
@@ -429,13 +571,25 @@ func (p *Provider) DeleteCluster(ctx context.Context, clusterID string) error {
 	log.Printf("Removing Kubernetes from the hosts of cluster %q (the machines themselves are kept)", name)
 
 	resetCmd := "kubeadm reset -f && rm -rf /etc/cni/net.d && rm -f " + clusterNameMarker
-	// Workers first, master last, so the control plane can still answer while
-	// workers leave.
-	hosts := append(append([]string{}, p.config.WorkerIPs...), p.masterIP())
+	// Workers first, the first control plane last, so the control plane can
+	// still answer while the others leave.
+	hosts := p.teardownOrder()
+	// The cluster's own key was mirrored into the cluster; with the cluster
+	// gone it must stop opening the hosts. Read before the loop: revoking it
+	// is the last thing done on each host.
+	clusterKey, keyErr := clusterKeySigner(name)
 	for _, ip := range hosts {
 		if out, err := p.run(ip, resetCmd, 10*time.Minute); err != nil {
 			log.Printf("Warning: kubeadm reset on host %s failed: %v (%s)", ip, err, provider.LastLines(out, 5))
 		}
+		if keyErr == nil {
+			if err := p.revokeClusterKey(ip, string(ssh.MarshalAuthorizedKey(clusterKey.PublicKey()))); err != nil {
+				log.Printf("Warning: %v", err)
+			}
+		}
+	}
+	if keyErr != nil {
+		log.Printf("Warning: the cluster's SSH key is not on this machine (%v); its line stays in %s's authorized_keys on the hosts — remove the one commented \"adhar cluster %s\"", keyErr, p.config.SSHUser, name)
 	}
 
 	log.Printf("Cluster %q removed from hosts", name)
@@ -475,7 +629,7 @@ func (p *Provider) GetCluster(ctx context.Context, clusterID string) (*types.Clu
 		Region:    "on-premises",
 		Version:   version,
 		Status:    types.ClusterStatusRunning,
-		Endpoint:  fmt.Sprintf("https://%s:6443", masterIP),
+		Endpoint:  p.apiEndpointURL(),
 		UpdatedAt: time.Now(),
 		Metadata: map[string]interface{}{
 			"mode":       "byo-kubeadm",
@@ -523,14 +677,15 @@ func (p *Provider) ListClusters(ctx context.Context) ([]*types.Cluster, error) {
 	return []*types.Cluster{cluster}, nil
 }
 
-// GetKubeconfig fetches the admin kubeconfig from the control-plane host and
-// rewrites loopback endpoints to the master IP.
+// GetKubeconfig fetches the admin kubeconfig from a control-plane host (the
+// first that answers) and rewrites loopback endpoints to its IP. Behind a
+// controlPlaneEndpoint it already names the endpoint.
 func (p *Provider) GetKubeconfig(ctx context.Context, clusterID string) (string, error) {
 	signer, err := p.sshSigner()
 	if err != nil {
 		return "", err
 	}
-	return provider.FetchAdminKubeconfig(signer, p.config.SSHUser, p.masterIP())
+	return p.adminKubeconfig(signer)
 }
 
 // AddNodeGroup is not supported: the hosts are user-supplied.
@@ -582,6 +737,13 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 			}
 		} else if err := p.prepareHost(ip, ""); err != nil {
 			return err
+		}
+		// A host added to workerIPs after creation has never seen the cluster
+		// key; open it to the cluster while whoever is joining it can reach it.
+		if key, err := clusterKeySigner(extractClusterName(clusterID)); err == nil {
+			if err := p.authorizeClusterKey(ip, string(ssh.MarshalAuthorizedKey(key.PublicKey()))); err != nil {
+				return err
+			}
 		}
 		log.Printf("Joining host %s to cluster %s", ip, clusterID)
 		if err := provider.KubeadmJoinWorker(signer, p.config.SSHUser, ip, joinCmd, workerNodes[ip]); err != nil {
@@ -689,8 +851,9 @@ func (p *Provider) GetStorage(ctx context.Context, storageID string) (*types.Sto
 	return nil, fmt.Errorf("not supported for the custom provider: storage for user-supplied hosts is managed by the user")
 }
 
-// UpgradeCluster performs an in-place kubeadm upgrade: control plane first,
-// then every worker.
+// UpgradeCluster performs an in-place kubeadm upgrade: the first control
+// plane (`kubeadm upgrade apply`), every other control plane one at a time
+// (`kubeadm upgrade node`), then every worker.
 func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version string) error {
 	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if strings.Count(v, ".") < 2 {
@@ -702,12 +865,15 @@ func (p *Provider) UpgradeCluster(ctx context.Context, clusterID string, version
 		return err
 	}
 	log.Printf("Upgrading cluster %s to %s via kubeadm", extractClusterName(clusterID), version)
-	if err := provider.KubeadmUpgradeCluster(ctx, signer, p.config.SSHUser, p.masterIP(), p.config.WorkerIPs, version); err != nil {
+	if err := kubeadmUpgradeCluster(ctx, signer, p.config.SSHUser, p.masterIP(), p.config.WorkerIPs, version, p.config.MasterIPs[1:]...); err != nil {
 		return fmt.Errorf("kubeadm upgrade failed: %w", err)
 	}
 	log.Printf("Successfully upgraded cluster %s to %s", extractClusterName(clusterID), version)
 	return nil
 }
+
+// kubeadmUpgradeCluster is provider.KubeadmUpgradeCluster (a variable for tests).
+var kubeadmUpgradeCluster = provider.KubeadmUpgradeCluster
 
 // BackupCluster is not implemented for bring-your-own hosts.
 func (p *Provider) BackupCluster(ctx context.Context, clusterID string) (*types.Backup, error) {
@@ -815,9 +981,13 @@ func extractClusterName(clusterID string) string {
 //
 // Every host is returned, control plane included: the Envoy DaemonSet runs on
 // each node, so each address answers. If the machines sit behind a NAT or a
-// load balancer of your own, point DNS at that instead — these are the
-// addresses adhar can see.
+// load balancer of your own, set edgeAddresses to the addresses the internet
+// reaches them on: a private host address in a public zone is a record that
+// resolves and never connects (external-dns refuses RFC 1918 targets anyway).
 func (p *Provider) GatewayAddresses(_ context.Context, _ string) ([]string, error) {
+	if len(p.config.EdgeAddresses) > 0 {
+		return append([]string{}, p.config.EdgeAddresses...), nil
+	}
 	addresses := append([]string{}, p.config.MasterIPs...)
 	addresses = append(addresses, p.config.WorkerIPs...)
 	if len(addresses) == 0 {
@@ -828,3 +998,41 @@ func (p *Provider) GatewayAddresses(_ context.Context, _ string) ([]string, erro
 	}
 	return addresses, nil
 }
+
+// CompleteExistingCluster runs on every `adhar up` that finds the cluster
+// already built, where CreateCluster does not run. It authorises the cluster's
+// own SSH key on the listed hosts, so a cluster created before the key existed
+// — or a host whose authorized_keys was rewritten — becomes reachable for the
+// node autoscaler on the next `adhar up` (live, Civo hosts, 2026-12-15: the
+// re-run skipped creation and the key was never authorised). An unreachable
+// host is reported, not fatal: the platform is up either way, and only scaling
+// to that host needs the key.
+func (p *Provider) CompleteExistingCluster(ctx context.Context, spec *types.ClusterSpec, cluster *types.Cluster) error {
+	name := ""
+	if cluster != nil {
+		name = cluster.Name
+	}
+	if name == "" && spec != nil {
+		name = spec.Name
+	}
+	if !clusterNameRe.MatchString(name) {
+		return fmt.Errorf("cluster name %q is not a DNS label; cannot key its SSH identity", name)
+	}
+	_, pub, err := provider.EnsureClusterSSHKey(name)
+	if err != nil {
+		return err
+	}
+	var unreachable []string
+	for _, ip := range p.allIPs() {
+		if err := p.authorizeClusterKey(ip, pub); err != nil {
+			log.Printf("Warning: %v", err)
+			unreachable = append(unreachable, ip)
+		}
+	}
+	if len(unreachable) > 0 {
+		log.Printf("Warning: the cluster's SSH key is not authorised on %s; the node autoscaler cannot join or retire them until a later `adhar up` reaches them", strings.Join(unreachable, ", "))
+	}
+	return nil
+}
+
+var _ provider.ExistingClusterCompleter = (*Provider)(nil)

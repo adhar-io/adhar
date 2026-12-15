@@ -30,6 +30,8 @@
 #   • capability = the smaller of the team's adhar-tenant-quotas allowance and the
 #     root queue's capability (the batch ceiling), per axis; an axis the
 #     allowance omits or sets to 0 is the ceiling's, as the quota webhook reads it.
+#     The descriptor's ceilingCPU/ceilingMemory caps the live root's when smaller,
+#     so a lowered ceiling lands leaves-first (Volcano refuses the other order).
 #   • only prod declares `deserved` (the descriptor's prodDeservedCPU/Memory,
 #     4500m / 7Gi — design D17's floor — when it names none, never above the
 #     leaf's capability) and is not
@@ -282,6 +284,7 @@ spec:
             {{-       $cv := get $ceiling $axis -}}
             {{-       $_ := set $inputs (printf "ceiling-%s" $axis) (ternary (printf "%f" $cv) (toString $cv) (kindIs "float64" $cv)) -}}
             {{-       $_ := set $inputs (printf "deserved-%s" $axis) (toString (get $deserved $axis)) -}}
+            {{-       $_ := set $inputs (printf "target-%s" $axis) (toString (get $desc (get (dict "cpu" "ceilingCPU" "memory" "ceilingMemory") $axis) | default "")) -}}
             {{-     end -}}
             {{- /* value = mantissa × 10^exp × 2^bin, the mantissa held to 18 digits; one
                    step per iteration: ×2 while bin remains (dividing out a pending 10
@@ -329,6 +332,26 @@ spec:
             {{-       end -}}
             {{-       $_ := set $milli $k $val -}}
             {{-     end -}}
+            {{- /* The descriptor's ceiling (ceilingCPU/ceilingMemory — what the seed
+                   rendered the root queue with) caps the live root's when it is SMALLER.
+                   Volcano refuses to shrink a parent below any child, so with the leaves
+                   copying only the live root a lowered ceiling could never land: the root
+                   waited for its leaves and the leaves for the root, and the volcano
+                   element sat in ComparisonError (BYO, 2026-12-15). Taking the smaller,
+                   the leaves shrink first and the root follows on Argo CD's next sync. A
+                   RAISED ceiling still waits for the live root, which Volcano would
+                   otherwise refuse the leaves above. An absent or unreadable target is
+                   ignored. TestTeamQueuesFollowALoweredCeiling. */ -}}
+            {{-     $effective := dict -}}
+            {{-     range $k, $v := $ceiling }}{{ $_ := set $effective $k $v }}{{ end -}}
+            {{-     range $axis := list "cpu" "memory" -}}
+            {{-       $tm := get $milli (printf "target-%s" $axis) -}}
+            {{-       if and (gt $tm 0) (or (not (hasKey $effective $axis)) (lt $tm (get $milli (printf "ceiling-%s" $axis)))) -}}
+            {{-         $_ := set $effective $axis (get $inputs (printf "target-%s" $axis)) -}}
+            {{-         $_ := set $milli (printf "ceiling-%s" $axis) $tm -}}
+            {{-       end -}}
+            {{-     end -}}
+            {{-     $ceiling = $effective -}}
             {{-     $capability := dict -}}
             {{-     range $k, $v := $ceiling }}{{ $_ := set $capability $k $v }}{{ end -}}
             {{-     $prodDeserved := dict -}}

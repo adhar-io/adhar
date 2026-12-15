@@ -1174,7 +1174,7 @@ func DeclaredSpec(bj *unstructured.Unstructured) string {
 // (ADHAR_E2E_SKIP_UP) it is not the suite's to break.
 func RemovalUnsafe(element string, pointedAt bool) string {
 	if element == "volcano" && pointedAt {
-		return "A2.10 would switch off `volcano`, the whole engine: on a cluster this suite did not create, its cascade deletion wedges on the root Queue's child queues and takes the dashboard and the descriptor with it. Ship the descriptor in `adhar-batch-volcano` (FU-13), or run A2.10 with `make e2e-batch-volcano` on a cluster the suite creates"
+		return "A2.10 would switch off `volcano`, the whole engine: on a cluster this suite did not create, its cascade deletion wedges on the root Queue's child queues and takes the dashboard and the descriptor with it. This cluster's descriptor predates FU-13 (it ships in `adhar-batch-volcano` since 2026-12-15): `adhar upgrade` it, or run A2.10 with `make e2e-batch-volcano` on a cluster the suite creates"
 	}
 	return ""
 }

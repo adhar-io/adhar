@@ -1,0 +1,929 @@
+{
+  "crd": "clusters.eks.aws.m.upbound.io",
+  "group": "eks.aws.m.upbound.io",
+  "kind": "Cluster",
+  "spec": {
+    "properties": {
+      "forProvider": {
+        "properties": {
+          "accessConfig": {
+            "properties": {
+              "authenticationMode": {
+                "type": "string"
+              },
+              "bootstrapClusterCreatorAdminPermissions": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "bootstrapSelfManagedAddons": {
+            "type": "boolean"
+          },
+          "computeConfig": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "nodePools": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              },
+              "nodeRoleArn": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "enabledClusterLogTypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-kubernetes-list-type": "set"
+          },
+          "encryptionConfig": {
+            "properties": {
+              "provider": {
+                "properties": {
+                  "keyArn": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "resources": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              }
+            },
+            "type": "object"
+          },
+          "forceUpdateVersion": {
+            "type": "boolean"
+          },
+          "kubernetesNetworkConfig": {
+            "properties": {
+              "elasticLoadBalancing": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "ipFamily": {
+                "type": "string"
+              },
+              "serviceIpv4Cidr": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "outpostConfig": {
+            "properties": {
+              "controlPlaneInstanceType": {
+                "type": "string"
+              },
+              "controlPlanePlacement": {
+                "properties": {
+                  "groupName": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "outpostArns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              }
+            },
+            "type": "object"
+          },
+          "region": {
+            "type": "string"
+          },
+          "remoteNetworkConfig": {
+            "properties": {
+              "remoteNodeNetworks": {
+                "properties": {
+                  "cidrs": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  }
+                },
+                "type": "object"
+              },
+              "remotePodNetworks": {
+                "properties": {
+                  "cidrs": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "roleArn": {
+            "type": "string"
+          },
+          "roleArnRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "roleArnSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "storageConfig": {
+            "properties": {
+              "blockStorage": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          },
+          "upgradePolicy": {
+            "properties": {
+              "supportType": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "version": {
+            "type": "string"
+          },
+          "vpcConfig": {
+            "properties": {
+              "endpointPrivateAccess": {
+                "type": "boolean"
+              },
+              "endpointPublicAccess": {
+                "type": "boolean"
+              },
+              "publicAccessCidrs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              },
+              "securityGroupIdRefs": {
+                "items": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "type": "string"
+                    },
+                    "policy": {
+                      "properties": {
+                        "resolution": {
+                          "default": "Required",
+                          "enum": [
+                            "Required",
+                            "Optional"
+                          ],
+                          "type": "string"
+                        },
+                        "resolve": {
+                          "enum": [
+                            "Always",
+                            "IfNotPresent"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "securityGroupIdSelector": {
+                "properties": {
+                  "matchControllerRef": {
+                    "type": "boolean"
+                  },
+                  "matchLabels": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "securityGroupIds": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              },
+              "subnetIdRefs": {
+                "items": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "type": "string"
+                    },
+                    "policy": {
+                      "properties": {
+                        "resolution": {
+                          "default": "Required",
+                          "enum": [
+                            "Required",
+                            "Optional"
+                          ],
+                          "type": "string"
+                        },
+                        "resolve": {
+                          "enum": [
+                            "Always",
+                            "IfNotPresent"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "subnetIdSelector": {
+                "properties": {
+                  "matchControllerRef": {
+                    "type": "boolean"
+                  },
+                  "matchLabels": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "subnetIds": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              }
+            },
+            "type": "object"
+          },
+          "zonalShiftConfig": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "region"
+        ],
+        "type": "object"
+      },
+      "initProvider": {
+        "properties": {
+          "accessConfig": {
+            "properties": {
+              "authenticationMode": {
+                "type": "string"
+              },
+              "bootstrapClusterCreatorAdminPermissions": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "bootstrapSelfManagedAddons": {
+            "type": "boolean"
+          },
+          "computeConfig": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "nodePools": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              },
+              "nodeRoleArn": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "enabledClusterLogTypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-kubernetes-list-type": "set"
+          },
+          "encryptionConfig": {
+            "properties": {
+              "provider": {
+                "properties": {
+                  "keyArn": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "resources": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              }
+            },
+            "type": "object"
+          },
+          "forceUpdateVersion": {
+            "type": "boolean"
+          },
+          "kubernetesNetworkConfig": {
+            "properties": {
+              "elasticLoadBalancing": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "ipFamily": {
+                "type": "string"
+              },
+              "serviceIpv4Cidr": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "outpostConfig": {
+            "properties": {
+              "controlPlaneInstanceType": {
+                "type": "string"
+              },
+              "controlPlanePlacement": {
+                "properties": {
+                  "groupName": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "outpostArns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              }
+            },
+            "type": "object"
+          },
+          "remoteNetworkConfig": {
+            "properties": {
+              "remoteNodeNetworks": {
+                "properties": {
+                  "cidrs": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  }
+                },
+                "type": "object"
+              },
+              "remotePodNetworks": {
+                "properties": {
+                  "cidrs": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "roleArn": {
+            "type": "string"
+          },
+          "roleArnRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "roleArnSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "storageConfig": {
+            "properties": {
+              "blockStorage": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "x-kubernetes-map-type": "granular"
+          },
+          "upgradePolicy": {
+            "properties": {
+              "supportType": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "version": {
+            "type": "string"
+          },
+          "vpcConfig": {
+            "properties": {
+              "endpointPrivateAccess": {
+                "type": "boolean"
+              },
+              "endpointPublicAccess": {
+                "type": "boolean"
+              },
+              "publicAccessCidrs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              },
+              "securityGroupIdRefs": {
+                "items": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "type": "string"
+                    },
+                    "policy": {
+                      "properties": {
+                        "resolution": {
+                          "default": "Required",
+                          "enum": [
+                            "Required",
+                            "Optional"
+                          ],
+                          "type": "string"
+                        },
+                        "resolve": {
+                          "enum": [
+                            "Always",
+                            "IfNotPresent"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "securityGroupIdSelector": {
+                "properties": {
+                  "matchControllerRef": {
+                    "type": "boolean"
+                  },
+                  "matchLabels": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "securityGroupIds": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              },
+              "subnetIdRefs": {
+                "items": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "type": "string"
+                    },
+                    "policy": {
+                      "properties": {
+                        "resolution": {
+                          "default": "Required",
+                          "enum": [
+                            "Required",
+                            "Optional"
+                          ],
+                          "type": "string"
+                        },
+                        "resolve": {
+                          "enum": [
+                            "Always",
+                            "IfNotPresent"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "subnetIdSelector": {
+                "properties": {
+                  "matchControllerRef": {
+                    "type": "boolean"
+                  },
+                  "matchLabels": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "subnetIds": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "x-kubernetes-list-type": "set"
+              }
+            },
+            "type": "object"
+          },
+          "zonalShiftConfig": {
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "managementPolicies": {
+        "default": [
+          "*"
+        ],
+        "items": {
+          "enum": [
+            "Observe",
+            "Create",
+            "Update",
+            "Delete",
+            "LateInitialize",
+            "*"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "providerConfigRef": {
+        "default": {
+          "kind": "ClusterProviderConfig",
+          "name": "default"
+        },
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "writeConnectionSecretToRef": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "forProvider"
+    ],
+    "type": "object"
+  },
+  "version": "v1beta1"
+}

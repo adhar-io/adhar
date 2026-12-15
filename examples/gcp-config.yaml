@@ -28,7 +28,9 @@ globalSettings:
   defaultHost: cloud.example.com       # a DNS zone that already exists and is delegated
   defaultHttpPort: 80
   defaultHttpsPort: 443                 # 443 behind the cloud load balancer
-  enableHAMode: false                  # true: 2x Argo CD, 3x redis-ha, 2 CNPG instances, PDBs (~1 CPU / 2 GiB more)
+  enableHAMode: false                  # true: 2x Argo CD, 3x redis-ha, 2 CNPG instances, PDBs (~1 CPU / 2 GiB more),
+                                       # and in compute mode 3 control planes behind an API load balancer
+                                       # (clusterConfig controlPlaneReplicas: "1" keeps one; 3/5/7 sets the count)
   email: "admin@example.com"           # Let's Encrypt (ACME) account
   dnsProvider: gcp                    # DNS for external-dns + the DNS-01 solver; `none` = self-signed TLS
 

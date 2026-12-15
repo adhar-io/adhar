@@ -35,17 +35,20 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kfake "k8s.io/client-go/kubernetes/fake"
-	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 )
 
 var testNow = time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
 
-// fakeArgo records what reached "argo-server".
+// decisionSent is one decision the CLI asked the console's gate for.
+type decisionSent struct{ ns, name, node, decision, comment string }
+
+// fakeArgo stands in for the console's gate (workflows.ArgoGate) and records
+// what reached it. err is its answer to every action.
 type fakeArgo struct {
 	retries   []workflows.RetryOptions
 	resubmits []map[string]string
-	decisions []workflows.Decision
+	decisions []decisionSent
 	archive   []unstructured.Unstructured
 	queries   []workflows.ArchiveQuery
 	// archiveCalls records archive retry/resubmit as "<verb> <ns>/<uid>…".
@@ -53,19 +56,28 @@ type fakeArgo struct {
 	err          error
 }
 
-func (f *fakeArgo) Retry(_ context.Context, ns, name string, o workflows.RetryOptions) (*unstructured.Unstructured, error) {
+func (f *fakeArgo) Retry(_ context.Context, ns, name string, o workflows.RetryOptions) (*workflows.GateRun, error) {
 	f.retries = append(f.retries, o)
-	return run(name, ns, "Running", nil, nil), f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &workflows.GateRun{Name: name, Namespace: ns, Phase: "Running"}, nil
 }
 
-func (f *fakeArgo) ResubmitMemoized(_ context.Context, ns, name string, p map[string]string) (*unstructured.Unstructured, error) {
+func (f *fakeArgo) ResubmitMemoized(_ context.Context, ns, name string, p map[string]string) (*workflows.GateRun, error) {
 	f.resubmits = append(f.resubmits, p)
-	return run(name+"-memo", ns, "Pending", nil, nil), f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &workflows.GateRun{Name: name + "-memo", Namespace: ns, Phase: "Pending"}, nil
 }
 
-func (f *fakeArgo) Decide(_ context.Context, ns, name string, d workflows.Decision) (*unstructured.Unstructured, error) {
-	f.decisions = append(f.decisions, d)
-	return run(name, ns, "Running", nil, nil), f.err
+func (f *fakeArgo) Decide(_ context.Context, ns, name, node, decision, comment string) (*workflows.GateDecision, error) {
+	f.decisions = append(f.decisions, decisionSent{ns, name, node, decision, comment})
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &workflows.GateDecision{Decision: decision, Approver: "carol", NodeID: node}, nil
 }
 
 func (f *fakeArgo) ArchiveList(_ context.Context, q workflows.ArchiveQuery) ([]unstructured.Unstructured, string, error) {
@@ -73,24 +85,24 @@ func (f *fakeArgo) ArchiveList(_ context.Context, q workflows.ArchiveQuery) ([]u
 	return f.archive, "", f.err
 }
 
-func (f *fakeArgo) ArchiveRetry(ctx context.Context, ns, uid string, o workflows.RetryOptions) (*unstructured.Unstructured, error) {
+func (f *fakeArgo) ArchiveRetry(ctx context.Context, ns, uid string, o workflows.RetryOptions) (*workflows.GateRun, error) {
 	wf, err := f.ArchiveGet(ctx, ns, uid)
 	if err != nil {
 		return nil, err
 	}
 	f.archiveCalls = append(f.archiveCalls, "retry "+ns+"/"+uid)
 	f.retries = append(f.retries, o)
-	return run(wf.GetName(), ns, "Running", nil, nil), f.err
+	return &workflows.GateRun{Name: wf.GetName(), Namespace: ns, Phase: "Running"}, f.err
 }
 
-func (f *fakeArgo) ArchiveResubmit(ctx context.Context, ns, uid string, memoized bool, p map[string]string) (*unstructured.Unstructured, error) {
+func (f *fakeArgo) ArchiveResubmit(ctx context.Context, ns, uid string, memoized bool, p map[string]string) (*workflows.GateRun, error) {
 	wf, err := f.ArchiveGet(ctx, ns, uid)
 	if err != nil {
 		return nil, err
 	}
 	f.archiveCalls = append(f.archiveCalls, fmt.Sprintf("resubmit %s/%s memoized=%v", ns, uid, memoized))
 	f.resubmits = append(f.resubmits, p)
-	return run(wf.GetName()+"-again", ns, "Pending", nil, nil), f.err
+	return &workflows.GateRun{Name: wf.GetName() + "-again", Namespace: ns, Phase: "Pending"}, f.err
 }
 
 func (f *fakeArgo) ArchiveGet(_ context.Context, ns, uid string) (*unstructured.Unstructured, error) {
@@ -99,7 +111,7 @@ func (f *fakeArgo) ArchiveGet(_ context.Context, ns, uid string) (*unstructured.
 			return &f.archive[i], nil
 		}
 	}
-	return nil, &workflows.APIError{Status: http.StatusNotFound, Message: "no archived run"}
+	return nil, &workflows.GateError{Status: http.StatusNotFound, Code: "not_found", Detail: "no archived run"}
 }
 
 func run(name, ns, phase string, labels map[string]interface{}, nodes map[string]interface{}) *unstructured.Unstructured {
@@ -418,32 +430,29 @@ func TestControlsPatchTheRunAndGuardTerminate(t *testing.T) {
 // approve signs the decision with the identity the API server reports,
 // applies the step's approvers and separation of duties, and sends set +
 // resume for exactly that node.
-func TestApproveAppliesTheApproverPolicyAndSignsAsTheCaller(t *testing.T) {
+func TestApproveAsksTheConsoleForTheDecision(t *testing.T) {
 	nodes := map[string]interface{}{"n1": waitingNode("n1", "approve", "decision", "approver")}
 	h := newHarness(t, "carol", []string{"oidc:release-managers"}, run("rel", "team", "Running", nil, nodes))
 	if err := h.execute(t, "approve", "team/rel", "--comment", "LGTM"); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.argo.decisions) != 1 {
-		t.Fatalf("decisions %v", h.argo.decisions)
+	if want := []decisionSent{{"team", "rel", "n1", "approve", "LGTM"}}; fmt.Sprint(h.argo.decisions) != fmt.Sprint(want) {
+		t.Errorf("decisions %v, want %v", h.argo.decisions, want)
 	}
-	d := h.argo.decisions[0]
-	if d.NodeFieldSelector != "id=n1" || d.Message != "Approved by carol via adhar CLI: LGTM" || d.OutputParameters != `{"approver":"carol","decision":"approve"}` {
-		t.Errorf("decision %+v", d)
+	if !strings.Contains(h.out.String(), "as carol") {
+		t.Errorf("the output must name who the console signed the decision as: %q", h.out.String())
 	}
 
-	// The submitter may not approve their own run.
+	// The approver rule is the console's: its refusal is the answer, and it is
+	// not a token problem (no exit 3).
 	self := newHarness(t, "alice", []string{"release-managers"}, run("rel", "team", "Running", nil, nodes))
-	if err := self.execute(t, "approve", "team/rel"); err == nil || !strings.Contains(err.Error(), "self-approval") {
+	self.argo.err = &workflows.GateError{Status: http.StatusForbidden, Code: "self_approval_forbidden", Detail: "You submitted this run, and its approval forbids self-approval. Ask another approver."}
+	err := self.execute(t, "approve", "team/rel")
+	if err == nil || !strings.Contains(err.Error(), "forbids self-approval") {
 		t.Errorf("self-approval: %v", err)
 	}
-	if len(self.argo.decisions) != 0 {
-		t.Error("a refused decision reached argo-server")
-	}
-	// Nor may someone outside the approvers.
-	other := newHarness(t, "dave", []string{"developers"}, run("rel", "team", "Running", nil, nodes))
-	if err := other.execute(t, "reject", "team/rel"); err == nil || !strings.Contains(err.Error(), "not an approver") {
-		t.Errorf("non-approver: %v", err)
+	if _, ok := helpers.ExitCodeOf(err); ok {
+		t.Errorf("a refusal of the decision is not exit 3: %v", err)
 	}
 	// Two waiting steps: --node is required, and resolves by display name.
 	two := map[string]interface{}{"n1": waitingNode("n1", "qa", "decision"), "n2": waitingNode("n2", "security", "decision")}
@@ -451,10 +460,13 @@ func TestApproveAppliesTheApproverPolicyAndSignsAsTheCaller(t *testing.T) {
 	if err := h2.execute(t, "reject", "team/rel"); err == nil || !strings.Contains(err.Error(), "--node") {
 		t.Errorf("ambiguous: %v", err)
 	}
+	if len(h2.argo.decisions) != 0 {
+		t.Error("an ambiguous decision reached the console")
+	}
 	if err := h2.execute(t, "reject", "team/rel", "--node", "security"); err != nil {
 		t.Fatal(err)
 	}
-	if d := h2.argo.decisions[0]; d.NodeFieldSelector != "id=n2" || d.OutputParameters != `{"decision":"reject"}` {
+	if d := h2.argo.decisions[0]; d.node != "n2" || d.decision != "reject" {
 		t.Errorf("reject %+v", d)
 	}
 }
@@ -462,7 +474,11 @@ func TestApproveAppliesTheApproverPolicyAndSignsAsTheCaller(t *testing.T) {
 // retry goes to argo-server only for a failed run; resubmit is a create as
 // the caller unless memoized.
 func TestRetryAndResubmitTakeTheRightPath(t *testing.T) {
-	h := newHarness(t, "bob", nil, tmpl("nightly", "team"), run("ok", "team", "Running", nil, nil), run("bad", "team", "Failed", map[string]interface{}{workflows.LabelWorkflowTemplate: "nightly", workflows.LabelPhase: "Failed"}, nil))
+	steps := map[string]interface{}{
+		"bad-b": map[string]interface{}{"id": "bad-b", "name": "bad.build", "displayName": "build", "templateName": "compile", "type": "Pod", "phase": "Succeeded"},
+		"bad-d": map[string]interface{}{"id": "bad-d", "name": "bad.deploy", "displayName": "deploy", "templateName": "deploy", "type": "Pod", "phase": "Failed"},
+	}
+	h := newHarness(t, "bob", nil, tmpl("nightly", "team"), run("ok", "team", "Running", nil, nil), run("bad", "team", "Failed", map[string]interface{}{workflows.LabelWorkflowTemplate: "nightly", workflows.LabelPhase: "Failed"}, steps))
 	if err := h.execute(t, "retry", "team/ok"); err == nil || !strings.Contains(err.Error(), "only a run that has ended") {
 		t.Errorf("retrying a running run: %v", err)
 	}
@@ -475,8 +491,12 @@ func TestRetryAndResubmitTakeTheRightPath(t *testing.T) {
 	if err := h.execute(t, "retry", "team/bad", "--restart-successful", "--node-field-selector", "templateName=deploy"); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.argo.retries) != 1 || !h.argo.retries[0].RestartSuccessful || h.argo.retries[0].NodeFieldSelector != "templateName=deploy" {
+	// The console retries a step by id: the selector is resolved against the run.
+	if len(h.argo.retries) != 1 || !h.argo.retries[0].RestartSuccessful || h.argo.retries[0].NodeFieldSelector != "id=bad-d" {
 		t.Errorf("retries %+v", h.argo.retries)
+	}
+	if err := h.execute(t, "retry", "team/bad", "--restart-successful", "--node-field-selector", "type=Pod"); err == nil || len(h.argo.retries) != 1 {
+		t.Errorf("a selector that does not name one step must be refused before the console: %v", err)
 	}
 
 	// The run's spec carries only the arguments it was given, so -p is
@@ -513,7 +533,10 @@ func TestRetryTakesWhatArgoServerRetries(t *testing.T) {
 	_ = unstructured.SetNestedField(terminated.Object, "Terminate", "spec", "shutdown")
 	suspended := run("paused", "team", "Running", nil, nil)
 	_ = unstructured.SetNestedField(suspended.Object, true, "spec", "suspend")
-	h := newHarness(t, "bob", nil, stopped, terminated, suspended, run("done", "team", "Succeeded", nil, nil), run("queued", "team", "Pending", nil, nil))
+	done := run("done", "team", "Succeeded", nil, map[string]interface{}{
+		"done-d": map[string]interface{}{"id": "done-d", "name": "done.deploy", "displayName": "deploy", "templateName": "deploy", "type": "Pod", "phase": "Succeeded"},
+	})
+	h := newHarness(t, "bob", nil, stopped, terminated, suspended, done, run("queued", "team", "Pending", nil, nil))
 	for _, r := range []string{"stopped", "terminated"} {
 		if err := h.execute(t, "retry", "team/"+r); err != nil {
 			t.Errorf("a %s run is retryable: %v", r, err)
@@ -532,17 +555,18 @@ func TestRetryTakesWhatArgoServerRetries(t *testing.T) {
 	}
 }
 
-// A kubeconfig without a usable bearer — none at all, or one the API server
-// rejects — is exit 3, as the design's CLI contract says. On a cluster with no
-// argo-server at all, the answer is that, not a request for a token.
-func TestArgoServerActionsWithoutAUsableTokenExitThree(t *testing.T) {
+// No platform token the console accepts — no sign-in at all, or one it
+// refuses — is exit 3, as the design's CLI contract says. On a cluster with no
+// argo-server at all, the answer is that, not a request to sign in. The
+// console refusing the ACTION (RBAC, the approver rule) is not exit 3.
+func TestArgoServerActionsWithoutAPlatformTokenExitThree(t *testing.T) {
 	absent := newHarness(t, "bob", nil, run("bad", "team", "Failed", nil, nil))
-	absent.argo.err = workflows.ErrNoBearer
+	absent.argo.err = workflows.ErrNoGateToken
 	err := absent.execute(t, "retry", "team/bad")
 	if _, ok := helpers.ExitCodeOf(err); ok || err == nil || !strings.Contains(err.Error(), "argo-server is not running") {
 		t.Errorf("no argo-server Service: %v", err)
 	}
-	for _, e := range []error{workflows.ErrNoBearer, &workflows.APIError{Status: 401, Message: "token not valid"}} {
+	for _, e := range []error{workflows.ErrNoGateToken, &workflows.GateError{Status: 401, Code: "invalid_bearer", Detail: "token expired"}} {
 		h := newHarness(t, "bob", nil, run("bad", "team", "Failed", nil, nil))
 		if _, err := h.cs.CoreV1().Services("adhar-system").Create(context.Background(), &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "argo-server", Namespace: "adhar-system"}}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
@@ -553,9 +577,9 @@ func TestArgoServerActionsWithoutAUsableTokenExitThree(t *testing.T) {
 			t.Errorf("%v: exit %d %v", e, code, ok)
 		}
 	}
-	// The API server refusing to proxy is not a token problem.
-	if _, ok := helpers.ExitCodeOf(argoErr(&workflows.APIError{Status: 401, Proxy: true})); ok {
-		t.Error("a proxy 401 is the kubeconfig's problem, not exit 3")
+	refused := &workflows.GateError{Status: 403, Code: "forbidden", Detail: `not permitted. It needs the Kubernetes RBAC permission "update workflows.argoproj.io in namespace team".`}
+	if _, ok := helpers.ExitCodeOf(argoErr(refused)); ok {
+		t.Error("the console refusing the action is the caller's rights, not exit 3")
 	}
 }
 
@@ -762,38 +786,6 @@ func TestAnEndedGameDayMayBeDeleted(t *testing.T) {
 // With --token, argo-server acts as the token's owner, so that is who signs the
 // decision and who separation of duties is checked against — not the
 // kubeconfig's certificate user.
-func TestApproveWithATokenSignsAsTheTokensOwner(t *testing.T) {
-	nodes := map[string]interface{}{"n1": waitingNode("n1", "approve", "decision", "approver")}
-	h := newHarness(t, "kubernetes-admin", []string{"system:masters"}, run("rel", "team", "Running", nil, nodes))
-	prev := tokenIdentity
-	defer func() { tokenIdentity = prev }()
-	var asked string
-	owner := workflows.Identity{Username: "oidc:alice", Groups: []string{"oidc:release-managers"}}
-	tokenIdentity = func(_ context.Context, _ *rest.Config, token string) (workflows.Identity, error) {
-		asked = token
-		return owner, nil
-	}
-	// alice submitted the run (run() records her): her token may not approve it.
-	err := h.execute(t, "approve", "team/rel", "--token", "alice-token")
-	if err == nil || !strings.Contains(err.Error(), "self-approval") || asked != "alice-token" {
-		t.Errorf("approving alice's run with alice's token as an admin certificate: %v (asked %q)", err, asked)
-	}
-	owner = workflows.Identity{Username: "oidc:carol", Groups: []string{"oidc:release-managers"}}
-	if err := h.execute(t, "approve", "team/rel", "--token", "carol-token"); err != nil {
-		t.Fatal(err)
-	}
-	if d := h.argo.decisions[0]; d.Message != "Approved by carol via adhar CLI" || !strings.Contains(d.OutputParameters, `"approver":"carol"`) {
-		t.Errorf("the decision must be signed by the token's owner: %+v", d)
-	}
-	// A token the API server rejects is exit 3: argo-server would reject it too.
-	tokenIdentity = func(context.Context, *rest.Config, string) (workflows.Identity, error) {
-		return workflows.Identity{}, fmt.Errorf("asking the API server who you are: %w", apierrors.NewUnauthorized("bad token"))
-	}
-	if code, ok := helpers.ExitCodeOf(h.execute(t, "approve", "team/rel", "--token", "junk")); !ok || code != exitNeedsToken {
-		t.Errorf("an unaccepted --token: exit %d %v", code, ok)
-	}
-}
-
 // A plain `suspend: {}` declares no decision output: reject marks it Failed
 // without resuming it, as the console does.
 func TestRejectEndsAPlainSuspendAsTheConsoleDoes(t *testing.T) {
@@ -802,7 +794,9 @@ func TestRejectEndsAPlainSuspendAsTheConsoleDoes(t *testing.T) {
 	if err := h.execute(t, "reject", "team/r", "--comment", "not now"); err != nil {
 		t.Fatal(err)
 	}
-	if d := h.argo.decisions[0]; d.Phase != workflows.PhaseFailed || d.Resumes() || d.NodeFieldSelector != "id=p" || d.Message != "Rejected by bob via adhar CLI: not now" {
+	// The console's setBody turns a reject on a node with no decision output
+	// into phase Failed without a resume (handler_test.ts); the CLI names it.
+	if d := h.argo.decisions[0]; d.node != "p" || d.decision != "reject" || d.comment != "not now" {
 		t.Errorf("reject on a plain suspend: %+v", d)
 	}
 	// A Pending suspend node is not waiting yet: nothing to decide.
