@@ -85,8 +85,11 @@ func TestCivoPreflightSizesTheManagedClusterAtMaxWorkers(t *testing.T) {
 	}
 
 	// What the hint names fits, models node included.
-	if checks := p.Preflight(context.Background(), civoSpec(6, "g4m.kube.large")); provider.AnyFailed(checks) {
-		t.Errorf("maxWorkers 6 fits the account (56 cores, 160 GiB) but failed: %+v", checks)
+	// (The managed control-plane refusal is its own check; only the quota is
+	// asked about here.)
+	fits := p.Preflight(context.Background(), civoSpec(6, "g4m.kube.large"))
+	if checkNamed(t, fits, "Civo core quota").Failed() || checkNamed(t, fits, "Civo RAM quota").Failed() {
+		t.Errorf("maxWorkers 6 fits the account (56 cores, 160 GiB) but failed: %+v", fits)
 	}
 	// The 32-core models node it replaced does not leave room for the same five.
 	if checks := p.Preflight(context.Background(), civoSpec(5, "g4c.kube.large")); !checkNamed(t, checks, "Civo core quota").Failed() {

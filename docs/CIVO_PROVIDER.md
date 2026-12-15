@@ -1,7 +1,7 @@
 # Civo provider
 
 Adhar on Civo: kubeadm on Civo instances (`clusterMode: compute`, the shipped
-mode), or Civo's managed k3s for thin workload clusters. Civo is the closest
+mode). Civo's managed k3s cannot hold the platform: `adhar up` refuses it. Civo is the closest
 analogue to DigitalOcean in this repository — small, flat API, cheap instances.
 
 > **Status: compute mode is live-verified.** On `mum1` (2026-12-14, a
@@ -9,17 +9,18 @@ analogue to DigitalOcean in this repository — small, flat API, cheap instances
 > production profile came up with 84 of 85 apps Healthy in about 20 minutes and
 > the 85th shortly after; every URL served from the nodes with a Let's Encrypt
 > certificate, and the control plane peaked at ~4 cores / 7 GiB with no restarts.
-> **Managed k3s is not usable for the platform's own cluster**: Civo hosts the
-> k3s server off the cluster, at a size you cannot choose, and it froze in 7 of
-> 7 full-profile bring-ups (2026-10-09 to 2026-12-14) during the bulk CRD apply —
-> nothing on our side can fix that. Keep managed for thin workload clusters. See
+> **Managed k3s cannot hold the platform, and the preflight refuses it.** Civo
+> hosts the k3s server off the cluster with a fixed memory ceiling; it died in
+> 7 of 7 bring-ups (2026-10-09 to 2026-12-14), and a bare cluster loaded with
+> nothing but the platform's CRDs reproduced it on 2026-12-15 (§ "Why managed
+> k3s is refused" below). See
 > [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where)
 > for the matrix, and the [DigitalOcean provider guide](DIGITALOCEAN_PROVIDER.md)
 > for everything that is not cloud-specific.
 
 | | |
 |---|---|
-| Provisioning model | kubeadm on Civo instances (`clusterMode: compute`: the code default and the shipped `examples/civo-config.yaml`), or Civo managed k3s (`clusterMode: managed`, thin workload clusters only) |
+| Provisioning model | kubeadm on Civo instances (`clusterMode: compute`: the code default and the shipped `examples/civo-config.yaml`), Civo managed k3s (`clusterMode: managed`) is refused by the preflight: its hosted control plane dies under the platform's CRDs |
 | Kubernetes | `globals.DefaultKubernetesVersion` (v1.37.0) unless pinned |
 | DNS | Civo DNS, or any zone you point at the load balancer |
 
@@ -249,13 +250,33 @@ quota logs a warning and proceeds.
   k3s server is not on any of the cluster's nodes: the nodes run `k3s agent`
   against `192.168.1.2`, and the cluster's `master_ip` is merely one worker's
   public IP that the API endpoint is forwarded through. Its size cannot be
-  chosen and there is no HA option (a request for one fails the preflight). It
-  froze in 7 of 7 full-profile bring-ups during the bulk CRD apply, the nodes
-  losing it too (kubelet authorisation timing out). Use `clusterMode: compute`
-  for the platform's own cluster. Before a managed upgrade, `adhar` names the
+  chosen and there is no HA option. It cannot hold the platform's CRDs (the
+  next bullet), so the preflight refuses managed mode for `adhar up`. Before a
+  managed upgrade of a cluster that exists anyway, `adhar` names the
   claims on node-local volumes: Civo does not document whether an upgrade
   replaces nodes, and if it does that data goes with them — `adhar backup`
   first.
+- **Why managed k3s is refused: the hosted control plane runs out of memory
+  on the platform's CRDs (measured 2026-12-15).** A bare managed cluster (one
+  g4s.kube.medium node, k3s 1.35.0, Cilium) was loaded with nothing but the
+  platform's 281 CRDs, 25 every 20 s, while the k3s server's own `/metrics` was
+  sampled every 5 s. Idle it held ~560 MB RSS and ~5,000 goroutines; the first
+  two batches took it to 1.27 GB and 1.37 GB, and during the third (about 60
+  CRDs, ~5.4 MB of the corpus's 17 MB of JSON schema) it reached ~1.6 GB and
+  stopped answering. It never came back: TLS handshakes to `:6443` time out,
+  the nodes lose it too, and Civo reports the cluster `ACTIVE` with every
+  condition `True`. The CRDs are already persisted, so every restart reloads
+  them and dies again, which is why reboots never helped. That is the same
+  signature as all seven failed bring-ups, and it explains their timing: the
+  bootstrap alone (Argo CD 4 MB, CNPG 1.3 MB, Gateway API 1.4 MB, Crossplane and
+  45 XRDs) sits at that edge, and the GitOps phase goes far past it. Stripping
+  every schema description leaves 5.5 MB, still at the ceiling, before a single
+  object or watch. Nothing we control changes this (the size is not selectable;
+  the only other cluster type, Talos, forces Flannel), so `adhar up` refuses
+  `clusterMode: managed` on Civo in the preflight, before anything bills. A Civo
+  k3s **workload** plane (the `provider-civo` Cluster composition) receives
+  Kyverno, External Secrets and Alloy, ~47 CRDs and ~4 MB of schema, just below
+  where the probe died: untested, and not a safe margin.
 - **No cloud integration on `compute`, by design.** The Civo
   cloud-controller-manager resolves `CIVO_CLUSTER_ID` against the MANAGED
   Kubernetes API, which a kubeadm cluster on plain instances does not have: it

@@ -86,9 +86,9 @@ providers:
     # edge is served from the nodes (host-network Gateway; the firewall opens
     # 80/443 and external-dns publishes the nodes' public IPs). Live-verified on
     # mum1, 2026-12-14: 84/85 apps Healthy, every URL with a trusted certificate.
-    # managed (Civo's k3s): Civo HOSTS the k3s server off the cluster at a size
-    # you cannot choose, and it froze in 7 of 7 full-profile bring-ups during the
-    # bulk CRD apply — keep it for thin workload clusters. provided: an existing
+    # managed (Civo's k3s) is REFUSED by the preflight: Civo hosts the k3s server
+    # off the cluster with a fixed memory ceiling (~1.6 GB) that dies after ~60 of
+    # the platform's CRDs (docs/CIVO_PROVIDER.md). provided: an existing
     # cluster. Storage: the node-local class is the default (an account holds 40
     # Civo volumes; the platform claims ~90).
     clusterMode: compute

@@ -1,9 +1,10 @@
 package civo
 
 import (
+	"context"
+	"strings"
 	"testing"
 
-	provider "adhar-io/adhar/platform/providers"
 	"adhar-io/adhar/platform/types"
 )
 
@@ -24,17 +25,24 @@ func TestManagedCivoRefusesAHighlyAvailableControlPlane(t *testing.T) {
 	}
 }
 
-// Every managed run is told what the hosted control plane cannot do; compute
-// mode is not (its control plane is an instance the config sizes).
-func TestOnlyManagedCivoIsWarnedAboutTheHostedControlPlane(t *testing.T) {
+// A managed Civo cluster cannot hold the platform: its hosted control plane
+// dies under the platform's CRDs (measured 2026-12-15), so the preflight must
+// refuse it before anything bills — a warning let seven paid bring-ups through.
+// Compute mode gets no control-plane check (its control plane is an instance
+// the config sizes).
+func TestManagedCivoIsRefusedAsThePlatformCluster(t *testing.T) {
 	spec := &types.ClusterSpec{ControlPlane: types.ControlPlaneSpec{Replicas: 1}}
 	spec.Name = "adhar"
 	managed := (&Provider{config: &Config{ClusterMode: "managed"}}).managedControlPlaneChecks(spec)
-	if len(managed) != 1 || managed[0].Status != provider.CheckWarn {
-		t.Errorf("managed: %+v, want one warning", managed)
+	if len(managed) != 1 || !managed[0].Failed() {
+		t.Fatalf("managed: %+v, want one failing check", managed)
 	}
-	if err := (&Provider{config: &Config{ClusterMode: "managed"}}).validateClusterSpec(spec); err != nil {
-		t.Errorf("a single-server managed cluster was refused: %v", err)
+	if !strings.Contains(managed[0].Fix, "clusterMode: compute") {
+		t.Errorf("the refusal must name the way out, got fix %q", managed[0].Fix)
+	}
+	// …and the bring-up's preflight carries it, so nothing is created.
+	if c := checkNamed(t, fakeQuotaCivo(t, "managed").Preflight(context.Background(), civoSpec(3, "g4m.kube.large")), "Civo control plane"); !c.Failed() {
+		t.Errorf("the preflight does not refuse managed Civo: %+v", c)
 	}
 	if got := (&Provider{config: &Config{ClusterMode: "compute"}}).managedControlPlaneChecks(spec); len(got) != 0 {
 		t.Errorf("compute: %+v, want no control-plane check", got)

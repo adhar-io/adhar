@@ -48,13 +48,20 @@ func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []pro
 	return append(checks, size.checks(q)...)
 }
 
-// managedControlPlaneChecks says, before anything bills, what a managed Civo
-// cluster cannot give this platform. Civo HOSTS the k3s server: it runs on
+// managedControlPlaneChecks refuses, before anything bills, a managed Civo
+// cluster as the platform's own cluster. Civo HOSTS the k3s server: it runs on
 // none of the cluster's nodes, its size cannot be chosen, and there is no HA
-// option. A request for an HA control plane is refused (it would otherwise be
-// silently ignored), and every managed run is warned: that control plane froze
-// in 7 of 7 full-profile bring-ups during the bulk CRD apply (2026-12-14),
-// while the same platform on `clusterMode: compute` came up healthy.
+// option. Its memory ceiling is the cause of every managed bring-up that ever
+// failed here (7 of 7, 2026-10 to 2026-12-14). Measured 2026-12-15 on a bare
+// 1-node cluster (k3s 1.35.0) with the server's own /metrics: idle at ~560 MB
+// RSS, it died at ~1.6 GB while applying the platform's CRDs, after about 60
+// of 281 (~5.4 MB of the corpus's 17 MB of schema), and never came back —
+// TLS handshakes to :6443 time out while Civo reports the cluster ACTIVE with
+// every condition True. The CRDs are persisted, so every restart reloads them
+// and dies again. The bootstrap alone (Argo CD, CNPG, Gateway API, Crossplane
+// and 45 XRDs) is at that edge, and even with every schema description stripped
+// the platform's CRDs are 5.5 MB. No profile fits, so this is a refusal, not
+// a warning.
 func (p *Provider) managedControlPlaneChecks(spec *types.ClusterSpec) []provider.Check {
 	if p.config == nil || !provider.ClusterModeIsManaged(p.config.ClusterMode) {
 		return nil
@@ -64,9 +71,9 @@ func (p *Provider) managedControlPlaneChecks(spec *types.ClusterSpec) []provider
 			Detail: "a highly available control plane was requested, and managed Civo has none: Civo hosts a single k3s server whose size cannot be chosen",
 			Fix:    "set `clusterMode: compute` (one kubeadm control plane on an instance you size), or drop `highAvailability` / control-plane replicas"}}
 	}
-	return []provider.Check{{Name: "Civo control plane", Status: provider.CheckWarn,
-		Detail: "managed Civo hosts the k3s server off the cluster, at a size you cannot choose; it froze in 7 of 7 full-profile bring-ups",
-		Fix:    "use `clusterMode: compute` for the platform's own cluster; keep managed for thin workload clusters"}}
+	return []provider.Check{{Name: "Civo control plane", Status: provider.CheckFail,
+		Detail: "managed Civo hosts the k3s server off the cluster with a fixed memory ceiling (~1.6 GB); it dies permanently after ~60 of the platform's CRDs, while Civo keeps reporting the cluster ACTIVE",
+		Fix:    "set `clusterMode: compute` for this provider (kubeadm on Civo instances, live-verified with the full profile)"}}
 }
 
 // ignoredConfigChecks names every configuration key that was given and that
