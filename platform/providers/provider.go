@@ -612,7 +612,13 @@ func (pm *ProviderManager) ProvisionEnvironment(ctx context.Context, envConfig *
 		logger.Debugf("Creating cluster '%s' for environment '%s' using %s provider in region %s",
 			clusterName, envConfig.Name, providerType, envConfig.ResolvedRegion)
 	}
-	opts.notify(PhaseClusterCreating)
+	// Not for a provided cluster: this phase means "asking the cloud for
+	// machines", and the checklist turned it into "creating machines, this takes
+	// a few minutes" on a cluster the platform only adopts (BYO hosts,
+	// 2026-12-15). Nothing is created there; the stage goes straight to ready.
+	if !ClusterModeIsProvided(clusterMode) {
+		opts.notify(PhaseClusterCreating)
+	}
 
 	// The id every block volume of THIS cluster will carry, generated and
 	// written down before the cluster exists: a volume tagged with an id the

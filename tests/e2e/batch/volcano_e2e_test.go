@@ -761,6 +761,16 @@ func (v *volcanoSuite) reclaim(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, corev1.PodRunning, still.Status.Phase,
 		"the dev run ended before prod asked, so nothing needed reclaiming: raise ADHAR_E2E_BATCH_ITEMS (now %d) for this cluster's speed", s.cfg.Items)
+	// ...and the EXECUTION must still be running, not just the pod: on BYO
+	// (2026-12-15) a partitioned run read all 500,000 rows in 57 s, and the
+	// reclaim evicted a pod that had finished and was only shutting its JVM
+	// down. The ledger is the truth the stop is judged by (§5.9).
+	identity := s.tpl.Identity(values)
+	live, err := s.c.Ledger(ctx, devNS, s.cfg.App, identity)
+	require.NoError(t, err)
+	require.Contains(t, []string{"STARTING", "STARTED"}, live.StatusOf(caught.ID),
+		"the dev run's execution %d is %q before prod asked, so nothing needed reclaiming: raise ADHAR_E2E_BATCH_ITEMS (now %d) for this cluster's speed",
+		caught.ID, live.StatusOf(caught.ID), s.cfg.Items)
 	started := time.Now()
 
 	prod := GangSpec{Name: gangName(v.e.cfg.Tag, "prod"), Namespace: prodNS, Queue: v.leaves[prodNS], PriorityClass: ClassVolcano,
@@ -774,9 +784,16 @@ func (v *volcanoSuite) reclaim(t *testing.T) {
 
 	// The dev run's pod was taken, and its execution stopped rather than died.
 	gone, err := v.c.CS.CoreV1().Pods(devNS).Get(ctx, runPod.Name, metav1.GetOptions{})
+	// An execution that COMPLETED in the seconds prod took to start was not
+	// reclaimed: it finished, and prod fitted into what it freed (BYO,
+	// 2026-12-15: twice — the pod even showed "evicted, because of reclaim"
+	// while its JVM exited after the last row). That is the run being too
+	// short for this cluster, not reclaim failing.
+	if after, lerr := s.c.Ledger(ctx, devNS, s.cfg.App, identity); lerr == nil && after.StatusOf(caught.ID) == "COMPLETED" {
+		t.Fatalf("the dev run's execution %d COMPLETED while prod was starting, so the reclaim was never tested: raise ADHAR_E2E_BATCH_ITEMS (now %d) for this cluster's speed", caught.ID, s.cfg.Items)
+	}
 	assert.True(t, apierrors.IsNotFound(err) || gone.DeletionTimestamp != nil || gone.Status.Phase == corev1.PodFailed,
 		"the dev run's pod %s survived a reclaim that needed its CPU", runPod.Name)
-	identity := s.tpl.Identity(values)
 	stopCtx, stopCancel := v.budget(5 * time.Minute)
 	require.NoError(t, Eventually(stopCtx, 2*time.Second, "the reclaimed execution to be STOPPED (§5.9)", func(ctx context.Context) (bool, string, error) {
 		l, err := s.c.Ledger(ctx, devNS, s.cfg.App, identity)

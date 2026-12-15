@@ -59,3 +59,33 @@ func TestProvisionEnvironmentRoutesProvidedModeAwayFromTheCloud(t *testing.T) {
 		t.Error("the lifecycle guard runs after recreateCluster; by then the cluster is already being deleted")
 	}
 }
+
+// The checklist reads PhaseClusterCreating as "creating machines, this takes a
+// few minutes". A provided cluster is adopted, never created, so the phase must
+// not be reported for it (BYO hosts, 2026-12-15).
+func TestAProvidedClusterIsNeverReportedAsCreatingMachines(t *testing.T) {
+	src, err := os.ReadFile("provider.go")
+	if err != nil {
+		t.Fatalf("reading provider.go: %v", err)
+	}
+	body := string(src)
+	start := strings.Index(body, "func (pm *ProviderManager) ProvisionEnvironment(")
+	if start < 0 {
+		t.Fatal("ProvisionEnvironment is gone; this test's assumptions need revisiting")
+	}
+	fn := body[start:]
+	if end := strings.Index(fn, "\n// buildProviderConfig"); end > 0 {
+		fn = fn[:end]
+	}
+	notify := strings.Index(fn, "opts.notify(PhaseClusterCreating)")
+	if notify < 0 {
+		t.Fatal("PhaseClusterCreating is no longer reported; this test's assumptions need revisiting")
+	}
+	if strings.Count(fn, "opts.notify(PhaseClusterCreating)") != 1 {
+		t.Fatal("PhaseClusterCreating is reported from more than one place")
+	}
+	guard := strings.LastIndex(fn[:notify], "if !ClusterModeIsProvided(clusterMode) {")
+	if guard < 0 || strings.Contains(fn[guard:notify], "}") {
+		t.Error("PhaseClusterCreating is reported for a provided cluster, which the checklist shows as creating machines")
+	}
+}

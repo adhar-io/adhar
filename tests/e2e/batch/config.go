@@ -23,6 +23,9 @@ import (
 //	                                   springboot-batch-job, the design's name, and springboot-batch-service)
 //	ADHAR_E2E_BATCH_SCHEDULE=<cron>    the test environment's schedule (default */2 * * * *)
 //	ADHAR_E2E_BATCH_ITEMS=<n>          rows the interrupted runs read (default 50000)
+//	                                   Volcano's A2.4 needs the run alive across the
+//	                                   reclaim: on 8-vCPU cloud workers 500000 rows took
+//	                                   57 s (too short) and 5000000 passed (BYO, 2026-12-15)
 //	ADHAR_E2E_BATCH_TIMEOUT            overall budget (default 150m)
 //	ADHAR_E2E_UP_TIMEOUT, ADHAR_E2E_APPS_TIMEOUT   `adhar up`, as bootstrap reads them
 //	ADHAR_E2E_BATCH_BUILD_TIMEOUT      scaffold → image built → BatchJobs Ready (default 45m)

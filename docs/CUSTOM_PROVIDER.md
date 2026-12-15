@@ -12,9 +12,13 @@ DigitalOcean.
 > Healthy, every URL served from `edgeAddresses` with a Let's Encrypt
 > certificate and its records published by external-dns. A re-run of `adhar up`
 > was idempotent, the cluster's own SSH key was authorised on every host and
-> mirrored for the in-cluster autoscaler, a CLI scale-down retired a worker and
-> a scale-up joined it back, and the Volcano batch canary's preflight (A2.9)
-> passed against it. See
+> mirrored for the in-cluster autoscaler, and a scale-up joined a retired
+> worker back. The CLI scale-down that retired it stranded the 24 pods whose
+> `adhar-local` volumes were on that host; `adhar cluster scale` now REFUSES to
+> retire a node holding node-local volumes (and names them), leaving shrinking
+> to the node autoscaler, which picks a node without any. The Volcano batch
+> canary (A2.9 preflight, A2.10 native-path fallback) and the golden-path
+> scaffold (A1.7) passed against it. See
 > [PROVIDER_GUIDE.md](PROVIDER_GUIDE.md#2-verification-status-what-is-proven-where).
 
 **Adhar never creates or deletes these machines.** It configures them. That has

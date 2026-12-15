@@ -557,6 +557,38 @@ func nodeNameArg(nodeName ...string) string {
 	return ""
 }
 
+// ResetCNIConfig is the network config a host is given for the length of its
+// reset: loopback only, so tearing a pod sandbox down never calls a CNI plugin
+// that needs an agent.
+const ResetCNIConfig = `{"cniVersion":"1.0.0","name":"adhar-reset","plugins":[{"type":"loopback"}]}`
+
+// KubeadmResetCommand removes Kubernetes from one host. Every `kubeadm reset`
+// the platform runs goes through it (TestEveryKubeadmResetGoesThroughTheSafeCommand).
+//
+// `kubeadm reset` stops every pod sandbox through the CRI, and each stop runs
+// the CNI plugin's DEL. The platform's plugin is Cilium's, which needs the
+// Cilium agent — a pod on the same host that the reset stops along with the
+// rest. Every DEL after that hung until containerd killed it, and on BYO hosts
+// (2026-12-15) three of four workers spent their whole ten minutes on it
+// (`cilium-cni failed (delete): signal: killed`, 291 times on one host) and were
+// never reset. So the kubelet is stopped first (it would restart the agent), the
+// agent is stopped, and the host's network config becomes loopback only —
+// containerd reloads /etc/cni/net.d when it changes — before the reset runs.
+// The pods' network namespaces go with their sandboxes either way. The config
+// directory is removed afterwards.
+func KubeadmResetCommand() string {
+	return strings.Join([]string{
+		"systemctl stop kubelet 2>/dev/null || true",
+		"for c in $(crictl ps -q --name '^cilium-agent$' 2>/dev/null); do crictl stop --timeout 5 \"$c\" >/dev/null 2>&1 || true; done",
+		"mkdir -p /etc/cni/net.d",
+		"rm -f /etc/cni/net.d/*",
+		"printf '%s\\n' '" + ResetCNIConfig + "' >/etc/cni/net.d/00-adhar-reset.conflist",
+		"sleep 3",
+		"kubeadm reset -f",
+		"rm -rf /etc/cni/net.d",
+	}, " && ")
+}
+
 // KubeadmInitMaster runs kubeadm init on the control-plane node (idempotent —
 // skipped when the node is already initialized) and returns the worker join
 // command. kube-proxy is skipped: the platform bootstrap installs Cilium with

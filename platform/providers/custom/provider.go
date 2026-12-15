@@ -18,8 +18,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	provider "adhar-io/adhar/platform/providers"
@@ -563,24 +565,41 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	return cluster, nil
 }
 
-// DeleteCluster removes Kubernetes from every host with `kubeadm reset`
-// (best-effort). The machines are user-supplied and are never deleted.
-// Firewall/iptables rules are deliberately left untouched.
+// hostResetCommand removes Kubernetes from one host: the shared safe reset
+// (provider.KubeadmResetCommand — it never waits on a stopped Cilium agent),
+// then the marker naming the cluster this host belonged to.
+func hostResetCommand() string {
+	return provider.KubeadmResetCommand() + " && rm -f " + clusterNameMarker
+}
+
+// DeleteCluster removes Kubernetes from every host with `kubeadm reset`. The
+// machines are user-supplied and are never deleted. Firewall/iptables rules are
+// deliberately left untouched.
+//
+// Workers are reset together; the control planes then leave one at a time,
+// youngest first, the first control plane last, so etcd keeps quorum while
+// members leave. A host whose reset fails is NAMED in the returned error: it
+// still has a kubelet config and a cluster's certificates, and `adhar down`
+// must not report the cluster as removed from it.
 func (p *Provider) DeleteCluster(ctx context.Context, clusterID string) error {
 	name := extractClusterName(clusterID)
 	log.Printf("Removing Kubernetes from the hosts of cluster %q (the machines themselves are kept)", name)
 
-	resetCmd := "kubeadm reset -f && rm -rf /etc/cni/net.d && rm -f " + clusterNameMarker
-	// Workers first, the first control plane last, so the control plane can
-	// still answer while the others leave.
-	hosts := p.teardownOrder()
+	resetCmd := hostResetCommand()
 	// The cluster's own key was mirrored into the cluster; with the cluster
-	// gone it must stop opening the hosts. Read before the loop: revoking it
+	// gone it must stop opening the hosts. Read before the resets: revoking it
 	// is the last thing done on each host.
 	clusterKey, keyErr := clusterKeySigner(name)
-	for _, ip := range hosts {
+	var (
+		mu     sync.Mutex
+		failed []string
+	)
+	leave := func(ip string) {
 		if out, err := p.run(ip, resetCmd, 10*time.Minute); err != nil {
 			log.Printf("Warning: kubeadm reset on host %s failed: %v (%s)", ip, err, provider.LastLines(out, 5))
+			mu.Lock()
+			failed = append(failed, ip)
+			mu.Unlock()
 		}
 		if keyErr == nil {
 			if err := p.revokeClusterKey(ip, string(ssh.MarshalAuthorizedKey(clusterKey.PublicKey()))); err != nil {
@@ -588,10 +607,26 @@ func (p *Provider) DeleteCluster(ctx context.Context, clusterID string) error {
 			}
 		}
 	}
+	order := p.teardownOrder()
+	var workers sync.WaitGroup
+	for _, ip := range order[:len(p.config.WorkerIPs)] {
+		workers.Add(1)
+		go func(ip string) {
+			defer workers.Done()
+			leave(ip)
+		}(ip)
+	}
+	workers.Wait()
+	for _, ip := range order[len(p.config.WorkerIPs):] {
+		leave(ip)
+	}
 	if keyErr != nil {
 		log.Printf("Warning: the cluster's SSH key is not on this machine (%v); its line stays in %s's authorized_keys on the hosts — remove the one commented \"adhar cluster %s\"", keyErr, p.config.SSHUser, name)
 	}
-
+	if len(failed) > 0 {
+		sort.Strings(failed)
+		return fmt.Errorf("kubeadm reset did not finish on %d host(s) of cluster %q: %s — they still hold its kubelet configuration and certificates; run `sudo kubeadm reset -f` on each, or `adhar down` again", len(failed), name, strings.Join(failed, ", "))
+	}
 	log.Printf("Cluster %q removed from hosts", name)
 	return nil
 }
@@ -763,7 +798,7 @@ func (p *Provider) ScaleNodeGroup(ctx context.Context, clusterID string, nodeGro
 		if err := provider.RetireWorker(signer, p.config.SSHUser, masterIP, nodeName); err != nil {
 			return err
 		}
-		if out, err := p.run(ip, "kubeadm reset -f && rm -rf /etc/cni/net.d", 10*time.Minute); err != nil {
+		if out, err := p.run(ip, hostResetCommand(), 10*time.Minute); err != nil {
 			log.Printf("Warning: kubeadm reset on %s failed: %v (output: %s)", ip, err, provider.LastLines(out, 5))
 		}
 	}

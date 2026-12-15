@@ -588,7 +588,7 @@ func RetireControlPlane(signer ssh.Signer, user, survivorIP, departingIP, depart
 		return fmt.Errorf("draining control plane %s: %w (%s)", departingNode, err, LastLines(out, 5))
 	}
 	if departingIP != "" {
-		if out, err := sshRun(signer, user, departingIP, "kubeadm reset -f", 10*time.Minute); err != nil {
+		if out, err := sshRun(signer, user, departingIP, KubeadmResetCommand(), 10*time.Minute); err != nil {
 			// Not fatal: an unreachable machine's member is removed below.
 			log.Printf("Warning: kubeadm reset on control plane %s failed: %v (%s)", departingNode, err, LastLines(out, 5))
 		}
