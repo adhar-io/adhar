@@ -40,10 +40,13 @@ data:
     # none (an older score.sh, a fixture) gets no batch signals rather than a jq
     # compile error on an undefined variable.
     | ((($ARGS.named.batchf // [{}])[0] // {}).byKey // {}) as $batchBy
-    # Durable-workflow signals (temporal-signals.yaml, design 0029 §11.7): byNs
-    # per ENVIRONMENT namespace, already in the signal shape. A namespace with
-    # no Temporal has no entry, so nothing is added — never a 0.
-    | ((($ARGS.named.temporalf // [{}])[0] // {}).byNs // {}) as $temporalBy
+    # Durable-workflow signals (temporal-signals.yaml, design 0029 §11.7): byApp
+    # per "<environment namespace>/<application>", already in the signal shape.
+    # An application owning no durable workflow or worker there has no entry,
+    # so nothing is added — never a 0. A file still keyed byNs (written before
+    # 2026-12-16) is ignored rather than applied to every application in the
+    # namespace; the next run of the signals job replaces it.
+    | ((($ARGS.named.temporalf // [{}])[0] // {}).byApp // {}) as $temporalBy
     | ((($ARGS.named.batchf // [{}])[0] // {}).prometheus // false) as $batchProm
     | ($ARGS.named.batchminpct // 95) as $batchminpct
     | ($ARGS.named.batchwindow // 7) as $batchwindow
@@ -152,6 +155,18 @@ data:
       # It serves nothing, so an HTTPRoute is not applicable to it, and neither is
       # the resilience runner's load test or pod-delete (it tests Services).
       ((($app.own.batch // []) | length) > 0 and ($wl | length) == 0) as $batchOnly |
+      # Whether it serves requests at all — what a load test, a pod-delete
+      # under an HTTP probe and an HTTPRoute presuppose. It does when it owns
+      # a Service, an HTTPRoute or a Function (a Knative Service, composed);
+      # a Temporal worker (a Deployment beside its DurableWorker, no Service)
+      # polls task queues and serves nothing, and grading it on a load test it
+      # could never be given held workflow apps at 0 for performance
+      # (2026-12-16). Without an inventory, everything but a batch application
+      # is assumed to serve requests, as before.
+      ((($app.own.functions // []) | length) > 0) as $isFunction |
+      (if $hasOwn
+       then ((($app.own.services // 0) + ($app.own.routes // 0)) > 0 or $isFunction)
+       else ($batchOnly | not) end) as $serves |
       (any($wl[]?; .kind == "StatefulSet")) as $hasSts |
       ([ ($app.own.cnpg // [])[] | $cnpgByKey[.] // empty ]) as $cnpgOwn |
       (if $hasOwn then $cnpgOwn
@@ -160,7 +175,7 @@ data:
       ($hasSts or (($cnpgHere | length) > 0)) as $stateful |
       ( ($sched.all or ($sched.nsSet[$ns] // false)) or (any($cnpgHere[]?; .backup)) ) as $backupOk |
       {
-        name: $name, namespace: $ns, stateful: $stateful, batchOnly: $batchOnly,
+        name: $name, namespace: $ns, stateful: $stateful, batchOnly: $batchOnly, serves: $serves,
         health: $app.health, sync: $app.sync, wl: $wl, cs: $cs, hasC: $hasC,
         signals: [
           sig("argocd_healthy";    "reliability";   true;      b($healthy);  null),
@@ -169,7 +184,10 @@ data:
           sig("image_not_latest";  "security";      $hasC;     b($imgOk);    null),
           sig("kyverno_pass_rate"; "security";      $hasPol;   $passRate;    null),
           sig("argocd_synced";     "observability"; true;      b($synced);   null),
-          sig("httproute_exposed"; "observability"; ($batchOnly | not); b($exposed); null),
+          # A Function's exposure is its own `visibility` (the composition
+          # publishes it, or keeps it cluster-local on purpose), so the route
+          # check is for the workloads that ship an HTTPRoute themselves.
+          sig("httproute_exposed"; "observability"; ($serves and ($isFunction | not)); b($exposed); null),
           sig("backup";            "operations";    $stateful; b($backupOk); null)
         ]
       };
@@ -267,7 +285,11 @@ data:
       ];
 
     # ---- what the resilience runner proved ---------------------------------------
-    def evidence_signals($ev; $batchOnly):
+    # $serves: whether the application serves requests (base). The runner
+    # records a test it could not give as `unavailable` — a worker with no
+    # Service, a function scaled to zero for pod faults — and that is not
+    # applicable either: never a zero for evidence that cannot exist.
+    def evidence_signals($ev; $serves):
       ($ev.testedAtEpoch // 0) as $at |
       (($now - $at) <= ($evdays * 86400)) as $fresh |
       ($ev.performance // null) as $perf |
@@ -276,7 +298,7 @@ data:
       (($perf.thresholdP95Ms // $p95default)) as $p95t |
       ($ev.pending // "awaiting the first automated run") as $pending |
       [
-        sig("load_test"; "performance"; ($batchOnly | not) or $perf != null;
+        sig("load_test"; "performance"; $serves and ($perf == null or $perf.status != "unavailable");
             b($perf != null and $perf.status == "passed" and $fresh);
             if $perf == null then $pending
             elif ($perf.status == "error") then "load test could not run: \($perf.detail // "unknown error")"
@@ -291,7 +313,7 @@ data:
             b($slo != null and $slo.errorRatio != null and $slo.errorRatio <= $budget);
             if $slo == null or $slo.errorRatio == null then "no request metrics yet"
             else "5xx \(pct($slo.errorRatio)) of \($slo.requests | floor) requests over 24h in \($slo.environment) (budget \(pct($budget)) for \($target)%)" end)),
-        sig("chaos_pod_delete"; "resilience"; (if $chaos == null then ($batchOnly | not) else $chaos.status != "unavailable" end);
+        sig("chaos_pod_delete"; "resilience"; $serves and ($chaos == null or $chaos.status != "unavailable");
             b($chaos != null and $chaos.status == "passed" and $fresh);
             if $chaos == null then $pending
             elif ($chaos.status == "passed" or $chaos.status == "failed")
@@ -451,7 +473,7 @@ data:
             health: $b.health,
             sync: $b.sync,
             evidence: ($ev | {environment, image, testedAt, target, performance, chaos, chaosSuite, slo, pending} | with_entries(select(.value != null))),
-            signals: ($b.signals + ($b | static_resilience($rep.env // $rep.ns)) + ($b | supply_efficiency($rep.env // $rep.ns)) + evidence_signals($ev; $b.batchOnly) + team_signals($appName) + batch_signals($rep; $group; $ev) + ($temporalBy[$rep.ns] // [])),
+            signals: ($b.signals + ($b | static_resilience($rep.env // $rep.ns)) + ($b | supply_efficiency($rep.env // $rep.ns)) + evidence_signals($ev; $b.serves) + team_signals($appName) + batch_signals($rep; $group; $ev) + ($temporalBy["\($rep.ns)/\($appName)"] // [])),
         perfCenter: ($perfCenter[$appName] // null),
         gameDays: ($gameDays[$appName] // null)
           }
@@ -907,6 +929,9 @@ data:
           wl:     [ $rs[] | select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet" or .kind == "Rollout")
                     | "\(.namespace // "")/\(.kind)/\(.name)" ],
           routes: ([ $rs[] | select(.kind == "HTTPRoute") ] | length),
+          services: ([ $rs[] | select(.kind == "Service" and ((.group // "") == "")) ] | length),
+          functions: [ $rs[] | select(.kind == "Function" and ((.group // "") == "platform.adhar.io"))
+                    | "\(.namespace // "")/\(.name)" ],
           batch:  [ $rs[] | select(.kind == "BatchJob" and ((.group // "") == "platform.adhar.io"))
                     | "\(.namespace // "")/\(.name)" ],
           cnpg:   [ $rs[] | select(.kind == "Cluster" and ((.group // "") == "postgresql.cnpg.io"))

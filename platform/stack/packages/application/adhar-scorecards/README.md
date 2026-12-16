@@ -209,6 +209,25 @@ once, under its own name, which is how the catalog entity joins it. Platform
 packages keep their four original categories and show performance and
 resilience as n/a.
 
+**What it tests, by workload.** The runner finds the workload as a Rollout or
+Deployment named after the application, or else the Knative Service a
+`Function` composes:
+
+- **Function**: its pods are the latest revision's Deployment, labelled
+  `serving.knative.dev/service=<app>`.
+  - The runner sends one wake-up request before the load test, so a function
+    that scaled to zero is measured while serving, not while starting.
+  - With `minScale: 0` there is no standing pod, so every fault is recorded as
+    `unavailable` (not applicable). Raise `minScale` to 2 to have the faults
+    run.
+- **Temporal worker**: an application with a `DurableWorker` and no Service
+  polls task queues and serves no requests.
+  - Its load test and pod-delete are recorded as `unavailable`.
+  - The scorer counts `load_test`, `chaos_pod_delete` and `httproute_exposed`
+    only for an application that owns a Service, an HTTPRoute or a Function.
+  - Before 2026-12-16 a worker was graded 0 on all three, and a function was
+    never tested at all.
+
 To opt a service out of chaos, set `adhar.io/chaos: "false"` on its Service.
 The scorecard records the opt-out and does not award the points. The test
 point is the Service's `adhar.io/perf-path`, or its readiness probe path.

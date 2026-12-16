@@ -219,6 +219,10 @@ data:
     # log says so. Prints the seconds waited.
     wait_settled() {  # wait_settled <ns> <app> <kind>
       local ns="$1" app="$2" kind="$3" start now hpa last window ready want age
+      # Knative scales a function itself (no HPA, no workload named after the
+      # app): nothing to wait out, and polling a Deployment that does not
+      # exist would wait the whole SETTLE_MAX on every run.
+      if [ "$kind" = knative ]; then echo 0; return; fi
       start="$(now_epoch)"
       while :; do
         now="$(now_epoch)"
@@ -243,7 +247,7 @@ data:
       echo $(( $(now_epoch) - start ))
     }
     describe_workload() {  # describe_workload <ns> <app>
-      local ns="$1" app="$2" kind obj
+      local ns="$1" app="$2" kind obj rev ready
       for kind in rollouts.argoproj.io deployments.apps; do
         if obj="$(kubectl -n "$ns" get "$kind" "$app" -o json 2>/dev/null)"; then
           printf '%s' "$obj" | jq -c --arg kind "${kind%%.*}" '{
@@ -259,6 +263,28 @@ data:
           return 0
         fi
       done
+      # A Function: the Knative Service the platform's Function API composes.
+      # Its pods belong to the latest revision's Deployment (<revision>-
+      # deployment), never to one named after the application, so a function
+      # was never tested at all and its scorecard read "awaiting the first
+      # automated run" for ever (deno-func, 2026-12-16). `replicas` is the
+      # min-scale floor — 0 for a function that scales to zero, which has no
+      # standing pod for a fault (run_chaos).
+      if obj="$(kubectl -n "$ns" get services.serving.knative.dev "$app" -o json 2>/dev/null)"; then
+        rev="$(printf '%s' "$obj" | jq -r '.status.latestReadyRevisionName // empty')"
+        ready=""
+        [ -z "$rev" ] || ready="$(kubectl -n "$ns" get deployments.apps "$rev-deployment" -o jsonpath='{.status.readyReplicas}' 2>/dev/null)"
+        printf '%s' "$obj" | jq -c --arg rev "$rev" --arg ready "${ready:-0}" '{
+            kind: "knative",
+            name: (if $rev == "" then "" else "\($rev)-deployment" end),
+            image: (.spec.template.spec.containers[0].image // ""),
+            selector: "serving.knative.dev/service=\(.metadata.name)",
+            replicas: ((.spec.template.metadata.annotations // {})["autoscaling.knative.dev/min-scale"] // "0" | tonumber? // 0),
+            ready: ($ready | tonumber? // 0),
+            startupSeconds: 0,
+            readinessPath: ([.spec.template.spec.containers[].readinessProbe.httpGet.path // empty] | first // null) }'
+        return 0
+      fi
       return 1
     }
     describe_service() {  # describe_service <ns> <app>
@@ -429,7 +455,10 @@ data:
         *) base="$(jq -nc --arg sock "$SOCKET_PATH" '[{name:"SOCKET_PATH",value:$sock}]')" ;;
       esac
       # The suite's own tuning wins over these defaults, key by key.
-      jq -nc --argjson base "$base" --argjson over "${2:-{\}}" \
+      # `${2:-{\}}` kept its backslash (`{\}`), which is not JSON: a caller
+      # that left the overrides out got no fault at all.
+      local over="${2:-}"; [ -n "$over" ] || over='{}'
+      jq -nc --argjson base "$base" --argjson over "$over" \
         '($base | map({(.name): .value}) | add // {}) + $over | to_entries | map({name: .key, value: .value})'
     }
     fault_effect() {  # what the steady state survived, for the record
@@ -480,7 +509,8 @@ data:
           end'
     }
     run_chaos() {  # run_chaos <app> <ns> <workload-json> <probe-url> [experiment] [env-overrides-json] -> prints JSON
-      local app="$1" ns="$2" wl="$3" url="$4" exp="${5:-pod-delete}" over="${6:-{\}}" engine result phase verdict pct i start rec desired ready
+      local app="$1" ns="$2" wl="$3" url="$4" exp="${5:-pod-delete}" over="${6:-}" engine result phase verdict pct i start rec desired ready
+      [ -n "$over" ] || over='{}'
       # Litmus must wait for a replacement pod at least as long as the app's
       # startup probe would (fault_env, pod-delete); 300 s when it has none.
       STATUS_TIMEOUT="$(printf '%s' "$wl" | jq -r '[((.startupSeconds // 0) + 120), 300] | max')"
@@ -490,6 +520,14 @@ data:
       # rollout-healthy check as well (transaction-service in dev, 2026-11-13).
       # Recorded as not applicable, which does not block the gate.
       desired="$(printf '%s' "$wl" | jq -r '.replicas // 1')"
+      # A function that scales to zero has no standing pod: a fault would find
+      # no target (or only the pod the probe itself just woke), so it is not
+      # applicable, and the load test is what measures it — from cold.
+      if [ "$(printf '%s' "$wl" | jq -r .kind)" = knative ] && [ "${desired:-0}" -lt 1 ]; then
+        jq -nc --arg e "$exp" '{status:"unavailable",experiment:$e,replicas:0,
+          detail:"the function scales to zero, so there is no standing pod to inject \($e) into; its load test measures it from cold"}'
+        return
+      fi
       if [ "$exp" = pod-delete ] && [ "${desired:-1}" -lt 2 ]; then
         jq -nc --arg e "$exp" --argjson r "${desired:-1}" '{status:"unavailable",experiment:$e,replicas:$r,
           detail:"pod-delete needs at least 2 replicas; with \($r) it can only measure an outage"}'
@@ -505,7 +543,8 @@ data:
       kubectl -n "$NS" delete chaosengine "$engine" --ignore-not-found --wait=true >/dev/null 2>&1
       kubectl -n "$NS" delete chaosresult "$result" --ignore-not-found >/dev/null 2>&1
       jq -n --arg name "$engine" --arg ns "$NS" --arg appns "$ns" --arg sa "$CHAOS_SA" --arg app "$app" \
-            --arg applabel "$(printf '%s' "$wl" | jq -r .selector)" --arg kind "$(printf '%s' "$wl" | jq -r .kind)" \
+            --arg applabel "$(printf '%s' "$wl" | jq -r .selector)" \
+            --arg kind "$(printf '%s' "$wl" | jq -r '.kind | if . == "knative" then "deployment" else . end')" \
             --arg secs "$CHAOS_SECONDS" --arg url "$url" --arg exp "$exp" --argjson extra "$(fault_env "$exp" "$over")" '{
         apiVersion: "litmuschaos.io/v1alpha1", kind: "ChaosEngine",
         metadata: {name: $name, namespace: $ns,
@@ -543,8 +582,10 @@ data:
       start="$(now_epoch)"; rec=""
       desired="$(printf '%s' "$wl" | jq -r .replicas)"
       for i in $(seq 1 60); do
+        # The workload's own name: a function's pods are its revision's
+        # Deployment, not one named after the application.
         ready="$(kubectl -n "$ns" get "$(printf '%s' "$wl" | jq -r '.kind | if . == "rollout" then "rollouts.argoproj.io" else "deployments.apps" end')" \
-                 "$app" -o jsonpath='{.status.readyReplicas}' 2>/dev/null)"
+                 "$(printf '%s' "$wl" | jq -r '.name')" -o jsonpath='{.status.readyReplicas}' 2>/dev/null)"
         if [ "${ready:-0}" -ge "$desired" ]; then rec=$(( $(now_epoch) - start )); break; fi
         sleep 3
       done
@@ -598,6 +639,22 @@ data:
       [ -n "$app" ] || continue
       wl="$(describe_workload "$ns" "$app")" || continue
       svc="$(describe_service "$ns" "$app")" || svc=""
+      # A Temporal worker polls task queues and serves no requests: there is
+      # nothing to load-test and no request path for a steady-state probe.
+      # That is a fact about the application, not a failure — recorded as
+      # unavailable, which the scorer does not count. Recording it as an error
+      # held every workflow app at 0 for performance (2026-12-16).
+      if [ -z "$svc" ] && kubectl -n "$ns" get durableworkers.platform.adhar.io "$app" >/dev/null 2>&1; then
+        log "$app: a Temporal worker (DurableWorker $app in $ns) serves no requests; nothing to load-test"
+        jq --arg a "$app" --arg env "$env" --arg ns "$ns" --arg at "$(now_iso)" --argjson t "$(now_epoch)" \
+           --arg img "$(printf '%s' "$wl" | jq -r .image)" \
+          '.[$a] = ((.[$a] // {}) | del(.pending, .skipped)) + {environment: $env, namespace: $ns, image: $img, testedAt: $at, testedAtEpoch: $t,
+                    performance: {status: "unavailable", detail: "a Temporal worker serves no requests: nothing to load-test"},
+                    chaos: {status: "unavailable", experiment: "pod-delete", detail: "a Temporal worker has no request path for a steady-state probe"}}' \
+          "$W/results.json" >"$W/r.tmp" && mv "$W/r.tmp" "$W/results.json"
+        echo "$app" >>"$W/tested.txt"
+        continue
+      fi
       if [ -z "$svc" ]; then
         log "$app: no Service named $app in $ns; recording that instead of testing"
         jq --arg a "$app" --arg env "$env" --arg ns "$ns" --arg at "$(now_iso)" --argjson t "$(now_epoch)" \
@@ -717,6 +774,15 @@ data:
       done
       settled="$(wait_settled "$ns" "$app" "$kind")"
       [ "$settled" -gt 0 ] && log "$app: settled after ${settled}s"
+      # A function that scaled to zero answers its first request only once a
+      # pod has started (3.5 s for a Node function on Civo, 2026-12-16). Wake
+      # it first, so the load test measures it serving rather than one cold
+      # start; the cold start is the platform's, the latency is the function's.
+      if [ "$kind" = knative ]; then
+        curl -fsS -o /dev/null --max-time 120 "$url" 2>/dev/null \
+          && log "$app: woke the function before its load test" \
+          || log "$app: the function did not answer its wake-up request; testing anyway"
+      fi
       log "$app: load test against $url in $env (p95 < ${p95} ms, errors < ${err})"
       perf="$(run_perf "$app" "$url" "$p95" "$err")"
       log "$app: performance $(printf '%s' "$perf" | jq -c '{status, p95Ms, errorRate, rps}')"
@@ -910,6 +976,14 @@ rules:
   - apiGroups: [""]
     resources: ["services"]
     verbs: ["get", "list"]
+  # A function's workload is the Knative Service its Function composes; a
+  # Temporal worker is known by its DurableWorker (it has no Service to test).
+  - apiGroups: ["serving.knative.dev"]
+    resources: ["services"]
+    verbs: ["get"]
+  - apiGroups: ["platform.adhar.io"]
+    resources: ["durableworkers"]
+    verbs: ["get"]
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
     verbs: ["get"]

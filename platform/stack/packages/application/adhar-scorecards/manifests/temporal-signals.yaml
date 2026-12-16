@@ -2,14 +2,18 @@
 # Durable-workflow (Temporal) scorecard signals (docs/design/0029 §11.7, T5-4).
 #
 # Computed apart from the main scorer and written to ConfigMap
-# adhar-scorecards-temporal as {generatedAt, prometheus, byNs: {<namespace>:
-# [signal...]}}, each signal in the scorer's own shape ({name, category,
-# applicable, score, detail}). The scorer appends byNs[<environment namespace>]
-# to the application's signals. A namespace that uses no Temporal has NO entry,
-# so the scorer adds nothing: "null when the project uses no Temporal, never 0".
+# adhar-scorecards-temporal as {generatedAt, prometheus, byApp:
+# {"<namespace>/<application>": [signal...]}}, each signal in the scorer's own
+# shape ({name, category, applicable, score, detail}). The scorer appends the
+# entry of the application's environment to its signals. An application that
+# owns no durable workflow or worker there has NO entry, so the scorer adds
+# nothing: "null when the project uses no Temporal, never 0". Until 2026-12-16
+# the entries were per NAMESPACE, so every application in an environment —
+# a batch job included — was graded on the Temporal workers beside it.
 #
 # Sources: the Kubernetes objects (DurableWorkflows, DurableWorkers,
-# DurableRunActions, namespace labels) and platform Prometheus (server metrics
+# DurableRunActions, namespace labels, Argo CD Applications for ownership) and
+# platform Prometheus (server metrics
 # workflow_success/failed/timeout by temporal_namespace — the temporal package
 # relabels them — and the workers' SDK metrics). It holds NO Temporal
 # credential and reuses none of the console's.
@@ -51,12 +55,24 @@ data:
   temporal.jq: |
     # Inputs (--slurpfile, one document each): $dwf DurableWorkflows {items},
     # $workersf DurableWorkers {items}, $actionsf DurableRunActions {items},
-    # $nsf namespaces {items}, $promf {ok: bool, byNs: {<ns>: {closed, failed,
-    # nondet}}, up: {"<ns>/<job>": n}}. --argjson now (epoch seconds), maxratio.
-    ($dwf[0].items // []) as $dws
-    | ($workersf[0].items // []) as $workers
+    # $nsf namespaces {items}, $argof Argo CD Applications {items: [{app,
+    # resources: ["<ns>/<Kind>/<name>"]}]}, $promf {ok: bool, byNs: {<key>:
+    # {closed, failed}}, nondet: {"<job>": n}, up: {"<job>": n}}.
+    # --argjson now (epoch seconds), maxratio.
+    #
+    # Signals are per APPLICATION ENVIRONMENT ("<namespace>/<application>"),
+    # never per namespace: an environment namespace holds every application a
+    # team delivers there, and grading all of them on one worker's missing
+    # metrics marked a batch job down for a Temporal worker it has nothing to do
+    # with (Civo, 2026-12-16). An object belongs to the application whose Argo
+    # CD Application manages it (`.status.resources`, the scorer's own
+    # attribution), else to its adhar.io/application label; an object with
+    # neither belongs to no application and grades nothing.
+    ($dwf[0].items // []) as $dwsRaw
+    | ($workersf[0].items // []) as $workersRaw
     | ($actionsf[0].items // []) as $actions
     | ([($nsf[0].items // [])[] | {key: .metadata.name, value: (.metadata.labels["adhar.io/environment"] // "")}] | from_entries) as $envOf
+    | ([($argof[0].items // [])[] | select(.app != null) | .app as $a | (.resources // [])[] | {key: ., value: $a}] | from_entries) as $argoOwner
     | ($promf[0] // {ok: false}) as $prom
     | def sig($name; $cat; $applicable; $score; $detail):
         {name: $name, category: $cat, applicable: $applicable, score: $score} + (if $detail == null then {} else {detail: $detail} end);
@@ -68,37 +84,61 @@ data:
              | select(.name != "adhar-steps")] | length > 0);
       def compensates: [(.spec.templates // [])[] | (.dag.tasks // [])[] | select(.compensate != null)] | length > 0;
       def frac($xs; f): if ($xs | length) == 0 then 1 else (([$xs[] | select(f)] | length) / ($xs | length)) end;
-    ([$dws[].metadata.namespace] + [$workers[].metadata.namespace] | unique) as $nss
-    | {byNs: ([ $nss[] as $ns
-        | [$dws[] | select(.metadata.namespace == $ns)] as $defs
-        | [$workers[] | select(.metadata.namespace == $ns)] as $ws
-        | ($ns | gsub("-"; "_")) as $pk
-        | ([$prom.byNs[$pk], $prom.byNs[$pk + "_adhar"]] | map(select(. != null))) as $ps
+      def owned($kind): . + {owner: ($argoOwner["\(.metadata.namespace)/\($kind)/\(.metadata.name)"]
+                                     // (.metadata.labels // {})["adhar.io/application"] // null)};
+    [$dwsRaw[] | owned("DurableWorkflow")] as $dws
+    | [$workersRaw[] | owned("DurableWorker")] as $workers
+    # A terminate names a Temporal workflow id. A canvas run's id is
+    # "<definition>-<8 hex>" (durable.ShortHash), so it belongs to that
+    # definition's application; a code-first run's id is the application's
+    # own, so it belongs to the applications running workers in the namespace.
+    | [$actions[] | select(.spec.action == "terminate")
+        | select(($now - epoch(.metadata.creationTimestamp)) <= 30 * 86400)
+        | . as $a | .metadata.namespace as $ns
+        | (if ((.spec.run.scope // "canvas") == "code") then [$workers[] | select(.metadata.namespace == $ns) | .owner]
+           else ((.spec.run.workflowId // "") | sub("-[0-9a-f]{8}$"; "")) as $def
+             | [$dws[] | select(.metadata.namespace == $ns and .metadata.name == $def) | .owner] end)
+        | map(select(. != null)) | unique[] | {ns: $ns, app: ., name: $a.metadata.name}] as $terms
+    | ([$dws[], $workers[] | select(.owner != null) | {ns: .metadata.namespace, app: .owner}] | unique) as $keys
+    | {byApp: ([ $keys[] as $k
+        | [$dws[] | select(.metadata.namespace == $k.ns and .owner == $k.app)] as $defs
+        | [$workers[] | select(.metadata.namespace == $k.ns and .owner == $k.app)] as $ws
+        # The server counts runs per TEMPORAL namespace: "<ns>" holds the
+        # code-first workers' runs, "<ns>.adhar" the canvas runs. An
+        # application reads only the side it uses, and the detail names the
+        # applications it shares that side with.
+        | ($k.ns | gsub("[-.]"; "_")) as $pk
+        | ([(if ($ws | length) > 0 then $prom.byNs[$pk] else null end),
+            (if ($defs | length) > 0 then $prom.byNs[$pk + "_adhar"] else null end)] | map(select(. != null))) as $ps
         | (if ($ps | length) == 0 then null
-           else {closed: ($ps | map(.closed) | add), failed: ($ps | map(.failed) | add), nondet: ($ps | map(.nondet) | add)} end) as $p
+           else {closed: ($ps | map(.closed // 0) | add), failed: ($ps | map(.failed // 0) | add)} end) as $p
+        | ((if ($ws | length) > 0 then [$workers[] | select(.metadata.namespace == $k.ns) | .owner] else [] end)
+           + (if ($defs | length) > 0 then [$dws[] | select(.metadata.namespace == $k.ns) | .owner] else [] end)
+           | map(select(. != null and . != $k.app)) | unique) as $sharers
+        | ([$ws[] | ($prom.nondet["\($k.ns)/\(.metadata.name)-temporal"] // 0)] | add // 0) as $nondet
         | ($defs | map(. as $d | steps[] | {def: $d.metadata.name, name, bounded: (.activeDeadlineSeconds != null or $d.spec.defaults.timeout != null)})) as $st
         | ([$defs[] | . as $d | (.spec.schedules // [])[] | select(.paused == true) | select(($now - ($d | changed)) > 7 * 86400)
             | "\($d.metadata.name)/\(.name)"]) as $stale
         | ([$defs[] | select(.spec.schedules != null and (.spec.schedules | length) > 0)] | length > 0) as $hasSched
-        | ([$actions[] | select(.metadata.namespace == $ns and .spec.action == "terminate")
-            | select(($now - epoch(.metadata.creationTimestamp)) <= 30 * 86400) | .metadata.name]) as $terms
+        | [$terms[] | select(.ns == $k.ns and .app == $k.app) | .name] as $myTerms
         | [$defs[] | select(callsOut)] as $outbound
-        | {key: $ns, value: [
+        | {key: "\($k.ns)/\($k.app)", value: [
             sig("durable_failure_ratio"; "reliability"; ($prom.ok and $p != null and ($p.closed // 0) > 0);
                 (if ($p.closed // 0) > 0 and (($p.failed // 0) / $p.closed) <= $maxratio then 1 else 0 end);
-                (if $p != null and ($p.closed // 0) > 0 then "\((($p.failed // 0) * 1000 / $p.closed | round) / 10)% of \($p.closed) closed runs failed or timed out in 7 days" else null end)),
+                (if $p != null and ($p.closed // 0) > 0 then "\((($p.failed // 0) * 1000 / $p.closed | round) / 10)% of \($p.closed) closed runs failed or timed out in 7 days"
+                   + (if ($sharers | length) > 0 then " (the Temporal namespace is shared with \($sharers | join(", ")))" else "" end) else null end)),
             sig("durable_nondeterminism"; "reliability"; ($prom.ok and ($ws | length) > 0);
-                (if ($p.nondet // 0) == 0 then 1 else 0 end);
-                (if ($p.nondet // 0) > 0 then "\($p.nondet | round) non-determinism workflow-task failure(s) in 7 days" else null end)),
+                (if $nondet == 0 then 1 else 0 end);
+                (if $nondet > 0 then "\($nondet | round) non-determinism workflow-task failure(s) in 7 days" else null end)),
             sig("durable_steps_bounded"; "operations"; (($st | length) > 0); frac($st; .bounded);
                 ([$st[] | select(.bounded | not) | "\(.def)/\(.name)"] | if length > 0 then "no activeDeadlineSeconds and no defaults.timeout: " + join(", ") else null end)),
             sig("durable_schedules_active"; "operations"; $hasSched; (if ($stale | length) == 0 then 1 else 0 end);
                 (if ($stale | length) > 0 then "paused for more than 7 days: " + ($stale | join(", ")) else null end)),
-            sig("durable_no_terminate"; "operations"; (($envOf[$ns] // "") == "prod"); (if ($terms | length) == 0 then 1 else 0 end);
-                (if ($terms | length) > 0 then "terminated in the last 30 days: " + ($terms | join(", ")) else null end)),
+            sig("durable_no_terminate"; "operations"; (($envOf[$k.ns] // "") == "prod"); (if ($myTerms | length) == 0 then 1 else 0 end);
+                (if ($myTerms | length) > 0 then "terminated in the last 30 days: " + ($myTerms | join(", ")) else null end)),
             sig("durable_worker_metrics"; "observability"; ($prom.ok and ($ws | length) > 0);
-                frac($ws; ($prom.up["\($ns)/\(.metadata.name)-temporal"] // 0) > 0);
-                ([$ws[] | select(($prom.up["\($ns)/\(.metadata.name)-temporal"] // 0) == 0) | .metadata.name]
+                frac($ws; ($prom.up["\($k.ns)/\(.metadata.name)-temporal"] // 0) > 0);
+                ([$ws[] | select(($prom.up["\($k.ns)/\(.metadata.name)-temporal"] // 0) == 0) | .metadata.name]
                   | if length > 0 then "no SDK metrics from: " + join(", ") else null end)),
             sig("durable_compensation"; "resilience"; (($outbound | length) > 0); frac($outbound; compensates);
                 ([$outbound[] | select(compensates | not) | .metadata.name] | if length > 0 then "calls out without compensating: " + join(", ") else null end))
@@ -129,6 +169,13 @@ data:
     kubectl get namespaces -l adhar.io/environment -o json 2>/dev/null \
       | jq -c '{items: [(.items // [])[] | {metadata: {name: .metadata.name, labels: .metadata.labels}}]}' >"$W/ns.json" \
       || echo '{"items":[]}' >"$W/ns.json"
+    # Argo CD's inventory says which application each durable object belongs to.
+    kubectl get applications.argoproj.io -A -o json 2>/dev/null \
+      | jq -c '{items: [(.items // [])[] | {app: (.metadata.labels["adhar.io/application"] // null),
+          resources: [(.status.resources // [])[]
+            | select((.kind == "DurableWorkflow" and .group == "workflows.adhar.io") or (.kind == "DurableWorker" and .group == "platform.adhar.io"))
+            | "\(.namespace // "")/\(.kind)/\(.name)"]} | select(.app != null and (.resources | length) > 0)]}' >"$W/argo.json" \
+      || echo '{"items":[]}' >"$W/argo.json"
     q() { curl -fsS --max-time 30 --data-urlencode "query=$1" "$PROM/api/v1/query" 2>/dev/null || echo null; }
     # Keyed as the SERVER reports a Temporal namespace: its Prometheus reporter
     # rewrites "-" and "." to "_", so shop-dev.adhar arrives as shop_dev_adhar.
@@ -138,27 +185,31 @@ data:
       | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries'
     CLOSED="$(q 'sum by (temporal_namespace) (increase({__name__=~"workflow_(success|failed|timeout)(_total)?"}[7d]))')"
     FAILED="$(q 'sum by (temporal_namespace) (increase({__name__=~"workflow_(failed|timeout)(_total)?"}[7d]))')"
-    NONDET="$(q 'sum by (temporal_namespace) (increase({__name__=~"temporal_workflow_task_execution_failed(_total)?",failure_reason="NonDeterminismError"}[7d]))')"
+    # By worker: an SDK series carries its PodMonitor's job, <ns>/<worker>-temporal.
+    NONDET="$(q 'sum by (job) (increase({__name__=~"temporal_workflow_task_execution_failed(_total)?",failure_reason="NonDeterminismError"}[7d]))')"
     UP="$(q 'sum by (namespace, job) (up{job=~".+/.+-temporal"})')"
     if [ "$CLOSED" != null ] && [ "$UP" != null ]; then
       jq -n -c --argjson c "$CLOSED" --argjson f "${FAILED:-null}" --argjson n "${NONDET:-null}" --argjson u "$UP" "
-        (\$c | $byns) as \$closed | ((\$f // {}) | $byns) as \$failed | ((\$n // {}) | $byns) as \$nondet
+        (\$c | $byns) as \$closed | ((\$f // {}) | $byns) as \$failed
         | {ok: true,
-           byNs: ([(\$closed + \$failed + \$nondet) | keys[] as \$k | {key: \$k, value: {closed: (\$closed[\$k] // 0), failed: (\$failed[\$k] // 0), nondet: (\$nondet[\$k] // 0)}}] | from_entries),
+           byNs: ([(\$closed + \$failed) | keys[] as \$k | {key: \$k, value: {closed: (\$closed[\$k] // 0), failed: (\$failed[\$k] // 0)}}] | from_entries),
+           nondet: ([((\$n // {}).data.result // [])[] | select(.metric.job != null) | {key: .metric.job, value: (.value[1] | tonumber)}]
+             | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries),
            up: ([(\$u.data.result // [])[] | {key: .metric.job, value: (.value[1] | tonumber)}] | from_entries)}" >"$W/prom.json"
     else
       echo '{"ok":false}' >"$W/prom.json"
     fi
     jq -n -c -f "$SCRIPT_DIR/temporal.jq" --slurpfile dwf "$W/dw.json" --slurpfile workersf "$W/workers.json" \
-      --slurpfile actionsf "$W/actions.json" --slurpfile nsf "$W/ns.json" --slurpfile promf "$W/prom.json" \
+      --slurpfile actionsf "$W/actions.json" --slurpfile nsf "$W/ns.json" --slurpfile argof "$W/argo.json" --slurpfile promf "$W/prom.json" \
       --argjson now "$(date +%s)" --argjson maxratio "$MAX_RATIO" \
       | jq -c --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile p "$W/prom.json" '. + {generatedAt: $at, prometheus: $p[0].ok}' >"$W/out.json"
-    echo "adhar-scorecard-temporal: $(jq '.byNs | length' "$W/out.json") namespace(s) with durable workflows"
+    echo "adhar-scorecard-temporal: $(jq '.byApp | length' "$W/out.json") application environment(s) with durable workflows"
     kubectl create configmap "$OUT_CM" -n "$OUT_NS" --from-file=temporal.json="$W/out.json" --dry-run=client -o yaml \
       | kubectl apply -f - >/dev/null
     kubectl -n "$OUT_NS" label configmap "$OUT_CM" adhar.io/component=scorecards app.kubernetes.io/part-of=adhar --overwrite >/dev/null
 ---
-# Its own identity: reads of the durable kinds and namespaces cluster-wide, and
+# Its own identity: reads of the durable kinds, namespaces and Argo CD
+# Applications cluster-wide, and
 # the one ConfigMap it writes. Nothing else of the main scorer's.
 apiVersion: v1
 kind: ServiceAccount
@@ -186,6 +237,10 @@ rules:
     verbs: [get, list]
   - apiGroups: [""]
     resources: [namespaces]
+    verbs: [get, list]
+  # Which application each durable object belongs to (.status.resources).
+  - apiGroups: [argoproj.io]
+    resources: [applications]
     verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
