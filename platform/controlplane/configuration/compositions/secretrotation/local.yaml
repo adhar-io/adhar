@@ -35,8 +35,27 @@ spec:
             {{- $p := dig "spec" "parameters" dict $xr -}}
             {{- $refs := dig "secretReferences" (list) $p -}}
             {{- $auto := dig "automaticRotation" true $p -}}
-            {{- $key := dig "rotationKey" "password" $p -}}
+            {{- $key := toString (dig "rotationKey" "password" $p) -}}
             {{- $count := 0 -}}
+            {{- /* Names and the key reach a bash script that holds a ServiceAccount allowed
+                   to patch every Secret in the namespace (2026-12-16): `name: x; kubectl ...`
+                   ran. They are held to Kubernetes' own alphabets and handed to the script as
+                   environment variables, never spliced into it. A rotation acts in its own
+                   namespace only: its ServiceAccount and RoleBinding are there, and a
+                   namespaced XR cannot compose into another. */ -}}
+            {{- if or (gt (len $key) 253) (not (regexMatch "^[-._a-zA-Z0-9]+$" $key)) -}}
+            {{-   fail (printf "SecretRotation %s/%s: rotationKey %q is not a valid Secret key (letters, digits, '-', '_' and '.', at most 253 characters)" $ns $xr.metadata.name $key) -}}
+            {{- end -}}
+            {{- range $refs -}}
+            {{-   $rn := toString (dig "name" "" .) -}}
+            {{-   $rns := toString (dig "namespace" $ns .) -}}
+            {{-   if or (gt (len $rn) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $rn)) -}}
+            {{-     fail (printf "SecretRotation %s/%s: secret name %q is not a valid Kubernetes name (lower case letters, digits, '-' and '.', at most 253 characters)" $ns $xr.metadata.name $rn) -}}
+            {{-   end -}}
+            {{-   if ne $rns $ns -}}
+            {{-     fail (printf "SecretRotation %s/%s: secret %s is in namespace %q; a rotation acts only in its own namespace %s" $ns $xr.metadata.name $rn $rns $ns) -}}
+            {{-   end -}}
+            {{- end -}}
             ---
             # Identity the rotation Jobs run as, bound to the cluster-wide
             # adhar-secret-rotator role (secrets get/patch in this namespace).
@@ -94,16 +113,26 @@ spec:
                   containers:
                     - name: rotate
                       image: alpine/k8s:1.31.1
+                      # What to rotate, as environment variables: never spliced into the
+                      # script (2026-12-16). The key's alphabet (validated above) needs
+                      # no JSON escaping.
+                      env:
+                        - name: SECRET_NAME
+                          value: {{ $sname | quote }}
+                        - name: SECRET_NAMESPACE
+                          value: {{ $sns | quote }}
+                        - name: SECRET_KEY
+                          value: {{ $key | quote }}
                       command: ["/bin/bash", "-c"]
                       args:
                         - |
                           set -euo pipefail
                           NEWVAL=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
                           ENC=$(printf '%s' "$NEWVAL" | base64 | tr -d '\n')
-                          echo "rotating {{ $sns }}/{{ $sname }} key={{ $key }}"
-                          kubectl patch secret {{ $sname }} -n {{ $sns }} \
-                            --type merge -p "{\"data\":{\"{{ $key }}\":\"$ENC\"}}"
-                          kubectl annotate secret {{ $sname }} -n {{ $sns }} \
+                          echo "rotating $SECRET_NAMESPACE/$SECRET_NAME key=$SECRET_KEY"
+                          kubectl patch secret "$SECRET_NAME" -n "$SECRET_NAMESPACE" \
+                            --type merge -p "{\"data\":{\"$SECRET_KEY\":\"$ENC\"}}"
+                          kubectl annotate secret "$SECRET_NAME" -n "$SECRET_NAMESPACE" \
                             adhar.io/rotated-at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite
                       resources:
                         requests: { cpu: 10m, memory: 32Mi }

@@ -11,7 +11,9 @@ apiVersion: platform.adhar.io/v1alpha1
 kind: BackupPolicy
 metadata:
   name: payments-nightly
-  namespace: team-payments
+  # Platform-only: its composition refuses any namespace but adhar-system,
+  # because it acts beyond one namespace with the platform's own authority.
+  namespace: adhar-system
 spec:
   crossplane:
     compositionSelector:

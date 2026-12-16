@@ -162,6 +162,23 @@ data:
       done
     }
 
+    # gitea_team_members <team-id> <file>: every member's login, one per line.
+    # Paged like gitea_users: one page of 50 left anyone past it out of the
+    # comparison, so a person who left the Keycloak group stayed in the team
+    # (Owners included) and members past page one were re-added every run.
+    gitea_team_members() {
+      local page=1 n code
+      : > "$2"
+      while :; do
+        code=$(gitea_api GET "/teams/$1/members?limit=50&page=${page}")
+        [ "${code}" = 200 ] || return 1
+        jq -r '.[].login' /tmp/api.out >> "$2"
+        n=$(jq 'length' /tmp/api.out)
+        [ "${n}" -lt 50 ] && return 0
+        page=$((page + 1))
+      done
+    }
+
     # plan_accounts <users.json> <gitea-users.jsonl> <source-id>: one action per person.
     plan_accounts() {
       jq -c --slurpfile g "$2" --argjson src "$3" '
@@ -231,9 +248,8 @@ data:
           | .[] | select((.id // "") != "" and $loginOf[.id])
           | select([(.groups // [])[] | tostring | ltrimstr("/") | split("/") | last | $m[.][$o]? // [] | .[]] | index($t))
           | $loginOf[.id]' "${dir}" | sort -u > /tmp/want
-        code=$(gitea_api GET "/teams/${tid}/members?limit=50")
-        [ "${code}" = 200 ] || continue
-        jq -r '.[].login' /tmp/api.out | sort -u > /tmp/have
+        gitea_team_members "${tid}" /tmp/have.raw || continue
+        sort -u /tmp/have.raw > /tmp/have
         for login in $(comm -23 /tmp/want /tmp/have); do
           code=$(gitea_api PUT "/teams/${tid}/members/${login}")
           [ "${code}" = 204 ] && echo "team ${org}/${team}: added ${login}" || echo "WARNING: adding ${login} to ${org}/${team} answered ${code}"

@@ -21,6 +21,16 @@ spec:
           template: |
             {{- $xr := .observed.composite.resource -}}
             {{- $params := $xr.spec.parameters -}}
+            {{- /*
+              GitOps XRs live in adhar-system and nowhere else (2026-12-16). This
+              composes an Argo CD AppProject in adhar-system whose sources,
+              destinations and cluster-resource whitelist are the caller's to choose
+              (default '*'), which is the authority of Argo CD itself: declared in a
+              tenant's namespace it let that tenant deploy anything anywhere.
+            */ -}}
+            {{- if ne (dig "metadata" "namespace" "" $xr) "adhar-system" -}}
+            {{-   fail (printf "GitOps %q must be created in namespace adhar-system, not %q: it composes an Argo CD AppProject, which is the platform's to grant" $xr.metadata.name (dig "metadata" "namespace" "" $xr)) -}}
+            {{- end -}}
             {{- $project := default (dict) $params.project -}}
             {{- $appsets := default (list) $params.applicationSets -}}
             {{- $conn := default (dict) $xr.spec.writeConnectionSecretToRef -}}

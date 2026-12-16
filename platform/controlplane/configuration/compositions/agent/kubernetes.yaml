@@ -59,11 +59,77 @@ spec:
                    which Alertmanager routes per organisation (design 0030). */ -}}
             {{- $nsLabels := dict -}}
             {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
-            {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
+            {{- /* The console's fallback provisioning labels a namespace adhar.io/org or
+                   adhar.io/tenant instead; both name the organisation as surely. */ -}}
+            {{- $nsOrg := toString (get $nsLabels "adhar.io/organisation" | default (get $nsLabels "adhar.io/org") | default (get $nsLabels "adhar.io/tenant")) -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) $nsOrg) -}}
             {{- $team := dig "team" "platform" $p -}}
             {{- $project := dig "project" "adhar" $p -}}
             {{- $models := dig "models" "allow" (list) $p -}}
             {{- $tools := dig "tools" "allow" (list) $p -}}
+            {{- /* Judged on the function's SECOND call only, once the XR's namespace (and so the
+                   organisation) is known: on the first there are no extra resources. */ -}}
+            {{- $nsKnown := or (hasKey (default (dict) .extraResources) "tenantNamespace") (hasKey (default (dict) .requiredResources) "tenantNamespace") -}}
+            {{- /* Outside adhar-system the parameter is NOT an organisation (2026-12-16): a
+                   namespace the platform never labelled has no owner, and trusting
+                   `organisation:` there would let a team label its agent namespace — and
+                   pass the ownership check below — as any organisation's. */ -}}
+            {{- if and $nsKnown (ne $xr.metadata.namespace "adhar-system") (not $nsOrg) -}}
+            {{-   fail (printf "AgentWorkload %s/%s: namespace %s carries no organisation (label adhar.io/organisation, adhar.io/org or adhar.io/tenant); outside adhar-system the organisation is the namespace's, never the parameter's" $xr.metadata.namespace $xr.metadata.name $xr.metadata.namespace) -}}
+            {{- end -}}
+            {{- /*
+              Whose namespace this is (2026-12-16) — the Environment composition's rule,
+              narrowed to agents. `<name>-<env>` is composed as a provider-kubernetes
+              Object, and applied over an EXISTING namespace an Object adopts it: it
+              relabels it as this organisation's (moving the other tenant's credential
+              store, RBAC and quota with the label), puts this agent's default-deny
+              network policy and quota in it, and deletes it with the agent. Naming an
+              agent `shop` in dev therefore took any tenant's `shop-dev`. So the namespace
+              must be FREE, or already THIS agent's: held by this organisation
+              (adhar.io/organisation; the console's fallback adhar.io/org or
+              adhar.io/tenant) AND labelled adhar.io/agent=<name>, which only this
+              composition writes. An environment namespace of the same organisation is
+              refused too — an agent is an isolation boundary of its own, not a tenant of
+              someone's environment. System names never. Refused with `fail`, so nothing
+              is applied; the namespace arrives as a required resource on the second call.
+            */ -}}
+            {{- if not (has $env (list "dev" "test" "prod")) -}}
+            {{-   fail (printf "AgentWorkload %s/%s: environment %q is not one of dev, test, prod" $xr.metadata.namespace $xr.metadata.name $env) -}}
+            {{- end -}}
+            {{- if or (gt (len $ns) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) -}}
+            {{-   fail (printf "AgentWorkload %s/%s: %q is not a valid namespace name (lower case letters, digits and '-', at most 63 characters); the agent's namespace is <name>-<environment>" $xr.metadata.namespace $xr.metadata.name $ns) -}}
+            {{- end -}}
+            {{- if or (has $ns (list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "dev" "test" "prod" "local-path-storage" "adhar-environments")) (hasPrefix "kube-" $ns) -}}
+            {{-   fail (printf "agent namespace %q is a reserved system namespace; an agent composes and OWNS its namespace" $ns) -}}
+            {{- end -}}
+            {{- range (default (list) (getExtraResources . "agentNamespace")) -}}
+            {{-   $l := dig "resource" "metadata" "labels" (dict) . -}}
+            {{-   $owner := toString (get $l "adhar.io/organisation" | default (get $l "adhar.io/org") | default (get $l "adhar.io/tenant")) -}}
+            {{-   if not $owner -}}
+            {{-     fail (printf "agent namespace %q already exists and belongs to no organisation; an agent would adopt it and delete it with itself" $ns) -}}
+            {{-   else if ne $owner $org -}}
+            {{-     fail (printf "agent namespace %q belongs to organisation %q, not %q" $ns $owner $org) -}}
+            {{-   else if ne (toString (get $l "adhar.io/agent")) (toString $name) -}}
+            {{-     fail (printf "namespace %q already exists and is not the namespace of agent %q (label adhar.io/agent); an agent would adopt it and delete it with itself" $ns $name) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- /* Model and tool names are spliced into the CEL of the SHARED gateway
+                   policies in adhar-system (below), inside double-quoted CEL strings inside
+                   single-quoted YAML. `x")) || true || ("` closed the string and admitted
+                   EVERY token to every model (2026-12-16). So both are held to alphabets with
+                   no quote, backslash, space or grouping: models are names or simple RE2
+                   patterns (`claude-.*`, `local/.*`), tools are MCP target names. The XRD
+                   says the same; this holds when the schema is bypassed. */ -}}
+            {{- range $models -}}
+            {{-   if or (gt (len (toString .)) 253) (not (regexMatch "^[A-Za-z0-9.][A-Za-z0-9._:/*+?-]*$" (toString .))) -}}
+            {{-     fail (printf "AgentWorkload %s/%s: model %q is not a model name or simple pattern (letters, digits and . _ : / * + ? -, at most 253 characters)" $xr.metadata.namespace $xr.metadata.name (toString .)) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- range $tools -}}
+            {{-   if or (gt (len (toString .)) 253) (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]*$" (toString .))) -}}
+            {{-     fail (printf "AgentWorkload %s/%s: tool %q is not an MCP target name (letters, digits and . _ -, at most 253 characters)" $xr.metadata.namespace $xr.metadata.name (toString .)) -}}
+            {{-   end -}}
+            {{- end -}}
             {{- $tph := dig "budget" "tokensPerHour" 100000 $p -}}
             {{- $rpm := dig "budget" "requestsPerMinute" 60 $p -}}
             {{- $cpu := dig "resources" "cpu" "2" $p -}}
@@ -111,6 +177,11 @@ spec:
                 apiVersion: v1
                 kind: Namespace
                 matchName: {{ $xr.metadata.namespace | quote }}
+              # Whose namespace <name>-<env> is (see "Whose namespace this is" above).
+              agentNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $ns | quote }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -141,8 +212,16 @@ spec:
                       {{- if $owner }}
                       adhar.io/owner: {{ $owner | quote }}
                       {{- end }}
+                      {{- /* The caller's labels may not speak for the platform (2026-12-16): a key
+                         in adhar.io, kubernetes.io/k8s.io (pod-security levels included),
+                         akuity.io or argoproj.io is dropped. Written after the platform's
+                         own keys it was a duplicate YAML key, and the LAST one wins — so
+                         a tenant could relabel its namespace into another organisation,
+                         drop agent isolation or set its own pod-security level. */ -}}
                       {{- range $k, $v := $extra }}
+                      {{- if (or (hasPrefix "app.kubernetes.io/" $k) (not (regexMatch "(?i)^([a-z0-9.-]+\\.)?(adhar\\.io|kubernetes\\.io|k8s\\.io|akuity\\.io|argoproj\\.io)/" $k))) }}
                       {{ $k }}: {{ $v | quote }}
+                      {{- end }}
                       {{- end }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1

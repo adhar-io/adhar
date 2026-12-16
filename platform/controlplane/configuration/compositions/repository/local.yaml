@@ -76,8 +76,18 @@ spec:
                    if it came from a namespace with no organisation. */ -}}
             {{- $nsKnown := or (hasKey (default (dict) .extraResources) "tenantNamespace") (hasKey (default (dict) .requiredResources) "tenantNamespace") -}}
             {{- $platformNS := eq $ns "adhar-system" -}}
-            {{- $nsOrg := toString (default "" (get $nsLabels "adhar.io/organisation")) -}}
+            {{- /* The console's fallback provisioning labels a namespace adhar.io/org or
+                   adhar.io/tenant instead; both name the organisation as surely. */ -}}
+            {{- $nsOrg := toString (get $nsLabels "adhar.io/organisation" | default (get $nsLabels "adhar.io/org") | default (get $nsLabels "adhar.io/tenant")) -}}
             {{- $org := toString (dig "organisation" "adhar" $p) -}}
+            {{- /* A namespace with NO organisation is no reason to trust the parameter: with
+                   the Gitea and Harbor admin credentials behind it, `organisation: globex`
+                   (or the omitted default, the platform's `adhar`) would create in, and grant
+                   on, an organisation the namespace has no claim to. Refused outside
+                   adhar-system once the namespace is known. */ -}}
+            {{- if and $nsKnown (not $platformNS) (not $nsOrg) -}}
+            {{-   fail (printf "Repository %s/%s: namespace %s carries no organisation (label adhar.io/organisation, adhar.io/org or adhar.io/tenant); outside adhar-system the organisation is the namespace's, never the parameter's" $ns $name $ns) -}}
+            {{- end -}}
             {{- if and (not $platformNS) $nsOrg (ne $org $nsOrg) -}}
             {{-   if hasKey $p "organisation" -}}
             {{-     fail (printf "Repository %s/%s names Gitea organisation %q, but namespace %s belongs to organisation %q: a repository is created in its own organisation only" $ns $name $org $ns $nsOrg) -}}
@@ -117,6 +127,33 @@ spec:
                    only; a repository in any other organisation would push into silence. */ -}}
             {{- $ciListener := "http://el-app-ci.adhar-system.svc.cluster.local:8080" -}}
             {{- $team := toString (dig "team" "platform" $p) -}}
+            {{- /* Every name below reaches the provisioning Job, which calls Gitea, Harbor and
+                   Nexus with their ADMIN credentials. They travel as environment variables
+                   (never spliced into the script), and are still held to each system's own
+                   name alphabet: inside the script they become URL path segments
+                   (`../admin/...` would walk out of the organisation), query strings
+                   (`&...`) and a sed pattern (`/` ends the expression). */ -}}
+            {{- if or (not (regexMatch `^[A-Za-z0-9_.-]{1,100}$` $repo)) (eq $repo ".") (eq $repo "..") (hasSuffix ".git" $repo) -}}
+            {{-   fail (printf "Repository %s/%s: %q is not a valid Gitea repository name (letters, digits, '-', '_' and '.', at most 100, not . or .., not ending .git)" $ns $name $repo) -}}
+            {{- end -}}
+            {{- if not (regexMatch `^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$` $team) -}}
+            {{-   fail (printf "Repository %s/%s: team %q is not a valid Gitea team name (letters, digits, '-', '_' and '.')" $ns $name $team) -}}
+            {{- end -}}
+            {{- range $fmt := $formats -}}
+            {{-   if not (has (toString $fmt) (list "npm" "maven2" "pypi" "raw" "docker" "nuget" "helm")) -}}
+            {{-     fail (printf "Repository %s/%s: package format %q is not one of npm, maven2, pypi, raw, docker, nuget, helm" $ns $name (toString $fmt)) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- /* The organisation and the Harbor project default from the namespace, which is
+                   known on the function's second call only. */ -}}
+            {{- if $nsKnown -}}
+            {{-   if not (regexMatch `^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$` $org) -}}
+            {{-     fail (printf "Repository %s/%s: %q is not a valid Gitea organisation name" $ns $name $org) -}}
+            {{-   end -}}
+            {{-   if and $containerOn (not (regexMatch `^[a-z0-9]+([._-][a-z0-9]+)*$` $harborProject)) -}}
+            {{-     fail (printf "Repository %s/%s: %q is not a valid Harbor project name (lower case letters and digits, separated by single '.', '_' or '-')" $ns $name $harborProject) -}}
+            {{-   end -}}
+            {{- end -}}
             {{- $labels := dict
                   "platform.adhar.io/repository" $name
                   "adhar.io/organisation" (ternary (toString (dig "organisationLabel" "adhar" $p)) $org $platformNS)
@@ -352,7 +389,7 @@ spec:
               defaultBranch: {{ $branch | quote }}
               {{- end }}
               {{- if $containerOn }}
-              imageRepository: "{{ $registry }}/{{ $harborProject }}/{{ $imageName }}"
+              imageRepository: {{ printf "%s/%s/%s" $registry $harborProject $imageName | quote }}
               {{- end }}
               {{- if $platformNS }}
               # Credentials are the platform's CI identities, referenced rather
@@ -395,7 +432,7 @@ spec:
               webURL: "http://{{ $giteaHost }}/{{ $org }}/{{ $repo }}"
               {{- end }}
               {{- if $containerOn }}
-              imageRepository: "{{ $registry }}/{{ $harborProject }}/{{ $imageName }}"
+              imageRepository: {{ printf "%s/%s/%s" $registry $harborProject $imageName | quote }}
               {{- end }}
               {{- if $packagesOn }}
               packageRepositories:

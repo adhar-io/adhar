@@ -63,9 +63,11 @@ spec:
                       description: >-
                         The Gitea organisation that owns the repository, and the
                         default Harbor project. In a tenant namespace it is the
-                        namespace's organisation (label adhar.io/organisation)
-                        and may be omitted; naming another organisation is
-                        refused. In adhar-system it defaults to `adhar`. No
+                        namespace's organisation (label adhar.io/organisation,
+                        or adhar.io/org / adhar.io/tenant) and may be omitted;
+                        naming another organisation is refused, and so is a
+                        namespace carrying none. In adhar-system it defaults to
+                        `adhar`. No
                         schema default, so the composition can tell "omitted"
                         from "asked for adhar".
                     private:

@@ -63,6 +63,17 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource -}}
+            {{- /*
+              This composition serves Cluster XRs in adhar-system only (2026-12-16): it
+              composes, through provider-kubernetes Objects, a cluster-scoped
+              CivoKubernetes and a ProviderConfig that spend the platform's Civo account.
+              A tenant may name ANY composition in spec.crossplane.compositionRef, so the
+              refusal lives here, not only on the kind. Rendering nothing leaves the XR
+              unready with the reason.
+            */ -}}
+            {{- if ne (dig "metadata" "namespace" "" $xr) "adhar-system" -}}
+            {{-   fail (printf "Cluster %q must be created in namespace adhar-system, not %q: composition cluster-civo-k3s is the platform's (it spends the platform's Civo account)" $xr.metadata.name (dig "metadata" "namespace" "" $xr)) -}}
+            {{- end -}}
             {{- $params := $xr.spec.parameters -}}
             {{- $providerSettings := default (dict) $params.providerSettings -}}
             {{- $civo := default (dict) (get $providerSettings "civo") -}}

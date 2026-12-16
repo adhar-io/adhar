@@ -69,7 +69,10 @@ spec:
                    The namespace arrives as an extra resource on the function's second call. */ -}}
             {{- $nsLabels := dict -}}
             {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
-            {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
+            {{- /* The console's fallback provisioning labels a namespace adhar.io/org or
+                   adhar.io/tenant instead; both name the organisation as surely. */ -}}
+            {{- $nsOrg := toString (get $nsLabels "adhar.io/organisation" | default (get $nsLabels "adhar.io/org") | default (get $nsLabels "adhar.io/tenant")) -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) $nsOrg) -}}
             {{- $platform := eq $ns "adhar-system" -}}
             {{- $bucket := toString (dig "bucketName" (ternary $name (printf "%s.%s" $org $name) $platform) $p) -}}
             {{- /* Judged on the function's SECOND call only, once the namespace (and so the
@@ -77,6 +80,26 @@ spec:
                    the parameter's default, and a correctly named `<org>.<name>` bucket was
                    refused as if it belonged to `adhar` (2026-12-02). */ -}}
             {{- $nsKnown := or (hasKey (default (dict) .extraResources) "tenantNamespace") (hasKey (default (dict) .requiredResources) "tenantNamespace") -}}
+            {{- /* Outside adhar-system the parameter is NOT an organisation: a namespace the
+                   platform never labelled has no owner, and trusting `organisation:` there
+                   would let a team name any organisation's bucket prefix and store (or fall
+                   back to the platform's `adhar`). adhar-system is the platform's own and
+                   keeps naming its organisation by parameter. */ -}}
+            {{- if and $nsKnown (not $platform) (not $nsOrg) -}}
+            {{- fail (printf "Bucket %s/%s: namespace %s carries no organisation (label adhar.io/organisation, adhar.io/org or adhar.io/tenant); outside adhar-system the organisation is the namespace's, never the parameter's" $ns $name $ns) -}}
+            {{- end -}}
+            {{- /* The name reaches a shell script run with RustFS's ROOT credential, so it is
+                   held to S3's own alphabet: 3-63 characters, dot-separated labels of lower
+                   case letters, digits and hyphens, each starting and ending with a letter or
+                   digit, and not an IP address. The XRD pins an explicit bucketName the same
+                   way; this catches a DERIVED one (`<org>.<name>`) and anything that bypassed
+                   the schema. Judged once the namespace is known, or at once for an explicit
+                   name (whose alphabet does not depend on the organisation). */ -}}
+            {{- if or $nsKnown (hasKey $p "bucketName") -}}
+            {{-   if or (lt (len $bucket) 3) (gt (len $bucket) 63) (not (regexMatch `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$` $bucket)) (regexMatch `^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$` $bucket) -}}
+            {{-     fail (printf "Bucket %s/%s: %q is not a valid S3 bucket name (3-63 characters; lower case letters, digits, hyphens and single dots; starting and ending with a letter or digit; not an IP address)" $ns $name $bucket) -}}
+            {{-   end -}}
+            {{- end -}}
             {{- if and $nsKnown (not $platform) (not (hasPrefix (printf "%s." $org) $bucket)) -}}
             {{- fail (printf "bucket %q in tenant namespace %s must be named %s.<name>: the organisation's object-store identity reaches only buckets with that prefix" $bucket $ns $org) -}}
             {{- end -}}
@@ -91,7 +114,14 @@ spec:
             {{- $quota := dig "quotaGB" 0 $p -}}
             {{- $expire := dig "expireAfterDays" 0 $p -}}
             {{- $endpoint := "http://rustfs.adhar-system.svc.cluster.local:9000" -}}
-            {{- $decl := dict "ns" $ns "bucket" $bucket "versioning" $versioning "public" $public "quota" $quota "expire" $expire -}}
+            {{- /* "script" versions the Job's pod template, which Kubernetes will not change on
+                   an existing Job: bumping it gives a changed script a new Job (and composition
+                   resource) name, so the old, finished Job is replaced instead of failing every
+                   apply with "field is immutable". It is the Job that is renamed, never the
+                   bucket: the new Job re-runs the idempotent provisioning once and touches no
+                   object in it. 2 = the bucket name reaches the script as $BUCKET, quoted,
+                   instead of spliced into it (2026-12-16). */ -}}
+            {{- $decl := dict "ns" $ns "bucket" $bucket "versioning" $versioning "public" $public "quota" $quota "expire" $expire "script" 2 -}}
             {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
             {{- $res := printf "bucket-job-%s" $hash -}}
             {{- $obsJob := dig "resources" $res "resource" "status" "atProvider" "manifest" "status" (dict) .observed -}}
@@ -150,33 +180,38 @@ spec:
                                 valueFrom: { secretKeyRef: { name: root-creds, key: rootUser } }
                               - name: S3_PASS
                                 valueFrom: { secretKeyRef: { name: root-creds, key: rootPassword } }
+                              # The bucket as an environment variable, never spliced into
+                              # the script: this shell holds the object store's ROOT
+                              # credential, and a name is the one thing a tenant writes.
+                              - name: BUCKET
+                                value: {{ $bucket | quote }}
                             command: [sh, -c]
                             args:
                               - |
                                 set -e
                                 rc alias set local {{ $endpoint }} "$S3_USER" "$S3_PASS" --bucket-lookup path
-                                rc bucket create --ignore-existing "local/{{ $bucket }}"
+                                rc bucket create --ignore-existing "local/$BUCKET"
                                 {{- if $versioning }}
-                                rc bucket version enable "local/{{ $bucket }}"
+                                rc bucket version enable "local/$BUCKET"
                                 {{- else }}
-                                rc bucket version suspend "local/{{ $bucket }}"
+                                rc bucket version suspend "local/$BUCKET"
                                 {{- end }}
                                 {{- if gt (int $quota) 0 }}
-                                rc bucket quota set "local/{{ $bucket }}" {{ $quota }}G
+                                rc bucket quota set "local/$BUCKET" {{ int $quota }}G
                                 {{- end }}
                                 {{- if gt (int $expire) 0 }}
-                                if ! rc ilm rule list "local/{{ $bucket }}" --json \
-                                  | jq -e '[.rules[]? | select(.expiration.days == {{ $expire }})] | length == 1' >/dev/null; then
-                                  rc ilm rule remove "local/{{ $bucket }}" --all
-                                  rc ilm rule add "local/{{ $bucket }}" --expiry-days {{ $expire }}
+                                if ! rc ilm rule list "local/$BUCKET" --json \
+                                  | jq -e '[.rules[]? | select(.expiration.days == {{ int $expire }})] | length == 1' >/dev/null; then
+                                  rc ilm rule remove "local/$BUCKET" --all
+                                  rc ilm rule add "local/$BUCKET" --expiry-days {{ int $expire }}
                                 fi
                                 {{- end }}
                                 {{- if $public }}
-                                rc bucket anonymous set download "local/{{ $bucket }}"
+                                rc bucket anonymous set download "local/$BUCKET"
                                 {{- else }}
-                                rc bucket anonymous set private "local/{{ $bucket }}"
+                                rc bucket anonymous set private "local/$BUCKET"
                                 {{- end }}
-                                echo "bucket {{ $bucket }} ready"
+                                echo "bucket $BUCKET ready"
                             resources:
                               requests: { cpu: 10m, memory: 32Mi }
                               limits: { memory: 128Mi }

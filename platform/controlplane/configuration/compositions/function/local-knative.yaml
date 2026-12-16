@@ -118,6 +118,36 @@ spec:
             {{- if and $host (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)+$" $host)) -}}
             {{-   fail (printf "hostname %q is not a DNS name whose labels are at most 63 characters; set parameters.hostname" $host) -}}
             {{- end -}}
+            {{- /*
+              Whose hostname this is (2026-12-16). The host becomes a cluster-scoped
+              ClusterDomainClaim, a DomainMapping and an HTTPRoute on the SHARED
+              platform Gateway, so `keycloak.<domain>` or `console.<domain>` here took
+              the platform's sign-in away from it. Outside adhar-system a host INSIDE the
+              platform domain follows the tenant route rule of the
+              adhar-tenant-route-hostnames policy
+              (security/adhar-kyverno-policies/manifests/tenant-route-hostnames.yaml),
+              which the local profile does not run and which never sees the claim:
+                <anything>.<env>.<domain>  <env> the namespace's adhar.io/environment,
+                                           or any of dev/test/prod where it has none;
+                <app>-<env>.<domain>       only when <env> is the domain's first label.
+              The apex, `<service>.<domain>` and everything else in the domain are the
+              platform's. Hosts outside the domain (a team's own) are not the platform's
+              to judge. Until argocd-cm names the domain there is nothing to compare.
+            */ -}}
+            {{- if and $host $domain (ne $ns "adhar-system") (or (eq $host $domain) (hasSuffix (printf ".%s" $domain) $host)) -}}
+            {{-   $hostEnvs := list "dev" "test" "prod" -}}
+            {{-   with get $nsLabels "adhar.io/environment" }}{{ $hostEnvs = list . }}{{ end -}}
+            {{-   $domainHead := first (splitList "." $domain) -}}
+            {{-   $hostPrefix := trimSuffix (printf ".%s" $domain) $host -}}
+            {{-   $ownHost := false -}}
+            {{-   range $hostEnvs -}}
+            {{-     if hasSuffix (printf ".%s.%s" . $domain) $host }}{{ $ownHost = true }}{{ end -}}
+            {{-     if and (eq . $domainHead) (hasSuffix (printf "-%s.%s" . $domain) $host) (not (contains "." $hostPrefix)) }}{{ $ownHost = true }}{{ end -}}
+            {{-   end -}}
+            {{-   if not $ownHost -}}
+            {{-     fail (printf "hostname %q belongs to the platform, not to namespace %s: inside %s a function may claim <name>.<env>.%s for env %s%s, or a hostname outside the platform domain" $host $ns $domain $domain (join "/" $hostEnvs) (ternary (printf " (or <name>-%s.%s)" $domainHead $domain) "" (has $domainHead $hostEnvs))) -}}
+            {{-   end -}}
+            {{- end -}}
             {{- $url := "" -}}
             {{- if and $public $host -}}
             {{-   $url = printf "https://%s" $host -}}
@@ -202,7 +232,11 @@ spec:
 
             {{- /* Labels: the caller's, then the platform's, which win. */ -}}
             {{- $labels := dict -}}
-            {{- range $k, $v := (dig "labels" (dict) $p) }}{{ $_ := set $labels $k $v }}{{ end -}}
+            {{- /* ...and none of the caller's may be in a domain the platform speaks for:
+                   adhar.io, kubernetes.io/k8s.io, akuity.io, argoproj.io (app.kubernetes.io/
+                   is the caller's). Keys the platform sets below win anyway; this stops
+                   the ones it does not set, e.g. adhar.io/plane. */ -}}
+            {{- range $k, $v := (dig "labels" (dict) $p) }}{{ if (or (hasPrefix "app.kubernetes.io/" $k) (not (regexMatch "(?i)^([a-z0-9.-]+\\.)?(adhar\\.io|kubernetes\\.io|k8s\\.io|akuity\\.io|argoproj\\.io)/" $k))) }}{{ $_ := set $labels $k $v }}{{ end }}{{ end -}}
             {{- $_ := set $labels "app.kubernetes.io/name" $name -}}
             {{- $_ := set $labels "platform.adhar.io/function" $name -}}
             {{- $_ := set $labels "platform.adhar.io/runtime" $runtime -}}

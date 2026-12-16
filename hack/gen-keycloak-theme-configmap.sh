@@ -37,6 +37,7 @@ FILES=(
   "adhar-theme.js:resources/js/adhar-theme.js"
   "adhar-symbol.svg:resources/img/adhar-symbol.svg"
   "adhar-logo.svg:resources/img/adhar-logo.svg"
+  "messages_en.properties:messages/messages_en.properties"
 )
 
 # Structural check on the stylesheet before it is embedded.

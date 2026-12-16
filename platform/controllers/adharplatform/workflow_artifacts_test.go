@@ -168,7 +168,16 @@ func TestEnvironmentArtifactBucketPassesTheBucketComposition(t *testing.T) {
 	for _, m := range manifestsOfKind(docs, "Job") {
 		job = m
 	}
-	if job == nil || !strings.Contains(mustJSON(job), `local/acme.shop-dev.workflows`) {
+	// The bucket reaches the script as $BUCKET (never spliced into it).
+	var bucketEnv string
+	if job != nil {
+		for _, c := range toSlice(dig(job, "spec", "template", "spec", "containers")) {
+			if v := envOf(c.(map[string]any))["BUCKET"]; v != "" {
+				bucketEnv = v
+			}
+		}
+	}
+	if job == nil || bucketEnv != "acme.shop-dev.workflows" || !strings.Contains(mustJSON(job), `local/$BUCKET`) {
 		t.Errorf("the Bucket composition does not create acme.shop-dev.workflows: %s", mustJSON(job))
 	}
 }

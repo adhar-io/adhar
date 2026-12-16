@@ -271,6 +271,41 @@ body[data-page-id='login-idp-link-email'] {
   --ad-card-w: 560px;
 }
 
+/* The register page's "* Required fields" note: every field on that form is
+   required, and each label already carries its asterisk, so the note only
+   pushed the form down. Hidden there alone — on update-profile it still
+   distinguishes required attributes from optional ones. The :has() rule
+   collapses the wrapper's margin too; the plain one covers older engines. */
+body[data-page-id='login-register'] .subtitle {
+  display: none;
+}
+
+body[data-page-id='login-register'] .pf-v5-c-login__main-body > div:has(> .subtitle) {
+  display: none;
+}
+
+/* The register page centres its title ("Create your account") and the
+   "Already have an account? Sign in" link under the button. The link sits in
+   #kc-form-options, a space-between flex row built for the sign-in page's
+   "remember me | forgot password" pair, so with one child it went to the
+   left edge; centring is scoped here so the sign-in page keeps its pair.
+   The header is a two-column grid in PatternFly (title | actions); one
+   column lets the title centre across the whole card. */
+body[data-page-id='login-register'] .pf-v5-c-login__main-header {
+  grid-template-columns: 1fr;
+  justify-items: center;
+}
+
+body[data-page-id='login-register'] #kc-page-title {
+  text-align: center;
+}
+
+body[data-page-id='login-register'] #kc-form-options {
+  justify-content: center;
+  width: 100%;
+  text-align: center;
+}
+
 /* ----------------------------------------------------------------------------
    Header — Adhar logo + tagline, painted over the realm-name text
    ---------------------------------------------------------------------------- */

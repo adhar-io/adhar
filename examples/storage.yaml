@@ -11,7 +11,9 @@ spec:
       matchLabels:
         provider: local
         type: object
-  name: payments-invoices
+  # Outside adhar-system a bucket carries its organisation's prefix
+  # (`<organisation>.<name>`; team-payments belongs to acme).
+  name: acme.payments-invoices
   type: object
   size: 50Gi
   backup:

@@ -74,6 +74,21 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource -}}
+            {{- /*
+              CompliancePolicy is the platform's (2026-12-16). Each policy below is a
+              cluster-scoped Kyverno ValidatingPolicy applied through provider-kubernetes
+              with the platform's authority: named by the caller (so it can replace a
+              policy the platform ships) and, with enforcementMode enforce, DENYING
+              admission in every namespace, the platform's and other tenants' included.
+              Allowed in adhar-system and in `default`, where `adhar policy apply` puts
+              the XR when no --namespace is given; no tenant project may own `default`.
+              A tenant may name ANY composition in spec.crossplane.compositionRef, so the
+              refusal lives here, not only on the kind.
+            */ -}}
+            {{- $xrNS := dig "metadata" "namespace" "" $xr -}}
+            {{- if not (has $xrNS (list "adhar-system" "default")) -}}
+            {{-   fail (printf "CompliancePolicy %q must be created in namespace adhar-system, not %q: its Kyverno policies are cluster-wide and apply with the platform's authority" $xr.metadata.name $xrNS) -}}
+            {{- end -}}
             {{- $p := dig "spec" "parameters" dict $xr -}}
             {{- $name := dig "displayName" $xr.metadata.name $p -}}
             {{- $mode := dig "enforcementMode" "audit" $p -}}

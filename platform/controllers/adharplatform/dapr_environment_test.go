@@ -543,7 +543,7 @@ func TestDaprStoresAreReachableFromEnvironmentNamespaces(t *testing.T) {
 	org := renderGoTemplate(t, map[string]any{
 		"observed": map[string]any{"composite": map[string]any{"resource": map[string]any{
 			"apiVersion": "platform.adhar.io/v1alpha1", "kind": "Organisation",
-			"metadata": map[string]any{"name": nsOrg}, "spec": map[string]any{"parameters": map[string]any{"name": nsOrg}},
+			"metadata": map[string]any{"name": nsOrg, "namespace": "adhar-system"}, "spec": map[string]any{"parameters": map[string]any{"name": nsOrg}},
 		}}},
 		"requiredResources": map[string]any{"daprComponentsCRD": map[string]any{"items": []any{map[string]any{"resource": daprCluster(true, false)[0]}}}},
 	}, "compositions", "organisation", "local.yaml")

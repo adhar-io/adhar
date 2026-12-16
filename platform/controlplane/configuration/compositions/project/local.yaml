@@ -1226,6 +1226,48 @@ spec:
                     namespaceResourceWhitelist:
                       - group: "*"
                         kind: "*"
+                    {{- /* ...except what acts with the PLATFORM's authority (2026-12-16).
+                           A Crossplane managed resource runs through a shared
+                           ClusterProviderConfig — provider-kubernetes can write any object
+                           in any namespace, the cloud providers spend the platform's
+                           account — so a managed resource in a tenant's Git was a way out
+                           of every boundary this project draws. Tenants ask for those
+                           through the platform's XRs, whose compositions check ownership.
+                           Organisation, Team and GitOps (an AppProject of the caller's
+                           choosing) are the platform's to compose, in adhar-system only. So
+                           are the kinds whose every composition acts with the platform's
+                           authority outside the XR's namespace — AuthStack, BackupPolicy,
+                           CompliancePolicy, CostTracker, Logging, Network — and their
+                           compositions refuse them elsewhere too (a tenant's Git is not the
+                           only way to create an XR). Cluster is NOT here: vcluster is the
+                           Cluster composition tenants use; the cloud ones refuse a tenant
+                           namespace themselves. Argo CD matches groups as globs; the
+                           blacklist wins over the whitelist. */}}
+                    namespaceResourceBlacklist:
+                      - group: "*.crossplane.io"
+                        kind: "*"
+                      - group: "*.upbound.io"
+                        kind: "*"
+                      - group: "*.crossplane-contrib.io"
+                        kind: "*"
+                      - group: platform.adhar.io
+                        kind: Organisation
+                      - group: platform.adhar.io
+                        kind: Team
+                      - group: platform.adhar.io
+                        kind: GitOps
+                      - group: platform.adhar.io
+                        kind: AuthStack
+                      - group: platform.adhar.io
+                        kind: BackupPolicy
+                      - group: platform.adhar.io
+                        kind: CompliancePolicy
+                      - group: platform.adhar.io
+                        kind: CostTracker
+                      - group: platform.adhar.io
+                        kind: Logging
+                      - group: platform.adhar.io
+                        kind: Network
                     {{- /* Who may see and operate the project's applications in Argo CD
                            (2026-12-01). argocd-rbac-cm maps only the platform groups, and
                            its default policy is empty, so a tenant signed in to Argo CD saw

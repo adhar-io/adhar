@@ -81,7 +81,7 @@ spec:
                     labels:
                       type: object
                       additionalProperties: {type: string}
-                      description: Extra labels stamped on the home namespace.
+                      description: Extra labels stamped on the home namespace. Keys in adhar.io, kubernetes.io / k8s.io (app.kubernetes.io excepted), akuity.io and argoproj.io are the platform's and are dropped.
             status:
               type: object
               properties:

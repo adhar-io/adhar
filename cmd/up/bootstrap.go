@@ -340,6 +340,14 @@ func bootstrapPlatformOnCluster(ctx context.Context, result *pfactory.ProvisionR
 		}
 	}
 
+	// Outgoing mail (globalSettings.smtp): into Secret adhar-smtp, which
+	// Keycloak and the Console follow. Its password was resolved in the
+	// preflight, so what can fail here is the API write — not worth failing a
+	// bring-up over: mail can still be set in Console → Settings → Email.
+	if err := ensureSMTPSecret(ctx, kubeClient, cfg); err != nil {
+		logger.Warnf("Outgoing mail not configured: %v (set it later in Console → Settings → Email, or re-run adhar up)", err)
+	}
+
 	// Adhar AI (globalSettings.ai): decide whether the platform serves its own
 	// models and whether the external provider is on, check the model catalog
 	// against Hugging Face, record all of it on the template data the stack is

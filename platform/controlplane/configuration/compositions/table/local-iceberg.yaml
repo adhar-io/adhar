@@ -42,16 +42,112 @@ spec:
             {{- $name := $xr.metadata.name -}}
             {{- $ns := $xr.metadata.namespace -}}
             {{- $p := dig "spec" "parameters" dict $xr -}}
-            {{- $catalog := dig "catalog" "iceberg" $p -}}
-            {{- $schema := dig "schema" "" $p -}}
-            {{- $table := dig "tableName" $name $p -}}
+            {{- $catalog := toString (dig "catalog" "iceberg" $p) -}}
+            {{- $schema := toString (dig "schema" "" $p) -}}
+            {{- /* The default table name is the object's, spelled as an identifier: a
+                   Kubernetes name may hold '-' and '.', which an unquoted SQL identifier
+                   may not (such a Table never ran). */ -}}
+            {{- $table := toString (dig "tableName" (regexReplaceAll "[-.]" $name "_") $p) -}}
             {{- $cols := dig "columns" (list) $p -}}
             {{- $partitionBy := dig "partitionBy" (list) $p -}}
             {{- $sortedBy := dig "sortedBy" (list) $p -}}
-            {{- $format := dig "format" "PARQUET" $p -}}
+            {{- $format := toString (dig "format" "PARQUET" $p) -}}
             {{- $comment := dig "comment" "" $p -}}
             {{- $fqtn := printf "%s.%s.%s" $catalog $schema $table -}}
             {{- $coordinator := "trino.adhar-system.svc.cluster.local:8080" -}}
+            {{- /*
+              What a tenant writes here becomes SQL that Trino runs as
+              `adhar-control-plane` (2026-12-16). Strings are already quoted below
+              ('' doubled); everything that is NOT a string literal — catalog, schema,
+              table and column names, column types, the partitioning and sort
+              expressions (written inside '...' too, so a quote would end them) — is
+              held to a grammar with no quote, semicolon, comment or '=':
+                identifiers      [a-z_][a-z0-9_]*  (unquoted, as every engine reads them)
+                column types     a type name, then parenthesised parameters made of
+                                 identifiers, digits, spaces and commas, balanced and
+                                 never closing more than they opened (so a type cannot
+                                 end the column list), optionally `with[out] time zone`
+                partitioning     identity, year/month/day/hour(col), bucket/truncate(n, col)
+                sort             col [ASC|DESC] [NULLS FIRST|LAST]
+              Judged on every call: an alphabet does not depend on the namespace.
+            */ -}}
+            {{- $ident := "^[a-z_][a-z0-9_]*$" -}}
+            {{- range $k, $v := dict "catalog" $catalog "schema" $schema "tableName" $table -}}
+            {{-   if or (gt (len $v) 128) (not (regexMatch $ident $v)) -}}
+            {{-     fail (printf "Table %s/%s: %s %q is not a valid identifier (lower case letters, digits and '_', not starting with a digit, at most 128 characters)" $ns $name $k $v) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- if not $cols }}{{ fail (printf "Table %s/%s: columns must name at least one column" $ns $name) }}{{ end -}}
+            {{- range $cols -}}
+            {{-   $cn := toString (dig "name" "" .) -}}
+            {{-   $ct := toString (dig "type" "" .) -}}
+            {{-   if or (gt (len $cn) 128) (not (regexMatch $ident $cn)) -}}
+            {{-     fail (printf "Table %s/%s: column name %q is not a valid identifier (lower case letters, digits and '_', not starting with a digit)" $ns $name $cn) -}}
+            {{-   end -}}
+            {{-   $typeOK := and (le (len $ct) 512) (regexMatch "^[a-z][a-z0-9_]*( ?\\([a-z0-9_ ,()]*\\))?( with(out)? time zone)?$" $ct) -}}
+            {{-   $depth := 0 -}}
+            {{-   range (splitList "" $ct) -}}
+            {{-     if eq . "(" }}{{ $depth = add $depth 1 }}{{ else if eq . ")" }}{{ $depth = sub $depth 1 }}{{ end -}}
+            {{-     if lt $depth 0 }}{{ $typeOK = false }}{{ end -}}
+            {{-   end -}}
+            {{-   if or (not $typeOK) (ne $depth 0) -}}
+            {{-     fail (printf "Table %s/%s: column %q has type %q, which is not a column type (a type name with balanced parenthesised parameters of identifiers, digits and commas, e.g. decimal(18,2), array(varchar), row(a bigint), timestamp(6) with time zone)" $ns $name $cn $ct) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- range $partitionBy -}}
+            {{-   if not (regexMatch "^([a-z_][a-z0-9_]*|(year|month|day|hour)\\( *[a-z_][a-z0-9_]* *\\)|(bucket|truncate)\\( *[0-9]{1,9} *, *[a-z_][a-z0-9_]* *\\))$" (toString .)) -}}
+            {{-     fail (printf "Table %s/%s: partition expression %q is not one Iceberg accepts here (column, year/month/day/hour(column), bucket(n, column), truncate(n, column))" $ns $name (toString .)) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- range $sortedBy -}}
+            {{-   if not (regexMatch "^[a-z_][a-z0-9_]*( (?i:asc|desc))?( (?i:nulls) (?i:first|last))?$" (toString .)) -}}
+            {{-     fail (printf "Table %s/%s: sort expression %q is not `column [ASC|DESC] [NULLS FIRST|LAST]`" $ns $name (toString .)) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- if not (has $format (list "PARQUET" "ORC" "AVRO")) -}}
+            {{-   fail (printf "Table %s/%s: format %q is not one of PARQUET, ORC, AVRO" $ns $name $format) -}}
+            {{- end -}}
+            {{- /*
+              Whose schema this is (2026-12-16). The organisation is the NAMESPACE's
+              (adhar.io/organisation; the console's fallback adhar.io/org or
+              adhar.io/tenant) — never the parameter outside adhar-system, where an
+              unlabelled namespace is refused. A tenant's schema is its organisation's:
+              exactly `<org>` or `<org>__<anything>`, with the organisation's '-'
+              spelled '_' (identifiers have no '-'). Two underscores, not one: `acme_`
+              would also prefix `acme_corp`, the schema of organisation acme-corp. An
+              organisation with '--' in its name would make even that ambiguous and is
+              refused. Tenants use the `iceberg` catalog — the lakehouse — only.
+              Judged on the SECOND call only, once the namespace is known.
+            */ -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $nsOrg := toString (get $nsLabels "adhar.io/organisation" | default (get $nsLabels "adhar.io/org") | default (get $nsLabels "adhar.io/tenant")) -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) $nsOrg) -}}
+            {{- $platform := eq $ns "adhar-system" -}}
+            {{- $nsKnown := or (hasKey (default (dict) .extraResources) "tenantNamespace") (hasKey (default (dict) .requiredResources) "tenantNamespace") -}}
+            {{- if and $nsKnown (not $platform) -}}
+            {{-   if not $nsOrg -}}
+            {{-     fail (printf "Table %s/%s: namespace %s carries no organisation (label adhar.io/organisation, adhar.io/org or adhar.io/tenant); outside adhar-system the organisation is the namespace's, never the parameter's" $ns $name $ns) -}}
+            {{-   end -}}
+            {{-   if contains "--" $org -}}
+            {{-     fail (printf "Table %s/%s: organisation %q has consecutive hyphens, so no schema name can be told apart from another organisation's; tables are not available to it" $ns $name $org) -}}
+            {{-   end -}}
+            {{-   $orgSchema := replace "-" "_" $org -}}
+            {{-   if not (or (eq $schema $orgSchema) (hasPrefix (printf "%s__" $orgSchema) $schema)) -}}
+            {{-     fail (printf "Table %s/%s: schema %q is not organisation %s's: in a tenant namespace the schema is %s or %s__<name>" $ns $name $schema $org $orgSchema $orgSchema) -}}
+            {{-   end -}}
+            {{-   if ne $catalog "iceberg" -}}
+            {{-     fail (printf "Table %s/%s: catalog %q is not the lakehouse; in a tenant namespace the catalog is iceberg" $ns $name $catalog) -}}
+            {{-   end -}}
+            {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              tenantNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $ns | quote }}
             ---
             apiVersion: v1
             kind: ConfigMap
@@ -99,7 +195,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: table-job
               labels:
                 platform.adhar.io/table: {{ $name }}
-                adhar.io/organisation: {{ dig "organisation" "adhar" $p | quote }}
+                adhar.io/organisation: {{ $org | quote }}
                 adhar.io/team: {{ dig "team" "platform" $p | quote }}
                 {{- if dig "project" "" $p }}
                 adhar.io/project: {{ dig "project" "" $p | quote }}
@@ -119,6 +215,11 @@ spec:
                   containers:
                     - name: trino-cli
                       image: trinodb/trino:480
+                      env:
+                        # The table as an environment variable, never spliced into the
+                        # script (2026-12-16).
+                        - name: TABLE
+                          value: {{ $fqtn | quote }}
                       volumeMounts:
                         - name: ddl
                           mountPath: /ddl
@@ -135,7 +236,7 @@ spec:
                             sleep 5
                           done
                           "${TRINO[@]}" --file /ddl/create.sql
-                          echo "table {{ $fqtn }} ready"
+                          echo "table $TABLE ready"
                       resources:
                         requests: { cpu: 100m, memory: 512Mi }
                         limits: { memory: 1Gi }

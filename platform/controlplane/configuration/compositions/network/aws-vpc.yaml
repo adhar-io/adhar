@@ -20,6 +20,12 @@ spec:
         spec:
           source: |
             oxr = option("params").oxr
+            # Network through this composition is the platform's, in adhar-system only
+            # (2026-12-16): it creates a VPC, subnets and gateways in the platform's AWS
+            # account through the shared ClusterProviderConfig. A tenant may name ANY
+            # composition in spec.crossplane.compositionRef, so the refusal lives here,
+            # not only on the kind.
+            assert oxr.metadata.namespace == "adhar-system", "Network ${oxr.metadata.name} must be created in namespace adhar-system, not ${oxr.metadata.namespace}: composition network-aws-vpc is the platform's (it spends the platform's AWS account)"
             ocds = option("params").ocds
 
             params = oxr.spec.parameters

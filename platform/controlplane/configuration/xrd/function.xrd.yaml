@@ -186,7 +186,12 @@ spec:
                         `<name>.<environment>.<platform domain>` (or
                         `<name>-<environment>.<domain>` when the domain's first
                         label IS the environment), which the Gateway already
-                        serves a certificate for.
+                        serves a certificate for. Outside adhar-system a hostname
+                        inside the platform domain must be the function's own
+                        environment space (`<anything>.<env>.<domain>`, or
+                        `<name>-<env>.<domain>` when the domain starts with <env>);
+                        the apex and `<service>.<domain>` are the platform's and
+                        are refused. Hostnames outside the domain are accepted.
                       maxLength: 253
                       pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$"
                     visibility:
@@ -263,6 +268,7 @@ spec:
                         container, after (and over) the platform's own.
                     labels:
                       type: object
+                      description: Keys in adhar.io, kubernetes.io / k8s.io (app.kubernetes.io excepted), akuity.io and argoproj.io are the platform's and are dropped.
                       additionalProperties: { type: string }
                     annotations:
                       type: object

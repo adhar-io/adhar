@@ -325,6 +325,41 @@ data:
       --ad-card-w: 560px;
     }
 
+    /* The register page's "* Required fields" note: every field on that form is
+       required, and each label already carries its asterisk, so the note only
+       pushed the form down. Hidden there alone — on update-profile it still
+       distinguishes required attributes from optional ones. The :has() rule
+       collapses the wrapper's margin too; the plain one covers older engines. */
+    body[data-page-id='login-register'] .subtitle {
+      display: none;
+    }
+
+    body[data-page-id='login-register'] .pf-v5-c-login__main-body > div:has(> .subtitle) {
+      display: none;
+    }
+
+    /* The register page centres its title ("Create your account") and the
+       "Already have an account? Sign in" link under the button. The link sits in
+       #kc-form-options, a space-between flex row built for the sign-in page's
+       "remember me | forgot password" pair, so with one child it went to the
+       left edge; centring is scoped here so the sign-in page keeps its pair.
+       The header is a two-column grid in PatternFly (title | actions); one
+       column lets the title centre across the whole card. */
+    body[data-page-id='login-register'] .pf-v5-c-login__main-header {
+      grid-template-columns: 1fr;
+      justify-items: center;
+    }
+
+    body[data-page-id='login-register'] #kc-page-title {
+      text-align: center;
+    }
+
+    body[data-page-id='login-register'] #kc-form-options {
+      justify-content: center;
+      width: 100%;
+      text-align: center;
+    }
+
     /* ----------------------------------------------------------------------------
        Header — Adhar logo + tagline, painted over the realm-name text
        ---------------------------------------------------------------------------- */
@@ -1432,3 +1467,17 @@ data:
       <!-- ADHAR wordmark (Inter 800; falls back to system-ui if Inter absent) -->
       <text x="172" y="104" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="86" font-weight="800" letter-spacing="-2" fill="url(#adharWordmarkBrand)">ADHAR</text>
     </svg>
+  messages_en.properties: |
+    # Adhar wording for the keycloak.v2 login pages (Keycloak 26.x message keys).
+    # Only keys whose default reads wrong here; everything else is inherited.
+    #
+    # loginTitle is the browser tab title of EVERY login page, the register page
+    # included, so "Sign in to {0}" told someone creating an account that they
+    # were signing in. {0} is the realm's display name ("Adhar", keycloak-config.yaml).
+    loginTitle={0}
+    # The register page's heading and button, and the sign-in page's link to it
+    # ("New user? Create account").
+    registerTitle=Create your account
+    doRegister=Create account
+    # The register page's way back: "« Back to Login" read as a step backwards.
+    backToLogin=Already have an account? Sign in

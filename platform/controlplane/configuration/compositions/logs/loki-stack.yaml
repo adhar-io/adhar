@@ -21,6 +21,12 @@ spec:
         spec:
           source: |
             oxr = option("params").oxr
+            # Logging through this composition is the platform's, in adhar-system only
+            # (2026-12-16): it installs the Loki Helm release through provider-helm into
+            # whatever namespace spec.parameters.namespace names. A tenant may name ANY
+            # composition in spec.crossplane.compositionRef, so the refusal lives here,
+            # not only on the kind.
+            assert oxr.metadata.namespace == "adhar-system", "Logging ${oxr.metadata.name} must be created in namespace adhar-system, not ${oxr.metadata.namespace}: composition logging-loki is the platform's (it installs a Helm release into a namespace of the caller's choosing)"
             ocds = option("params").ocds or {}
 
             params = oxr.spec.parameters or {}

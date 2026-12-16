@@ -23,8 +23,9 @@ spec:
     displayName: Settlements
     catalog: iceberg
     # The Iceberg namespace (Trino calls it a schema), created if absent. One per
-    # team or per domain, not per table.
-    schema: payments
+    # team or per domain, not per table. Outside adhar-system it is the
+    # organisation's: `<org>` or `<org>__<name>` (two underscores).
+    schema: acme__payments
     tableName: settlements
     columns:
       - { name: settlement_id, type: varchar, comment: "The processor's settlement id" }

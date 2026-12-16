@@ -80,7 +80,8 @@ spec:
                   name:
                     type: string
                     description: Agent name. Its namespace is `<name>-<environment>`, like every other promoted
-                      workload on the platform.
+                      workload on the platform. That namespace must not exist yet or already be this agent's (this
+                      organisation's, labelled adhar.io/agent=<name>); any other namespace of that name is refused.
                     pattern: ^[a-z]([-a-z0-9]*[a-z0-9])?$
                     maxLength: 40
                   environment:
@@ -101,10 +102,16 @@ spec:
                     properties:
                       allow:
                         type: array
-                        description: Exact model names or RE2 regexes (e.g. `claude-.*`, `local/.*`). Empty means
-                          the agent may call no model.
+                        description: >-
+                          Exact model names or simple RE2 patterns (e.g. `claude-.*`, `local/.*`) built from
+                          letters, digits and the characters . _ colon / * + ? and -. No quotes, spaces, backslashes,
+                          alternation or grouping, because the names are written into the AI gateway's CEL
+                          authorization rules; list alternatives as separate entries. Empty means the agent may call
+                          no model.
                         items:
                           type: string
+                          maxLength: 253
+                          pattern: '^[A-Za-z0-9.][A-Za-z0-9._:/*+?-]*$'
                         default: []
                   tools:
                     type: object
@@ -113,8 +120,12 @@ spec:
                     properties:
                       allow:
                         type: array
+                        description: Target names (letters, digits and `. _ -`); they are written into the AI gateway's
+                          CEL authorization rules.
                         items:
                           type: string
+                          maxLength: 253
+                          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
                         default: []
                   budget:
                     type: object
@@ -168,6 +179,7 @@ spec:
                         default: []
                   labels:
                     type: object
+                    description: Extra labels. Keys in adhar.io, kubernetes.io / k8s.io (app.kubernetes.io excepted), akuity.io and argoproj.io are the platform's and are dropped.
                     additionalProperties:
                       type: string
                   project:

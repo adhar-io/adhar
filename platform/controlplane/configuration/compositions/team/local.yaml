@@ -82,6 +82,15 @@ spec:
             {{- $giteaHost := "gitea-http.adhar-system.svc.cluster.local:3000" -}}
             {{- $observed := default (dict) .observed.resources -}}
             {{- $platformNS := "adhar-system" -}}
+            {{- /*
+              Team XRs live in adhar-system and nowhere else (2026-12-16). Crossplane
+              aggregates every XR's rights into the built-in admin/edit roles, so a
+              tenant who administers its OWN namespace could create one there — and
+              a Team names its organisation as a parameter, so it would have composed a Gitea team and ws-team group inside ANY organisation, its own or not. Rendering nothing leaves that XR unready with the reason.
+            */ -}}
+            {{- if ne (dig "metadata" "namespace" "" $xr) "adhar-system" -}}
+            {{-   fail (printf "%s %q must be created in namespace adhar-system, not %q: tenancy is the platform's to compose, and a tenant namespace's admins may not declare it" "team" $xr.metadata.name (dig "metadata" "namespace" "" $xr)) -}}
+            {{- end -}}
             {{- /* Volcano is here when its descriptor (core/volcano, design 0025 D7) and
                    its Queue CRD both exist. The CRD is asked for first: a required
                    resource of a kind the cluster does not serve fails the whole

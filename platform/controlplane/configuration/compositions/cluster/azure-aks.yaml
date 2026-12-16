@@ -21,6 +21,17 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource -}}
+            {{- /*
+              This composition serves Cluster XRs in adhar-system only (2026-12-16): an
+              AKS cluster and its resource group are created in the platform's Azure
+              subscription through the shared ClusterProviderConfig. A tenant may name ANY
+              composition in spec.crossplane.compositionRef, so the refusal lives here,
+              not only on the kind. Rendering nothing leaves the XR unready with the
+              reason.
+            */ -}}
+            {{- if ne (dig "metadata" "namespace" "" $xr) "adhar-system" -}}
+            {{-   fail (printf "Cluster %q must be created in namespace adhar-system, not %q: composition cluster-azure-aks is the platform's (it spends the platform's Azure subscription)" $xr.metadata.name (dig "metadata" "namespace" "" $xr)) -}}
+            {{- end -}}
             {{- $params := $xr.spec.parameters -}}
             {{- /* Namespaced (v2) MRs have no spec.deletionPolicy — the field was
                    removed from the .m schemas; the equivalent is managementPolicies

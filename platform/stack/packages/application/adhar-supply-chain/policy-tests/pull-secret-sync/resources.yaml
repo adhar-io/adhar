@@ -4,7 +4,7 @@
 # it carried the label.
 apiVersion: v1
 kind: Namespace
-metadata: { name: shop-dev, labels: { adhar.io/environment: dev, adhar.io/project: shop } }
+metadata: { name: shop-dev, labels: { adhar.io/environment: dev, adhar.io/project: shop, adhar.io/organisation: adhar } }
 ---
 apiVersion: v1
 kind: Namespace
@@ -17,3 +17,13 @@ metadata: { name: team-a, labels: { adhar.io/plane: workload } }
 apiVersion: v1
 kind: Namespace
 metadata: { name: adhar-system, labels: { adhar.io/environment: platform } }
+---
+# A tenant organisation's environments receive NEITHER platform credential:
+# labelled by the Environment composition, or only by the Console's fallback.
+apiVersion: v1
+kind: Namespace
+metadata: { name: acme-shop-dev, labels: { adhar.io/environment: dev, adhar.io/organisation: acme } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: beta-web-prod, labels: { adhar.io/environment: prod, adhar.io/org: beta } }

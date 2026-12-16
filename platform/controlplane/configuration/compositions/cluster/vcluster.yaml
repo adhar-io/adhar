@@ -61,6 +61,23 @@ spec:
                    control plane beside the team's other resources is what keeps
                    its RBAC and quota inside the team's boundary. */ -}}
             {{- $svc := printf "%s.%s.svc.cluster.local" $name $ns -}}
+            {{- /*
+              Whose DataPlane this is (2026-12-16). The DataPlane registered below is
+              CLUSTER-scoped and named after this XR, and a provider-kubernetes Object
+              ADOPTS an existing object of its name: a Cluster named after another
+              plane (an operator's composite cloud cluster, another tenant's vcluster)
+              repointed that plane at this vcluster's kubeconfig and, deleted, deleted
+              it, and a composite plane's cloud cluster with it. The name must be free
+              or already registered from this namespace (adhar.io/owner-namespace).
+              The guard is on this composition rather than the kind: vcluster is the
+              Cluster composition tenants are meant to use, from their own namespace.
+            */ -}}
+            {{- range (default (list) (getExtraResources . "dataPlane")) -}}
+            {{-   $owner := get (default (dict) (dig "resource" "metadata" "labels" (dict) .)) "adhar.io/owner-namespace" | default "" -}}
+            {{-   if ne $owner $ns -}}
+            {{-     fail (printf "Cluster %q in namespace %q cannot register DataPlane %q: one of that name already exists and %s; choose another name" $name $ns $name (ternary (printf "was registered from namespace %q" $owner) "is not a self-service vcluster" (ne $owner ""))) -}}
+            {{-   end -}}
+            {{- end -}}
             ---
             apiVersion: v1
             kind: ConfigMap
@@ -192,6 +209,16 @@ spec:
                       labels:
                         adhar.io/tenant: {{ $ns }}
                         adhar.io/environment: {{ $type }}
+            ---
+            # The DataPlane of this name, if one exists (whose it is, above).
+            # Crossplane fetches it and calls this function again before applying.
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              dataPlane:
+                apiVersion: platform.adhar.io/v1alpha1
+                kind: DataPlane
+                matchName: {{ $name | quote }}
 
     - step: automatically-detect-ready-composed-resources
       functionRef:

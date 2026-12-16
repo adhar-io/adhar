@@ -176,6 +176,32 @@ spec:
                   metadata:
                     name: {{ quote $project }}
                     namespace: {{ quote $xrns }}
+            {{- /*
+              Whose dashboard this is (2026-12-16). The ConfigMap `app-dashboard-<name>`
+              lives in adhar-system, shared by EVERY organisation, and is composed as a
+              provider-kubernetes Object, which ADOPTS an existing object: a second
+              organisation's application named like the first took over its dashboard,
+              rewrote it, and deleted it with itself. The name stays as it is — the
+              dashboard tests and existing clusters know it, and Grafana's uid
+              `app-<name>`, which the console links to, would collide anyway — so the
+              composition only composes it when it is ABSENT, already this XR's own
+              composed resource, or labelled for this organisation AND project (project
+              names are unique across organisations; the Project composition refuses a
+              taken one). Otherwise the application runs without a dashboard and the
+              Dashboard condition says whose name it is.
+            */ -}}
+            {{- $dashName := printf "app-dashboard-%s" $name -}}
+            {{- $dashTaken := false -}}
+            {{- $dashOwner := "" -}}
+            {{- if not (hasKey $observed "dashboard") -}}
+            {{-   range (default (list) (getExtraResources . "dashboardConfigMap")) -}}
+            {{-     $dl := dig "resource" "metadata" "labels" (dict) . -}}
+            {{-     if or (ne (toString (get $dl "adhar.io/organisation")) (toString (get $labels "adhar.io/organisation"))) (ne (toString (get $dl "adhar.io/project")) (toString $project)) -}}
+            {{-       $dashTaken = true -}}
+            {{-       $dashOwner = printf "organisation %q, project %q" (toString (get $dl "adhar.io/organisation")) (toString (get $dl "adhar.io/project")) -}}
+            {{-     end -}}
+            {{-   end -}}
+            {{- end -}}
             {{- /* Nothing below can render until the Project has been observed and has
                    reported its environments: on the first pass $envs is empty, and the
                    dashboard indexing the first environment used to fail the WHOLE pipeline, so the
@@ -889,6 +915,17 @@ spec:
             {{- $dash := get $dashTemplates $dashType | replace "\"__ENV_VAR__\"" (toJson $envVar) | replace "\"__LINKS__\"" $links -}}
             {{- $dash = $dash | replace "__POD_RE__" $podRe | replace "__ARGO_APP__" (printf "%s-%s-" $project $name) | replace "__PROJECT__" $project | replace "__APP__" $name }}
             ---
+            # Whose dashboard ConfigMap this is (see $dashTaken).
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              dashboardConfigMap:
+                apiVersion: v1
+                kind: ConfigMap
+                matchName: {{ quote $dashName }}
+                namespace: adhar-system
+            {{- if not $dashTaken }}
+            ---
             # One Grafana dashboard per application, in the "Applications" folder: a
             # complete view per environment, from the template for its kind (backend-jvm,
             # backend-generic, frontend, fullstack, batch-jvm, temporal-jvm; label
@@ -922,6 +959,7 @@ spec:
                   data:
                     {{ printf "%s.json" $name }}: |
                       {{- $dash | nindent 22 }}
+            {{- end }}
             {{- if $promote }}
             ---
             # The Warehouse: new freight whenever the paved-road CI publishes an image.
@@ -1267,6 +1305,13 @@ spec:
                 status: {{ get $overlays "status" | quote }}
                 reason: {{ get $overlays "reason" | quote }}
                 message: {{ get $overlays "message" | quote }}
+                target: Composite
+              {{- end }}
+              {{- if $dashTaken }}
+              - type: Dashboard
+                status: "False"
+                reason: NameTaken
+                message: {{ quote (printf "no Grafana dashboard: ConfigMap adhar-system/%s already belongs to %s; rename the application to get one" $dashName $dashOwner) }}
                 target: Composite
               {{- end }}
             {{- end }}

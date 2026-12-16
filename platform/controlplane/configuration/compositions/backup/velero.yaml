@@ -20,6 +20,13 @@ spec:
         spec:
           source: |
             oxr = option("params").oxr
+            # BackupPolicy through this composition is the platform's, in adhar-system
+            # only (2026-12-16): it applies a Velero BackupStorageLocation and Schedule
+            # whose namespaces default to every namespace, with pre-backup exec hooks
+            # that run the caller's command inside any container it selects. A tenant
+            # may name ANY composition in spec.crossplane.compositionRef, so the refusal
+            # lives here, not only on the kind.
+            assert oxr.metadata.namespace == "adhar-system", "BackupPolicy ${oxr.metadata.name} must be created in namespace adhar-system, not ${oxr.metadata.namespace}: composition backuppolicy-velero is the platform's (Velero backs up and execs into every namespace)"
             ocds = option("params").ocds
 
             params = oxr.spec.parameters

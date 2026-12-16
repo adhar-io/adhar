@@ -51,10 +51,21 @@ spec:
                     displayName: { type: string }
                     bucketName:
                       type: string
+                      minLength: 3
+                      maxLength: 63
+                      # S3's bucket alphabet: dot-separated labels of lower case
+                      # letters, digits and hyphens, each starting and ending with
+                      # a letter or digit (so no `..`, `.-` or `-.`). A tenant's
+                      # `<organisation>.<name>` is two such labels. The name is
+                      # handed to a Job holding the object store's ROOT
+                      # credential, so nothing outside it may get this far.
+                      pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$'
                       description: >-
-                        The bucket as S3 sees it; defaults to the object's name.
-                        Must be a valid S3 bucket name (lower case, no
-                        underscores) — the object's own name usually already is.
+                        The bucket as S3 sees it. Defaults to the object's name in
+                        adhar-system and to `<organisation>.<name>` elsewhere, where
+                        any other name is refused. Must be a valid S3 bucket name:
+                        3-63 characters, lower case letters, digits, hyphens and
+                        single dots, starting and ending with a letter or digit.
                     versioning:
                       type: boolean
                       default: false
@@ -79,7 +90,13 @@ spec:
                         Anonymous read access. The store is reachable adhar-controlplane
                         only, so this is "anyone in the cluster", not "the
                         internet" — but it is still a deliberate choice.
-                    organisation: { type: string, default: adhar }
+                    organisation:
+                      type: string
+                      default: adhar
+                      description: >-
+                        Used only in adhar-system. Elsewhere the organisation is the
+                        namespace's (label adhar.io/organisation, or adhar.io/org /
+                        adhar.io/tenant), and a namespace carrying none is refused.
                     team: { type: string, default: platform }
                     project: { type: string, default: "" }
                     environment:

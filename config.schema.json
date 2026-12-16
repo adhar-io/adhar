@@ -59,6 +59,22 @@
           },
           "additionalProperties": false
         },
+        "smtp": {
+          "type": "object",
+          "description": "Outgoing mail, optional. When present, `adhar up` writes it into Secret adhar-system/adhar-smtp, which Keycloak (email verification, password reset) and the Console (invitations) send through; every `adhar up` re-applies it, so leave it out to manage mail from Console → Settings → Email. The password is resolved like every credential, first found wins: password, passwordFile (absolute path), $ADHAR_SMTP_PASSWORD, or a path in $ADHAR_SMTP_PASSWORD_FILE.",
+          "properties": {
+            "enabled": { "type": "boolean", "description": "Default true when the block is present; false writes a disabled Secret, which clears the realm's mail server." },
+            "host": { "type": "string", "description": "SMTP server host name. Required when enabled." },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Unset = 587 for starttls, 465 for ssl, 25 for none. Some clouds block outbound 25/465/587; 2525 is the usual alternative." },
+            "security": { "type": "string", "enum": ["starttls", "ssl", "none"], "description": "Default starttls." },
+            "from": { "type": "string", "format": "email", "description": "Sender address. Required when enabled." },
+            "fromDisplayName": { "type": "string", "description": "Name shown beside the sender address." },
+            "username": { "type": "string", "description": "SMTP AUTH user; empty = no AUTH. Requires a password from one of the sources." },
+            "password": { "type": "string", "description": "The SMTP password. Wins over passwordFile and $ADHAR_SMTP_PASSWORD." },
+            "passwordFile": { "type": "string", "description": "Path to a file holding the password." }
+          },
+          "additionalProperties": false
+        },
         "ai": {
           "type": "object",
           "description": "Model hosting. The platform serves its own models (primary) and can use an external LLM provider as the secondary. The external API key is NEVER configuration: it comes from ADHAR_AI_LLM_API_KEY or `adhar ai key set`.",

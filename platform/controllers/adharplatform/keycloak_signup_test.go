@@ -46,6 +46,8 @@ set -u
 REALM_URL=http://kc/admin/realms/adhar
 : > "$DIR/log"; echo 0 > "$DIR/n"
 [ -f "$DIR/realm.json" ] || echo '{"realm":"adhar"}' > "$DIR/realm.json"
+# No network here: the mail server is reachable unless $DIR/unreachable exists.
+smtp_reachable() { echo "probe $1:$2" >> "$DIR/log"; [ ! -f "$DIR/unreachable" ]; }
 kc() {
   echo "kc $*" >> "$DIR/log"
   local a body="" n
@@ -66,12 +68,18 @@ kc() {
 
 func runSMTPBlock(t *testing.T, secret map[string]string, call string) (stdout, log string, dir string) {
 	t.Helper()
+	return runSMTPBlockIn(t, t.TempDir(), secret, call)
+}
+
+// runSMTPBlockIn runs the block with $DIR = dir, so a test can seed it first
+// (e.g. $DIR/unreachable, which the harness's smtp_reachable stub reads).
+func runSMTPBlockIn(t *testing.T, dir string, secret map[string]string, call string) (stdout, log string, _ string) {
+	t.Helper()
 	for _, bin := range []string{"bash", "jq"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skipf("%s not available (the Job's image ships it; the harness needs it too)", bin)
 		}
 	}
-	dir = t.TempDir()
 	smtpDir := filepath.Join(dir, "smtp")
 	if err := os.MkdirAll(smtpDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -353,6 +361,7 @@ func TestOpenSignUpRealmIsHardened(t *testing.T) {
 	}
 	// A fresh realm starts with no mail, so neither of these can be on yet.
 	p := jsonObject(t, pm[1], "realm-payload.json")
+	assertUserEventsSaved(t, pm[1], hm[1])
 	if p["verifyEmail"] != false || p["resetPasswordAllowed"] != false {
 		t.Errorf("realm-payload.json: verifyEmail/resetPasswordAllowed must start false (no mail yet); reconcile_smtp turns them on")
 	}
@@ -411,4 +420,22 @@ func m1(m []string) string {
 		return ""
 	}
 	return m[1]
+}
+
+// User events are saved on a fresh realm AND an existing one (Keycloak ships
+// them off, so failed sign-ins and resets left nothing to read), and they
+// EXPIRE: without eventsExpiration every login stays in Keycloak's database
+// for ever.
+func assertUserEventsSaved(t *testing.T, payload, harden string) {
+	t.Helper()
+	for route, raw := range map[string]string{"realm-payload.json": payload, "harden_realm": harden} {
+		r := jsonObject(t, raw, route)
+		if r["eventsEnabled"] != true {
+			t.Errorf("%s: eventsEnabled must be true (Realm settings → Events → Save events)", route)
+		}
+		exp, _ := r["eventsExpiration"].(float64)
+		if exp <= 0 || exp > 90*86400 {
+			t.Errorf("%s: eventsExpiration = %v; user events must expire, within 90 days", route, r["eventsExpiration"])
+		}
+	}
 }

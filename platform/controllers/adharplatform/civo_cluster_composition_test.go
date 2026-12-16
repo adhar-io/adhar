@@ -213,14 +213,15 @@ func TestEachCivoClusterGetsAProviderConfigInItsOwnRegion(t *testing.T) {
 		t.Errorf("CivoKubernetes uses %v, want the named civo", got)
 	}
 
-	// Two XRs with the same name in different namespaces must not share one
-	// cluster-scoped CivoKubernetes or ProviderConfig.
+	// Two XRs with the same name in different namespaces could once share one
+	// cluster-scoped CivoKubernetes or ProviderConfig. Since 2026-12-16 the
+	// composition serves adhar-system only (platform_only_compositions_test.go),
+	// so a second namespace is refused rather than named apart.
 	other := civoFixtureXR(t)
 	other["metadata"].(map[string]any)["namespace"] = "team-other"
-	a := dig(objectsByResourceName(renderCivo(t, civoRequest(civoFixtureXR(t), nil)))["civo-cluster"], "spec", "forProvider", "manifest", "metadata", "name")
-	b := dig(objectsByResourceName(renderCivo(t, civoRequest(other, nil)))["civo-cluster"], "spec", "forProvider", "manifest", "metadata", "name")
-	if a == b {
-		t.Errorf("payments-lon in two namespaces composes the same cluster-scoped CivoKubernetes %v", a)
+	if _, err := tryRenderGoTemplate(t, civoRequest(other, nil), "compositions", "cluster", "civo-k3s.yaml"); err == nil ||
+		!strings.Contains(err.Error(), "must be created in namespace adhar-system") {
+		t.Errorf("a Civo Cluster in team-other was not refused for its namespace: %v", err)
 	}
 }
 

@@ -51,28 +51,48 @@ spec:
                     catalog:
                       type: string
                       default: iceberg
-                      description: The Trino catalog; `iceberg` is the platform lakehouse.
+                      pattern: '^[a-z_][a-z0-9_]*$'
+                      maxLength: 128
+                      description: >-
+                        The Trino catalog; `iceberg` is the platform lakehouse,
+                        and the only catalog a Table outside adhar-system may use.
                     schema:
                       type: string
+                      pattern: '^[a-z_][a-z0-9_]*$'
+                      maxLength: 128
                       description: >-
                         The Iceberg namespace (Trino calls it a schema), created
                         if absent. One per team or per domain, not per table.
+                        Outside adhar-system it is the ORGANISATION's: exactly
+                        `<org>` or `<org>__<name>` (two underscores), where <org>
+                        is the namespace's organisation with '-' spelled '_'
+                        (organisation acme-corp: `acme_corp`, `acme_corp__sales`).
+                        Any other schema is refused, so one organisation can never
+                        create tables in another's.
                     tableName:
                       type: string
-                      description: Defaults to the object's name.
+                      pattern: '^[a-z_][a-z0-9_]*$'
+                      maxLength: 128
+                      description: >-
+                        Defaults to the object's name with '-' and '.' spelled '_'.
+                        Lower case letters, digits and '_' (an unquoted SQL
+                        identifier).
                     columns:
                       type: array
                       minItems: 1
                       description: >-
                         The table's columns, in order. Iceberg types as Trino
                         spells them (bigint, varchar, timestamp(6), decimal(18,2),
-                        array(varchar), row(...)).
+                        array(varchar), row(...)). Names are unquoted SQL
+                        identifiers; a type is a type name with balanced,
+                        parenthesised parameters made of identifiers, digits,
+                        spaces and commas, optionally `with time zone`.
                       items:
                         type: object
                         required: [name, type]
                         properties:
-                          name: { type: string }
-                          type: { type: string }
+                          name: { type: string, pattern: '^[a-z_][a-z0-9_]*$', maxLength: 128 }
+                          type: { type: string, pattern: '^[a-z][a-z0-9_]*( ?\([a-z0-9_ ,()]*\))?( with(out)? time zone)?$', maxLength: 512 }
                           comment: { type: string }
                     partitionBy:
                       type: array
@@ -81,10 +101,13 @@ spec:
                         `bucket(16, customer_id)`). Partitioning is the single
                         biggest lever on query cost and cannot be chosen well
                         without knowing the queries — which is why it is declared
-                        here rather than defaulted.
+                        here rather than defaulted. One of: a column,
+                        year/month/day/hour(column), bucket(n, column),
+                        truncate(n, column).
                       items: { type: string }
                     sortedBy:
                       type: array
+                      description: '`column [ASC|DESC] [NULLS FIRST|LAST]` per entry.'
                       items: { type: string }
                     format:
                       type: string
@@ -93,7 +116,13 @@ spec:
                     comment:
                       type: string
                       default: ""
-                    organisation: { type: string, default: adhar }
+                    organisation:
+                      type: string
+                      default: adhar
+                      description: >-
+                        Used only in adhar-system; elsewhere the organisation is
+                        the namespace's (label adhar.io/organisation), and a
+                        namespace without one is refused.
                     team: { type: string, default: platform }
                     project: { type: string, default: "" }
                     environment:

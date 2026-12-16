@@ -32,7 +32,21 @@ spec:
             {{- $spec := default (dict) $xr.spec -}}
             {{- $name := dig "name" $xr.metadata.name $spec -}}
             {{- $type := dig "type" "build" $spec -}}
-            {{- $ns := dig "namespace" "default" $spec -}}
+            {{- /*
+              The TaskRun runs in the XR's OWN namespace and nowhere else (2026-12-16).
+              It is applied through provider-kubernetes with the platform's authority
+              and runs the caller's images and scripts, so a spec.namespace naming
+              another namespace (adhar-system included) ran a tenant's code there as
+              that namespace's default ServiceAccount. spec.namespace may only repeat
+              the XR's namespace; the XRD defaults it to `default`, which therefore
+              means "unset" here unless the XR itself is in `default`.
+            */ -}}
+            {{- $xrNS := dig "metadata" "namespace" "" $xr -}}
+            {{- $ns := dig "namespace" "" $spec -}}
+            {{- if or (not $ns) (and (eq $ns "default") (ne $xrNS "default")) }}{{ $ns = $xrNS }}{{ end -}}
+            {{- if ne $ns $xrNS -}}
+            {{-   fail (printf "Pipeline %q in namespace %q cannot run in namespace %q: a pipeline runs in its own namespace" $xr.metadata.name $xrNS $ns) -}}
+            {{- end -}}
             {{- $stages := dig "stages" (list) $spec -}}
             ---
             # Tekton TaskRun (namespaced) managed via provider-kubernetes Object.

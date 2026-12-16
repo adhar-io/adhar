@@ -32,6 +32,23 @@ globalSettings:
   email: "admin@example.com"           # Let's Encrypt (ACME) account
   dnsProvider: azure                  # DNS for external-dns + the DNS-01 solver; `none` = self-signed TLS
 
+  # Outgoing mail, optional. When set, `adhar up` writes it into Secret
+  # adhar-system/adhar-smtp: Keycloak sends verification and password-reset mail
+  # through it (and turns both on), the Console its invitations. Every `adhar up`
+  # re-applies it; leave it out to manage mail in Console → Settings → Email.
+  # The password can be written here; instead of it, passwordFile (an absolute
+  # path) or ADHAR_SMTP_PASSWORD / ADHAR_SMTP_PASSWORD_FILE keep it out of the file.
+  # Some clouds (Civo among them) block outbound 25/465/587: use a provider
+  # that also listens on 2525 (SendGrid, Mailgun, Brevo) or ask the cloud to unblock.
+  # smtp:
+  #   host: smtp.sendgrid.net
+  #   port: 2525                      # unset = 587 starttls / 465 ssl / 25 none
+  #   security: starttls              # starttls | ssl | none
+  #   from: platform@example.com
+  #   fromDisplayName: Adhar Platform
+  #   username: apikey                # empty = no SMTP AUTH
+  #   password: "YOUR_SMTP_PASSWORD"
+
   # AI. The platform serves its own models (local/*) through agentgateway; an
   # external provider is the secondary. Keys never live here: export
   # ADHAR_AI_LLM_API_KEY before `adhar up` (or `adhar ai key set` later), and

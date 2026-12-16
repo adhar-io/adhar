@@ -109,6 +109,12 @@ previous tenant's code and data. To free the name, a platform admin removes them
 and policy `org-<org>` (and buckets `<org>.*`), RabbitMQ vhost and user, then the
 Secret — and deletes the stuck Job so it runs again.
 
+A name can also be held by a Gitea **account**: users and organisations share
+one name space there, and a person's username is the part of their email before
+the `@`. The setup Job then stops with "the name `<org>` is held in Gitea by a
+user account" rather than adopt it. Choose another name, or have a platform
+admin rename that Gitea account and delete the stuck Job.
+
 ## 4. Self-service kinds
 
 Every kind below has a `defaultCompositionRef`, so a request that names no

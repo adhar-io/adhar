@@ -126,6 +126,12 @@ func createProductionCluster(ctx context.Context, cmd *cobra.Command, args []str
 		provisionFailed = true
 		return fmt.Errorf("environment %s: %w", environment, err)
 	}
+	// globalSettings.smtp, password included, before anything is built.
+	if err := preflightSMTP(cfg); err != nil {
+		tracker.Fail(0)
+		provisionFailed = true
+		return fmt.Errorf("environment %s: %w", environment, err)
+	}
 
 	// Stages 0-2 are advanced by OnPhase as provisioning reports each milestone.
 	result, err := providerManager.ProvisionEnvironment(ctx, envConfig, provisionOpts)
@@ -568,6 +574,13 @@ func provisionCompletePlatformNew(ctx context.Context, providerManager *pfactory
 		provisionOpts.OnPhase = trackPhases(tracker,
 			clusterTargetLabel(resolvedName, envConfig.ResolvedProvider, envConfig.ResolvedRegion))
 		if err := preflightAIModels(ctx, cfg, envConfig); err != nil {
+			tracker.Fail(0)
+			restoreProgress(true)
+			fmt.Printf("  %s %s: %s\n", helpers.ErrorStyle.Render(helpers.IconFailed), envName, liveFailureLine(err))
+			envFailures = append(envFailures, envFailure{envName, err})
+			continue
+		}
+		if err := preflightSMTP(cfg); err != nil {
 			tracker.Fail(0)
 			restoreProgress(true)
 			fmt.Printf("  %s %s: %s\n", helpers.ErrorStyle.Render(helpers.IconFailed), envName, liveFailureLine(err))

@@ -9,7 +9,11 @@
 # the requester's namespace, which is where the workload mounts it from.
 #
 # The topic's Kubernetes object is named `<xr>-<namespace>` so two teams can both
-# ask for `events` without colliding in the shared namespace.
+# ask for `events` without colliding in the shared namespace. That name is not
+# unique on its own (`orders-v2` in `shop-prod` and `orders` in `v2-shop-prod`
+# meet at `orders-v2-shop-prod`), and renaming a composed KafkaTopic would delete
+# every existing topic, so the composition reads the object first and refuses to
+# take one that is not this Topic's (see the ownership check in the template).
 #
 # Tenancy (2026-12-02). The shared cluster authenticates every client and
 # authorises it by ACL (data/kafka-operator/manifests/kafka-cluster.yaml). An
@@ -17,7 +21,9 @@
 # whose ACLs reach topics and groups `<org>.` only. So a Topic outside
 # adhar-system:
 #   • takes its organisation from its NAMESPACE (label adhar.io/organisation,
-#     set by the platform; a team cannot change it), never from a parameter;
+#     set by the platform, or the console fallback's adhar.io/org /
+#     adhar.io/tenant; a team cannot change it), never from a parameter — a
+#     namespace carrying none is refused;
 #   • is named `<org>.<name>` on the wire. A name that already starts with
 #     `<org>.` is kept; any other dotted name is REFUSED (it is someone else's
 #     prefix, or a name the organisation's identity could never use), and so is
@@ -65,7 +71,10 @@ spec:
                    resource on the function's second call. */ -}}
             {{- $nsLabels := dict -}}
             {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
-            {{- $org := toString (default (dig "organisation" "adhar" $p) (get $nsLabels "adhar.io/organisation")) -}}
+            {{- /* The console's fallback provisioning labels a namespace adhar.io/org or
+                   adhar.io/tenant instead; both name the organisation as surely. */ -}}
+            {{- $nsOrg := toString (get $nsLabels "adhar.io/organisation" | default (get $nsLabels "adhar.io/org") | default (get $nsLabels "adhar.io/tenant")) -}}
+            {{- $org := toString (default (dig "organisation" "adhar" $p) $nsOrg) -}}
             {{- $prefix := printf "%s." $org -}}
             {{- $asked := toString (dig "topicName" $name $p) -}}
             {{- $cluster := dig "cluster" "adhar-kafka" $p -}}
@@ -75,6 +84,13 @@ spec:
                    the first the organisation is still the parameter's, and refusing then
                    would refuse a valid name before its namespace was read. */ -}}
             {{- $nsKnown := or (hasKey (default (dict) .extraResources) "tenantNamespace") (hasKey (default (dict) .requiredResources) "tenantNamespace") -}}
+            {{- /* Outside adhar-system the parameter is NOT an organisation: a namespace the
+                   platform never labelled has no owner, and trusting `organisation:` there
+                   would hand the workload any organisation's Kafka identity and prefix (or
+                   the platform's `adhar.`, the event bus's). */ -}}
+            {{- if and (not $inPlatform) $nsKnown (not $nsOrg) -}}
+            {{-   fail (printf "Topic %s/%s: namespace %s carries no organisation (label adhar.io/organisation, adhar.io/org or adhar.io/tenant); outside adhar-system the organisation is the namespace's, never the parameter's" $ns $name $ns) -}}
+            {{- end -}}
             {{- if and (not $inPlatform) $nsKnown -}}
             {{-   if ne $cluster "adhar-kafka" -}}
             {{-     fail (printf "Topic %s/%s asks for cluster %q; a tenant topic lives on the shared adhar-kafka, the only cluster its organisation's identity reaches" $ns $name $cluster) -}}
@@ -103,6 +119,48 @@ spec:
             {{- $bootstrap := printf "%s-kafka-bootstrap.adhar-system.svc.cluster.local:9094" $cluster -}}
             {{- $kafkaUser := printf "org-%s" $org -}}
             {{- $credSecret := printf "%s-kafka" $name -}}
+            {{- /* Config keys become YAML keys of the composed Object: quoted below, and held
+                   to Kafka's own key alphabet so a key cannot carry a newline (and with it
+                   fields of the Object, such as provider-kubernetes `references`). */ -}}
+            {{- range $k, $v := $extra -}}
+            {{-   if not (regexMatch `^[a-z0-9][a-z0-9._-]*$` $k) -}}
+            {{-     fail (printf "Topic %s/%s: config key %q is not a Kafka topic setting" $ns $name $k) -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- /* The KafkaTopic's object name, `<xr>-<namespace>`, is NOT unique: Topic
+                   `orders-v2` in `shop-prod` and Topic `orders` in `v2-shop-prod` both give
+                   `orders-v2-shop-prod`, and the second Object would adopt the first's topic
+                   (rewriting its topicName and labels, and deleting it with itself). The name
+                   stays — renaming a composed KafkaTopic deletes the topic and its data — so
+                   the existing object is read first and taken only if it is THIS Topic's:
+                     • labelled platform.adhar.io/topic-namespace (every object composed from
+                       2026-12-16): owned iff that label is this XR's namespace and
+                       platform.adhar.io/topic its name;
+                     • without it (composed before): owned iff platform.adhar.io/topic is this
+                       XR's name and adhar.io/organisation its organisation. The name label is
+                       decisive on its own: the object name is `<name>-<ns>`, so an equal
+                       `<name>` forces an equal `<ns>`, i.e. the same XR. The organisation
+                       is required as well so that a topic composed for one organisation is
+                       never relabelled as another's;
+                     • anything else — another Topic's, or a KafkaTopic the platform declared
+                       itself, which carries no such label — is refused.
+                   Judged once the lookup has answered (the function's second call). */ -}}
+            {{- $ktName := printf "%s-%s" $name $ns -}}
+            {{- $ktKnown := or (hasKey (default (dict) .extraResources) "existingTopic") (hasKey (default (dict) .requiredResources) "existingTopic") -}}
+            {{- if $ktKnown -}}
+            {{-   range (default (list) (getExtraResources . "existingTopic")) -}}
+            {{-     $l := dig "resource" "metadata" "labels" (dict) . -}}
+            {{-     $owned := false -}}
+            {{-     if hasKey $l "platform.adhar.io/topic-namespace" -}}
+            {{-       $owned = and (eq (toString (get $l "platform.adhar.io/topic-namespace")) $ns) (eq (toString (get $l "platform.adhar.io/topic")) $name) -}}
+            {{-     else -}}
+            {{-       $owned = and (eq (toString (get $l "platform.adhar.io/topic")) $name) (eq (toString (get $l "adhar.io/organisation")) $org) -}}
+            {{-     end -}}
+            {{-     if not $owned -}}
+            {{-       fail (printf "Topic %s/%s: KafkaTopic adhar-system/%s already exists and is not this Topic's (it belongs to Topic %q in namespace %q, organisation %q); rename this Topic" $ns $name $ktName (toString (get $l "platform.adhar.io/topic")) (toString (get $l "platform.adhar.io/topic-namespace")) (toString (get $l "adhar.io/organisation"))) -}}
+            {{-     end -}}
+            {{-   end -}}
+            {{- end }}
             ---
             apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
             kind: ExtraResources
@@ -111,6 +169,11 @@ spec:
                 apiVersion: v1
                 kind: Namespace
                 matchName: {{ $ns | quote }}
+              existingTopic:
+                apiVersion: kafka.strimzi.io/v1
+                kind: KafkaTopic
+                matchName: {{ $ktName | quote }}
+                namespace: adhar-system
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -124,13 +187,16 @@ spec:
                   apiVersion: kafka.strimzi.io/v1
                   kind: KafkaTopic
                   metadata:
-                    name: {{ printf "%s-%s" $name $ns }}
+                    name: {{ $ktName }}
                     namespace: adhar-system
                     labels:
                       # The label the topic operator selects on. Without it the object
                       # is inert.
-                      strimzi.io/cluster: {{ $cluster }}
+                      strimzi.io/cluster: {{ $cluster | quote }}
+                      # This Topic's identity: the two labels the ownership check
+                      # above reads before it will apply over an existing object.
                       platform.adhar.io/topic: {{ $name }}
+                      platform.adhar.io/topic-namespace: {{ $ns | quote }}
                       adhar.io/organisation: {{ $org | quote }}
                       adhar.io/team: {{ dig "team" "platform" $p | quote }}
                       {{- if dig "project" "" $p }}
@@ -148,7 +214,7 @@ spec:
                       cleanup.policy: {{ $cleanup | quote }}
                       min.insync.replicas: "{{ $minIsr }}"
                       {{- range $k, $v := $extra }}
-                      {{ $k }}: {{ $v | quote }}
+                      {{ $k | quote }}: {{ $v | quote }}
                       {{- end }}
             ---
             apiVersion: v1

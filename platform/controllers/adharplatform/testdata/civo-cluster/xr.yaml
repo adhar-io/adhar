@@ -1,5 +1,5 @@
-# A Civo Cluster in a team namespace, using every parameter the composition
-# reads. Rendered by TestCivoClusterRendersWithCrossplane:
+# A Civo Cluster in adhar-system (cluster-civo-k3s refuses any other namespace,
+# 2026-12-16), using every parameter the composition reads. Rendered by TestCivoClusterRendersWithCrossplane:
 #   crossplane render xr.yaml \
 #     ../../../../controlplane/configuration/compositions/cluster/civo-k3s.yaml \
 #     ../function/functions.yaml --required-resources=required-resources.yaml
@@ -7,7 +7,7 @@ apiVersion: platform.adhar.io/v1alpha1
 kind: Cluster
 metadata:
   name: payments-lon
-  namespace: team-payments
+  namespace: adhar-system
 spec:
   compositionSelector:
     matchLabels: {feature: cluster, provider: civo}

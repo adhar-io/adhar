@@ -26,6 +26,10 @@ spec:
             properties:
               name:
                 type: string
+                description: >-
+                  For `type: object` the bucket, held to S3's alphabet; outside
+                  adhar-system it must be `<organisation>.<name>`, the organisation
+                  being the namespace's (label adhar.io/organisation).
               type:
                 type: string
                 enum: [block, file, object, database]

@@ -20,6 +20,19 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource -}}
+            {{- /*
+              This composition serves Application XRs in adhar-system only (2026-12-16):
+              it composes an Argo CD Application in adhar-system whose project, source and
+              destination are the caller's to choose, which is the authority of Argo CD
+              itself (the built-in `default` project admits any repository and any
+              namespace). Tenants use application-multienv, the XRD default. A tenant may
+              name ANY composition in spec.crossplane.compositionRef, so the refusal lives
+              here, not only on the kind. Rendering nothing leaves the XR unready with the
+              reason.
+            */ -}}
+            {{- if ne (dig "metadata" "namespace" "" $xr) "adhar-system" -}}
+            {{-   fail (printf "Application %q must be created in namespace adhar-system, not %q: composition application-argocd is the platform's (it composes an Argo CD Application with a project of the caller's choosing)" $xr.metadata.name (dig "metadata" "namespace" "" $xr)) -}}
+            {{- end -}}
             {{- $params := $xr.spec.parameters -}}
             {{- $source := default (dict) $params.source -}}
             {{- $destination := default (dict) $params.destination -}}

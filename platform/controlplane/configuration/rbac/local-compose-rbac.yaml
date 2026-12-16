@@ -148,6 +148,13 @@ rules:
   - apiGroups: ["policy"]
     resources: ["poddisruptionbudgets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The vcluster Cluster composition reads the DataPlane named after its XR (a
+  # required resource) to refuse a name another namespace or the operator
+  # already holds (2026-12-16). Read only: provider-kubernetes composes it.
+  # Without this the fetch is forbidden and no vcluster XR composes at all.
+  - apiGroups: ["platform.adhar.io"]
+    resources: ["dataplanes"]
+    verbs: ["get", "list", "watch"]
 ---
 # Cluster-wide role the composed `secret-rotation` ServiceAccount is bound to by
 # the secretrotation-local composition, so rotation Jobs can update the

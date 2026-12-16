@@ -39,8 +39,45 @@ spec:
             {{- $xr := .observed.composite.resource -}}
             {{- $meta := $xr.metadata -}}
             {{- $ns := $meta.namespace -}}
-            {{- $bucket := dig "spec" "name" $meta.name $xr -}}
+            {{- $bucket := toString (dig "spec" "name" $meta.name $xr) -}}
             {{- $endpoint := "http://rustfs.adhar-system.svc.cluster.local:9000" -}}
+            {{- /* The rules of the Bucket kind (bucket/local-rustfs.yaml), which this older
+                   request shape must not undercut (2026-12-16): the name reached a `sh -c`
+                   script beside the store's ROOT credential, spliced into a double-quoted
+                   string where `$(...)` runs, and any name at all was accepted — another
+                   organisation's bucket, or the platform's. So the name is held to S3's
+                   alphabet (judged on every call, it does not depend on the namespace),
+                   reaches the script as $BUCKET, and outside adhar-system must carry the
+                   organisation's prefix `<org>.` — the organisation being the NAMESPACE's
+                   (adhar.io/organisation; the console's fallback adhar.io/org or
+                   adhar.io/tenant), a namespace without one refused. `<org>.backups` is the
+                   organisation's backup bucket and is refused too. */ -}}
+            {{- if or (lt (len $bucket) 3) (gt (len $bucket) 63) (not (regexMatch `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$` $bucket)) (regexMatch `^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$` $bucket) -}}
+            {{-   fail (printf "Storage %s/%s: %q is not a valid S3 bucket name (3-63 characters; lower case letters, digits, hyphens and single dots; starting and ending with a letter or digit; not an IP address)" $ns $meta.name $bucket) -}}
+            {{- end -}}
+            {{- $nsLabels := dict -}}
+            {{- range (default (list) (getExtraResources . "tenantNamespace")) }}{{ $nsLabels = dig "resource" "metadata" "labels" (dict) . }}{{ end -}}
+            {{- $nsOrg := toString (get $nsLabels "adhar.io/organisation" | default (get $nsLabels "adhar.io/org") | default (get $nsLabels "adhar.io/tenant")) -}}
+            {{- $nsKnown := or (hasKey (default (dict) .extraResources) "tenantNamespace") (hasKey (default (dict) .requiredResources) "tenantNamespace") -}}
+            {{- if and $nsKnown (ne $ns "adhar-system") -}}
+            {{-   if not $nsOrg -}}
+            {{-     fail (printf "Storage %s/%s: namespace %s carries no organisation (label adhar.io/organisation, adhar.io/org or adhar.io/tenant); outside adhar-system a bucket is its organisation's" $ns $meta.name $ns) -}}
+            {{-   end -}}
+            {{-   if not (hasPrefix (printf "%s." $nsOrg) $bucket) -}}
+            {{-     fail (printf "bucket %q in tenant namespace %s must be named %s.<name>: outside adhar-system a bucket carries its organisation's prefix" $bucket $ns $nsOrg) -}}
+            {{-   end -}}
+            {{-   if eq $bucket (printf "%s.backups" $nsOrg) -}}
+            {{-     fail (printf "bucket %q is the organisation's backup bucket; choose another name" $bucket) -}}
+            {{-   end -}}
+            {{- end }}
+            ---
+            apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
+            kind: ExtraResources
+            requirements:
+              tenantNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $ns | quote }}
             ---
             apiVersion: batch/v1
             kind: Job
@@ -62,13 +99,16 @@ spec:
                         - |
                           set -e
                           rc alias set local {{ $endpoint }} "$S3_USER" "$S3_PASS" --bucket-lookup path
-                          rc bucket create --ignore-existing "local/{{ $bucket }}"
-                          echo "bucket {{ $bucket }} ready"
+                          rc bucket create --ignore-existing "local/$BUCKET"
+                          echo "bucket $BUCKET ready"
                       env:
                         - name: S3_USER
                           valueFrom: { secretKeyRef: { name: root-creds, key: rootUser } }
                         - name: S3_PASS
                           valueFrom: { secretKeyRef: { name: root-creds, key: rootPassword } }
+                        # The bucket as an environment variable, never spliced into the script.
+                        - name: BUCKET
+                          value: {{ $bucket | quote }}
             ---
             apiVersion: v1
             kind: Secret
@@ -79,7 +119,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: bucket-conn
             stringData:
               endpoint: "{{ $endpoint }}"
-              bucket: "{{ $bucket }}"
+              bucket: {{ $bucket | quote }}
               region: "us-east-1"
     - step: ready
       functionRef:

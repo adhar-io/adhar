@@ -46,6 +46,9 @@ type GlobalSettingsConfig struct {
 	// API key never lives here: it comes from ADHAR_AI_LLM_API_KEY or
 	// `adhar ai key set`.
 	AI *AIConfig `mapstructure:"ai" json:"ai,omitempty" yaml:"ai,omitempty"`
+	// SMTP is the platform's outgoing mail server, optional (smtp.go): when
+	// set, `adhar up` writes it into Secret adhar-system/adhar-smtp.
+	SMTP *SMTPConfig `mapstructure:"smtp" json:"smtp,omitempty" yaml:"smtp,omitempty"`
 }
 
 // AIConfig is globalSettings.ai. Resolvers are in ai.go.

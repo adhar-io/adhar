@@ -20,6 +20,14 @@ spec:
         spec:
           source: |
             oxr = option("params").oxr
+            # AuthStack through this composition is the platform's, in adhar-system only
+            # (2026-12-16): it applies, through provider-kubernetes, a `keycloak`
+            # Deployment, Service and realm ConfigMap into the namespace
+            # spec.parameters.namespace names and an HTTPRoute on the shared Gateway for
+            # any hostname. A tenant may name ANY composition in
+            # spec.crossplane.compositionRef, so the refusal lives here, not only on the
+            # kind.
+            assert oxr.metadata.namespace == "adhar-system", "AuthStack ${oxr.metadata.name} must be created in namespace adhar-system, not ${oxr.metadata.namespace}: composition authstack-keycloak is the platform's (it deploys Keycloak into a namespace of the caller's choosing)"
             ocds = option("params").ocds
 
             params = oxr.spec.parameters

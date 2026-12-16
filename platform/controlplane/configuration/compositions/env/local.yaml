@@ -177,8 +177,16 @@ spec:
                       {{- if $argoInstalled }}
                       workflows.argoproj.io/parallelism-limit: {{ $wfParallelism | toString | quote }}
                       {{- end }}
+                      {{- /* The caller's labels may not speak for the platform (2026-12-16): a key
+                         in adhar.io, kubernetes.io/k8s.io (pod-security levels included),
+                         akuity.io or argoproj.io is dropped. Written after the platform's
+                         own keys it was a duplicate YAML key, and the LAST one wins — so
+                         a tenant could relabel its namespace into another organisation,
+                         drop agent isolation or set its own pod-security level. */ -}}
                       {{- range $k, $v := (dig "labels" dict $p) }}
+                      {{- if (or (hasPrefix "app.kubernetes.io/" $k) (not (regexMatch "(?i)^([a-z0-9.-]+\\.)?(adhar\\.io|kubernetes\\.io|k8s\\.io|akuity\\.io|argoproj\\.io)/" $k))) }}
                       {{ $k }}: {{ $v | quote }}
+                      {{- end }}
                       {{- end }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -230,6 +238,55 @@ spec:
                         defaultRequest:
                           cpu: "100m"
                           memory: "128Mi"
+            {{- /*
+              A tenant environment pulls with ITS ORGANISATION's Harbor robot
+              (2026-12-16). Functions, BatchJobs and the service templates name
+              `harbor-dockercfg`, which the supply-chain package's Kyverno policy
+              used to copy into EVERY environment namespace — and the platform's
+              copy is Harbor's ADMIN login, readable by the team that administers
+              the namespace (with RustFS's root credential beside it). That copy
+              now reaches the platform organisation's environments only; a
+              tenant's gets the same name built from robot `kargo-<org>` (pull and
+              list on project <org> and library, organisation/local.yaml), so its
+              workloads keep pulling and can reach nothing else.
+            */ -}}
+            {{- if ne $org "adhar" }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: harbor-pull-secret
+            spec:
+              providerConfigRef:
+                name: kubernetes-provider
+                kind: ClusterProviderConfig
+              forProvider:
+                manifest:
+                  apiVersion: external-secrets.io/v1
+                  kind: ExternalSecret
+                  metadata:
+                    name: harbor-dockercfg
+                    namespace: {{ $name }}
+                    labels:
+                      adhar.io/organisation: {{ $org | quote }}
+                      adhar.io/environment: {{ $env | quote }}
+                  spec:
+                    refreshInterval: 1h
+                    secretStoreRef: { kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }} }
+                    target:
+                      name: harbor-dockercfg
+                      creationPolicy: Owner
+                      template:
+                        type: kubernetes.io/dockerconfigjson
+                        data:
+                          .dockerconfigjson: '{"auths":{"harbor-core.adhar-system.svc.cluster.local":{"username":{{ "{{ .user | toJson }}" }},"password":{{ "{{ .pass | toJson }}" }},"auth":{{ "{{ printf \"%s:%s\" .user .pass | b64enc | toJson }}" }}}}}'
+                    data:
+                      - secretKey: user
+                        remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: imageUsername }
+                      - secretKey: pass
+                        remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: imagePassword }
+            {{- end }}
             {{- if $netpol }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1

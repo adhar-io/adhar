@@ -110,8 +110,10 @@ spec:
                       type: string
                       default: adhar
                       description: >-
-                        Used only in a namespace the platform has not labelled with
-                        an organisation; otherwise the namespace's organisation wins.
+                        Used only in adhar-system, and there only when the namespace
+                        carries no organisation label. Elsewhere the organisation is
+                        the namespace's (adhar.io/organisation, or adhar.io/org /
+                        adhar.io/tenant), and a namespace carrying none is refused.
                     team: { type: string, default: platform }
                     project: { type: string, default: "" }
                     environment:

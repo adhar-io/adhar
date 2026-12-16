@@ -52,6 +52,18 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource -}}
+            {{- /*
+              This composition serves Cluster XRs in adhar-system only (2026-12-16): a
+              DOKS cluster is created in the platform's DigitalOcean account, and its
+              kubeconfig is written by a provider-kubernetes Object into whatever
+              namespace writeConnectionSecretToRef names. A tenant may name ANY
+              composition in spec.crossplane.compositionRef, so the refusal lives here,
+              not only on the kind. Rendering nothing leaves the XR unready with the
+              reason.
+            */ -}}
+            {{- if ne (dig "metadata" "namespace" "" $xr) "adhar-system" -}}
+            {{-   fail (printf "Cluster %q must be created in namespace adhar-system, not %q: composition cluster-digitalocean-doks is the platform's (it spends the platform's DigitalOcean account)" $xr.metadata.name (dig "metadata" "namespace" "" $xr)) -}}
+            {{- end -}}
             {{- $name := $xr.metadata.name -}}
             {{- $params := dig "spec" "parameters" (dict) $xr -}}
             {{- $cp := dig "controlPlane" (dict) $params -}}

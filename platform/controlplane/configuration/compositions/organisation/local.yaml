@@ -48,6 +48,15 @@ spec:
             {{- $gitea := dig "createGiteaOrganisation" true $p -}}
             {{- $extra := dig "labels" dict $p -}}
             {{- /*
+              Organisation XRs live in adhar-system and nowhere else (2026-12-16). Crossplane
+              aggregates every XR's rights into the built-in admin/edit roles, so a
+              tenant who administers its OWN namespace could create one there — and
+              an Organisation composes namespaces, Keycloak groups, a Gitea organisation and platform credentials far outside it. Rendering nothing leaves that XR unready with the reason.
+            */ -}}
+            {{- if ne (dig "metadata" "namespace" "" $xr) "adhar-system" -}}
+            {{-   fail (printf "%s %q must be created in namespace adhar-system, not %q: tenancy is the platform's to compose, and a tenant namespace's admins may not declare it" "organisation" $xr.metadata.name (dig "metadata" "namespace" "" $xr)) -}}
+            {{- end -}}
+            {{- /*
               An organisation may NOT be named after a namespace it does not own.
               The namespace below is composed through a provider-kubernetes
               Object with the default deletionPolicy (Delete), so an org named
@@ -200,8 +209,16 @@ spec:
                       # get a Warehouse or a Stage. Harmless on an organisation
                       # that never hosts a Kargo project.
                       kargo.akuity.io/project: "true"
+                      {{- /* The caller's labels may not speak for the platform (2026-12-16): a key
+                         in adhar.io, kubernetes.io/k8s.io (pod-security levels included),
+                         akuity.io or argoproj.io is dropped. Written after the platform's
+                         own keys it was a duplicate YAML key, and the LAST one wins — so
+                         a tenant could relabel its namespace into another organisation,
+                         drop agent isolation or set its own pod-security level. */ -}}
                       {{- range $k, $v := $extra }}
+                      {{- if (or (hasPrefix "app.kubernetes.io/" $k) (not (regexMatch "(?i)^([a-z0-9.-]+\\.)?(adhar\\.io|kubernetes\\.io|k8s\\.io|akuity\\.io|argoproj\\.io)/" $k))) }}
                       {{ $k }}: {{ $v | quote }}
+                      {{- end }}
                       {{- end }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -645,7 +662,21 @@ spec:
                                   if [ "$code" = 404 ]; then
                                     code=$(gadmin -X POST "$API/orgs" -d "$ORG_PAYLOAD")
                                     echo "gitea org $ORG created -> $code"
-                                    case "$code" in 201|409|422) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
+                                    # 409/422 is "that name is taken". Users and organisations share
+                                    # ONE name space in Gitea, so it is either a run that created the
+                                    # organisation in between (fine) or a person's or bot's ACCOUNT
+                                    # called $ORG — which this organisation must never be handed, and
+                                    # which no later step could use anyway. Only an organisation passes.
+                                    case "$code" in
+                                      201) : ;;
+                                      409|422)
+                                        if [ "$(gadmin "$API/orgs/$ORG")" != 200 ]; then
+                                          echo "the name $ORG is held in Gitea by a user account, not an organisation."
+                                          echo "choose another organisation name, or have a platform admin rename that Gitea account (docs/ONBOARDING.md)."
+                                          exit 1
+                                        fi ;;
+                                      *) cat /tmp/out; echo; exit 1 ;;
+                                    esac
                                   elif [ "$code" != 200 ]; then cat /tmp/out; echo; echo "gitea org lookup -> $code"; exit 1
                                   else echo "gitea org $ORG exists"; fi
 
