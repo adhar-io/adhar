@@ -55,11 +55,27 @@ const (
 )
 
 // Pinned: excusing one more finding is a decision a reviewer must see here,
-// not a line slipped into a ConfigMap.
+// not a line slipped into a ConfigMap. Class (2) is pinned as "<id> <path>",
+// because the same advisory may be excused in one helper and not another.
 var runtimeLayerExceptionIDs = map[string][]string{
-	"launch-layer binaries (class 2, ignore.yaml)":      {"GHSA-8r27-mm5g-38ww"},
+	"launch-layer binaries (class 2, ignore.yaml)": {
+		"GHSA-8r27-mm5g-38ww " + npmSetupSymlinks,
+		// Go 1.27.5 / x/net 0.64.0 (2026-12-08), unreleased by Paketo on 2026-12-17.
+		"CVE-2026-97044 " + caCertificatesHelper, "CVE-2026-97044 " + libericaHelper, "CVE-2026-97044 " + npmSetupSymlinks,
+		"CVE-2026-97047 " + caCertificatesHelper, "CVE-2026-97047 " + libericaHelper, "CVE-2026-97047 " + npmSetupSymlinks,
+		"CVE-2026-97048 " + caCertificatesHelper, "CVE-2026-97048 " + libericaHelper,
+		"CVE-2026-97049 " + caCertificatesHelper, "CVE-2026-97049 " + libericaHelper,
+		"CVE-2026-97050 " + caCertificatesHelper, "CVE-2026-97050 " + libericaHelper,
+		"CVE-2026-97053 " + caCertificatesHelper, "CVE-2026-97053 " + libericaHelper,
+	},
 	"sbom-only packages (class 3, runtime-layers.yaml)": {},
 }
+
+const (
+	npmSetupSymlinks     = "layers/paketo-buildpacks_npm-install/launch-modules/exec.d/0-setup-symlinks"
+	caCertificatesHelper = "layers/paketo-buildpacks_ca-certificates/helper/helper"
+	libericaHelper       = "layers/paketo-buildpacks_bellsoft-liberica/helper/helper"
+)
 
 type npmRuntimeException struct {
 	ID        string   `yaml:"id"`
@@ -127,9 +143,11 @@ func loadRuntimeLayerExceptions(t *testing.T) runtimeLayerExceptions {
 var (
 	advisoryID = regexp.MustCompile(`^(CVE-\d{4}-\d{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3})$`)
 	ghsaID     = regexp.MustCompile(`GHSA(-[23456789cfghjmpqrvwx]{4}){3}`)
-	// One binary in one buildpack's launch-layer exec.d: what the CNB launcher
-	// runs at container start. Exact, never a glob.
-	launchExecDBinary = regexp.MustCompile(`^layers/paketo-buildpacks_[a-z0-9-]+/[a-z0-9-]+/exec\.d/[A-Za-z0-9._-]+$`)
+	// One binary in one buildpack's launch layer that the CNB launcher runs at
+	// container start: an exec.d entry, or libpak's helper binary those exec.d
+	// entries link to (Trivy reports the file, layers/<bp>/helper/helper, not
+	// the link). Exact, never a glob.
+	launchExecDBinary = regexp.MustCompile(`^layers/paketo-buildpacks_[a-z0-9-]+/(?:[a-z0-9-]+/exec\.d/[A-Za-z0-9._-]+|helper/helper)$`)
 	// pkg:pypi/<name>@<exact version>, nothing else: no qualifiers, no subpath,
 	// no range.
 	exactPypiPURL = regexp.MustCompile(`^pkg:pypi/[a-z0-9._-]+@[0-9][0-9A-Za-z.+!-]*$`)
@@ -165,7 +183,9 @@ func TestRuntimeLayerExceptionsAreNarrowJustifiedAndShortLived(t *testing.T) {
 	var binIDs []string
 	seenBin := map[string]bool{}
 	for _, v := range ex.npm {
-		binIDs = append(binIDs, v.ID)
+		for _, p := range v.Paths {
+			binIDs = append(binIDs, v.ID+" "+p)
+		}
 		if !advisoryID.MatchString(v.ID) {
 			t.Errorf("%q is not one advisory id; an exception names exactly one finding", v.ID)
 		}

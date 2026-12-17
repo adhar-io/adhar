@@ -136,6 +136,28 @@ spec:
             {{- if or (has $name (list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "local-path-storage" "adhar-environments")) (hasPrefix "kube-" $name) -}}
             {{-   fail (printf "environment namespace %q is a reserved system namespace; an environment composes and OWNS its namespace" $name) -}}
             {{- end -}}
+            {{- /*
+              The two adhar.io keys a PROJECT hands its environments through `labels`
+              (2026-12-17): adhar.io/project-uid (the TemporalNamespace ownership check,
+              T-11) and adhar.io/temporal-namespace (what a DurableWorker requires of
+              its namespace). The reserved-key filter below dropped them along with
+              every tenant's, so no environment namespace was wired for Temporal and
+              every DurableWorker failed to compose. Honoured ONLY from the Project
+              that controls this XR: in adhar-system (no tenant writes there), its
+              controller owner a platform.adhar.io Project whose uid is the uid
+              passed, and the temporal namespace this namespace itself.
+            */ -}}
+            {{- $fromProject := dict -}}
+            {{- if eq $xr.metadata.namespace "adhar-system" -}}
+            {{-   range (default (list) $xr.metadata.ownerReferences) -}}
+            {{-     if and (eq (toString .kind) "Project") (hasPrefix "platform.adhar.io/" (toString .apiVersion)) (eq (toString .controller) "true") (ne (toString .uid) "") (eq (toString (dig "labels" "adhar.io/project-uid" "" $p)) (toString .uid)) -}}
+            {{-       $_ := set $fromProject "adhar.io/project-uid" (toString .uid) -}}
+            {{-       if eq (toString (dig "labels" "adhar.io/temporal-namespace" "" $p)) $name -}}
+            {{-         $_ := set $fromProject "adhar.io/temporal-namespace" $name -}}
+            {{-       end -}}
+            {{-     end -}}
+            {{-   end -}}
+            {{- end -}}
             {{- range (default (list) (getExtraResources . "environmentNamespace")) -}}
             {{-   $l := dig "resource" "metadata" "labels" (dict) . -}}
             {{-   $owner := get $l "adhar.io/organisation" | default (get $l "adhar.io/org") | default (get $l "adhar.io/tenant") -}}
@@ -176,6 +198,9 @@ spec:
                       adhar.io/tier: {{ $tier | quote }}
                       {{- if $argoInstalled }}
                       workflows.argoproj.io/parallelism-limit: {{ $wfParallelism | toString | quote }}
+                      {{- end }}
+                      {{- range $k, $v := $fromProject }}
+                      {{ $k }}: {{ $v | quote }}
                       {{- end }}
                       {{- /* The caller's labels may not speak for the platform (2026-12-16): a key
                          in adhar.io, kubernetes.io/k8s.io (pod-security levels included),

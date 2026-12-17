@@ -10,29 +10,24 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The image-scan gate excuses exactly two finding classes, both in layers a
+// The image-scan gate excuses two finding classes, both in layers a
 // buildpack wrote, and each must stay narrow, justified and time-boxed.
 //
-// (1) Buildpack-built images carry Go binaries the platform did not write: the
-// CNB launcher and one exec.d helper per buildpack. They read environment
-// variables, print a config line and exit — they never serve HTTP or perform a
-// TLS handshake, so the Go stdlib server-side CVEs are unreachable in them. They
-// are also unfixable: Paketo pins an exact Go patch in go.mod and Go 1.27.2 was
-// published two days after the newest buildpack release.
+// (1) RETIRED 2026-12-17: Go stdlib CVEs excused by purl (`pkg:golang/stdlib`)
+// in the buildpack helpers. The purl matched the application's own Go binary
+// too — for a Go service, exactly where a net/http CVE IS reachable — so no
+// entry may be scoped by purl any more.
 //
-// Without the exception the gate refused a React app image whose only findings
-// were 12 instances of those three CVEs, all HIGH, zero CRITICAL. With it, that
-// image passes and the Java service still fails on nine CRITICAL dependency
-// vulnerabilities — which is the behaviour this test pins.
-//
-// (2) A finding with no fixed release in a buildpack's LAUNCH-layer exec.d
-// binary, which the CNB launcher runs at every container start and so cannot be
-// stripped (GHSA-8r27-mm5g-38ww in npm-install's 0-setup-symlinks, 2026-12-06).
-// Scoped by exact PATH to that binary, so the same module anywhere the
-// application put it is still gated; TestTheLaunchBinaryException…, below, pins
-// that. Until 2026-12-06 this class held the npm CLI next to node; npm, corepack
-// and pip are now whited out of the image (buildpacks-build `strip`), so no
-// entry may reach them.
+// (2) A CVE in a buildpack's LAUNCH-layer Go binary — an exec.d entry, or the
+// libpak helper/helper it links to — which the CNB launcher runs at every
+// container start and so cannot be stripped, and which no published buildpack
+// release fixes: GHSA-8r27-mm5g-38ww in npm-install's 0-setup-symlinks (no fix
+// at all, 2026-12-06) and the six Go 1.27.5 CVEs in the ca-certificates,
+// bellsoft-liberica and npm-install helpers (2026-12-17). Scoped by exact PATH
+// to that binary, so the same module anywhere the application put it is still
+// gated; TestTheLaunchBinaryException…, below, pins that. Until 2026-12-06 this
+// class held the npm CLI next to node; npm, corepack and pip are now whited out
+// of the image (buildpacks-build `strip`), so no entry may reach them.
 //
 // Class (3), build-tool packages reported from an SBOM inside a launch layer,
 // is not in ignore.yaml at all (no path to scope by): it is runtime-layers.yaml,
@@ -113,10 +108,16 @@ func TestTheScanGateExcusesOnlyUnreachableBuildpackCVEs(t *testing.T) {
 			t.Fatal("the exception file lists nothing; this guard is checking nothing")
 		}
 		for _, v := range ign.Vulnerabilities {
-			// Scoped: never a bare CVE id, which would excuse it everywhere.
-			if len(v.PURLs) == 0 && len(v.Paths) == 0 {
-				t.Errorf("%s is excused with no purl or path scope, so it is suppressed anywhere it "+
-					"appears, including in application code", v.ID)
+			// Scoped by PATH: never a bare CVE id, which would excuse it
+			// everywhere, and never a purl — `pkg:golang/stdlib` excused the
+			// application's own Go binary too (class 1, retired 2026-12-17).
+			if len(v.Paths) == 0 {
+				t.Errorf("%s is excused with no path scope, so it is suppressed anywhere it appears, "+
+					"including in application code", v.ID)
+			}
+			if len(v.PURLs) > 0 {
+				t.Errorf("%s is scoped by purl %v; a purl excuses the same package in the application's "+
+					"own binaries too — name the buildpack binary's exact path instead", v.ID, v.PURLs)
 			}
 			// A path scope may only name one launch-layer exec.d binary (class
 			// 2), exactly: Trivy matches `paths` as doublestar globs, so a `*`
@@ -131,23 +132,6 @@ func TestTheScanGateExcusesOnlyUnreachableBuildpackCVEs(t *testing.T) {
 					strings.Contains(p, "/site-packages/pip") {
 					t.Errorf("%s is scoped to %q, inside a build tool buildpacks-build strips; the finding "+
 						"is gone from the image, and an exception there would only hide a broken strip", v.ID, p)
-				}
-			}
-			// Only Go packages that ship INSIDE buildpack binaries may be
-			// excused. x/net is here because the bellsoft-liberica helper
-			// vendors it and Trivy reports it as its own package, so a
-			// stdlib-only scope leaves one finding and the gate stays red.
-			allowed := []string{"pkg:golang/stdlib", "pkg:golang/golang.org/x/net"}
-			for _, p := range v.PURLs {
-				ok := false
-				for _, a := range allowed {
-					if strings.HasPrefix(p, a) {
-						ok = true
-					}
-				}
-				if !ok {
-					t.Errorf("%s is scoped to purl %q; only %v may be excused here, because those are "+
-						"the Go packages compiled into buildpack-provided binaries", v.ID, p, allowed)
 				}
 			}
 			// Justified, so a reader knows why it was accepted.
@@ -210,8 +194,12 @@ func TestTheLaunchBinaryExceptionCannotExcuseAnythingElse(t *testing.T) {
 				dir + name + ".bak",
 				strings.Replace(dir, "launch-modules", "build-modules", 1) + name,
 				"layers/paketo-buildpacks_node-engine/node/exec.d/0-optimize-memory",
+				"layers/paketo-buildpacks_adhar-unlisted/helper/helper",
 				"cnb/lifecycle/launcher",
 			} {
+				if other == p {
+					continue // the launch-modules → build-modules swap leaves a helper/helper path as it is
+				}
 				if trivyIgnores(ex.npm, v.ID, other, other, ex.reviewed) {
 					t.Errorf("%s at %s is excused; only %s may be", v.ID, other, p)
 				}

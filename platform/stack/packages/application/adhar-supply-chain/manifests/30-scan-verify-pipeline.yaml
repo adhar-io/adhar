@@ -10,10 +10,11 @@
 # given the same admin credential the build SA uses.
 ---
 # The excused finding classes, all in buildpack-provided layers the application
-# did not write: (1) Go stdlib CVEs in buildpack binaries, (2) a CVE with no
-# fix in a buildpack's LAUNCH-layer exec.d binary, which runs at container
-# start and so cannot be stripped, (3) a build tool's packages reported from an
-# SBOM inside a runtime's launch layer (no entries today; the mechanism stays).
+# did not write: (2) a CVE in a Go binary a buildpack puts in its LAUNCH layer —
+# an exec.d helper, which runs at container start and so cannot be stripped —
+# that no published buildpack release fixes, (3) a build tool's packages
+# reported from an SBOM inside a runtime's launch layer (no entries today; the
+# mechanism stays). Class (1) is retired; see below.
 #
 # Build TOOLS in a runtime's launch layer — the npm and corepack that
 # node-engine installs next to node, the pip inside the prebuilt CPython — are
@@ -28,42 +29,31 @@
 # 30 days after it, so a short box forces the next look instead of letting the
 # exception outlive its reason (scan_runtime_layer_exceptions_test.go).
 #
-# (1) Every buildpack-built image carries several Go binaries the platform did not
-# write — the CNB lifecycle launcher and one exec.d helper per buildpack
-# (bellsoft-liberica, ca-certificates, spring-boot, nginx, ...). They are libpak
-# programs that read environment variables, compute JAVA_TOOL_OPTIONS or a
-# config file, print it and exit. They never bind a socket, serve a file,
-# negotiate HTTP/2 or perform a TLS handshake, so the Go stdlib CVEs listed below
-# — server-side net/http and crypto/tls paths, plus one crypto/x509 chain
-# verification fix that matters only to a TLS client — are not reachable in them.
-# Paketo documents this class as expected scanner noise in discussion #401.
+# (1) RETIRED 2026-12-17: Go stdlib CVEs excused by PURL (`pkg:golang/stdlib`)
+# anywhere in the image. That scope also excused the application's OWN Go
+# binary, which for a Go service serving HTTP is exactly where those CVEs are
+# reachable. It was chosen because one group of findings once came from an
+# in-image SBOM with an empty target; on 2026-12-17 every Go finding in the
+# Java and Node images carried its binary's path, so the stdlib CVEs
+# of the Go 1.27.5 release are class (2) entries, one per helper binary. A
+# purl-scoped entry is refused (scan_exceptions_test.go).
 #
-# They are also not fixable today. Every Paketo release pins an exact patch in
-# go.mod (`go 1.27.1`) and its release workflow honours that pin, and Go 1.27.2
-# was published TWO DAYS AFTER the newest buildpack release, so no published
-# version can contain the fix. Measured on a React app image: 12 findings, all
-# HIGH, zero CRITICAL, every one of them these three CVEs in four different Go
-# binaries. The gate was refusing an image whose only defect nobody could repair.
+# (2) A CVE in a Go binary that a buildpack puts in its LAUNCH layer — an
+# exec.d helper (layers/<bp>/<layer>/exec.d/<name>), or libpak's helper binary
+# those exec.d entries link to (layers/<bp>/helper/helper) — which the CNB
+# launcher RUNS at every container start, so the strip cannot remove it, and
+# which no published buildpack release fixes yet. Scoped by exact PATH to that
+# binary, one entry per (CVE, binary), each saying why the helper cannot reach
+# it.
 #
-# Scoped by PURL, not by path, because one of the groups cannot be reached by
-# path: it comes from the CNB-provided SBOM baked into the image, and Trivy
-# reports it with an EMPTY target. Trivy 0.58.1 offers no flag to ignore an
-# in-image SBOM, so `pkg:golang/stdlib` is the narrowest selector available.
-#
-# The cost, stated plainly: an application's OWN Go binary carrying one of these
-# three CVEs would also be excused. That is why every entry has `expired_at` —
-# the upstream fix is days away, and when the date passes the gate starts
-# failing again and forces a re-read rather than silently living for ever.
-#
-# Nothing else is relaxed. Severity stays HIGH,CRITICAL and the gate still exits
-# 1. Verified against two real images: the React app goes from exit 1 to exit 0
-# with zero findings left, while the Java service still exits 1 on its nine
-# CRITICAL dependency vulnerabilities, which are the platform's to fix and are
-# untouched by this.
-#
-# (2) A finding with no fixed release in a Go binary that a buildpack puts in
-# its LAUNCH layer's exec.d — which the CNB launcher RUNS at every container
-# start, so the strip cannot remove it. Scoped by exact PATH to that binary.
+# Go 1.27.5 / x/net 0.64.0 (2026-12-08) fixed six CVEs that the helpers of
+# ca-certificates 3.14.8 and bellsoft-liberica 12.2.0 (go1.27.4) and
+# npm-install 2.4.0's setup-symlinks (x/net 0.63.0) still carry; Paketo's newest
+# releases on 2026-12-17 were built before it (ca-certificates 2026-11-25) or
+# with the old toolchain (jvm-vendors, 2026-12-13). Measured 2026-12-17 with
+# Trivy 0.58.1 on workflow, qua-service (Java) and node-func (Node): 14, 14 and
+# 8 HIGH → 0; a copy of the ca-certificates helper placed at
+# /workspace/bin/app still failed on all six (positive control).
 #
 # GHSA-8r27-mm5g-38ww (github.com/blakesmith/ar, published 2026-12-01): a
 # negative member size in an `ar` archive header makes Reader.Read panic. It is
@@ -115,47 +105,162 @@ metadata:
     # re-measured against the builder and the scanner. Each expires no more
     # than 30 days after this date; renewing one means re-measuring all of
     # them and moving this date.
-    adhar.io/runtime-layer-exceptions-reviewed: "2026-12-06"
+    adhar.io/runtime-layer-exceptions-reviewed: "2026-12-17"
 data:
   ignore.yaml: |
     vulnerabilities:
-      - id: CVE-2026-78667
-        purls: ["pkg:golang/stdlib"]
+      # Class (2), Go 1.27.5 security release (2026-12-08). The exec.d helpers of
+      # ca-certificates 3.14.8 and bellsoft-liberica 12.2.0 (jvm-vendors) are
+      # built with go1.27.4, npm-install 2.4.0's setup-symlinks with x/net 0.63.0;
+      # each entry names ONE helper by exact path, so the same CVE in the
+      # application's own Go binary still fails. Re-measured 2026-12-17 with
+      # govulncheck (source mode at each tag, and binary mode on the shipped files).
+      - id: CVE-2026-97044
+        paths: ["layers/paketo-buildpacks_ca-certificates/helper/helper"]
         statement: >-
-          net/http Range-header DoS. Buildpack exec.d helpers and the CNB
-          launcher serve no HTTP; the vulnerable path is unreachable. No Paketo
-          release is built with the patched Go yet.
-        expired_at: 2026-11-30
-      - id: CVE-2026-78669
-        # Also golang.org/x/net, not only stdlib: the bellsoft-liberica helper
-        # vendors x/net v0.59.0 and Trivy reports that as its own package, so a
-        # stdlib-only scope left one finding behind and the gate stayed red with
-        # everything else already clear.
-        purls: ["pkg:golang/stdlib", "pkg:golang/golang.org/x/net"]
+          GO-2026-7051, IDNA CPU in the net/http and x/net HTTP client. It needs
+          a request to an attacker-chosen host; the ca-certificates exec.d
+          helper, which at container start reads the image's service bindings
+          and writes the trust store, never makes an HTTP request (govulncheck,
+          source mode: not called). Fixed in Go 1.27.5 and x/net 0.64.0
+          (2026-12-08); no published Paketo release carries a helper built with
+          them yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97047
+        paths: ["layers/paketo-buildpacks_ca-certificates/helper/helper"]
         statement: >-
-          net/http and x/net HTTP/2 SETTINGS DoS. Same buildpack binaries, which
-          serve no HTTP/2. Fixed in Go 1.27.2 and x/net 0.60.0, neither of which
-          any published Paketo buildpack is built with yet.
-        expired_at: 2026-11-30
-      - id: CVE-2026-97031
-        purls: ["pkg:golang/stdlib"]
+          GO-2026-7052, trailer CPU in an HTTP/2 server and ReverseProxy. The
+          ca-certificates exec.d helper, which at container start reads the
+          image's service bindings and writes the trust store, serves no HTTP;
+          govulncheck's only trace runs through fmt.Fprintf to stdout, an
+          interface over-approximation, not a server. Fixed in Go 1.27.5 and
+          x/net 0.64.0 (2026-12-08); no published Paketo release carries a
+          helper built with them yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97048
+        paths: ["layers/paketo-buildpacks_ca-certificates/helper/helper"]
         statement: >-
-          crypto/tls ECH DoS. Same binaries, no TLS handshake performed.
-        expired_at: 2026-11-30
-      - id: CVE-2026-111943
-        # GO-2026-6809. Unlike the three above, govulncheck -mode=binary DOES
-        # find the affected symbol (x509.Certificate.Verify) linked into the
-        # ca-certificates 3.14.1 helper, so this rests on behaviour rather than
-        # on the symbol being absent: the fix is a denylist of compromised
-        # intermediate CAs consulted when a TLS client verifies a server's
-        # chain, and these helpers open no connections at all (2026-10-21).
-        purls: ["pkg:golang/stdlib"]
+          GO-2026-7037, media-type parsing in net/http forms and mime/multipart.
+          The ca-certificates exec.d helper, which at container start reads the
+          image's service bindings and writes the trust store, receives no
+          request and parses no form (govulncheck, source mode: not called).
+          Fixed in Go 1.27.5 (2026-12-08); no published Paketo release carries a
+          helper built with it yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97049
+        paths: ["layers/paketo-buildpacks_ca-certificates/helper/helper"]
         statement: >-
-          crypto/x509 distrust of compromised intermediate certificates in
-          Certificate.Verify. It matters only to a program verifying a remote
-          TLS chain; the buildpack exec.d helpers make no network connections.
-          Fixed in Go 1.27.3, which no published Paketo buildpack is built with.
-        expired_at: 2026-11-30
+          GO-2026-7039, Content-Disposition retention in mime/multipart. The
+          ca-certificates exec.d helper, which at container start reads the
+          image's service bindings and writes the trust store, reads no multipart
+          body (govulncheck, source mode: not called). Fixed in Go 1.27.5
+          (2026-12-08); no published Paketo release carries a helper built with
+          it yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97050
+        paths: ["layers/paketo-buildpacks_ca-certificates/helper/helper"]
+        statement: >-
+          GO-2026-7038, memory from unused errors when decoding JSON. The
+          ca-certificates exec.d helper, which at container start reads the
+          image's service bindings and writes the trust store, decodes one JSON
+          value, $VCAP_SERVICES (libcnb), from the container's own environment,
+          which whoever deploys the pod already controls; it never decodes
+          anything from outside the pod. Fixed in Go 1.27.5 (2026-12-08); no published
+          Paketo release carries a helper built with it yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97053
+        paths: ["layers/paketo-buildpacks_ca-certificates/helper/helper"]
+        statement: >-
+          GO-2026-7049, HTTP/2 connection pooling through an HTTPS proxy in the
+          net/http client. The ca-certificates exec.d helper, which at container
+          start reads the image's service bindings and writes the trust store,
+          makes no HTTP request (govulncheck, source mode: not called). Fixed in
+          Go 1.27.5 (2026-12-08); no published Paketo release carries a helper
+          built with it yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97044
+        paths: ["layers/paketo-buildpacks_bellsoft-liberica/helper/helper"]
+        statement: >-
+          GO-2026-7051, IDNA CPU in the net/http and x/net HTTP client. It needs
+          a request to an attacker-chosen host; the bellsoft-liberica exec.d
+          helper, which at container start reads /etc/resolv.conf and cgroup
+          limits and writes JVM options, never makes an HTTP request
+          (govulncheck, source mode: not called). Fixed in Go 1.27.5 and x/net
+          0.64.0 (2026-12-08); no published Paketo release carries a helper
+          built with them yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97047
+        paths: ["layers/paketo-buildpacks_bellsoft-liberica/helper/helper"]
+        statement: >-
+          GO-2026-7052, trailer CPU in an HTTP/2 server and ReverseProxy. The
+          bellsoft-liberica exec.d helper, which at container start reads
+          /etc/resolv.conf and cgroup limits and writes JVM options, serves no
+          HTTP; govulncheck's only trace runs through fmt.Fprintf to stdout, an
+          interface over-approximation, not a server. Fixed in Go 1.27.5 and
+          x/net 0.64.0 (2026-12-08); no published Paketo release carries a
+          helper built with them yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97048
+        paths: ["layers/paketo-buildpacks_bellsoft-liberica/helper/helper"]
+        statement: >-
+          GO-2026-7037, media-type parsing in net/http forms and mime/multipart.
+          The bellsoft-liberica exec.d helper, which at container start reads
+          /etc/resolv.conf and cgroup limits and writes JVM options, receives no
+          request and parses no form (govulncheck, source mode: not called).
+          Fixed in Go 1.27.5 (2026-12-08); no published Paketo release carries a
+          helper built with it yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97049
+        paths: ["layers/paketo-buildpacks_bellsoft-liberica/helper/helper"]
+        statement: >-
+          GO-2026-7039, Content-Disposition retention in mime/multipart. The
+          bellsoft-liberica exec.d helper, which at container start reads
+          /etc/resolv.conf and cgroup limits and writes JVM options, reads no
+          multipart body (govulncheck, source mode: not called). Fixed in Go
+          1.27.5 (2026-12-08); no published Paketo release carries a helper
+          built with it yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97050
+        paths: ["layers/paketo-buildpacks_bellsoft-liberica/helper/helper"]
+        statement: >-
+          GO-2026-7038, memory from unused errors when decoding JSON. The
+          bellsoft-liberica exec.d helper, which at container start reads
+          /etc/resolv.conf and cgroup limits and writes JVM options, decodes no
+          JSON (govulncheck, source mode: not called). Fixed in Go 1.27.5
+          (2026-12-08); no published Paketo release carries a helper built with
+          it yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97053
+        paths: ["layers/paketo-buildpacks_bellsoft-liberica/helper/helper"]
+        statement: >-
+          GO-2026-7049, HTTP/2 connection pooling through an HTTPS proxy in the
+          net/http client. The bellsoft-liberica exec.d helper, which at
+          container start reads /etc/resolv.conf and cgroup limits and writes
+          JVM options, makes no HTTP request (govulncheck, source mode: not
+          called). Fixed in Go 1.27.5 (2026-12-08); no published Paketo release
+          carries a helper built with it yet.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97044
+        paths: ["layers/paketo-buildpacks_npm-install/launch-modules/exec.d/0-setup-symlinks"]
+        statement: >-
+          GO-2026-7051, IDNA CPU in the x/net HTTP client (setup-symlinks is
+          built with go1.27.5, so only x/net is affected). The npm-install exec.d
+          helper 0-setup-symlinks, which at start only links the application's
+          node_modules, never makes an HTTP request; govulncheck's only trace
+          reaches grpc's GCE-metadata lookup, linked via packit's SBOM code and
+          never dialled. Fixed in x/net 0.64.0; npm-install 2.4.0 is what the
+          newest nodejs buildpack ships.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97047
+        paths: ["layers/paketo-buildpacks_npm-install/launch-modules/exec.d/0-setup-symlinks"]
+        statement: >-
+          GO-2026-7052, trailer CPU in the x/net HTTP/2 server. The npm-install
+          exec.d helper 0-setup-symlinks, which at start only links the
+          application's node_modules, serves no HTTP and is not affected by the
+          stdlib half (go1.27.5); govulncheck, source mode: not called. Fixed in
+          x/net 0.64.0; npm-install 2.4.0 is what the newest nodejs buildpack
+          ships.
+        expired_at: 2027-01-07
       # Class (2): a launch-layer exec.d binary that runs at container start,
       # so the strip cannot remove it. Exact path, so the same module in the
       # application's own binary — or anywhere else in the image — is still
