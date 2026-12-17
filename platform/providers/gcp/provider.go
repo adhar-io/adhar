@@ -2544,6 +2544,11 @@ func (p *Provider) createMasterNodes(ctx context.Context, clusterName, subnetNam
 
 		nodeInfo, err := p.createComputeInstance(ctx, clusterName, nodeName, subnetURL, spec.ControlPlane.InstanceType, true, sshPubKey, startupScript)
 		if err != nil {
+			if i == 0 {
+				// The cluster's first machine: nothing is in the zone yet, so a
+				// stockout's remedy may say "move the zone" (zone_stockout.go).
+				err = markMovable(err)
+			}
 			return nil, fmt.Errorf("failed to create master node %s: %w", nodeName, err)
 		}
 
@@ -2684,14 +2689,15 @@ func (p *Provider) createComputeInstance(ctx context.Context, clusterName, insta
 
 	op, err := p.computeClient.Insert(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create instance: %w", err)
+		// A stockout carries its remedy (zone_stockout.go).
+		return nil, p.asZoneStockout(ctx, fmt.Errorf("failed to create instance: %w", err), machineType)
 	}
 
 	// Wait for operation to complete
 	operationName := op.Name()
 	err = p.waitForZonalOperation(ctx, &operationName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to wait for instance creation: %w", err)
+		return nil, p.asZoneStockout(ctx, fmt.Errorf("failed to wait for instance creation: %w", err), machineType)
 	}
 
 	// Get the instance details to retrieve IP addresses
