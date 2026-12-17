@@ -31,28 +31,21 @@ import (
 func TestUpgradeWiresTheControllerRuntimeLogger(t *testing.T) {
 	src := readPackageSource(t)
 
-	// Both branches must exist: discard keeps a normal run clean, and the stderr
-	// logger is what makes `-v` useful when a push stalls mid-reconcile.
-	for _, want := range []string{
-		"ctrl.SetLogger(logr.Discard())",
-		"ctrl.SetLogger(stdr.New(",
-	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("cmd/upgrade must configure controller-runtime's logger (%q missing): "+
-				"without it, calling the reconciler prints a goroutine dump into the middle "+
-				"of a successful upgrade", want)
-		}
-	}
+	// helpers.RouteKubernetesLogs sets controller-runtime's logger in both
+	// branches (discard keeps a normal run clean, stderr makes `-v` useful when
+	// a push stalls mid-reconcile) and silences klog; cmd/helpers tests both.
+	const wire = "helpers.RouteKubernetesLogs(verbose)"
 
 	// Ordering matters as much as presence. The logger has to be set before the
 	// reconciler is invoked, or the dump is printed anyway.
-	setAt := strings.Index(src, "ctrl.SetLogger(")
+	setAt := strings.Index(src, wire)
 	useAt := strings.Index(src, "ApplyPlatformStack(")
 	switch {
 	case setAt < 0 || useAt < 0:
-		t.Fatalf("expected both ctrl.SetLogger and ApplyPlatformStack in cmd/upgrade (set=%d use=%d)", setAt, useAt)
+		t.Fatalf("cmd/upgrade must call %s before ApplyPlatformStack: without it, calling the "+
+			"reconciler prints a goroutine dump into the middle of a successful upgrade (set=%d use=%d)", wire, setAt, useAt)
 	case setAt > useAt:
-		t.Error("ctrl.SetLogger must be called BEFORE ApplyPlatformStack — setting it afterwards " +
+		t.Error(wire + " must be called BEFORE ApplyPlatformStack — setting it afterwards " +
 			"still lets controller-runtime print its 'was never called' trace")
 	}
 }

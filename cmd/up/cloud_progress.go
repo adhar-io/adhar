@@ -2,7 +2,6 @@ package up
 
 import (
 	"fmt"
-	"io"
 	stdlog "log"
 	"os"
 	"strings"
@@ -11,8 +10,8 @@ import (
 	"adhar-io/adhar/cmd/helpers"
 	"adhar-io/adhar/platform/logger"
 	pfactory "adhar-io/adhar/platform/providers"
+
 	"k8s.io/client-go/rest"
-	klog "k8s.io/klog/v2"
 )
 
 // cloud_progress.go gives a cloud or on-prem `adhar up` the same checklist the
@@ -147,13 +146,12 @@ func startCloudProgress(envName, clusterName, providerName, region string, verbo
 	// lines and the warnings are the diagnostic.
 	restoreKlog := func() {}
 	if !verbose {
-		klog.SetOutput(io.Discard)
+		restoreKlog = helpers.RouteKubernetesLogs(false)
 		// API deprecation warnings travel a different path again, and also land
 		// on stderr. client-go exposes no getter for the handler, so this one is
 		// set and not restored — it is process-global and the process is a CLI
 		// invocation that is about to end either way.
 		rest.SetDefaultWarningHandler(rest.NoWarnings{})
-		restoreKlog = func() { klog.SetOutput(os.Stderr) }
 	}
 
 	tracker.Start()

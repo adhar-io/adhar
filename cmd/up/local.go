@@ -19,7 +19,6 @@ package up
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -38,8 +37,6 @@ import (
 
 	"adhar-io/adhar/platform/providers/kind"
 
-	"github.com/go-logr/logr"
-	"github.com/go-logr/stdr"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 	appsv1 "k8s.io/api/apps/v1"
@@ -50,12 +47,10 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/util/homedir"
-	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlcfg "sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	ctrl "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 )
@@ -115,14 +110,9 @@ func (lp *LocalProvisioner) Provision(ctx context.Context, args []string) (err e
 	// below). Otherwise controller-runtime prints a one-time
 	// "log.SetLogger(...) was never called" stack-trace warning.
 	// Verbose mode: show all messages. Normal mode: completely silent.
-	if lp.options.Verbose {
-		stdr.SetVerbosity(1)
-		ctrl.SetLogger(stdr.New(stdlog.New(os.Stderr, "", stdlog.LstdFlags)))
-	} else {
-		ctrl.SetLogger(logr.Discard())
-		// Silence klog (k8s.io/client-go) warnings that bypass the cr logger.
-		klog.SetOutput(io.Discard)
-	}
+	// klog (client-go, informers) is silenced through the same helper: see
+	// helpers.RouteKubernetesLogs for why klog.SetOutput never did it.
+	helpers.RouteKubernetesLogs(lp.options.Verbose)
 
 	// A single live checklist tracks the real provisioning stages. Steps 1–3 run
 	// here on the CLI and are marked directly; stages 4–8 are owned by the

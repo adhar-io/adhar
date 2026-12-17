@@ -19,16 +19,10 @@ package up
 import (
 	"context"
 	"fmt"
-	"io"
-	stdlog "log"
 	"os"
 	"time"
 
-	"github.com/go-logr/logr"
-	"github.com/go-logr/stdr"
-	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
-	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlcfg "sigs.k8s.io/controller-runtime/pkg/config"
 
 	"adhar-io/adhar/api/v1alpha1"
@@ -187,13 +181,7 @@ func bootstrapPlatformOnCluster(ctx context.Context, result *pfactory.ProvisionR
 	// bootstrap controller's progress (essential when a cloud bootstrap stalls),
 	// otherwise stay silent instead of printing the "log.SetLogger(...) was
 	// never called" stack trace.
-	if verbose {
-		stdr.SetVerbosity(1)
-		ctrl.SetLogger(stdr.New(stdlog.New(os.Stderr, "", stdlog.LstdFlags)))
-	} else {
-		ctrl.SetLogger(logr.Discard())
-		klog.SetOutput(io.Discard)
-	}
+	helpers.RouteKubernetesLogs(verbose)
 
 	// Build customization: production edges terminate TLS on 443; HA rendering
 	// follows the enableHAMode global (roadmap P1.2).

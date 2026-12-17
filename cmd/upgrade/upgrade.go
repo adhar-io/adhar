@@ -24,8 +24,6 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"io"
-	stdlog "log"
 	"net"
 	"net/url"
 	"os"
@@ -44,8 +42,6 @@ import (
 	"adhar-io/adhar/platform/stack"
 	"adhar-io/adhar/platform/utils"
 
-	"github.com/go-logr/logr"
-	"github.com/go-logr/stdr"
 	"github.com/spf13/cobra"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -53,7 +49,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -126,13 +121,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	// want when a push stalls. Otherwise discard: the CLI prints its own
 	// progress, and klog's output here is noise the operator cannot act on.
 	verbose, _ := cmd.Flags().GetBool("verbose")
-	if verbose {
-		stdr.SetVerbosity(1)
-		ctrl.SetLogger(stdr.New(stdlog.New(os.Stderr, "", stdlog.LstdFlags)))
-	} else {
-		ctrl.SetLogger(logr.Discard())
-		klog.SetOutput(io.Discard)
-	}
+	helpers.RouteKubernetesLogs(verbose)
 
 	stackSource, err := stack.Resolve(stackDirFlag)
 	if err != nil {

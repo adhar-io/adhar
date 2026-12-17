@@ -88,8 +88,11 @@ func TestCloudChecklistIsTitledForThePlatform(t *testing.T) {
 func TestCloudChecklistSilencesKlogBeforeDrawing(t *testing.T) {
 	src := cloudProgressCode(t)
 
-	if !strings.Contains(src, "klog.SetOutput(io.Discard)") {
-		t.Fatal("startCloudProgress does not discard klog output. klog writes to stderr, the same " +
+	// helpers.RouteKubernetesLogs is what silences klog (its own test proves it
+	// against client-go's informer-sync logging); klog.SetOutput(io.Discard),
+	// which this guard used to demand, never did while klog logs to stderr.
+	if !strings.Contains(src, "helpers.RouteKubernetesLogs(false)") {
+		t.Fatal("startCloudProgress does not silence klog. klog writes to stderr, the same " +
 			"stream the tracker draws on, so its discovery warnings scroll the checklist and leave " +
 			"an orphaned duplicate of the title")
 	}
@@ -99,7 +102,7 @@ func TestCloudChecklistSilencesKlogBeforeDrawing(t *testing.T) {
 
 	// Ordering is the whole point: silencing after the first draw leaves the
 	// Preflight window — where the warnings actually appear — unprotected.
-	silence := strings.Index(src, "klog.SetOutput(io.Discard)")
+	silence := strings.Index(src, "helpers.RouteKubernetesLogs(false)")
 	start := strings.Index(src, "tracker.Start()")
 	if silence < 0 || start < 0 {
 		t.Fatal("could not locate both the klog silencing and tracker.Start()")
@@ -107,7 +110,7 @@ func TestCloudChecklistSilencesKlogBeforeDrawing(t *testing.T) {
 	if silence > start {
 		t.Error("klog is silenced AFTER tracker.Start(). The warnings arrive during Preflight and " +
 			"cluster creation, which is exactly the window between Start and the bootstrap's own " +
-			"klog.SetOutput — so the duplicate title survives")
+			"helpers.RouteKubernetesLogs — so the duplicate title survives")
 	}
 
 	// Verbose keeps them: there the tracker degrades to plain lines and the
