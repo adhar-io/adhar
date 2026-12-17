@@ -94,7 +94,10 @@ globalSettings:
 providers:
   digitalocean:
     type: digitalocean
-    region: blr1
+    # The region must offer the sizes below; not every region does (on 2026-12-17
+    # blr1 offered neither m-4vcpu-32gb nor g-8vcpu-32gb). `adhar up` checks each
+    # size against the region before creating anything and names alternatives.
+    region: sgp1
     primary: true
     useEnvironment: true                # token from DIGITALOCEAN_ACCESS_TOKEN
     # compute (default): kubeadm on raw instances — the only mode the node

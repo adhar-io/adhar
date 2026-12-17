@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"cloud.google.com/go/compute/apiv1/computepb"
+
 	provider "adhar-io/adhar/platform/providers"
 	"adhar-io/adhar/platform/types"
 )
@@ -36,7 +38,82 @@ func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []pro
 	if c, ok := p.volumeCheck(ctx, spec); ok {
 		checks = append(checks, c)
 	}
+	return append(checks, p.preflightMachineTypes(ctx, spec)...)
+}
+
+// plannedMachineTypes is every type the create builds, resolved through the
+// create path's own functions. Compute mode builds no worker when the spec has
+// no node group; GKE builds a default pool (createManagedCluster).
+func (p *Provider) plannedMachineTypes(spec *types.ClusterSpec) []provider.MachineRequest {
+	managed := p.isManagedMode()
+	return provider.PlannedMachines(spec, managed, p.config.controlPlaneSize(spec),
+		func(group string) string { return p.config.workerSize(group, "", managed) }, managed)
+}
+
+// preflightMachineTypes catches a machine type the cluster's zone does not sell.
+//
+// GCP had no such check: a type the zone lacks (C3 and N4 are in only some
+// zones of a region, and the family names hide it) failed at the first
+// instances.insert, or GKE's node-pool create, after the network, subnet and
+// firewall rules already existed. Every instance and every GKE node pool is in
+// the ONE configured zone, so that is the zone asked about, per distinct type.
+func (p *Provider) preflightMachineTypes(ctx context.Context, spec *types.ClusterSpec) []provider.Check {
+	reqs := p.plannedMachineTypes(spec)
+	if len(reqs) == 0 {
+		return nil
+	}
+	if p.machineTypesClient == nil || p.config.Zone == "" {
+		return []provider.Check{{Name: "machine types", Status: provider.CheckWarn,
+			Detail: "could not ask the zone which machine types it offers; not checked"}}
+	}
+	offered := map[string]bool{}
+	for _, r := range reqs {
+		_, err := p.machineTypesClient.Get(ctx, &computepb.GetMachineTypeRequest{
+			Project: p.config.ProjectID, Zone: p.config.Zone, MachineType: r.Type})
+		switch {
+		case err == nil:
+			offered[r.Type] = true
+		case gcpNotFound(err):
+			offered[r.Type] = false
+		}
+		// Any other error leaves the type absent from the map: unknown.
+	}
+	return gcpMachineTypeChecks(reqs, p.config.Zone, offered)
+}
+
+// gcpMachineTypeChecks judges each requested type: offered maps a type to
+// whether the zone sells it, and a type missing from it could not be read.
+func gcpMachineTypeChecks(reqs []provider.MachineRequest, zone string, offered map[string]bool) []provider.Check {
+	checks := make([]provider.Check, 0, len(reqs))
+	for _, r := range reqs {
+		name := provider.MachineCheckName("machine type", r)
+		ok, known := offered[r.Type]
+		switch {
+		case !known:
+			checks = append(checks, provider.Check{Name: name, Status: provider.CheckWarn,
+				Detail: fmt.Sprintf("could not confirm %s is offered in %s", r.Type, zone)})
+		case !ok:
+			checks = append(checks, provider.Check{Name: name, Status: provider.CheckFail,
+				Detail: fmt.Sprintf("%s is not offered in zone %s", r.Type, zone),
+				Fix: fmt.Sprintf("set %s to a type the zone sells (`gcloud compute machine-types list --zones %s`), "+
+					"or set zone to one that sells %s (`gcloud compute machine-types list --filter=name=%s`)",
+					provider.MachineConfigKey(r.Roles), zone, r.Type, r.Type)})
+		default:
+			checks = append(checks, provider.Check{Name: name, Status: provider.CheckPass,
+				Detail: "offered in zone " + zone})
+		}
+	}
 	return checks
+}
+
+// gcpNotFound reports whether a Compute API error is a 404, i.e. an answer
+// ("no such thing here"), not a failure to ask.
+func gcpNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "404") || strings.Contains(msg, "notfound") || strings.Contains(msg, "not found")
 }
 
 // gcpPermission is one permission the create path uses and the predefined role

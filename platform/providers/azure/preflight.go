@@ -69,7 +69,7 @@ func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []pro
 
 	checks = append(checks, p.preflightNamespaces(ctx)...)
 	checks = append(checks, p.preflightCloudCredential())
-	checks = append(checks, p.preflightVMSize(ctx, spec))
+	checks = append(checks, p.preflightVMSizes(ctx, spec)...)
 	checks = append(checks, p.preflightQuota(ctx, spec))
 	return checks
 }
@@ -204,92 +204,116 @@ func (p *Provider) preflightNamespaces(ctx context.Context) []provider.Check {
 	return out
 }
 
-// preflightVMSize catches a size that does not exist in this region — otherwise a
-// create fails only when the first VM is requested, with the network already built.
-func (p *Provider) preflightVMSize(ctx context.Context, spec *types.ClusterSpec) provider.Check {
-	size := plannedVMSize(spec, p.config.workerSize("", "", false))
-	if size == "" {
-		return provider.Check{
-			Name:   "VM size",
-			Status: provider.CheckWarn,
-			Detail: "no size configured; the provider default will be used",
-		}
-	}
-	// Every size now resolves (the defaults table always has one), so the
-	// "nothing to check" case is the missing CLIENT, not a missing size.
-	if p.vmSizesClient == nil {
-		return provider.Check{
-			Name:   "VM size " + size,
-			Status: provider.CheckWarn,
-			Detail: "could not list the region's VM sizes; not checked",
-		}
-	}
-	cores := p.vmSizeCores(ctx, p.config.Location, size)
-	if cores == 0 {
-		return provider.Check{
-			Name:   "VM size " + size,
-			Status: provider.CheckFail,
-			Detail: fmt.Sprintf("%s is not offered in %s", size, p.config.Location),
-			Fix: fmt.Sprintf("Pick one this region has: "+
-				"az vm list-skus --location %s --resource-type virtualMachines -o table",
-				p.config.Location),
-		}
-	}
-
-	// Supported is not the same as AVAILABLE.
-	//
-	// VirtualMachineSizes.List (above) reports what the region supports, and it
-	// said Standard_D4s_v3 was fine in malaysiawest. The create then failed at the
-	// first VM with
-	//   RESPONSE 409 SkuNotAvailable: Following SKUs have failed for Capacity
-	//   Restrictions: Standard_D4s_v3
-	// after the network, security group, public IP and NIC already existed
-	// (2026-09-26). Only ResourceSKUs carries the per-subscription restrictions
-	// that cause that, so it is the list worth checking.
-	if restriction := p.skuRestriction(ctx, size); restriction != "" {
-		return provider.Check{
-			Name:   "VM size " + size,
-			Status: provider.CheckFail,
-			Detail: fmt.Sprintf("%s is supported in %s but NOT available to this "+
-				"subscription: %s", size, p.config.Location, restriction),
-			Fix: fmt.Sprintf("Choose a size with no restrictions: "+
-				"az vm list-skus --location %s --resource-type virtualMachines "+
-				"--query \"[?!restrictions && capabilities[?name=='vCPUs' && value=='%d']].name\" -o tsv",
-				p.config.Location, cores),
-		}
-	}
-
-	return provider.Check{
-		Name:   "VM size " + size,
-		Status: provider.CheckPass,
-		Detail: fmt.Sprintf("available to this subscription in %s, %d vCPU each",
-			p.config.Location, cores),
-	}
+// plannedVMSizes is every size the create builds, resolved through the create
+// path's own functions. Compute mode builds no worker when the spec has no node
+// group; AKS builds a default system pool (createManagedCluster).
+func (p *Provider) plannedVMSizes(spec *types.ClusterSpec) []provider.MachineRequest {
+	managed := p.isManagedMode()
+	return provider.PlannedMachines(spec, managed, p.config.controlPlaneSize(spec),
+		func(group string) string { return p.config.workerSize(group, "", managed) }, managed)
 }
 
-// skuRestriction returns a human description of why this subscription cannot
-// launch a size in this location, or "" when it can.
+// preflightVMSizes catches a size this region or subscription will not build —
+// otherwise a create fails only when the first VM is requested, with the
+// network already built.
 //
-// Restrictions are the difference between "the region offers this" and "you may
-// use it", and they are the reason a create can fail on a size the sizes list
-// happily reported.
-func (p *Provider) skuRestriction(ctx context.Context, size string) string {
+// It used to check ONE size, the first node group's (else the control plane's):
+// a control plane sized differently from the workers — every shipped config
+// does that — or a models/batch pool of its own size was never checked. The
+// region's size list and the subscription's SKU restrictions are each read
+// ONCE here, however many sizes there are.
+func (p *Provider) preflightVMSizes(ctx context.Context, spec *types.ClusterSpec) []provider.Check {
+	reqs := p.plannedVMSizes(spec)
+	if len(reqs) == 0 {
+		return nil
+	}
+	if p.vmSizesClient == nil {
+		return []provider.Check{{Name: "VM sizes", Status: provider.CheckWarn,
+			Detail: "could not list the region's VM sizes; not checked"}}
+	}
+	cores, err := p.regionVMSizeCores(ctx)
+	if err != nil {
+		return []provider.Check{{Name: "VM sizes", Status: provider.CheckWarn,
+			Detail: "could not list the region's VM sizes: " + err.Error()}}
+	}
+	return azureVMSizeChecks(reqs, p.config.Location, cores, p.skuRestrictions(ctx))
+}
+
+// azureVMSizeChecks judges each requested size: offered in the region (cores,
+// keyed by lower-cased name), and not restricted for this subscription.
+//
+// Supported is not the same as AVAILABLE. VirtualMachineSizes.List said
+// Standard_D4s_v3 was fine in malaysiawest; the create then failed at the first
+// VM with `409 SkuNotAvailable: … Capacity Restrictions: Standard_D4s_v3` after
+// the network, security group, public IP and NIC already existed (2026-09-26).
+// Only ResourceSKUs carries the per-subscription restrictions that cause that.
+func azureVMSizeChecks(reqs []provider.MachineRequest, location string, cores map[string]int, restrictions map[string]string) []provider.Check {
+	checks := make([]provider.Check, 0, len(reqs))
+	for _, r := range reqs {
+		name := provider.MachineCheckName("VM size", r)
+		key := provider.MachineConfigKey(r.Roles)
+		n := cores[strings.ToLower(r.Type)]
+		if n == 0 {
+			checks = append(checks, provider.Check{Name: name, Status: provider.CheckFail,
+				Detail: fmt.Sprintf("%s is not offered in %s", r.Type, location),
+				Fix: fmt.Sprintf("set %s to a size this region has: "+
+					"az vm list-skus --location %s --resource-type virtualMachines -o table", key, location)})
+			continue
+		}
+		if why := restrictions[strings.ToLower(r.Type)]; why != "" {
+			checks = append(checks, provider.Check{Name: name, Status: provider.CheckFail,
+				Detail: fmt.Sprintf("%s is supported in %s but NOT available to this subscription: %s", r.Type, location, why),
+				Fix: fmt.Sprintf("set %s to a size with no restrictions: "+
+					"az vm list-skus --location %s --resource-type virtualMachines "+
+					"--query \"[?!restrictions && capabilities[?name=='vCPUs' && value=='%d']].name\" -o tsv",
+					key, location, n)})
+			continue
+		}
+		checks = append(checks, provider.Check{Name: name, Status: provider.CheckPass,
+			Detail: fmt.Sprintf("available to this subscription in %s, %d vCPU each", location, n)})
+	}
+	return checks
+}
+
+// regionVMSizeCores lists the region's VM sizes once: lower-cased name → vCPUs.
+func (p *Provider) regionVMSizeCores(ctx context.Context) (map[string]int, error) {
+	out := map[string]int{}
+	pager := p.vmSizesClient.NewListPager(p.config.Location, nil)
+	for pager.More() {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range page.Value {
+			if s == nil || s.Name == nil || s.NumberOfCores == nil {
+				continue
+			}
+			out[strings.ToLower(*s.Name)] = int(*s.NumberOfCores)
+		}
+	}
+	return out, nil
+}
+
+// skuRestrictions reads, once, why this subscription cannot launch each
+// restricted VM size in this location: lower-cased name → reasons. A size with
+// no restriction is absent. nil when the list cannot be read — unreadable is not
+// a reason to block, or the check would be stricter than the create itself.
+func (p *Provider) skuRestrictions(ctx context.Context) map[string]string {
 	if p.resourceSKUsClient == nil {
-		return ""
+		return nil
 	}
 	filter := fmt.Sprintf("location eq '%s'", p.config.Location)
 	pager := p.resourceSKUsClient.NewListPager(&armcompute.ResourceSKUsClientListOptions{
 		Filter: &filter,
 	})
+	out := map[string]string{}
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			// Unreadable is not a reason to block: the check below would then be
-			// stricter than the create itself.
-			return ""
+			return nil
 		}
 		for _, sku := range page.Value {
-			if sku == nil || sku.Name == nil || !strings.EqualFold(*sku.Name, size) {
+			if sku == nil || sku.Name == nil {
 				continue
 			}
 			if sku.ResourceType == nil || !strings.EqualFold(*sku.ResourceType, "virtualMachines") {
@@ -313,12 +337,11 @@ func (p *Provider) skuRestriction(ctx context.Context, size string) string {
 				}
 			}
 			if len(reasons) > 0 {
-				return strings.Join(reasons, "; ")
+				out[strings.ToLower(*sku.Name)] = strings.Join(reasons, "; ")
 			}
-			return ""
 		}
 	}
-	return ""
+	return out
 }
 
 // preflightQuota compares the subscription's vCPU limits against the cluster at
@@ -334,7 +357,7 @@ func (p *Provider) preflightQuota(ctx context.Context, spec *types.ClusterSpec) 
 	need, detail := p.plannedVCPUs(ctx, spec)
 	size := plannedVMSize(spec, p.config.workerSize("", "", false))
 	if need == 0 {
-		// preflightVMSize already reported an unresolvable size; do not fail twice
+		// preflightVMSizes already reported an unresolvable size; do not fail twice
 		// for one cause.
 		return provider.Check{
 			Name:   "vCPU quota",

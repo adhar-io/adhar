@@ -63,7 +63,7 @@ func TestDigitalOceanShippedConfigsBuildTheSameMachines(t *testing.T) {
 				}
 				got := []interface{}{cfg.controlPlaneSize(spec), cfg.workerSize(spec.NodeGroups[0].InstanceType, "", false),
 					spec.NodeGroups[0].Replicas, cfg.Image, cfg.VPCCIDR, cfg.Region}
-				want := []interface{}{"m-4vcpu-32gb", "g-8vcpu-32gb", workers, "ubuntu-24-04-x64", "10.3.0.0/16", "blr1"}
+				want := []interface{}{"m-4vcpu-32gb", "g-8vcpu-32gb", workers, "ubuntu-24-04-x64", "10.3.0.0/16", "sgp1"}
 				for i := range want {
 					if got[i] != want[i] {
 						t.Errorf("resolved %v, built %v before", got, want)

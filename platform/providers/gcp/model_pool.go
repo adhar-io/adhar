@@ -121,8 +121,7 @@ func (p *Provider) ProbeGPUQuota(ctx context.Context, m provider.ModelMachine, n
 		switch {
 		case err == nil:
 			in.offered, in.offeredKnown = true, true
-		case strings.Contains(err.Error(), "404") || strings.Contains(strings.ToLower(err.Error()), "notfound") ||
-			strings.Contains(strings.ToLower(err.Error()), "not found"):
+		case gcpNotFound(err):
 			in.offered, in.offeredKnown = false, true
 		}
 	}

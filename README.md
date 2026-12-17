@@ -156,7 +156,7 @@ globalSettings:
   email: "admin@example.com"            # ← CHANGE: Let's Encrypt (ACME) account
 providers:
   digitalocean:
-    region: blr1                        # ← CHANGE: your region
+    region: sgp1                        # ← CHANGE: your region (must offer the sizes; preflight checks)
 environments:
   dev:
     autoscaling:

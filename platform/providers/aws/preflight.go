@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -179,9 +180,7 @@ func (p *Provider) Preflight(ctx context.Context, spec *types.ClusterSpec) []pro
 		}))
 	}
 	checks = append(checks, p.preflightQuota(ctx, spec))
-	if c, ok := p.preflightInstanceType(ctx, spec); ok {
-		checks = append(checks, c)
-	}
+	checks = append(checks, p.preflightInstanceTypes(ctx, spec)...)
 	if c, ok := p.preflightLoadBalancer(ctx); ok {
 		checks = append(checks, c)
 	}
@@ -237,45 +236,97 @@ func quotaFitHint(spec *types.ClusterSpec, limit float64) string {
 		float64(vcpusForInstanceType(ng.InstanceType)), ng.Replicas, "vCPU")
 }
 
-// preflightInstanceType catches the machine type that does not exist, or is not
-// offered in this region — a create that otherwise fails only once the first node
-// is launched, after the VPC and everything else already exists.
-func (p *Provider) preflightInstanceType(ctx context.Context, spec *types.ClusterSpec) (provider.Check, bool) {
-	it := instanceTypeFor(spec)
-	if it == "" {
-		return provider.Check{}, false
+// preflightInstanceTypes catches a machine type the cluster's launch zone does
+// not offer — a create that otherwise fails only once the first node is
+// launched, after the VPC and everything else already exists.
+//
+// It used to check ONE type (the first node group's, else the control plane's)
+// against the whole REGION. Two gaps: a control plane sized differently from
+// the workers, or a models/batch pool of its own type, was never checked; and
+// every instance launches into the public subnet's single zone (subnetZones),
+// so a type offered in us-east-1a but not us-east-1e passed and then failed
+// RunInstances with "Unsupported … in your requested Availability Zone".
+func (p *Provider) preflightInstanceTypes(ctx context.Context, spec *types.ClusterSpec) []provider.Check {
+	reqs := p.plannedInstanceTypes(spec)
+	if len(reqs) == 0 {
+		return nil
 	}
-	out, err := p.ec2Client.DescribeInstanceTypeOfferings(ctx, &ec2.DescribeInstanceTypeOfferingsInput{
+	zone := ""
+	if out, err := p.ec2Client.DescribeAvailabilityZones(ctx, &ec2.DescribeAvailabilityZonesInput{}); err == nil {
+		zone, _ = subnetZones(zoneNames(out.AvailabilityZones), p.config.AvailabilityZones)
+	}
+	typesWanted := make([]string, 0, len(reqs))
+	for _, r := range reqs {
+		typesWanted = append(typesWanted, r.Type)
+	}
+	offered := map[string][]string{}
+	in := &ec2.DescribeInstanceTypeOfferingsInput{
 		LocationType: ec2types.LocationTypeAvailabilityZone,
-		Filters: []ec2types.Filter{
-			{Name: aws.String("instance-type"), Values: []string{it}},
-		},
-	})
-	if err != nil {
-		return provider.Check{
-			Name:   "instance type " + it,
-			Status: provider.CheckWarn,
-			Detail: "could not confirm availability: " + err.Error(),
-			Fix:    provider.ExplainAccessError(err),
-		}, true
+		Filters:      []ec2types.Filter{{Name: aws.String("instance-type"), Values: typesWanted}},
 	}
-	if len(out.InstanceTypeOfferings) == 0 {
-		return provider.Check{
-			Name:   "instance type " + it,
-			Status: provider.CheckFail,
-			Detail: fmt.Sprintf("%s is not offered in any availability zone of %s", it, p.config.Region),
-			Fix:    "Pick a type this region offers, or move the environment to a region that has it.",
-		}, true
+	for {
+		out, err := p.ec2Client.DescribeInstanceTypeOfferings(ctx, in)
+		if err != nil {
+			return []provider.Check{{
+				Name:   "instance types",
+				Status: provider.CheckWarn,
+				Detail: "could not confirm availability: " + err.Error(),
+				Fix:    provider.ExplainAccessError(err),
+			}}
+		}
+		for _, o := range out.InstanceTypeOfferings {
+			t := string(o.InstanceType)
+			offered[t] = append(offered[t], aws.ToString(o.Location))
+		}
+		if aws.ToString(out.NextToken) == "" {
+			break
+		}
+		in.NextToken = out.NextToken
 	}
-	zones := make([]string, 0, len(out.InstanceTypeOfferings))
-	for _, o := range out.InstanceTypeOfferings {
-		zones = append(zones, aws.ToString(o.Location))
+	return awsInstanceTypeChecks(reqs, p.config.Region, zone, offered)
+}
+
+// plannedInstanceTypes is every type the create launches, resolved through the
+// create path's own functions. Compute mode launches no workers when the spec
+// has no node group; EKS builds a default "workers" group (finishManagedCluster).
+func (p *Provider) plannedInstanceTypes(spec *types.ClusterSpec) []provider.MachineRequest {
+	managed := p.isManagedMode()
+	return provider.PlannedMachines(spec, managed, p.config.controlPlaneType(spec),
+		func(group string) string { return p.config.workerType(group, "", managed) }, managed)
+}
+
+// awsInstanceTypeChecks judges each requested type against the zones that offer
+// it. zone is the zone the cluster launches in; "" when it could not be read,
+// and then a type offered anywhere in the region passes.
+func awsInstanceTypeChecks(reqs []provider.MachineRequest, region, zone string, offered map[string][]string) []provider.Check {
+	checks := make([]provider.Check, 0, len(reqs))
+	for _, r := range reqs {
+		name := provider.MachineCheckName("instance type", r)
+		key := provider.MachineConfigKey(r.Roles)
+		zones := append([]string(nil), offered[r.Type]...)
+		sort.Strings(zones)
+		switch {
+		case len(zones) == 0:
+			checks = append(checks, provider.Check{Name: name, Status: provider.CheckFail,
+				Detail: fmt.Sprintf("%s is not offered in any availability zone of %s", r.Type, region),
+				Fix: fmt.Sprintf("set %s to a type %s offers (`aws ec2 describe-instance-type-offerings "+
+					"--location-type availability-zone --region %s`), or move the environment to a region that has it", key, region, region)})
+		case zone != "" && !contains(zones, zone):
+			checks = append(checks, provider.Check{Name: name, Status: provider.CheckFail,
+				Detail: fmt.Sprintf("%s is offered in %s but not in %s, the zone the cluster launches in",
+					r.Type, strings.Join(zones, ", "), zone),
+				Fix: fmt.Sprintf("set availabilityZones in the aws provider config to start with %s, or set %s to a type %s offers",
+					zones[0], key, zone)})
+		default:
+			where := zone
+			if where == "" {
+				where = strings.Join(zones, ", ")
+			}
+			checks = append(checks, provider.Check{Name: name, Status: provider.CheckPass,
+				Detail: "offered in " + where})
+		}
 	}
-	return provider.Check{
-		Name:   "instance type " + it,
-		Status: provider.CheckPass,
-		Detail: fmt.Sprintf("offered in %d zone(s): %s", len(zones), strings.Join(zones, ", ")),
-	}, true
+	return checks
 }
 
 // preflightLoadBalancer checks the ELB access teardown needs. The adhar-controlplane cloud
@@ -328,20 +379,6 @@ func isParameterComplaint(err error) bool {
 		}
 	}
 	return false
-}
-
-// instanceTypeFor returns the machine type the cluster will actually launch,
-// preferring the worker node group because that is where the count multiplies.
-func instanceTypeFor(spec *types.ClusterSpec) string {
-	if spec == nil {
-		return ""
-	}
-	for _, ng := range spec.NodeGroups {
-		if ng.InstanceType != "" {
-			return ng.InstanceType
-		}
-	}
-	return spec.ControlPlane.InstanceType
 }
 
 // neededVCPUs is the cluster's vCPU appetite at FULL size: the control plane plus

@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -94,6 +95,42 @@ func AnyFailed(checks []Check) bool {
 		}
 	}
 	return false
+}
+
+// PreflightError is the error a failed preflight returns, and it NAMES what
+// failed.
+//
+// It used to say only "fix the items marked ✖ above". Those lines go through the
+// structured logger, which on a cloud run scrolls them above a live checklist
+// that is then followed by a dump of held provider detail and the failure
+// panel — so the one thing the operator needed was the furthest thing from
+// the prompt, and on a DigitalOcean run (2026-12-17) it was not on the screen
+// that got copied at all: the panel said "fix the items marked ✖ above" and
+// nothing above said what they were. The first failed check is in the error
+// itself now, its remedy attached with the same marker ExplainAccessError uses
+// so the summary panel keeps it whole.
+func PreflightError(providerType string, checks []Check) error {
+	var failed []Check
+	for _, c := range checks {
+		if c.Failed() {
+			failed = append(failed, c)
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	first := failed[0]
+	// What failed comes FIRST: the summary panel caps a cause at 150 characters,
+	// and a preamble in front of it pushed the reason itself past the cut.
+	msg := fmt.Sprintf("%s: %s — preflight failed for the %s provider, nothing was created",
+		first.Name, first.Detail, providerType)
+	if n := len(failed) - 1; n > 0 {
+		msg += fmt.Sprintf(" (and %d more failed check(s), marked ✖ above)", n)
+	}
+	if first.Fix != "" {
+		msg += "\n\n  → " + first.Fix
+	}
+	return errors.New(msg)
 }
 
 // ExplainAccessError turns a provider's access error into the next thing to try.

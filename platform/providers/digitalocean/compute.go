@@ -9,8 +9,10 @@ package digitalocean
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -120,8 +122,17 @@ func (p *Provider) ensureComputeVPC(ctx context.Context, clusterName string) (st
 	vpcs, _, err := p.client.VPCs.List(ctx, &godo.ListOptions{PerPage: 200})
 	if err == nil {
 		for _, v := range vpcs {
-			if v.Name == vpcName && v.RegionSlug == p.config.Region {
+			if v.Name != vpcName {
+				continue
+			}
+			if v.RegionSlug == p.config.Region {
 				return v.ID, nil
+			}
+			// The name is taken in ANOTHER region. DigitalOcean VPC names are
+			// unique per ACCOUNT, not per region, so creating ours here would be
+			// refused with "a VPC with the same name already exists".
+			if err := p.releaseVPCNameFromOtherRegion(ctx, v); err != nil {
+				return "", err
 			}
 		}
 	}
@@ -151,6 +162,59 @@ func (p *Provider) ensureComputeVPC(ctx context.Context, clusterName string) (st
 		}
 	}
 	return "", fmt.Errorf("failed to create VPC %s: %w", vpcName, lastErr)
+}
+
+// releaseVPCNameFromOtherRegion frees this cluster's VPC name when a VPC of that
+// name sits in another region.
+//
+// A create that fails after the VPC is made leaves the VPC behind — that is how
+// a re-run resumes — and a region change then collides with it: the first
+// DigitalOcean bring-up asked for sizes blr1 did not offer, created
+// adhar-adhar-vpc in blr1 and stopped; the re-run in sgp1 was refused with
+// `422 a VPC with the same name already exists in your account` (2026-12-17).
+// An EMPTY VPC with this cluster's name is that leftover, and deleting it is
+// the only way to build the cluster under its name elsewhere. One that still
+// has members is a live cluster of the same name in the other region, and is
+// never touched.
+func (p *Provider) releaseVPCNameFromOtherRegion(ctx context.Context, v *godo.VPC) error {
+	members, _, err := p.client.VPCs.ListMembers(ctx, v.ID, nil, &godo.ListOptions{PerPage: 200})
+	if err != nil {
+		return fmt.Errorf("VPC %s already exists in %s and its members could not be read, so it was left alone: %w "+
+			"(DigitalOcean VPC names are unique per account; delete it, or name this cluster differently)", v.Name, v.RegionSlug, err)
+	}
+	if verdict := staleVPCVerdict(v, p.config.Region, members); verdict != "" {
+		return errors.New(verdict)
+	}
+	log.Printf("VPC %s in %s is empty (left by an earlier run in that region); deleting it so the cluster can use the name in %s",
+		v.Name, v.RegionSlug, p.config.Region)
+	if _, err := p.client.VPCs.Delete(ctx, v.ID); err != nil {
+		return fmt.Errorf("VPC %s is left empty in %s and could not be deleted: %w (delete it, then re-run)", v.Name, v.RegionSlug, err)
+	}
+	return nil
+}
+
+// staleVPCVerdict is "" when a same-named VPC in another region may be deleted
+// (it has no members), else the refusal naming what still uses it.
+func staleVPCVerdict(v *godo.VPC, region string, members []*godo.VPCMember) string {
+	if len(members) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(members))
+	for _, m := range members {
+		n := m.Name
+		if n == "" {
+			n = m.URN
+		}
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	if len(names) > 5 {
+		names = append(names[:5], fmt.Sprintf("+%d more", len(members)-5))
+	}
+	return fmt.Sprintf("VPC %s already exists in %s and is in use (%s): a cluster of this name runs there. "+
+		"DigitalOcean VPC names are unique per account, so it cannot be built in %s under the same name — "+
+		"tear the %s cluster down, or give this one another name",
+		v.Name, v.RegionSlug, strings.Join(names, ", "), region, v.RegionSlug)
 }
 
 // ensureComputeFirewall creates the cluster firewall targeting the cluster tag:

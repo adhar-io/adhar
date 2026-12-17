@@ -552,8 +552,7 @@ func (pm *ProviderManager) ProvisionEnvironment(ctx context.Context, envConfig *
 		if AnyFailed(checks) {
 			// Deliberately before any create call. Stopping here costs nothing;
 			// stopping halfway leaves infrastructure to find and delete by hand.
-			return nil, fmt.Errorf("preflight failed for the %s provider — nothing was created; "+
-				"fix the items marked ✖ above and re-run", providerType)
+			return nil, PreflightError(providerType, checks)
 		}
 	} else if err := prov.ValidatePermissions(ctx); err != nil {
 		return nil, fmt.Errorf("permission validation failed for %s provider: %w", providerType, err)

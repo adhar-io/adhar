@@ -68,20 +68,6 @@ func TestQuotaFitHintForTheWorkerGroup(t *testing.T) {
 	}
 }
 
-func TestInstanceTypeForPrefersTheNodeGroup(t *testing.T) {
-	spec := &types.ClusterSpec{
-		ControlPlane: types.ControlPlaneSpec{InstanceType: "m6i.large"},
-		NodeGroups:   []types.NodeGroupSpec{{InstanceType: "m6i.2xlarge"}},
-	}
-	if got := instanceTypeFor(spec); got != "m6i.2xlarge" {
-		t.Errorf("instanceTypeFor = %q, want the worker type", got)
-	}
-	if got := instanceTypeFor(&types.ClusterSpec{
-		ControlPlane: types.ControlPlaneSpec{InstanceType: "m6i.large"}}); got != "m6i.large" {
-		t.Errorf("with no node groups it must fall back to the control plane, got %q", got)
-	}
-}
-
 // AWS's own "this would have been allowed" and "your parameters are nonsense"
 // answers must both count as an authorisation pass, or a dry-run probe reports
 // false denials.

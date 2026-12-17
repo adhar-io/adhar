@@ -42,21 +42,7 @@ func (p *Provider) createSubnets(ctx context.Context, vpcID, clusterName string)
 		return "", "", fmt.Errorf("no availability zones found in region %s", p.config.Region)
 	}
 
-	// Use the first two availability zones, unless configuration names them
-	// (`availabilityZones`): a zone's capacity or an instance type's
-	// availability differs per zone, and the default pair is simply the
-	// region's first two.
-	firstAZ := *azResult.AvailabilityZones[0].ZoneName
-	secondAZ := firstAZ // Default to same AZ if only one available
-	if len(azResult.AvailabilityZones) > 1 {
-		secondAZ = *azResult.AvailabilityZones[1].ZoneName
-	}
-	if zones := p.config.AvailabilityZones; len(zones) > 0 {
-		firstAZ, secondAZ = zones[0], zones[0]
-		if len(zones) > 1 {
-			secondAZ = zones[1]
-		}
-	}
+	firstAZ, secondAZ := subnetZones(zoneNames(azResult.AvailabilityZones), p.config.AvailabilityZones)
 	publicCIDR, privateCIDR := p.config.subnetCIDRs()
 
 	log.Printf("Using availability zones: %s (public), %s (private)", firstAZ, secondAZ)
@@ -1993,4 +1979,37 @@ func clusterIngressRules(sgID string) []ec2types.IpPermission {
 			},
 		},
 	}
+}
+
+// subnetZones picks the public and private subnets' zones: the first two the
+// region lists, unless configuration names them (`availabilityZones`). A zone's
+// capacity and an instance type's availability differ per zone, so the choice
+// matters — every instance, control plane and workers alike, and every EKS node
+// group launches into the PUBLIC subnet, the first zone. The preflight resolves
+// the zone through this same function (preflightInstanceTypes), so the zone it
+// checks is the zone the create uses.
+func subnetZones(available, configured []string) (first, second string) {
+	if len(configured) > 0 {
+		first, second = configured[0], configured[0]
+		if len(configured) > 1 {
+			second = configured[1]
+		}
+		return first, second
+	}
+	if len(available) == 0 {
+		return "", ""
+	}
+	first, second = available[0], available[0] // the same zone when only one exists
+	if len(available) > 1 {
+		second = available[1]
+	}
+	return first, second
+}
+
+func zoneNames(zones []ec2types.AvailabilityZone) []string {
+	out := make([]string, 0, len(zones))
+	for _, z := range zones {
+		out = append(out, aws.ToString(z.ZoneName))
+	}
+	return out
 }

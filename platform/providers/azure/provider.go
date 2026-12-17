@@ -607,7 +607,7 @@ type Provider struct {
 	usageClient   *armcompute.UsageClient
 	vmSizesClient *armcompute.VirtualMachineSizesClient
 	// resourceSKUsClient reports per-subscription capacity restrictions, which
-	// the sizes list does not — see preflightVMSize.
+	// the sizes list does not — see preflightVMSizes.
 	resourceSKUsClient *armcompute.ResourceSKUsClient
 
 	// Resource-provider registration (preflight.go). A fresh subscription has
@@ -805,7 +805,7 @@ func NewProvider(config *Config) (*Provider, error) {
 		return nil, fmt.Errorf("failed to create usage client: %w", err)
 	}
 
-	// ResourceSKUs, not just VirtualMachineSizes. See preflightVMSize: the sizes
+	// ResourceSKUs, not just VirtualMachineSizes. See preflightVMSizes: the sizes
 	// list says what a region SUPPORTS, this says what this SUBSCRIPTION can
 	// actually launch, because only this one carries the capacity restrictions.
 	resourceSKUsClient, err := armcompute.NewResourceSKUsClient(config.SubscriptionID, cred, nil)
