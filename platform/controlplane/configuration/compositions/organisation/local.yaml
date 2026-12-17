@@ -398,7 +398,7 @@ spec:
             {{- $robot := printf "kargo-%s" $name -}}
             {{- $credSA := printf "tenant-credentials-%s" $name | trunc 63 | trimSuffix "-" -}}
             {{- $storeSA := printf "eso-tenant-%s" $name | trunc 63 | trimSuffix "-" -}}
-            {{- $decl := dict "name" $name "gitea" $gitea "bot" $bot "robot" $robot "secret" $delivery "displayName" (dig "displayName" "" $p) "description" (dig "description" "" $p) "v" 7 -}}
+            {{- $decl := dict "name" $name "gitea" $gitea "bot" $bot "robot" $robot "secret" $delivery "displayName" (dig "displayName" "" $p) "description" (dig "description" "" $p) "v" 8 -}}
             {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
             {{- $job := printf "%s-%s" (printf "org-%s-setup" $name | trunc 53 | trimSuffix "-") $hash -}}
             {{- $res := printf "setup-job-%s" $hash -}}
@@ -681,10 +681,14 @@ spec:
                                   else echo "gitea org $ORG exists"; fi
 
                                   # ── the delivery team: write on code, NO repositories by default ──
+                                  # Team payloads carry units_map ONLY: Gitea 28 refuses a body with both
+                                  # units and units_map ("only one of units or units_map can be set", 400),
+                                  # which held every Organisation at this step (2026-12-17). "v" above is 8
+                                  # for that fix, so a setup Job stuck on the old script is replaced.
                                   gadmin "$API/orgs/$ORG/teams/search?q=delivery&limit=50" >/dev/null
                                   TEAM_ID=$(jq -r '.data[]? | select(.name=="delivery") | .id' /tmp/out | head -n1)
                                   if [ -z "$TEAM_ID" ]; then
-                                    code=$(gadmin -X POST "$API/orgs/$ORG/teams" -d '{"name":"delivery","description":"Delivery automation (Kargo); each Repository adds its own repository","permission":"write","units":["repo.code"],"units_map":{"repo.code":"write"},"includes_all_repositories":false,"can_create_org_repo":false}')
+                                    code=$(gadmin -X POST "$API/orgs/$ORG/teams" -d '{"name":"delivery","description":"Delivery automation (Kargo); each Repository adds its own repository","permission":"write","units_map":{"repo.code":"write"},"includes_all_repositories":false,"can_create_org_repo":false}')
                                     case "$code" in 201) : ;; *) cat /tmp/out; echo; echo "gitea team create -> $code"; exit 1 ;; esac
                                     TEAM_ID=$(jq -r '.id' /tmp/out)
                                     echo "gitea team $ORG/delivery created"
@@ -697,7 +701,7 @@ spec:
                                   # the isolation unit, and each Repository grants its owning team.
                                   gadmin "$API/orgs/$ORG/teams/search?q=members&limit=50" >/dev/null
                                   if [ -z "$(jq -r '.data[]? | select(.name=="members") | .id' /tmp/out | head -n1)" ]; then
-                                    code=$(gadmin -X POST "$API/orgs/$ORG/teams" -d '{"name":"members","description":"Every member of the organisation; holds no repositories","permission":"read","units":["repo.code","repo.issues","repo.pulls"],"units_map":{"repo.code":"read","repo.issues":"read","repo.pulls":"read"},"includes_all_repositories":false,"can_create_org_repo":false}')
+                                    code=$(gadmin -X POST "$API/orgs/$ORG/teams" -d '{"name":"members","description":"Every member of the organisation; holds no repositories","permission":"read","units_map":{"repo.code":"read","repo.issues":"read","repo.pulls":"read"},"includes_all_repositories":false,"can_create_org_repo":false}')
                                     case "$code" in 201|409|422) echo "gitea team $ORG/members ready" ;; *) cat /tmp/out; echo; echo "gitea members team create -> $code"; exit 1 ;; esac
                                   fi
 

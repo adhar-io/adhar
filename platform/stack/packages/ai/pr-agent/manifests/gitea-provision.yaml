@@ -204,11 +204,13 @@ data:
         p=$((p + 1))
       done
     }
+    # units_map ONLY: Gitea 28 answers 400 "only one of units or units_map can
+    # be set" when a team body carries both (2026-12-17).
     team_body() {
       jq -n --arg t "$BOT_TEAM" --argjson u "$TEAM_UNITS" \
         '{name: $t, permission: "read", includes_all_repositories: true, can_create_org_repo: false,
           description: "PR-Agent automated code review: read-only (managed by the pr-agent package)",
-          units: ($u | keys), units_map: $u}'
+          units_map: $u}'
     }
     orgs=0
     while IFS= read -r org; do

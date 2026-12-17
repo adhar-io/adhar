@@ -48,6 +48,8 @@ REALM_URL=http://kc/admin/realms/adhar
 [ -f "$DIR/realm.json" ] || echo '{"realm":"adhar"}' > "$DIR/realm.json"
 # No network here: the mail server is reachable unless $DIR/unreachable exists.
 smtp_reachable() { echo "probe $1:$2" >> "$DIR/log"; [ ! -f "$DIR/unreachable" ]; }
+# No DNS either: the domain's MX hosts are $DIR/mx, one per line (none when absent).
+smtp_mx_hosts() { echo "mx $1" >> "$DIR/log"; [ ! -f "$DIR/mx" ] || cat "$DIR/mx"; }
 kc() {
   echo "kc $*" >> "$DIR/log"
   local a body="" n

@@ -847,6 +847,20 @@ data:
     declare -F smtp_reachable >/dev/null || smtp_reachable() {
       timeout "${SMTP_PROBE_SECONDS:-8}" bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null
     }
+    # smtp_mx_hosts <domain>: the domain's MX hosts, one per line, lower case,
+    # no trailing dot (busybox nslookup; the image has no dig). The harness
+    # replaces it. An unreachable host that is one of these is the domain's
+    # INCOMING server, not a blocked port: GoDaddy's smtp.secureserver.net is
+    # adhar.io's MX and never answered on 465, while the cloud let 465 out to
+    # smtpout.secureserver.net all along (2026-12-17).
+    # The name is queried fully qualified (trailing dot) so the pod's search
+    # domains are never tried, and the lookup's exit status is discarded: the
+    # job runs under `set -e -o pipefail`, where a non-zero nslookup (a timeout,
+    # an NXDOMAIN line) would fail the caller's `| grep -q` even on a match.
+    declare -F smtp_mx_hosts >/dev/null || smtp_mx_hosts() {
+      { timeout 5 nslookup -type=mx "${1%.}." 2>/dev/null || true; } \
+        | sed -n 's/.*mail exchanger = [0-9]* *\([^ ]*\).*/\1/p' | sed 's/\.$//' | tr '[:upper:]' '[:lower:]'
+    }
     smtp_val() {
       [ -f "${SMTP_DIR}/$1" ] || return 0
       tr -d '\r' < "${SMTP_DIR}/$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
@@ -903,7 +917,15 @@ data:
       if [ "${verify}" = true ]; then
         echo "smtp: applying ${host}:${port} (${security}, auth $([ -n "${user}" ] && echo on || echo off)); email verification on"
       else
-        echo "WARNING: smtp: ${host}:${port} does not accept connections from this cluster (many clouds block outbound 25/465/587; use the provider's alternate port such as 2525 or 2587); settings applied, email verification OFF so sign-up keeps working"
+        local domain="${from##*@}" lhost
+        lhost=$(printf '%s' "${host}" | tr '[:upper:]' '[:lower:]' | sed 's/\.$//')
+        if [ "${domain}" != "${from}" ] && smtp_mx_hosts "${domain}" | grep -qxF "${lhost}"; then
+          local hint=""
+          case "${lhost}" in *secureserver.net) hint=" (GoDaddy: smtpout.secureserver.net)" ;; esac
+          echo "WARNING: smtp: ${host} is where mail TO ${domain} is delivered (its MX record), not a server that sends mail; use your provider's outgoing (submission) server${hint}; if ${host} is also your submission server, port ${port} is not reachable from this cluster; settings applied, email verification OFF so sign-up keeps working"
+        else
+          echo "WARNING: smtp: ${host}:${port} does not accept connections from this cluster (many clouds block outbound 25/465/587; use the provider's alternate port such as 2525 or 2587); settings applied, email verification OFF so sign-up keeps working"
+        fi
       fi
     }
     reconcile_smtp() {
