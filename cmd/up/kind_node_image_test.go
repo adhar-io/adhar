@@ -14,10 +14,16 @@ import (
 // about to create the cluster: a running cluster is not refused for the image
 // it would have been created from.
 func TestLocalKindVersionChecksTheNodeImageOnlyWhenCreating(t *testing.T) {
-	prevV, prevR, prevE, prevX := kubeVersion, recreateCluster, ensureKindNodeImage, kindClusterExists
+	prevV, prevR, prevE, prevX, prevExp, prevN := kubeVersion, recreateCluster, ensureKindNodeImage, kindClusterExists, kubeVersionExplicit, newestKindNodeVersion
 	t.Cleanup(func() {
-		kubeVersion, recreateCluster, ensureKindNodeImage, kindClusterExists = prevV, prevR, prevE, prevX
+		kubeVersion, recreateCluster, ensureKindNodeImage, kindClusterExists, kubeVersionExplicit, newestKindNodeVersion = prevV, prevR, prevE, prevX, prevExp, prevN
 	})
+	// Asked for explicitly: refused, never swapped for another version.
+	kubeVersionExplicit = true
+	newestKindNodeVersion = func(context.Context) string {
+		t.Fatal("an explicit --kube-version fell back to another node image")
+		return ""
+	}
 
 	unpublished := errors.New("kindest/node:v1.38.0 is not published")
 	var checked []string
@@ -51,5 +57,45 @@ func TestLocalKindVersionChecksTheNodeImageOnlyWhenCreating(t *testing.T) {
 				t.Fatalf("existing cluster: got %q, %v (checked %v); want the version, unchecked", v, err, checked)
 			}
 		})
+	}
+}
+
+// The DEFAULT with no node image yet runs the newest published one: refusing
+// it failed every plain `adhar up`, and CI's e2e on every commit after the
+// v1.38.0 default landed (2026-12-17). Once the default's image is published it
+// is used as is, with no fallback.
+func TestTheDefaultKindVersionFallsBackToTheNewestPublishedNodeImage(t *testing.T) {
+	prevV, prevR, prevE, prevX, prevExp, prevN := kubeVersion, recreateCluster, ensureKindNodeImage, kindClusterExists, kubeVersionExplicit, newestKindNodeVersion
+	t.Cleanup(func() {
+		kubeVersion, recreateCluster, ensureKindNodeImage, kindClusterExists, kubeVersionExplicit, newestKindNodeVersion = prevV, prevR, prevE, prevX, prevExp, prevN
+	})
+	kubeVersion, kubeVersionExplicit, recreateCluster = globals.DefaultKubernetesVersion, false, true
+	kindClusterExists = func(string) (bool, error) { return true, nil }
+
+	published := map[string]bool{"v1.37.0": true}
+	ensureKindNodeImage = func(_ context.Context, v string) (string, error) {
+		if published[v] {
+			return v, nil
+		}
+		return "", errors.New("kindest/node:" + v + " is not published")
+	}
+	newestKindNodeVersion = func(context.Context) string { return "v1.37.0" }
+
+	v, err := localKindVersion(t.Context(), globals.DefaultClusterName)
+	if err != nil || v != "v1.37.0" {
+		t.Fatalf("default with no node image: got %q, %v; want the newest published v1.37.0", v, err)
+	}
+
+	published[globals.DefaultKubernetesVersion] = true
+	v, err = localKindVersion(t.Context(), globals.DefaultClusterName)
+	if err != nil || v != globals.DefaultKubernetesVersion {
+		t.Fatalf("default once published: got %q, %v; want %s itself", v, err, globals.DefaultKubernetesVersion)
+	}
+
+	// Nothing newer to fall back to (Docker Hub unreachable AND no vendored image): the refusal stands.
+	delete(published, globals.DefaultKubernetesVersion)
+	newestKindNodeVersion = func(context.Context) string { return "" }
+	if _, err := localKindVersion(t.Context(), globals.DefaultClusterName); err == nil {
+		t.Fatal("no published node image anywhere, and the default was let through")
 	}
 }

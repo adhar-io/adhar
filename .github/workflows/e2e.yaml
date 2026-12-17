@@ -63,12 +63,12 @@ jobs:
       ADHAR_E2E_APPS_TIMEOUT: 20m
       ADHAR_E2E_HEALTH_TIMEOUT: 15m
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
@@ -104,7 +104,7 @@ jobs:
     outputs:
       run: ${{ steps.paths.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - id: paths
@@ -136,9 +136,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Build Volcano and rehearse
@@ -167,11 +167,11 @@ jobs:
       ADHAR_E2E_BATCH_TIMEOUT: 150m
       ADHAR_E2E_VOLCANO_SCENARIO_TIMEOUT: 20m
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Run the batch suite with Volcano

@@ -81,6 +81,11 @@ func EnsureNodeImage(ctx context.Context, requested string) (string, error) {
 
 const nodeImageRepo = "kindest/node"
 
+// NewestPublishedNodeVersion is the newest released kindest/node tag: what
+// `adhar up` creates a Kind cluster on when the platform's DEFAULT Kubernetes
+// version has no node image yet (cmd/up localKindVersion).
+func NewestPublishedNodeVersion(ctx context.Context) string { return newestPublishedNodeVersion(ctx) }
+
 // newestPublishedNodeVersion is the newest released kindest/node tag Docker
 // Hub lists, or — when it cannot be asked — the node image of the vendored
 // Kind release, which is published by construction.

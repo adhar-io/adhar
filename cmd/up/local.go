@@ -989,10 +989,17 @@ func behindProxy() bool {
 // localKindVersion is the Kubernetes version the local Kind cluster boots
 // (--kube-version, default globals.DefaultKubernetesVersion) as a kindest/node
 // tag. When the cluster is about to be CREATED (none exists, or --recreate) a
-// version with no published node image is refused here, before the
-// certificate trust, the registry caches or the checklist start — the default
-// itself on the day a Kubernetes minor ships, when Kind has not published its
-// image yet. An existing cluster keeps running whatever it runs.
+// version with no published node image is handled here, before the
+// certificate trust, the registry caches or the checklist start. An existing
+// cluster keeps running whatever it runs.
+//
+// An EXPLICIT --kube-version with no node image is refused: the operator asked
+// for that version. The DEFAULT is different. It moves to a new Kubernetes
+// minor the day it ships, and Kind publishes the node image some time later,
+// so refusing it made every plain `adhar up` fail — CI's e2e included, on
+// every commit after the 1.38 default landed (2026-12-17). The default
+// therefore runs the newest node image Kind HAS published, says so, and moves
+// to the default itself as soon as its image appears, with nothing to change.
 func localKindVersion(ctx context.Context, name string) (string, error) {
 	v, err := kind.NodeVersion(kubeVersion)
 	if err != nil {
@@ -1003,12 +1010,25 @@ func localKindVersion(ctx context.Context, name string) (string, error) {
 			return v, nil
 		}
 	}
-	return ensureKindNodeImage(ctx, v)
+	resolved, err := ensureKindNodeImage(ctx, v)
+	if err == nil || kubeVersionExplicit {
+		return resolved, err
+	}
+	newest := newestKindNodeVersion(ctx)
+	if newest == "" || newest == v {
+		return "", err
+	}
+	logger.Warnf("Kind has not published a node image for Kubernetes %s (the default) yet; creating the cluster on %s, the newest it has. "+
+		"The default moves to %s by itself once Kind publishes it; pass --kube-version to choose another.", v, newest, v)
+	return newest, nil
 }
 
-// ensureKindNodeImage and kindClusterExists are variables so tests need
-// neither Docker Hub nor a container runtime.
-var ensureKindNodeImage = kind.EnsureNodeImage
+// ensureKindNodeImage, newestKindNodeVersion and kindClusterExists are
+// variables so tests need neither Docker Hub nor a container runtime.
+var (
+	ensureKindNodeImage   = kind.EnsureNodeImage
+	newestKindNodeVersion = kind.NewestPublishedNodeVersion
+)
 
 // kindClusterExists reports whether the named Kind cluster exists.
 var kindClusterExists = func(name string) (bool, error) {

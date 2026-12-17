@@ -11,14 +11,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Clone the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # Full history so the lint ratchet's new-from-rev origin/main baseline
           # always exists (a shallow checkout resurfaces the whole backlog).
           fetch-depth: 0
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Clone the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # hack/policy-test.sh checks every row of the CLI's output with Python, because
       # `kyverno test` counts a policy it refused to load as passed.
