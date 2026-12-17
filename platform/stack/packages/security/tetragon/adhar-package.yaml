@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: tetragon
 category: security
-version: "1.7.1"
+version: "1.8.0"
 description: "Cilium Tetragon eBPF runtime security: process audit trail to Loki plus a baseline of TracingPolicies (privilege escalation, sensitive files, AI-agent egress) alerted through Prometheus."
 maintainer:
   name: Adhar Platform Team

@@ -427,7 +427,7 @@ spec:
         runAsGroup: 65534
       containers:
         - name: console-token
-          image: docker.io/alpine/k8s:1.31.0
+          image: docker.io/alpine/k8s:1.37.4
           # The script lives in ConfigMap penpot-console-token (above): a change
           # made only inside this hook would never re-run it.
           command: [/bin/bash, /opt/penpot-console-token/run.sh]

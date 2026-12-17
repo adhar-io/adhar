@@ -37,7 +37,11 @@ spec:
         fsGroup: 1000
       containers:
         - name: server
-          image: prefecthq/prefect:3-latest
+          # An exact release, not the floating `3-latest` this shipped with:
+          # the server migrates its database on start, so a tag that moves on
+          # its own upgrades the store whenever a node re-pulls. 3.9.8-python3.12
+          # is the image `3-latest` resolved to on 2026-12-17 (same digests).
+          image: prefecthq/prefect:3.9.8-python3.12
           command: ["prefect", "server", "start", "--host", "0.0.0.0", "--port", "4200"]
           env:
             - {name: PREFECT_HOME, value: /data}

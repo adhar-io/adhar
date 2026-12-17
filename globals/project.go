@@ -6,8 +6,14 @@ const (
 	// Default cluster name for Kind clusters
 	DefaultClusterName string = "adhar"
 
-	// DefaultKubernetesVersion is the version Adhar provisions
-	DefaultKubernetesVersion string = "v1.37.0"
+	// DefaultKubernetesVersion is the version Adhar provisions on EVERY
+	// provider unless `adhar up --kube-version` or the environment's
+	// `kubeVersion`/`version` pins another. kubeadm-built clusters install the
+	// newest patch of its minor from pkgs.k8s.io; Kind boots
+	// `kindest/node:<version>` and refuses EARLY when that image is not
+	// published yet (kind.EnsureNodeImage); a managed service is asked for its
+	// minor and refuses one it does not offer, naming the newest it does.
+	DefaultKubernetesVersion string = "v1.38.0"
 
 	// Cloud Providers
 	CloudProviderGKE   string = "gke"

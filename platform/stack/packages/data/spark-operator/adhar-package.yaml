@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: spark-operator
 category: data
-version: "2.5.2"
+version: "2.6.1"
 description: Kubeflow Spark Operator for submitting and managing Spark applications as Kubernetes custom resources.
 maintainer:
   name: Adhar Platform Team

@@ -6,7 +6,7 @@ set -e
 # with no cloud creds; set a real provider + credentials per environment.
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="1.21.1"
+CHART_VERSION="1.24.0"
 
 echo "# EXTERNAL-DNS INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/application/external-dns/generate-manifests.sh'" >>${INSTALL_YAML}

@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: buildpack
 category: application
-version: "v0.17.1"
+version: "v0.18.0"
 description: kpack Cloud Native Buildpacks builder that turns application source into OCI images without Dockerfiles.
 maintainer:
   name: Adhar Platform Team

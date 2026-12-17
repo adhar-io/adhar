@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: victoria-metrics
 category: observability
-version: "0.39.0"
+version: "0.53.0"
 description: VictoriaMetrics single-node time-series database, an alternative metrics backend to Prometheus/Mimir.
 maintainer:
   name: Adhar Platform Team

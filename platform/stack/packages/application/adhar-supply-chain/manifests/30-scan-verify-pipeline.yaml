@@ -297,7 +297,7 @@ spec:
         - {name: trivy-exceptions, mountPath: /etc/trivy, readOnly: true}
         - {name: work, mountPath: /work}
     - name: evaluate
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       script: |
         #!/bin/bash
         set -euo pipefail

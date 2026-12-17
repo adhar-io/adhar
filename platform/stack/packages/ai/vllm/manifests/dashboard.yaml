@@ -3,7 +3,7 @@
 # servicemonitor.yaml. Datasource is variable-driven and $model is populated
 # from the model_name label vLLM puts on every one of its metrics.
 #
-# EVERY vllm:* QUERY BELOW USES A METRIC VERIFIED TO EXIST IN v0.29.0
+# EVERY vllm:* QUERY BELOW USES A METRIC VERIFIED TO EXIST IN v0.35.0
 # (vllm/v1/metrics/loggers.py, and confirmed against a live /metrics scrape).
 # Counters are queried with the _total suffix the Python Prometheus client adds
 # on the wire (declared vllm:prompt_tokens -> scraped vllm:prompt_tokens_total).

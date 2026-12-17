@@ -2,7 +2,7 @@
 
 [vLLM](https://docs.vllm.ai) ([source](https://github.com/vllm-project/vllm), Apache-2.0) serving an
 OpenAI-compatible API **inside the platform**, so the AI layer can run on a model the cluster owns
-instead of a third-party endpoint. Pinned to **v0.29.0**.
+instead of a third-party endpoint. Pinned to **v0.35.0**.
 
 ```
                                  ┌─────────────────────────────────────────┐
@@ -34,8 +34,8 @@ chart (0.1.12). It is the wrong fit here on three counts:
 | Element | Path | Contents |
 |---|---|---|
 | `vllm` | `manifests/` | model-cache PVC, Service, HTTPRoute, ServiceMonitor, Grafana dashboard, optional HF-token ExternalSecret |
-| `vllm-cpu` | `manifests/cpu/` | CPU-profile Deployment — `vllm/vllm-openai-cpu:v0.29.0`, `Qwen/Qwen2.5-0.5B-Instruct` |
-| `vllm-gpu` | `manifests/gpu/` | GPU-profile Deployment — `vllm/vllm-openai:v0.29.0`, `Qwen/Qwen2.5-7B-Instruct`, 1× `nvidia.com/gpu` |
+| `vllm-cpu` | `manifests/cpu/` | CPU-profile Deployment — `vllm/vllm-openai-cpu:v0.35.0`, `Qwen/Qwen2.5-0.5B-Instruct` |
+| `vllm-gpu` | `manifests/gpu/` | GPU-profile Deployment — `vllm/vllm-openai:v0.35.0`, `Qwen/Qwen2.5-7B-Instruct`, 1× `nvidia.com/gpu` |
 
 Enable `vllm` **plus exactly one profile**. Both Deployments are named `vllm` and are selected by the same
 Service, so enabling both makes two ArgoCD Applications fight over one object. ArgoCD does not recurse into
@@ -47,7 +47,7 @@ shape as `security/supply-chain-policies`' `audit/` + `enforce/`.)
 
 ### The official CPU image exists
 
-`vllm/vllm-openai-cpu:v0.29.0` is published by the vLLM project itself — a **separate Docker Hub repository**
+`vllm/vllm-openai-cpu:v0.35.0` is published by the vLLM project itself — a **separate Docker Hub repository**
 from the GPU image, built from `Dockerfile.cpu` with a different torch backend. It is a multi-arch manifest
 list (linux/amd64 1.84 GB, linux/arm64 0.88 GB), so the same tag works on an Apple-silicon Kind node and on
 x86 cloud nodes. The GPU image will not start without an `nvidia.com/gpu` device; the CPU image is not a
@@ -88,7 +88,7 @@ and `manifests/dashboard.yaml` ships the **Adhar - vLLM Inference** Grafana dash
 uid `adhar-vllm`): throughput, TTFT, inter-token latency, e2e latency, queue depth, KV-cache utilisation,
 prefix-cache hit rate, preemptions and pod CPU/memory.
 
-Every query uses a metric verified to exist in v0.29.0. The V0-engine names are **gone** in the V1 engine —
+Every query uses a metric verified to exist in v0.35.0. The V0-engine names are **gone** in the V1 engine —
 `vllm:gpu_cache_usage_perc` (→ `vllm:kv_cache_usage_perc`), `vllm:cpu_cache_usage_perc`,
 `vllm:num_requests_swapped`, `vllm:avg_generation_throughput_toks_per_s` (→ derive with `rate()`) — and
 appear nowhere. There is **no GPU-utilisation panel**: vLLM exports no GPU metrics and Adhar ships no NVIDIA
@@ -117,6 +117,10 @@ vault kv put secret/vllm/hf HF_TOKEN="hf_..."
 and the pod starts rather than the sync looking broken.
 
 ## Measured (arm64, 2026-09)
+
+> Measured on v0.29.0; the pin is now v0.35.0 and has not been re-measured. By v0.35.0 vLLM
+> serves `Qwen2ForCausalLM` (both Qwen2.5 profiles) through its Transformers modelling backend
+> rather than the native `qwen2.py`, so the serving numbers below may move.
 
 CPU profile, `vllm/vllm-openai-cpu:v0.29.0` + `Qwen/Qwen2.5-0.5B-Instruct`. The Kubernetes numbers come from
 the local `adhar` Kind cluster (11 cores, 23 GiB, default `local-path` StorageClass); the serving numbers

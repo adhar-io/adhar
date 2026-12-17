@@ -249,7 +249,7 @@ data:
       # tags carry NO "v" (1.3.0): `v1.3.0` does not exist, and every cloud
       # environment sat in ImagePullBackOff on it (2026-12-06).
       envbuilder_image    = "ghcr.io/coder/envbuilder:1.3.0"
-      prepare_image       = "docker.io/alpine/k8s:1.37.1"
+      prepare_image       = "docker.io/alpine/k8s:1.37.4"
       code_server_version = "4.145.2"
       deployment_name     = "coder-${lower(data.coder_workspace.me.id)}"
       # The owner's Gitea credential (git-credentials.yaml): named from the
@@ -1120,7 +1120,7 @@ spec:
       containers:
         - name: seed
           # The Coder server image: the server binary IS the CLI (/opt/coder).
-          image: ghcr.io/coder/coder:v2.37.0
+          image: ghcr.io/coder/coder:v2.40.2
           env:
             - name: CODER_URL
               value: http://coder.adhar-system.svc.cluster.local:80

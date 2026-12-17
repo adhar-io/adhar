@@ -51,7 +51,13 @@ set -e
 #        so upstream's 1Gi request was 1Gi no build could use.
 
 INSTALL_YAML="manifests/install.yaml"
-KPACK_VERSION="v0.17.1"
+# v0.18.0 (2026-12-17, from v0.17.1): the first release whose images are all
+# genuine amd64+arm64 indexes (v0.17.2 #1947, v0.18.0 #1949/#1951 -- v0.17.1's
+# controller/webhook/build-init/build-waiter/completion/rebase were single
+# amd64 manifests). Upstream's manifest changed only in image digests; the
+# bundled CNB lifecycle moves 0.20.19 -> 0.21.14, whose supported buildpack
+# (0.7-0.12) and platform (0.7-0.15) APIs are a superset of the old ones.
+KPACK_VERSION="v0.18.0"
 RAW_YAML="$(mktemp)"
 trap 'rm -f "${RAW_YAML}"' EXIT
 

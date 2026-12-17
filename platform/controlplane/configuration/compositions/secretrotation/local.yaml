@@ -112,7 +112,7 @@ spec:
                   restartPolicy: Never
                   containers:
                     - name: rotate
-                      image: alpine/k8s:1.31.1
+                      image: alpine/k8s:1.37.4
                       # What to rotate, as environment variables: never spliced into the
                       # script (2026-12-16). The key's alphabet (validated above) needs
                       # no JSON escaping.

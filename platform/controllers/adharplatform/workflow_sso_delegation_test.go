@@ -1,7 +1,7 @@
 package adharplatform
 
 // W5 (docs/design/0026 §14): the native Argo UI for teams through SSO namespace
-// delegation. argo-server v4.1.6 (server/auth/gatekeeper.go rbacAuthorization)
+// delegation. argo-server v4.1.7 (server/auth/gatekeeper.go rbacAuthorization)
 // picks the highest-precedence account in adhar-system whose rule matches the
 // session's groups (the LOGIN account), and — with
 // SSO_DELEGATE_RBAC_TO_NAMESPACE=true — for a request in a namespace, an account

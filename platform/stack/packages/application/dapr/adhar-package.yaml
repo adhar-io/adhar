@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: dapr
 category: application
-version: "1.18.3"
+version: "1.19.3"
 description: 'Dapr distributed application runtime: service invocation, pub/sub, state and bindings delivered as sidecars.'
 maintainer:
   name: Adhar Platform Team

@@ -76,7 +76,7 @@ spec:
         - operator: Exists
       containers:
         - name: trust
-          image: docker.io/alpine/k8s:1.31.0
+          image: docker.io/alpine/k8s:1.37.4
           env:
             - {name: REGISTRY_HOST, value: harbor-core.adhar-system.svc.cluster.local}
           command: ["/bin/bash", "-c"]

@@ -1,4 +1,6 @@
-# Loki 3.x (grafana/loki chart) in SingleBinary mode for the local platform.
+# Loki 3.x (grafana-community/loki chart) in SingleBinary mode for the local platform.
+# The OSS chart moved from grafana/loki (now Grafana Enterprise Logs only) to
+# grafana-community/helm-charts on 2026-03-16; generate-manifests.sh renders it.
 # Replaces the deprecated loki-stack chart (Loki 2.6.1): log collection is
 # Alloy's job (loki.source.kubernetes -> loki.write), so no fluent-bit here.
 # The Service keeps the name `loki` on :3100 — Alloy's HUB_LOKI_URL, the
@@ -31,6 +33,21 @@ loki:
     successThreshold: 1
     failureThreshold: 3
     timeoutSeconds: 5
+  # The community chart (22.x) adds a liveness probe, also at timeoutSeconds: 1.
+  livenessProbe:
+    httpGet:
+      path: /loki/api/v1/status/buildinfo
+      port: http-metrics
+    periodSeconds: 30
+    successThreshold: 1
+    failureThreshold: 10
+    timeoutSeconds: 5
+  # The community chart turns abort_if_cluster_join_fails on. This is ONE pod
+  # whose memberlist Service lists only ready pods, so at start-up there is
+  # nobody to join, and aborting would crash-loop the only Loki there is. Keep
+  # Loki's own default (false), the behaviour this package ran with on 7.x.
+  extraMemberlistConfig:
+    abort_if_cluster_join_fails: false
   commonConfig:
     replication_factor: 1
   # Chunks and index live in the platform MinIO (bucket `loki`, provisioned by
@@ -78,8 +95,8 @@ loki:
 
 singleBinary:
   replicas: 1
-  extraArgs:
-    - -config.expand-env=true
+  # -config.expand-env=true is passed by the chart itself (templates/_pod.tpl,
+  # grafana-community/loki 22.x); the credentials below are expanded by it.
   extraEnvFrom:
     - secretRef:
         name: loki-s3-credentials
@@ -147,10 +164,6 @@ resultsCache:
   enabled: false
 
 monitoring:
-  selfMonitoring:
-    enabled: false
-    grafanaAgent:
-      installOperator: false
   serviceMonitor:
     enabled: false
 

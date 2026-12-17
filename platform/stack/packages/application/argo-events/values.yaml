@@ -2,3 +2,13 @@
 #
 # Gateway API only -- the argo-events chart exposes no Ingress and has no web UI,
 # so nothing to disable and no HTTPRoute is required. Defaults are sufficient.
+
+# The chart defaults both controller probes to timeoutSeconds: 1, which kills a
+# healthy controller on a loaded node (TestNoProbeShipsAOneSecondTimeout). This
+# was a hand-edit of manifests/install.yaml until the 2.4.30 bump; it lives here
+# so a regeneration keeps it.
+controller:
+  livenessProbe:
+    timeoutSeconds: 5
+  readinessProbe:
+    timeoutSeconds: 5

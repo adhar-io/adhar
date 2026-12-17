@@ -99,9 +99,17 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: rustfs
-          # 1.0.1 is the first GA line (1.0.0 was 2026-09-16, 1.0.1 2026-10-03);
-          # the platform ran the 1.0.0-rc.6 prerelease until 2026-10-08.
-          # Verified multi-arch (amd64 + arm64) on Docker Hub before pinning.
+          # 1.0.7 (from 1.0.1 on 2026-12-17), the newest GA patch of the 1.0
+          # line; 1.1.0 exists only as a preview. 1.0.1 was the first GA
+          # (1.0.0 was 2026-09-16, 1.0.1 2026-10-03); the platform ran the
+          # 1.0.0-rc.6 prerelease until 2026-10-08. Verified multi-arch
+          # (amd64 + arm64) on Docker Hub before pinning. 1.0.2–1.0.7 are
+          # storage/scanner/heal fixes; their only upgrade note (1.0.5) is for
+          # MULTI-node pools — finish upgrading every node before adding or
+          # removing a pool; DELETEs may 503 while versions are mixed. This
+          # store is one node. 1.0.2 stopped failing an OIDC login over a
+          # group with no matching policy (it now ignores that group), which
+          # the per-group policies in oidc.yaml made moot already.
           #
           # NOTE on upgrading an EXISTING store: the GA line runs an IAM
           # migration at start-up (upstream `retry IAM migration quorum failures
@@ -110,7 +118,7 @@ spec:
           # unready rather than serving on a half-migrated store, which is the
           # right behaviour and also means a failed migration shows up as a
           # readiness failure, not as data loss.
-          image: docker.io/rustfs/rustfs:1.0.1
+          image: docker.io/rustfs/rustfs:1.0.7
           env:
             - name: RUSTFS_VOLUMES
               value: "/data"

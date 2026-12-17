@@ -548,25 +548,25 @@ alertmanager:
       receiver: 'adhar-console'
       routes:
       # Watchdog is Alertmanager's own heartbeat; it is not an incident.
-      - receiver: 'null'
-        matchers:
-          - alertname = "Watchdog"
+        - receiver: 'null'
+          matchers:
+            - alertname = "Watchdog"
     receivers:
-    - name: 'null'
-    - name: 'adhar-console'
-      webhook_configs:
-      - url: http://console.adhar-system.svc.cluster.local:80/api/alerts/alertmanager
-        send_resolved: true
+      - name: 'null'
+      - name: 'adhar-console'
+        webhook_configs:
+          - url: http://console.adhar-system.svc.cluster.local:80/api/alerts/alertmanager
+            send_resolved: true
         # The shared token, mounted from the alertmanager-console-webhook Secret
         # by `alertmanagerSpec.secrets` below. The operator mounts secrets under
         # /etc/alertmanager/secrets/<name>/<key>.
-        http_config:
-          authorization:
-            type: Bearer
-            credentials_file: /etc/alertmanager/secrets/alertmanager-console-webhook/token
-        max_alerts: 200
+            http_config:
+              authorization:
+                type: Bearer
+                credentials_file: /etc/alertmanager/secrets/alertmanager-console-webhook/token
+            max_alerts: 200
     templates:
-    - '/etc/alertmanager/config/*.tmpl'
+      - '/etc/alertmanager/config/*.tmpl'
 
   ## Alertmanager configuration directives (as string type, preferred over the config hash map)
   ## stringConfig will be used only, if tplConfig is true
@@ -883,7 +883,7 @@ alertmanager:
     ## Of type: https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#tlsconfig
     tlsConfig: {}
 
-    bearerTokenFile:
+    bearerTokenFile: null
 
     ## MetricRelabelConfigs to apply to samples after scraping, but before ingestion.
     ## ref: https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#relabelconfig
@@ -930,14 +930,14 @@ alertmanager:
     podMetadata: {}
 
     ##
-    serviceName:
+    serviceName: null
 
     ## Image of Alertmanager
     ##
     image:
       registry: quay.io
       repository: prometheus/alertmanager
-      tag: v0.28.1
+      tag: v0.35.1-distroless
       sha: ""
 
     ## If true then the user will be responsible to provide a secret with alertmanager configuration
@@ -954,7 +954,7 @@ alertmanager:
 
     ## If false then the user will opt out of automounting API credentials.
     ##
-    automountServiceAccountToken: true
+    automountServiceAccountToken: false
 
     ## ConfigMaps is a list of ConfigMaps in the same namespace as the Alertmanager object, which shall be mounted into the Alertmanager Pods.
     ## The ConfigMaps are mounted into /etc/alertmanager/configmaps/.
@@ -1053,7 +1053,7 @@ alertmanager:
 
     ## The external URL the Alertmanager instances will be available under. This is necessary to generate correct URLs. This is necessary if Alertmanager is not served from root of a DNS name. string  false
     ##
-    externalUrl:
+    externalUrl: null
 
     ## The route prefix Alertmanager registers HTTP handlers for. This is useful, if using ExternalURL and a proxy is rewriting HTTP routes of a request, and the actual ExternalURL is still true,
     ## but the server serves requests under a different route prefix. For example for use with kubectl proxy.
@@ -1151,7 +1151,7 @@ alertmanager:
     containers: []
     # containers:
     # - name: oauth-proxy
-    #   image: quay.io/oauth2-proxy/oauth2-proxy:v7.9.0
+    #   image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
     #   args:
     #   - --upstream=http://127.0.0.1:9093
     #   - --http-address=0.0.0.0:8081
@@ -1237,6 +1237,11 @@ alertmanager:
 ## Using default values from https://github.com/grafana/helm-charts/blob/main/charts/grafana/values.yaml
 ##
 grafana:
+  # The grafana chart (15.x, from kube-prometheus-stack 95) renders its `helm
+  # test` Pod, ConfigMap and ServiceAccount into `helm template` output. Argo CD
+  # does not run Helm tests, so they would only be applied as stray objects.
+  testFramework:
+    enabled: false
   # Replace the pod rather than surge a second one. The grafana-oidc-reload hook
   # restarts Grafana once its Keycloak client secret exists, and on a cluster at
   # its maxWorkers a surge pod has nowhere to go: on AWS (2026-10-23) it sat
@@ -1760,13 +1765,11 @@ kubeApiServer:
         sourceLabels:
           - __name__
           - le
-    # - action: keep
-    #   regex: 'kube_(daemonset|deployment|pod|namespace|node|statefulset).+'
-    #   sourceLabels: [__name__]
-
-    ## RelabelConfigs to apply to samples before scraping
-    ## ref: https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#relabelconfig
-    ##
+      - action: drop
+        regex: apiserver_watch_events_dispatch_duration_seconds_bucket;(0\.0005|0\.005|0\.025|0\.05|0\.25|0\.5|2\.5)
+        sourceLabels:
+          - __name__
+          - le
     relabelings: []
     # - sourceLabels:
     #     - __meta_kubernetes_namespace
@@ -1852,10 +1855,6 @@ kubelet:
     ## This is enabled by default because kubelet serving certificate deployed by kubeadm is by default self-signed
     ## ref: https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/#kubelet-serving-certs
     ##
-    insecureSkipVerify: true
-
-    ## Enable scraping /metrics/probes from kubelet's service
-    ##
     probes: true
 
     ## Enable scraping /metrics/resource from kubelet's service
@@ -1881,54 +1880,41 @@ kubelet:
     ##
     cAdvisorMetricRelabelings:
       # Drop less useful container CPU metrics.
-      - sourceLabels: [__name__]
+      - sourceLabels:
+          - __name__
         action: drop
-        regex: 'container_cpu_(cfs_throttled_seconds_total|load_average_10s|system_seconds_total|user_seconds_total)'
-      # Drop less useful container / always zero filesystem metrics.
-      - sourceLabels: [__name__]
+        regex: container_cpu_(cfs_throttled_seconds_total|load_average_10s|system_seconds_total|user_seconds_total)
+      - sourceLabels:
+          - __name__
         action: drop
-        regex: 'container_fs_(io_current|io_time_seconds_total|io_time_weighted_seconds_total|reads_merged_total|sector_reads_total|sector_writes_total|writes_merged_total)'
-      # Drop less useful / always zero container memory metrics.
-      - sourceLabels: [__name__]
+        regex: container_fs_(io_current|io_time_seconds_total|io_time_weighted_seconds_total|reads_merged_total|sector_reads_total|sector_writes_total|writes_merged_total)
+      - sourceLabels:
+          - __name__
         action: drop
-        regex: 'container_memory_(mapped_file|swap)'
-      # Drop less useful container process metrics.
-      - sourceLabels: [__name__]
+        regex: container_memory_mapped_file
+      - sourceLabels:
+          - __name__
         action: drop
-        regex: 'container_(file_descriptors|tasks_state|threads_max)'
-      # Drop container_memory_failures_total{scope="hierarchy"} metrics,
-      # we only need the container scope.
-      - sourceLabels: [__name__, scope]
+        regex: container_(file_descriptors|tasks_state|threads_max)
+      - sourceLabels:
+          - __name__
+          - scope
         action: drop
-        regex: 'container_memory_failures_total;hierarchy'
-      # Drop container_network_... metrics that match various interfaces that
-      # correspond to CNI and similar interfaces. This avoids capturing network
-      # metrics for host network containers.
-      - sourceLabels: [__name__, interface]
+        regex: container_memory_failures_total;hierarchy
+      - sourceLabels:
+          - __name__
+          - interface
         action: drop
-        regex: 'container_network_.*;(cali|cilium|cni|lxc|nodelocaldns|tunl).*'
-      # Drop container spec metrics that overlap with kube-state-metrics.
-      - sourceLabels: [__name__]
+        regex: container_network_.*;(cali|cilium|cni|lxc|nodelocaldns|tunl).*
+      - sourceLabels:
+          - __name__
         action: drop
-        regex: 'container_spec.*'
-      # Drop cgroup metrics with no pod.
-      - sourceLabels: [id, pod]
+        regex: container_spec.*
+      - sourceLabels:
+          - id
+          - pod
         action: drop
-        regex: '.+;'
-    # - sourceLabels: [__name__, image]
-    #   separator: ;
-    #   regex: container_([a-z_]+);
-    #   replacement: $1
-    #   action: drop
-    # - sourceLabels: [__name__]
-    #   separator: ;
-    #   regex: container_(network_tcp_usage_total|network_udp_usage_total|tasks_state|cpu_load_average_10s)
-    #   replacement: $1
-    #   action: drop
-
-    ## MetricRelabelConfigs to apply to samples after scraping, but before ingestion.
-    ## ref: https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#relabelconfig
-    ##
+        regex: .+;
     probesMetricRelabelings: []
     # - sourceLabels: [__name__, image]
     #   separator: ;
@@ -2107,14 +2093,6 @@ kubeControllerManager:
     https: null
 
     # Skip TLS certificate validation when scraping
-    insecureSkipVerify: null
-
-    # Name of the server to use when validating TLS certificate
-    serverName: null
-
-    ## MetricRelabelConfigs to apply to samples after scraping, but before ingestion.
-    ## ref: https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#relabelconfig
-    ##
     metricRelabelings: []
     # - action: keep
     #   regex: 'kube_(daemonset|deployment|pod|namespace|node|statefulset).+'
@@ -2391,14 +2369,6 @@ kubeEtcd:
     ##
     proxyUrl: ""
     scheme: http
-    insecureSkipVerify: false
-    serverName: ""
-    caFile: ""
-    certFile: ""
-    keyFile: ""
-
-    ## port: Name of the port the metrics will be scraped from
-    ##
     port: http-metrics
 
     jobLabel: jobLabel
@@ -2507,18 +2477,6 @@ kubeScheduler:
 
     jobLabel: jobLabel
     selector: {}
-    #  matchLabels:
-    #    component: kube-scheduler
-
-    ## Skip TLS certificate validation when scraping
-    insecureSkipVerify: null
-
-    ## Name of the server to use when validating TLS certificate
-    serverName: null
-
-    ## MetricRelabelConfigs to apply to samples after scraping, but before ingestion.
-    ## ref: https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#relabelconfig
-    ##
     metricRelabelings: []
     # - action: keep
     #   regex: 'kube_(daemonset|deployment|pod|namespace|node|statefulset).+'
@@ -2761,9 +2719,7 @@ prometheus-node-exporter:
     ##
     jobLabel: node-exporter
   releaseLabel: true
-  extraArgs:
-    - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
-    - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$
+  extraArgs: []
   service:
     portName: http-metrics
     ipDualStack:
@@ -3136,14 +3092,14 @@ prometheusOperator:
 
       ## If false then the user will opt out of automounting API credentials.
       ##
-      automountServiceAccountToken: true
+      automountServiceAccountToken: false
 
     patch:
       enabled: true
       image:
-        registry: registry.k8s.io
-        repository: ingress-nginx/kube-webhook-certgen
-        tag: v1.5.3  # latest tag: https://github.com/kubernetes/ingress-nginx/blob/main/images/kube-webhook-certgen/TAG
+        registry: ghcr.io
+        repository: jkroepke/kube-webhook-certgen
+        tag: 1.11.2
         sha: ""
         pullPolicy: IfNotPresent
       resources: {}
@@ -3184,7 +3140,7 @@ prometheusOperator:
         readOnlyRootFilesystem: true
         capabilities:
           drop:
-          - ALL
+            - ALL
 
       # Security context for patch job container
     patchWebhookJob:
@@ -3193,7 +3149,7 @@ prometheusOperator:
         readOnlyRootFilesystem: true
         capabilities:
           drop:
-          - ALL
+            - ALL
 
     # Use certmanager to generate webhook certs
     certManager:
@@ -3204,13 +3160,13 @@ prometheusOperator:
         # -- Set the revisionHistoryLimit on the Certificate. See
         # https://cert-manager.io/docs/reference/api-docs/#cert-manager.io/v1.CertificateSpec
         # Defaults to nil.
-        revisionHistoryLimit:
+        revisionHistoryLimit: null
       admissionCert:
         duration: ""  # default to be 1y
         # -- Set the revisionHistoryLimit on the Certificate. See
         # https://cert-manager.io/docs/reference/api-docs/#cert-manager.io/v1.CertificateSpec
         # Defaults to nil.
-        revisionHistoryLimit:
+        revisionHistoryLimit: null
       # issuerRef:
       #   name: "issuer"
       #   kind: "ClusterIssuer"
@@ -3495,7 +3451,7 @@ prometheusOperator:
     readOnlyRootFilesystem: true
     capabilities:
       drop:
-      - ALL
+        - ALL
 
   # Enable vertical pod autoscaler support for prometheus-operator
   verticalPodAutoscaler:
@@ -3581,7 +3537,7 @@ prometheusOperator:
   thanosImage:
     registry: quay.io
     repository: thanos/thanos
-    tag: v0.38.0
+    tag: v0.42.5
     sha: ""
 
   ## Set a Label Selector to filter watched prometheus and prometheusAgent
@@ -3597,7 +3553,7 @@ prometheusOperator:
 
   ## Set a Field Selector to filter watched secrets
   ##
-  secretFieldSelector: "type!=kubernetes.io/dockercfg,type!=kubernetes.io/service-account-token,type!=helm.sh/release.v1"
+  secretFieldSelector: "type!=kubernetes.io/dockercfg,type!=helm.sh/release.v1"
 
   ## If false then the user will opt out of automounting API credentials.
   ##
@@ -3719,7 +3675,7 @@ prometheus:
     ## Of type: https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#tlsconfig
     tlsConfig: {}
 
-    bearerTokenFile:
+    bearerTokenFile: null
 
     ## Metric relabel configs to apply to samples before ingestion.
     metricRelabelings: []
@@ -4098,7 +4054,7 @@ prometheus:
     ## Of type: https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#tlsconfig
     tlsConfig: {}
 
-    bearerTokenFile:
+    bearerTokenFile: null
 
     ## Metric relabel configs to apply to samples before ingestion.
     ##
@@ -4225,14 +4181,14 @@ prometheus:
     # - exemplar-storage
 
     ##
-    serviceName:
+    serviceName: null
 
     ## Image of Prometheus.
     ##
     image:
       registry: quay.io
       repository: prometheus/prometheus
-      tag: v3.4.0
+      tag: v3.17.0-distroless
       sha: ""
 
     ## Tolerations for use with node taints
@@ -4792,7 +4748,7 @@ prometheus:
     containers: []
     # containers:
     # - name: oauth-proxy
-    #   image: quay.io/oauth2-proxy/oauth2-proxy:v7.9.0
+    #   image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
     #   args:
     #   - --upstream=http://127.0.0.1:9090
     #   - --http-address=0.0.0.0:8081
@@ -4969,7 +4925,7 @@ prometheus:
   #      - nodes/proxy
   #    verbs: [ "get", "list", "watch" ]
 
-  additionalServiceMonitors: []
+  additionalServiceMonitors: null
   ## Name of the ServiceMonitor to create
   ##
   # - name: ""
@@ -5094,7 +5050,7 @@ prometheus:
     ##
     # fallbackScrapeProtocol: ""
 
-  additionalPodMonitors: []
+  additionalPodMonitors: null
   ## Name of the PodMonitor to create
   ##
   # - name: ""
@@ -5344,7 +5300,7 @@ thanosRuler:
     ## Of type: https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#tlsconfig
     tlsConfig: {}
 
-    bearerTokenFile:
+    bearerTokenFile: null
 
     ## MetricRelabelConfigs to apply to samples after scraping, but before ingestion.
     ## ref: https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/api-reference/api.md#relabelconfig
@@ -5381,14 +5337,14 @@ thanosRuler:
     podMetadata: {}
 
     ##
-    serviceName:
+    serviceName: null
 
     ## Image of ThanosRuler
     ##
     image:
       registry: quay.io
       repository: thanos/thanos
-      tag: v0.38.0
+      tag: v0.42.5
       sha: ""
 
     ## Namespaces to be selected for PrometheusRules discovery.
@@ -5483,7 +5439,7 @@ thanosRuler:
 
     ## The external URL the Thanos Ruler instances will be available under. This is necessary to generate correct URLs. This is necessary if Thanos Ruler is not served from root of a DNS name. string false
     ##
-    externalPrefix:
+    externalPrefix: null
 
     ## If true, http://{{ template "kube-prometheus-stack.thanosRuler.name" . }}.{{ template "kube-prometheus-stack.namespace" . }}:{{ .Values.thanosRuler.service.port }}
     ## will be used as value for externalPrefix

@@ -12,5 +12,10 @@ dashboard:
     type: ClusterIP
 
 controller:
+  # One replica: the platform runs one copy of every component by default and
+  # scales where a cluster asks for HA (enableHAMode), not by shipping the
+  # chart's two (TestNoPackageWorkloadShipsMoreThanOneReplica). This was a hand-edit of manifests/install.yaml
+  # until the 2.44.1 bump; it lives here so a regeneration keeps it.
+  replicas: 1
   ingress:
     enabled: false

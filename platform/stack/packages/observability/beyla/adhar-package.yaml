@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: beyla
 category: observability
-version: "1.16.11"
+version: "1.16.22"
 description: Grafana Beyla eBPF auto-instrumentation that emits RED metrics for workloads without touching their code.
 maintainer:
   name: Adhar Platform Team

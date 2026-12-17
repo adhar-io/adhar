@@ -5,8 +5,8 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: pr-agent
 category: ai
-version: "0.49.0"
-appVersion: "0.49.0"
+version: "0.51.0"
+appVersion: "0.51.0"
 description: "Automated pull-request review for every Gitea repository: PR-Agent describes, reviews and suggests improvements on each PR and answers /review, /describe, /improve and /ask comments, as a read-only bot whose model calls go through agentgateway under its own identity and budget."
 maintainer:
   name: Adhar Platform Team

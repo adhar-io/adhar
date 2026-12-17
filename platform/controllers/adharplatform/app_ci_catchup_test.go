@@ -698,7 +698,7 @@ func TestAppCICatchupIsACronJobWithLeastPrivilege(t *testing.T) {
 		t.Errorf("runs as %v; it must have its own identity", pod["serviceAccountName"])
 	}
 	c := sgDig(pod, "containers", 0).(map[string]any)
-	if img := fmt.Sprint(c["image"]); img != "docker.io/alpine/k8s:1.31.0" {
+	if img := fmt.Sprint(c["image"]); img != "docker.io/alpine/k8s:1.37.4" {
 		t.Errorf("image %s: use the pinned alpine/k8s the platform's other kubectl+python jobs use", img)
 	}
 	if fmt.Sprint(c["command"]) != "[python3 -I /scripts/catchup.py]" {

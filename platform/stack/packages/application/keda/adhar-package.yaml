@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: keda
 category: application
-version: "2.20.2"
+version: "2.21.2"
 description: KEDA event-driven autoscaler that scales workloads from queue depth, streams and custom metrics.
 maintainer:
   name: Adhar Platform Team

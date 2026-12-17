@@ -19,6 +19,9 @@
           "fipsEnabled": {
             "type": "boolean"
           },
+          "gpuDriver": {
+            "type": "string"
+          },
           "gpuInstance": {
             "type": "string"
           },
@@ -36,6 +39,9 @@
                 },
                 "type": "array",
                 "x-kubernetes-list-type": "set"
+              },
+              "containerLogMaxFiles": {
+                "type": "number"
               },
               "containerLogMaxLine": {
                 "type": "number"
@@ -241,6 +247,9 @@
                 },
                 "type": "object"
               },
+              "transparentHugePage": {
+                "type": "string"
+              },
               "transparentHugePageDefrag": {
                 "type": "string"
               },
@@ -444,8 +453,14 @@
               "maxSurge": {
                 "type": "string"
               },
+              "maxUnavailable": {
+                "type": "string"
+              },
               "nodeSoakDurationInMinutes": {
                 "type": "number"
+              },
+              "undrainableNodeBehavior": {
+                "type": "string"
               }
             },
             "type": "object"
@@ -562,6 +577,9 @@
           "fipsEnabled": {
             "type": "boolean"
           },
+          "gpuDriver": {
+            "type": "string"
+          },
           "gpuInstance": {
             "type": "string"
           },
@@ -579,6 +597,9 @@
                 },
                 "type": "array",
                 "x-kubernetes-list-type": "set"
+              },
+              "containerLogMaxFiles": {
+                "type": "number"
               },
               "containerLogMaxLine": {
                 "type": "number"
@@ -710,6 +731,9 @@
                 },
                 "type": "object"
               },
+              "transparentHugePage": {
+                "type": "string"
+              },
               "transparentHugePageDefrag": {
                 "type": "string"
               },
@@ -913,8 +937,14 @@
               "maxSurge": {
                 "type": "string"
               },
+              "maxUnavailable": {
+                "type": "string"
+              },
               "nodeSoakDurationInMinutes": {
                 "type": "number"
+              },
+              "undrainableNodeBehavior": {
+                "type": "string"
               }
             },
             "type": "object"

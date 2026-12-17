@@ -41,7 +41,7 @@ set -euo pipefail
 #
 # Requires curl and python3 with PyYAML. Run from anywhere.
 
-APP_VERSION="v4.1.6"
+APP_VERSION="v4.1.7"
 # v4.1.4 fixed GHSA-vm9v-p987-xm32 (artifact path traversal, CVSS 8.8) and
 # GHSA-q65w-j2vp-47c4 (cross-namespace archived-workflow IDOR). Never below.
 MIN_VERSION="v4.1.4"

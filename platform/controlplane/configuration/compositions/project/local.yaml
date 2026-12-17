@@ -1718,7 +1718,7 @@ spec:
                                   securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
                                   containers:
                                     - name: gate
-                                      image: alpine/k8s:1.31.1
+                                      image: alpine/k8s:1.37.4
                                       env:
                                         - {name: APP, value: {{ quote $app }}}
                                         - {name: GATE_NAMESPACE, value: {{ quote $ens }}}
@@ -1804,7 +1804,7 @@ spec:
                                     # gate fails closed and says so, rather than passing a build
                                     # whose smoke run never ran.
                                     - name: smoke
-                                      image: alpine/k8s:1.31.1
+                                      image: alpine/k8s:1.37.4
                                       command: ["sh", "-c"]
                                       args: [{{ quote (printf "echo 'the smoke run of %s cannot start: no adhar-system/adhar-controller-manager Deployment to take the adhar CLI image from'; exit 1" (get $s "name")) }}]
                                       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}

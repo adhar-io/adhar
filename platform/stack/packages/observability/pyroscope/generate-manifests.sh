@@ -2,7 +2,7 @@
 set -e
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="2.2.1"
+CHART_VERSION="2.5.1"
 
 echo "# PYROSCOPE INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/observability/pyroscope/generate-manifests.sh'" >>${INSTALL_YAML}

@@ -7,8 +7,8 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: llm-d
 category: ai
-version: "0.10.0"
-appVersion: "v0.10.0"
+version: "1.1.0"
+appVersion: "v1.1.0"
 description: 'llm-d distributed inference: an endpoint-picker router with an agentgateway sidecar in front of vLLM, serving `local/*` models. Two model-server profiles, llm-d-cpu (Qwen2.5-0.5B) and llm-d-gpu (Qwen3.6-27B-FP8 on one GPU), both answering to `local/default` — adhar-ai''s self-hosted secondary model.'
 maintainer:
   name: Adhar Platform Team

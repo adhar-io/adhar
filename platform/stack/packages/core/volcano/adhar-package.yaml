@@ -5,8 +5,8 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: volcano
 category: core
-version: "1.16.0"
-appVersion: "v1.16.0"
+version: "1.16.1"
+appVersion: "v1.16.1"
 description: Volcano batch scheduler — queues, fair share, reclaim and all-or-nothing gang scheduling for workloads that name schedulerName volcano. Every other pod stays with kube-scheduler.
 maintainer:
   name: Adhar Platform Team
@@ -28,7 +28,7 @@ dependencies:
     optional: true
 provenance:
   sourceRepo: https://github.com/adhar-io/adhar
-  upstreamChart: volcano-sh/helm-charts (release asset volcano-1.16.0.tgz)
+  upstreamChart: volcano-sh/helm-charts (release asset volcano-1.16.1.tgz)
   signed: true                 # release artifacts are Cosign-keyless signed by the GoReleaser pipeline
   cosignKeyless: true          # Sigstore Fulcio + Rekor, ADR-0019
   scanned: true

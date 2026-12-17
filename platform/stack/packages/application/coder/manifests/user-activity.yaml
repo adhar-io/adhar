@@ -197,7 +197,7 @@ spec:
               emptyDir: { medium: Memory, sizeLimit: 16Mi }
           containers:
             - name: wake
-              image: docker.io/alpine/k8s:1.31.0
+              image: docker.io/alpine/k8s:1.37.4
               command: ["/bin/bash", "/var/script/run.sh"]
               env:
                 - { name: HOME, value: /tmp }

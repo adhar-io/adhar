@@ -716,7 +716,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: register
-          image: curlimages/curl:8.10.1
+          image: curlimages/curl:8.24.0
           env:
             - {name: GITEA_USER, valueFrom: {secretKeyRef: {name: gitea-credential, key: username}}}
             - {name: GITEA_PASS, valueFrom: {secretKeyRef: {name: gitea-credential, key: password}}}

@@ -410,7 +410,7 @@ controller:
   # ---------------------------------------------------------------------------
   extraContainers:
     - name: otel-engine
-      image: docker.io/grafana/alloy:v1.21.3
+      image: docker.io/grafana/alloy:v1.23.0
       imagePullPolicy: IfNotPresent
       args:
         - otel

@@ -24,6 +24,13 @@ mariadb:
   galera:
     enabled: false
 
+  # Node-bound: this instance's volume pins it to one node (node-local default
+  # StorageClass), so it must be able to preempt pods that can run anywhere.
+  # See data/cnpg/manifests/priorityclass.yaml. 2026-10-05: mariadb-0 sat
+  # Pending behind a worker at 100% CPU with "No preemption victims".
+  # (Was a hand-edit of manifests/cluster.yaml, which regenerating reverted.)
+  priorityClassName: adhar-node-bound
+
   # No storageClassName: every package takes the platform default (adhar-local,
   # node-local). A node-local volume does not survive its node, so durability here
   # is the operator's scheduled backups below, exactly as CNPG relies on barman
@@ -71,10 +78,25 @@ databases:
 
 users:
   - name: adhar
+    # NO `generate: true`. The operator's `User` CRD declares only `key` and
+    # `name` on this field (checked against the installed
+    # users.k8s.mariadb.com CRD): `generate` is a field of the MariaDB kind's own
+    # password references, not of a User's. Sending it made Argo CD's server-side
+    # apply fail with
+    #
+    #   failed to create typed patch object (adhar-system/mariadb-adhar;
+    #   k8s.mariadb.com/v1alpha1, Kind=User):
+    #   .spec.passwordSecretKeyRef.generate: field not declared in schema
+    #
+    # — forever, because the retry limit is -1 (a live AWS cluster: attempt
+    # #1326 after 14 hours), so the Grant below failed on a user that did not
+    # exist. The password is generated the way every other platform credential
+    # is: an ESO Password generator in manifests/secret-gen.yaml, in the SAME
+    # wave as this object. (Was a hand-edit of manifests/cluster.yaml, which
+    # regenerating reverted.)
     passwordSecretKeyRef:
       name: mariadb-adhar-password
       key: password
-      generate: true
     host: "%"
     cleanupPolicy: Skip
     # 20 is plenty for platform consumers and leaves headroom under the server's

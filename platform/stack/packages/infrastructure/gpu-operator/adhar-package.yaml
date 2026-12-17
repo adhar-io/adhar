@@ -5,7 +5,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: gpu-operator
 category: infrastructure
-version: "26.7.1"
+version: "26.7.3"
 appVersion: "v26.7.1"
 description: "NVIDIA GPU Operator: driver, toolkit, device plugin with MIG and time-slicing sharing profiles, DCGM metrics and GPU feature discovery on container nodes; VFIO passthrough for Kata microVMs. Advertises the nvidia.com/gpu that llm-d and every ApplicationType ai workload schedule against."
 maintainer:

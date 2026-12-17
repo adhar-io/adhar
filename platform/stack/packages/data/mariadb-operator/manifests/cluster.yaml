@@ -6,7 +6,7 @@ metadata:
   name: mariadb-daily
   namespace: adhar-system
   labels:
-    helm.sh/chart: mariadb-cluster-26.10.1
+    helm.sh/chart: mariadb-cluster-26.10.2
     app.kubernetes.io/name: mariadb-cluster
     app.kubernetes.io/instance: mariadb
     app.kubernetes.io/version: 0.0.0
@@ -43,7 +43,7 @@ metadata:
   name: mariadb-adhar
   namespace: adhar-system
   labels:
-    helm.sh/chart: mariadb-cluster-26.10.1
+    helm.sh/chart: mariadb-cluster-26.10.2
     app.kubernetes.io/name: mariadb-cluster
     app.kubernetes.io/instance: mariadb
     app.kubernetes.io/version: 0.0.0
@@ -65,7 +65,7 @@ metadata:
   name: mariadb-adhar-all-on-adhar
   namespace: adhar-system
   labels:
-    helm.sh/chart: mariadb-cluster-26.10.1
+    helm.sh/chart: mariadb-cluster-26.10.2
     app.kubernetes.io/name: mariadb-cluster
     app.kubernetes.io/instance: mariadb
     app.kubernetes.io/version: 0.0.0
@@ -91,7 +91,7 @@ metadata:
   name: mariadb
   namespace: adhar-system
   labels:
-    helm.sh/chart: mariadb-cluster-26.10.1
+    helm.sh/chart: mariadb-cluster-26.10.2
     app.kubernetes.io/name: mariadb-cluster
     app.kubernetes.io/instance: mariadb
     app.kubernetes.io/version: 0.0.0
@@ -99,11 +99,6 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: '5'
 spec:
-  # Node-bound: this instance's volume pins it to one node (node-local default
-  # StorageClass), so it must be able to preempt pods that can run anywhere.
-  # See data/cnpg/manifests/priorityclass.yaml. 2026-10-05: mariadb-0 sat
-  # Pending behind a worker at 100% CPU with "No preemption victims".
-  priorityClassName: adhar-node-bound
   galera:
     enabled: false
   livenessProbe:
@@ -112,6 +107,7 @@ spec:
     timeoutSeconds: 5
   metrics:
     enabled: true
+  priorityClassName: adhar-node-bound
   readinessProbe:
     initialDelaySeconds: 20
     periodSeconds: 10
@@ -136,7 +132,7 @@ metadata:
   name: mariadb-adhar
   namespace: adhar-system
   labels:
-    helm.sh/chart: mariadb-cluster-26.10.1
+    helm.sh/chart: mariadb-cluster-26.10.2
     app.kubernetes.io/name: mariadb-cluster
     app.kubernetes.io/instance: mariadb
     app.kubernetes.io/version: 0.0.0
@@ -151,23 +147,6 @@ spec:
   host: '%'
   maxUserConnections: 20
   name: adhar
-  # NO `generate: true`. The operator's `User` CRD declares only `key` and
-  # `name` on this field (checked against the installed
-  # users.k8s.mariadb.com CRD): `generate` is a field of the MariaDB kind's own
-  # password references, not of a User's. Sending it made Argo CD's server-side
-  # apply fail with
-  #
-  #   failed to create typed patch object (adhar-system/mariadb-adhar;
-  #   k8s.mariadb.com/v1alpha1, Kind=User):
-  #   .spec.passwordSecretKeyRef.generate: field not declared in schema
-  #
-  # — forever, because the retry limit is -1. Measured on a live AWS cluster:
-  # attempt #1326 after 14 hours. The User was therefore never created, and the
-  # Grant below then failed with `Error 1133 (28000): Can't find any matching row
-  # in the user table`, so the whole package stayed Degraded.
-  #
-  # The password is generated the way every other platform credential is: an ESO
-  # Password generator in secret-gen.yaml, in the SAME wave as this object.
   passwordSecretKeyRef:
     key: password
     name: mariadb-adhar-password

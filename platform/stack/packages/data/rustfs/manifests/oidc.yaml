@@ -380,7 +380,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: activate
-          image: docker.io/alpine/k8s:1.31.0
+          image: docker.io/alpine/k8s:1.37.4
           env:
             - name: NS
               value: adhar-system

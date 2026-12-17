@@ -32,11 +32,11 @@ Each script anchors its output to `$(dirname $0)/../../platform/controllers/adha
 
 | Component | Script | Source | Pinned version | Outputs (under `resources/<c>/`) |
 |---|---|---|---|---|
-| ArgoCD | `hack/argocd/generate-manifests.sh` | `argo/argo-cd` Helm chart, `--include-crds` | `10.20.0` (Argo CD v3.6.3; `TestArgoCDVersionIsPinnedConsistently`) | `install.yaml`, `install-ha.yaml` (from `values.yaml` / `values-ha.yaml`) |
+| ArgoCD | `hack/argocd/generate-manifests.sh` | `argo/argo-cd` Helm chart, `--include-crds` | `10.20.12` (Argo CD v3.6.7 via `global.image.tag`, chart appVersion v3.6.6; `TestArgoCDVersionIsPinnedConsistently`) | `install.yaml`, `install-ha.yaml` (from `values.yaml` / `values-ha.yaml`) |
 | Cilium | `hack/cilium/generate-manifests.sh` | `cilium/cilium` Helm chart, `--include-crds`, `--kube-version` pinned, existing `cilium-ca` fed back in | `1.20.5` | `install.yaml` (+ `clustermesh.yaml` from `generate-clustermesh.sh`) |
 | Crossplane | `hack/crossplane/generate-manifests.sh` | `crossplane/crossplane` Helm chart, `--include-crds`; re-applies `enableServiceLinks: false` + raised limits after rendering | `v2.5.0` | `install.yaml`, `install-ha.yaml` |
-| Gitea | `hack/gitea/generate-manifests.sh` | `gitea-charts/gitea` Helm chart | `12.7.0` (arg-overridable; image tag pinned to Gitea 1.27.3 in both values files) | `install.yaml`, `install-ha.yaml` (templated, §6) |
-| Gateway API | `hack/gateway-api/generate-manifests.sh` | GitHub release `experimental-install.yaml` | `v1.6.1` | `crds.yaml` |
+| Gitea | `hack/gitea/generate-manifests.sh` | `gitea-charts/gitea` Helm chart | `12.7.0` (arg-overridable; image tag pinned to Gitea 28.4.0 in both values files) | `install.yaml`, `install-ha.yaml` (templated, §6) |
+| Gateway API | `hack/gateway-api/generate-manifests.sh` | GitHub release `experimental-install.yaml` | `v1.6.3` | `crds.yaml` |
 
 Notes that matter for as-built behaviour:
 

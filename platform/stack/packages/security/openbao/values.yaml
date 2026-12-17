@@ -24,8 +24,18 @@ injector:
   # admission ordering in the shared adhar-system namespace, which is one of the
   # reasons the two packages are mutually exclusive (CONFLICTS.md).
   enabled: true
+  # DEVIATION: the injected agent runs the same OpenBao patch as the server
+  # (chart default: the chart's appVersion, 2.6.3).
+  agentImage:
+    tag: "2.6.6"
 
 server:
+  # DEVIATION: the newest 2.6 patch (security fixes 2.6.4-2.6.6) rather than the
+  # chart's appVersion. NOT 2.7: it removed the `file` storage below -- see
+  # generate-manifests.sh. manifests/bootstrap.yaml runs the same image; keep
+  # the two in step.
+  image:
+    tag: "2.6.6"
   standalone:
     # DEVIATION (explicit, same effective value): chart default is "-" →
     # global.enabled. Pinned so the single-node file-storage topology is explicit.

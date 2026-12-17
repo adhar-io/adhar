@@ -12,7 +12,13 @@ image:
   # 1.0.0 is the first release that reads OIDC_PROMPT (config.oidcPrompt
   # below); 0.15.0 hard-coded prompt=login and so asked every signed-in user
   # for their Keycloak password again.
-  tag: "1.0.0"
+  #
+  # 1.3.0 is the newest 1.x (from 1.0.0, 2026-12-17). 2.x is NOT a bump: it
+  # re-seals stored connection credentials ("envelope v2") in the Postgres
+  # storage this package uses, a 1.x pod cannot read what 2.x saved, and
+  # upstream requires Studio to be scaled to ZERO before the upgrade — a
+  # rolling update through Argo CD loses saved passwords for good. Plan it.
+  tag: "1.3.0"
 
 # Keycloak SSO, natively: LibreDB Studio speaks OIDC itself in the MIT build
 # (docs/OIDC.md — Authorization Code + PKCE, then its own JWT session), so

@@ -76,7 +76,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: sync
-              image: docker.io/alpine/k8s:1.31.1
+              image: docker.io/alpine/k8s:1.37.4
               resources:
                 requests: {cpu: 10m, memory: 32Mi}
                 limits: {memory: 128Mi}

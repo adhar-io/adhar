@@ -128,11 +128,11 @@ Azure SQL on Azure, or a Kubernetes-native database locally.
 
 | Function (package, pinned version) | Where it runs | Notes |
 |---|---|---|
-| `function-go-templating` (`function-go-templating:v0.12.1`) | 42 of 66 Compositions — every Composition added since mid-2026 (tenancy hierarchy, data services, batch, durable workflows) plus `cluster/*` | Go-template `GoTemplate`/`Inline` rendering |
-| `function-kcl` (`function-kcl:v0.12.1`) | 24 of 66 Compositions — the original cloud/infra set (database, network, env, …) | KCL program reads `option("params").oxr`, computes MRs/native objects |
-| `function-auto-ready` (`function-auto-ready:v0.6.5`) | last step in 51 of 66 Compositions | derives XR `Ready` from composed-resource readiness |
-| `function-python` (`function-python:v0.4.0`) | day-2 Operations only (§5) | `operate(req, rsp)` entrypoint |
-| `function-patch-and-transform` (`function-patch-and-transform:v0.10.7`) | **installed but currently unreferenced** | available for declarative P&T (see Drift) |
+| `function-go-templating` (`function-go-templating:v0.13.3`) | 42 of 66 Compositions — every Composition added since mid-2026 (tenancy hierarchy, data services, batch, durable workflows) plus `cluster/*` | Go-template `GoTemplate`/`Inline` rendering |
+| `function-kcl` (`function-kcl:v0.13.3`) | 24 of 66 Compositions — the original cloud/infra set (database, network, env, …) | KCL program reads `option("params").oxr`, computes MRs/native objects |
+| `function-auto-ready` (`function-auto-ready:v0.7.5`) | last step in 51 of 66 Compositions | derives XR `Ready` from composed-resource readiness |
+| `function-python` (`function-python:v0.6.0`) | day-2 Operations only (§5) | `operate(req, rsp)` entrypoint |
+| `function-patch-and-transform` (`function-patch-and-transform:v0.11.3`) | **installed but currently unreferenced** | available for declarative P&T (see Drift) |
 
 The other 15 Compositions **compute their own XR status in KCL** (returning a
 `platform.adhar.io/v1alpha1` status object as the last item in the `ResourceList`) and so omit
@@ -162,8 +162,8 @@ Namespaced MRs add **`.m`** to the domain and reset to **`v1beta1`** (provider-k
 | Helm release | `helm.m.crossplane.io/v1beta1` `Release` → config **`helm-provider`** |
 | AWS / Azure / GCP | `<svc>.{aws,azure,gcp}.m.upbound.io/v1beta1` → config **`default`** per cloud family |
 
-- `providers/provider-packages.yaml` — `pkg.crossplane.io/v1` `Provider` for `provider-kubernetes:v1.2.1`
-  and `provider-helm:v1.2.0` (the only providers needed for local/adhar-controlplane compositions);
+- `providers/provider-packages.yaml` — `pkg.crossplane.io/v1` `Provider` for `provider-kubernetes:v1.5.0`
+  and `provider-helm:v1.6.0` (the only providers needed for local/adhar-controlplane compositions);
   `providers/provider-runtime-rbac.yaml` grants their runtimes what composed Objects need (e.g.
   `clustersecretstores` for the tenant stores).
 - `providers/config/{kubernetes,helm}-providerconfig.yaml` — the `kubernetes-provider`

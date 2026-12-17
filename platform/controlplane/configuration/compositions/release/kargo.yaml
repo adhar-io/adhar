@@ -124,7 +124,7 @@ spec:
                         restartPolicy: OnFailure
                         containers:
                           - name: promote
-                            image: docker.io/alpine/k8s:1.31.0
+                            image: docker.io/alpine/k8s:1.37.4
                             env:
                               - { name: NS, value: {{ $project | quote }} }
                               - { name: RELEASE, value: {{ $xr.metadata.name | quote }} }

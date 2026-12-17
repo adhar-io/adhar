@@ -37,7 +37,7 @@ func argoRules(t *testing.T, role map[string]any) map[string][]string {
 }
 
 // The aggregated `watch` role the design proposed (F-11) is not shipped because
-// upstream v4.1.6 already grants it: a team member's console watches its runs
+// upstream v4.1.7 already grants it: a team member's console watches its runs
 // live through `admin`/`edit`/`view` aggregation. If a regeneration ever drops
 // `watch`, the console falls back to polling every 60 s with nothing on screen to
 // say why — so this fails instead, and the fix is to ship the aggregate role.

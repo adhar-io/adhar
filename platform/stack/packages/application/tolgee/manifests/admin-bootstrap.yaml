@@ -98,7 +98,7 @@ spec:
         - name: bootstrap
           # kubectl + curl + jq in one pinned image (also used by the
           # Application composition's Jobs).
-          image: docker.io/alpine/k8s:1.31.1
+          image: docker.io/alpine/k8s:1.37.4
           env:
             - {name: HOME, value: /tmp}
             - {name: TOLGEE_URL, value: "http://tolgee.adhar-system.svc.cluster.local:8080"}

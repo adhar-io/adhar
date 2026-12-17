@@ -296,7 +296,7 @@ spec:
 # encoding/json, which matches keys case-insensitively, so
 # `{"serviceaccountname": …}` replaces the identity, and so does the deprecated
 # alias (`{"serviceAccountName": null, "serviceAccount": …}`), which the API
-# server copies into serviceAccountName when that is empty (v4.1.6
+# server copies into serviceAccountName when that is empty (v4.1.7
 # workflow/controller/workflowpod.go, setupServiceAccount before
 # ApplyPodSpecPatch). A podSpecPatch can still spell the key with JSON or YAML
 # escapes, or receive it from a parameter at run time; a regex cannot see
@@ -762,7 +762,7 @@ spec:
         || (variables.pod.?serviceAccountName.orValue('') == 'adhar-resilience-runner'
           && variables.pod.?containers.orValue([]).size() == 1
           && variables.pod.?initContainers.orValue([]).size() == 0
-          && variables.runner.?image.orValue('') == 'alpine/k8s:1.31.1'
+          && variables.runner.?image.orValue('') == 'alpine/k8s:1.37.4'
           && variables.runner.?command.orValue([]).join(' ') == 'bash /scripts/run.sh'
           && variables.runner.?args.orValue([]).size() == 0
           && variables.runner.?env.orValue([]).all(e, !e.?name.hasValue()
@@ -1005,7 +1005,7 @@ spec:
 ---
 # 10 — A workflow's locks live in its own namespace (W5, DB-backed semaphores).
 #
-# Argo v4.1.6 names every lock by a namespace and a key (workflow/sync/
+# Argo v4.1.7 names every lock by a namespace and a key (workflow/sync/
 # lock_name.go): a database semaphore is the `sync_limit` row `<ns>/<key>`, a
 # database mutex `mtx/<ns>/<key>`, a ConfigMap semaphore reads its size from a
 # ConfigMap in <ns>. The namespace defaults to the workflow's own, and a

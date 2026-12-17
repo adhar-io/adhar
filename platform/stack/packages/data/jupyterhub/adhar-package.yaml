@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: jupyterhub
 category: data
-version: "4.4.2"
+version: "4.5.0"
 description: JupyterHub multi-user notebook environment for data and ML work, gated by Keycloak.
 maintainer:
   name: Adhar Platform Team

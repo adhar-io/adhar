@@ -8,10 +8,10 @@ metadata:
   name: beyla
   namespace: adhar-system
   labels:
-    helm.sh/chart: beyla-1.16.11
+    helm.sh/chart: beyla-1.16.22
     app.kubernetes.io/name: beyla
     app.kubernetes.io/instance: beyla
-    app.kubernetes.io/version: "3.32.0"
+    app.kubernetes.io/version: "3.46.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: beyla
     app.kubernetes.io/component: rbac
@@ -24,10 +24,10 @@ metadata:
   name: beyla
   namespace: adhar-system
   labels:
-    helm.sh/chart: beyla-1.16.11
+    helm.sh/chart: beyla-1.16.22
     app.kubernetes.io/name: beyla
     app.kubernetes.io/instance: beyla
-    app.kubernetes.io/version: "3.32.0"
+    app.kubernetes.io/version: "3.46.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: beyla
     app.kubernetes.io/component: config
@@ -63,10 +63,10 @@ kind: ClusterRole
 metadata:
   name: beyla
   labels:
-    helm.sh/chart: beyla-1.16.11
+    helm.sh/chart: beyla-1.16.22
     app.kubernetes.io/name: beyla
     app.kubernetes.io/instance: beyla
-    app.kubernetes.io/version: "3.32.0"
+    app.kubernetes.io/version: "3.46.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: beyla
     app.kubernetes.io/component: rbac
@@ -84,10 +84,10 @@ kind: ClusterRoleBinding
 metadata:
   name: beyla
   labels:
-    helm.sh/chart: beyla-1.16.11
+    helm.sh/chart: beyla-1.16.22
     app.kubernetes.io/name: beyla
     app.kubernetes.io/instance: beyla
-    app.kubernetes.io/version: "3.32.0"
+    app.kubernetes.io/version: "3.46.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: beyla
     app.kubernetes.io/component: rbac
@@ -107,10 +107,10 @@ metadata:
   name: beyla
   namespace: adhar-system
   labels:
-    helm.sh/chart: beyla-1.16.11
+    helm.sh/chart: beyla-1.16.22
     app.kubernetes.io/name: beyla
     app.kubernetes.io/instance: beyla
-    app.kubernetes.io/version: "3.32.0"
+    app.kubernetes.io/version: "3.46.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: beyla
     app.kubernetes.io/component: workload
@@ -125,12 +125,12 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: bccb23c8eab030cc21a930a44d30000e84ad56316293b0e180229ac8834e0164
+        checksum/config: 617a1c955741f00dd82cd36d70fe1793ba72cbb2ae3aa14768be838e1b7f138d
       labels:
-        helm.sh/chart: beyla-1.16.11
+        helm.sh/chart: beyla-1.16.22
         app.kubernetes.io/name: beyla
         app.kubernetes.io/instance: beyla
-        app.kubernetes.io/version: "3.32.0"
+        app.kubernetes.io/version: "3.46.0"
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: beyla
         app.kubernetes.io/component: workload
@@ -141,7 +141,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: beyla
-          image: docker.io/grafana/beyla:3.32.0
+          image: docker.io/grafana/beyla:3.46.0
           imagePullPolicy: IfNotPresent
           securityContext:
             privileged: true

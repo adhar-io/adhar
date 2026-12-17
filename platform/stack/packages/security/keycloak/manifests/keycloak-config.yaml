@@ -1809,7 +1809,7 @@ spec:
           # alpine/k8s ships bash+curl+jq+kubectl preinstalled: the previous
           # ubuntu:22.04 spent minutes on apt update/install + kubectl download
           # on EVERY keycloak sync, dominating platform provisioning time.
-          image: docker.io/alpine/k8s:1.31.0
+          image: docker.io/alpine/k8s:1.37.4
           volumeMounts:
             - name: keycloak-config
               readOnly: true
@@ -1882,7 +1882,7 @@ spec:
                 optional: true
           containers:
             - name: kubectl
-              image: docker.io/alpine/k8s:1.31.0
+              image: docker.io/alpine/k8s:1.37.4
               volumeMounts:
                 - name: keycloak-config
                   readOnly: true

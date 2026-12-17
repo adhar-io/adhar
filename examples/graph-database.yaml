@@ -27,7 +27,7 @@ spec:
     engine: neo4j
     # Pinned to the 5.x LTS. A major upgrade rewrites the store format and does
     # not roll back, so this is not a field to leave floating.
-    version: "5.26.4"
+    version: "5.26.35"
     storageSize: 20Gi
     logStorageSize: 2Gi
     # Empty means the cluster default, which here is node-local: the graph does

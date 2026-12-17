@@ -20,7 +20,7 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/component: operator-webhook
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 # The data is populated at install time.
 
@@ -46,7 +46,7 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/component: operator-webhook
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 spec:
   selector:
@@ -59,7 +59,7 @@ spec:
         app: operator-webhook
         role: operator-webhook
         app.kubernetes.io/component: operator-webhook
-        app.kubernetes.io/version: "1.23.1"
+        app.kubernetes.io/version: "1.24.2"
         app.kubernetes.io/name: knative-operator
         sidecar.istio.io/inject: "false"
     spec:
@@ -79,7 +79,7 @@ spec:
         - name: operator-webhook
           # This is the Go import path for the binary that is containerized
           # and substituted here.
-          image: gcr.io/knative-releases/knative.dev/operator/cmd/webhook@sha256:4b88bee02a5d97e4f0993707020ba6e2f24f4ccd762a308ccf774cfc9834c6b1
+          image: gcr.io/knative-releases/knative.dev/operator/cmd/webhook@sha256:75aca957def3d58dcebb7b903a4b7f306022be2fac2adc5a560a77c40fa07ecd
           resources:
             requests:
               cpu: 100m
@@ -169,7 +169,7 @@ metadata:
   labels:
     role: operator-webhook
     app.kubernetes.io/component: operator-webhook
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
   name: operator-webhook
   namespace: adhar-system
@@ -1870,6 +1870,57 @@ spec:
                       description: Labels overrides labels for the namespace and its template.
                       type: object
                   type: object
+                patches:
+                  description: Patches customize generated resources after all built-in transformations have been applied.
+                  items:
+                    description: ResourcePatch customizes one generated Kubernetes resource.
+                    properties:
+                      patch:
+                        description: Patch defines the patch type and content to apply.
+                        properties:
+                          content:
+                            description: Content is a JSON or YAML patch document.
+                            minLength: 1
+                            type: string
+                          type:
+                            description: 'Type is the patch type: "json", "merge", or "strategic".'
+                            enum:
+                              - json
+                              - merge
+                              - strategic
+                            type: string
+                        required:
+                          - content
+                          - type
+                        type: object
+                      target:
+                        description: Target identifies exactly one generated resource to patch.
+                        properties:
+                          apiVersion:
+                            description: APIVersion is the API version of the target resource, for example "apps/v1".
+                            minLength: 1
+                            type: string
+                          kind:
+                            description: Kind is the Kubernetes kind of the target resource, for example "Deployment".
+                            minLength: 1
+                            type: string
+                          name:
+                            description: Name is the name of the target resource, for example "activator".
+                            minLength: 1
+                            type: string
+                          namespace:
+                            description: Namespace optionally disambiguates resources with the same API version, kind, and name.
+                            type: string
+                        required:
+                          - apiVersion
+                          - kind
+                          - name
+                        type: object
+                    required:
+                      - patch
+                      - target
+                    type: object
+                  type: array
                 podDisruptionBudgets:
                   description: PodDisruptionBudgetOverride overrides PodDisruptionBudget configurations via minAvailable.
                   items:
@@ -5800,6 +5851,57 @@ spec:
                       description: Labels overrides labels for the namespace and its template.
                       type: object
                   type: object
+                patches:
+                  description: Patches customize generated resources after all built-in transformations have been applied.
+                  items:
+                    description: ResourcePatch customizes one generated Kubernetes resource.
+                    properties:
+                      patch:
+                        description: Patch defines the patch type and content to apply.
+                        properties:
+                          content:
+                            description: Content is a JSON or YAML patch document.
+                            minLength: 1
+                            type: string
+                          type:
+                            description: 'Type is the patch type: "json", "merge", or "strategic".'
+                            enum:
+                              - json
+                              - merge
+                              - strategic
+                            type: string
+                        required:
+                          - content
+                          - type
+                        type: object
+                      target:
+                        description: Target identifies exactly one generated resource to patch.
+                        properties:
+                          apiVersion:
+                            description: APIVersion is the API version of the target resource, for example "apps/v1".
+                            minLength: 1
+                            type: string
+                          kind:
+                            description: Kind is the Kubernetes kind of the target resource, for example "Deployment".
+                            minLength: 1
+                            type: string
+                          name:
+                            description: Name is the name of the target resource, for example "activator".
+                            minLength: 1
+                            type: string
+                          namespace:
+                            description: Namespace optionally disambiguates resources with the same API version, kind, and name.
+                            type: string
+                        required:
+                          - apiVersion
+                          - kind
+                          - name
+                        type: object
+                    required:
+                      - patch
+                      - target
+                    type: object
+                  type: array
                 podDisruptionBudgets:
                   description: PodDisruptionBudgetOverride overrides PodDisruptionBudget configurations via minAvailable.
                   items:
@@ -6020,6 +6122,10 @@ spec:
                       description: SecurityGuardConfiguration specifies options for the security guard component.
                       properties:
                         enabled:
+                          description: |-
+                            Enabled controls whether Security Guard is installed.
+                            Deprecated: Security Guard will no longer be supported in Knative Operator v1.25.
+                            This field still enables Security Guard in Knative Operator version 1.24, but will have no effect after upgrading to Knative Operator version 1.25.
                           type: boolean
                       required:
                         - enabled
@@ -7685,7 +7791,7 @@ kind: ClusterRole
 metadata:
   name: knative-serving-operator-aggregated
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 aggregationRule:
   clusterRoleSelectors:
@@ -7700,7 +7806,7 @@ kind: ClusterRole
 metadata:
   name: knative-serving-operator-aggregated-stable
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 aggregationRule:
   clusterRoleSelectors:
@@ -7715,7 +7821,7 @@ kind: ClusterRole
 metadata:
   name: knative-eventing-operator-aggregated
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 aggregationRule:
   clusterRoleSelectors:
@@ -7730,7 +7836,7 @@ kind: ClusterRole
 metadata:
   name: knative-eventing-operator-aggregated-stable
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 aggregationRule:
   clusterRoleSelectors:
@@ -7760,7 +7866,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: knative-serving-operator
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 rules:
   - apiGroups:
@@ -8023,7 +8129,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: knative-eventing-operator
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 rules:
   - apiGroups:
@@ -8437,7 +8543,7 @@ metadata:
   name: knative-operator
   namespace: adhar-system
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 
 ---
@@ -8461,7 +8567,7 @@ kind: ClusterRoleBinding
 metadata:
   name: knative-serving-operator
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -8478,7 +8584,7 @@ kind: ClusterRoleBinding
 metadata:
   name: knative-eventing-operator
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -8510,7 +8616,7 @@ metadata:
   namespace: adhar-system
   name: knative-operator-webhook
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 rules:
   # For manipulating certs into secrets.
@@ -8531,7 +8637,7 @@ kind: ClusterRole
 metadata:
   name: knative-operator-webhook
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 rules:
   # For watching logging configuration and getting certs.
@@ -8622,7 +8728,7 @@ metadata:
   name: operator-webhook
   namespace: adhar-system
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 
 ---
@@ -8646,7 +8752,7 @@ metadata:
   namespace: adhar-system
   name: operator-webhook
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 subjects:
   - kind: ServiceAccount
@@ -8662,7 +8768,7 @@ kind: ClusterRoleBinding
 metadata:
   name: operator-webhook
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -8693,7 +8799,7 @@ kind: ClusterRoleBinding
 metadata:
   name: knative-serving-operator-aggregated
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -8709,7 +8815,7 @@ kind: ClusterRoleBinding
 metadata:
   name: knative-serving-operator-aggregated-stable
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -8725,7 +8831,7 @@ kind: ClusterRoleBinding
 metadata:
   name: knative-eventing-operator-aggregated
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -8741,7 +8847,7 @@ kind: ClusterRoleBinding
 metadata:
   name: knative-eventing-operator-aggregated-stable
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -8773,7 +8879,7 @@ metadata:
   name: knative-operator-config-logging
   namespace: adhar-system
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 data:
   _example: |
@@ -8836,7 +8942,7 @@ metadata:
   name: knative-operator-config-observability
   namespace: adhar-system
   labels:
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
     app.kubernetes.io/name: knative-operator
 data:
   _example: |
@@ -8911,7 +9017,7 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: knative-operator
-    app.kubernetes.io/version: "1.23.1"
+    app.kubernetes.io/version: "1.24.2"
 spec:
   replicas: 1
   selector:
@@ -8922,14 +9028,14 @@ spec:
       labels:
         name: knative-operator
         app.kubernetes.io/name: knative-operator
-        app.kubernetes.io/version: "1.23.1"
+        app.kubernetes.io/version: "1.24.2"
         sidecar.istio.io/inject: "false"
     spec:
       serviceAccountName: knative-operator
       enableServiceLinks: false
       containers:
         - name: knative-operator
-          image: gcr.io/knative-releases/knative.dev/operator/cmd/operator@sha256:2ebbd50df4792fef5c10c067779e2e99545722c2a04fd034747258b57f415c44
+          image: gcr.io/knative-releases/knative.dev/operator/cmd/operator@sha256:1469ba5027d5a070ce1f346dd733728fd9e889186d5e8a1f1bc1ad8b46c8d83b
           resources:
             requests:
               cpu: 100m

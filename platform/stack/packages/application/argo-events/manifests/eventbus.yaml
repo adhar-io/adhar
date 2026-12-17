@@ -5,7 +5,7 @@
 # KAFKA ON adhar-kafka, NOT JETSTREAM. The platform already runs a Kafka cluster
 # with authentication, retention and monitoring; a JetStream bus would be a
 # second broker (three StatefulSet pods, their volumes and their own
-# credentials) holding the same kind of data. Argo Events v1.9.11 speaks
+# credentials) holding the same kind of data. Argo Events v1.9.13 speaks
 # SCRAM-SHA-512 on both the bus and its Kafka EventSource
 # (pkg/apis/events/v1alpha1/sasl.go, pkg/eventbus/kafka/base/kafka.go), and the
 # cluster's `scram` listener (9094) is exactly that.

@@ -1,7 +1,7 @@
 # Alerts and recording rules for Dapr: the control plane, the sidecars every
 # Dapr app runs, and dapr-state (manifests/state-store.yaml).
 #
-# Metric names are Dapr 1.18.3's, read from its source (pkg/diagnostics,
+# Metric names are Dapr 1.19.3's, read from its source (pkg/diagnostics,
 # pkg/{scheduler,placement,sentry,injector}/monitoring). daprd exports through
 # OpenCensus: a counter keeps the view's own name with no `_total` added
 # (dapr_http_server_request_count, dapr_component_pubsub_ingress_count), and

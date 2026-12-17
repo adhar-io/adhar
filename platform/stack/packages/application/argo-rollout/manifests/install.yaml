@@ -9,10 +9,10 @@ metadata:
   namespace: "adhar-system"
   labels:
     app.kubernetes.io/component: rollouts-controller
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 ---
@@ -24,10 +24,10 @@ metadata:
   namespace: "adhar-system"
   labels:
     app.kubernetes.io/component: rollouts-dashboard
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 ---
@@ -39,10 +39,10 @@ metadata:
   namespace: "adhar-system"
   labels:
     app.kubernetes.io/component: rollouts-controller
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 data:
@@ -55,10 +55,10 @@ metadata:
   namespace: "adhar-system"
   labels:
     app.kubernetes.io/component: rollouts-controller
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 data:
@@ -126,6 +126,8 @@ spec:
                                 type: string
                               name:
                                 type: string
+                              sharedSecret:
+                                type: boolean
                             required:
                               - key
                               - name
@@ -3476,6 +3478,8 @@ spec:
                             type: object
                           newRelic:
                             properties:
+                              accountId:
+                                type: string
                               profile:
                                 type: string
                               query:
@@ -3495,6 +3499,20 @@ spec:
                                 type: string
                               authentication:
                                 properties:
+                                  basicAuth:
+                                    properties:
+                                      password:
+                                        type: string
+                                      username:
+                                        type: string
+                                    type: object
+                                  google:
+                                    properties:
+                                      scopes:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
                                   oauth2:
                                     properties:
                                       clientId:
@@ -3567,6 +3585,20 @@ spec:
                             properties:
                               authentication:
                                 properties:
+                                  basicAuth:
+                                    properties:
+                                      password:
+                                        type: string
+                                      username:
+                                        type: string
+                                    type: object
+                                  google:
+                                    properties:
+                                      scopes:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
                                   oauth2:
                                     properties:
                                       clientId:
@@ -3831,6 +3863,8 @@ spec:
                                 type: string
                               name:
                                 type: string
+                              sharedSecret:
+                                type: boolean
                             required:
                               - key
                               - name
@@ -7181,6 +7215,8 @@ spec:
                             type: object
                           newRelic:
                             properties:
+                              accountId:
+                                type: string
                               profile:
                                 type: string
                               query:
@@ -7200,6 +7236,20 @@ spec:
                                 type: string
                               authentication:
                                 properties:
+                                  basicAuth:
+                                    properties:
+                                      password:
+                                        type: string
+                                      username:
+                                        type: string
+                                    type: object
+                                  google:
+                                    properties:
+                                      scopes:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
                                   oauth2:
                                     properties:
                                       clientId:
@@ -7272,6 +7322,20 @@ spec:
                             properties:
                               authentication:
                                 properties:
+                                  basicAuth:
+                                    properties:
+                                      password:
+                                        type: string
+                                      username:
+                                        type: string
+                                    type: object
+                                  google:
+                                    properties:
+                                      scopes:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
                                   oauth2:
                                     properties:
                                       clientId:
@@ -7411,6 +7475,8 @@ spec:
                                 type: string
                               name:
                                 type: string
+                              sharedSecret:
+                                type: boolean
                             required:
                               - key
                               - name
@@ -10761,6 +10827,8 @@ spec:
                             type: object
                           newRelic:
                             properties:
+                              accountId:
+                                type: string
                               profile:
                                 type: string
                               query:
@@ -10780,6 +10848,20 @@ spec:
                                 type: string
                               authentication:
                                 properties:
+                                  basicAuth:
+                                    properties:
+                                      password:
+                                        type: string
+                                      username:
+                                        type: string
+                                    type: object
+                                  google:
+                                    properties:
+                                      scopes:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
                                   oauth2:
                                     properties:
                                       clientId:
@@ -10852,6 +10934,20 @@ spec:
                             properties:
                               authentication:
                                 properties:
+                                  basicAuth:
+                                    properties:
+                                      password:
+                                        type: string
+                                      username:
+                                        type: string
+                                    type: object
+                                  google:
+                                    properties:
+                                      scopes:
+                                        items:
+                                          type: string
+                                        type: array
+                                    type: object
                                   oauth2:
                                     properties:
                                       clientId:
@@ -10997,6 +11093,8 @@ spec:
                                       type: string
                                     name:
                                       type: string
+                                    sharedSecret:
+                                      type: boolean
                                   required:
                                     - key
                                     - name
@@ -18401,6 +18499,23 @@ spec:
                 currentStepIndex:
                   format: int32
                   type: integer
+                duration:
+                  properties:
+                    completionStatus:
+                      type: string
+                    finishedAt:
+                      format: date-time
+                      type: string
+                    manualPauseStartedAt:
+                      format: date-time
+                      type: string
+                    rolloutStartedAt:
+                      format: date-time
+                      type: string
+                    totalManualPauseDurationSeconds:
+                      format: int64
+                      type: integer
+                  type: object
                 message:
                   type: string
                 observedGeneration:
@@ -18461,10 +18576,10 @@ metadata:
   labels:
     rbac.authorization.k8s.io/aggregate-to-view: "true"
     app.kubernetes.io/component: rollouts-controller
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 rules:
@@ -18490,10 +18605,10 @@ metadata:
   labels:
     rbac.authorization.k8s.io/aggregate-to-edit: "true"
     app.kubernetes.io/component: rollouts-controller
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 rules:
@@ -18525,10 +18640,10 @@ metadata:
   labels:
     rbac.authorization.k8s.io/aggregate-to-admin: "true"
     app.kubernetes.io/component: rollouts-controller
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 rules:
@@ -18559,10 +18674,10 @@ metadata:
   name: argo-rollouts
   labels:
     app.kubernetes.io/component: rollouts-controller
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 rules:
@@ -18756,7 +18871,9 @@ rules:
     - update
     - list
     - delete
-  # Endpoints and TargetGroupBindings needed for ALB target group verification when using AWS Load Balancer Controller
+  # Endpoints and TargetGroupBindings needed for ALB target group verification.
+  # elbv2.k8s.aws: AWS Load Balancer Controller on standard EKS.
+  # eks.amazonaws.com: TargetGroupBinding resources created by EKS Auto Mode ALB.
   - apiGroups:
     - ""
     resources:
@@ -18765,6 +18882,13 @@ rules:
     - get
   - apiGroups:
     - elbv2.k8s.aws
+    resources:
+    - targetgroupbindings
+    verbs:
+    - list
+    - get
+  - apiGroups:
+    - eks.amazonaws.com
     resources:
     - targetgroupbindings
     verbs:
@@ -18810,6 +18934,8 @@ rules:
     - watch
     - get
     - update
+    - create
+    - delete
     # Access needed when using the Contour provider
   - apiGroups:
     - projectcontour.io
@@ -18849,10 +18975,10 @@ metadata:
   name: argo-rollouts-dashboard
   labels:
     app.kubernetes.io/component: rollouts-dashboard
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 rules:
@@ -18936,10 +19062,10 @@ metadata:
   name: argo-rollouts
   labels:
     app.kubernetes.io/component: rollouts-controller
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 roleRef:
@@ -18958,10 +19084,10 @@ metadata:
   name: argo-rollouts-dashboard
   labels:
     app.kubernetes.io/component: rollouts-dashboard
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 roleRef:
@@ -18981,10 +19107,10 @@ metadata:
   namespace: "adhar-system"
   labels:
     app.kubernetes.io/component: rollouts-dashboard
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
   annotations:
@@ -19008,10 +19134,10 @@ metadata:
   namespace: "adhar-system"
   labels:
     app.kubernetes.io/component: rollouts-controller
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 spec:
@@ -19022,14 +19148,12 @@ spec:
       app.kubernetes.io/instance: argo-rollouts
   strategy:
     type: RollingUpdate
-  # One replica: the platform runs one copy of every component by default and
-  # scales where a cluster asks for HA (enableHAMode), not by shipping three.
   replicas: 1
   revisionHistoryLimit: 10
   template:
     metadata:
       annotations:
-        checksum/cm: 6d41979c3a59f5613884d3f289b05a8845b1a964343c305784c922ff0dd47214
+        checksum/cm: 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
       labels:
         app.kubernetes.io/name: argo-rollouts
         app.kubernetes.io/instance: argo-rollouts
@@ -19037,14 +19161,13 @@ spec:
     spec:
       serviceAccountName: argo-rollouts
       containers:
-      - image: "quay.io/argoproj/argo-rollouts:v1.10.0"
+      - image: "quay.io/argoproj/argo-rollouts:v1.11.0"
         args:
         - --healthzPort=8080
         - --metricsPort=8090
         - "--loglevel=info"
         - "--logformat=text"
         - "--kloglevel=0"
-        - --leader-elect
         imagePullPolicy: IfNotPresent
         name: argo-rollouts
         ports:
@@ -19093,10 +19216,10 @@ metadata:
   namespace: "adhar-system"
   labels:
     app.kubernetes.io/component: rollouts-dashboard
-    helm.sh/chart: argo-rollouts-2.43.0
+    helm.sh/chart: argo-rollouts-2.44.1
     app.kubernetes.io/name: argo-rollouts
     app.kubernetes.io/instance: argo-rollouts
-    app.kubernetes.io/version: "v1.10.0"
+    app.kubernetes.io/version: "v1.11.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: argo-rollouts
 spec:
@@ -19118,18 +19241,25 @@ spec:
     spec:
       serviceAccountName: argo-rollouts-dashboard
       containers:
-      - image: "quay.io/argoproj/kubectl-argo-rollouts:v1.10.0"
+      - image: "quay.io/argoproj/kubectl-argo-rollouts:v1.11.0"
         imagePullPolicy: IfNotPresent
         args:
         - dashboard
         - "--loglevel=info"
         - "--kloglevel=0"
+        - "--address=0.0.0.0"
         name: argo-rollouts-dashboard
         ports:
         - containerPort: 3100
           name: dashboard
         securityContext:
-          {}
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          seccompProfile:
+            type: RuntimeDefault
         resources:
           {}
       securityContext:

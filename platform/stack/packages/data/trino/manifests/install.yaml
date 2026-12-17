@@ -8,12 +8,28 @@ metadata:
   name: trino-access-control-volume-coordinator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     app.kubernetes.io/component: coordinator
+data:
+  rules.json: "{\n  \"catalogs\": [\n    {\"user\": \"metabase\", \"catalog\": \".*\", \"allow\": \"read-only\"},\n    {\"catalog\": \".*\", \"allow\": \"all\"}\n  ]\n}"
+---
+# Source: trino/templates/configmap-access-control-worker.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trino-access-control-volume-worker
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/instance: trino
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
+    app.kubernetes.io/component: worker
 data:
   rules.json: "{\n  \"catalogs\": [\n    {\"user\": \"metabase\", \"catalog\": \".*\", \"allow\": \"read-only\"},\n    {\"catalog\": \".*\", \"allow\": \"all\"}\n  ]\n}"
 ---
@@ -24,11 +40,11 @@ metadata:
   name: trino-catalog
   namespace: adhar-system
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     app.kubernetes.io/component: catalogs
 data:
   iceberg.properties: |
@@ -61,17 +77,18 @@ metadata:
   name: trino-coordinator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     app.kubernetes.io/component: coordinator
 data:
   node.properties: |
     node.environment=production
     node.data-dir=/data/trino
     plugin.dir=/usr/lib/trino/plugin
+    node.id=${ENV:HOSTNAME}
 
   jvm.config: |
     -server
@@ -121,11 +138,11 @@ metadata:
   name: trino-schemas-volume-coordinator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     app.kubernetes.io/component: coordinator
 data:
 ---
@@ -136,17 +153,18 @@ metadata:
   name: trino-worker
   namespace: adhar-system
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     app.kubernetes.io/component: worker
 data:
   node.properties: |
     node.environment=production
     node.data-dir=/data/trino
     plugin.dir=/usr/lib/trino/plugin
+    node.id=${ENV:HOSTNAME}
 
   jvm.config: |
     -server
@@ -176,6 +194,10 @@ data:
     query.max-memory=4GB
     query.max-memory-per-node=1GB
     discovery.uri=http://trino:8080
+  access-control.properties: |
+    access-control.name=file
+    security.refresh-period=60s
+    security.config-file=/etc/trino/access-control/rules.json
 
   log.properties: |
     io.trino=INFO
@@ -187,11 +209,11 @@ metadata:
   name: trino-schemas-volume-worker
   namespace: adhar-system
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     app.kubernetes.io/component: worker
 data:
 ---
@@ -202,11 +224,11 @@ metadata:
   name: trino
   namespace: adhar-system
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     app.kubernetes.io/component: coordinator
   annotations:
     {}
@@ -229,11 +251,11 @@ metadata:
   name: trino-worker
   namespace: adhar-system
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     app.kubernetes.io/component: worker
   annotations:
     {}
@@ -256,12 +278,12 @@ metadata:
   name: trino-coordinator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
-    app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
-    app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: coordinator
+    app.kubernetes.io/instance: trino
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     trino.io/network-policy-protection: disabled
   annotations:
     {}
@@ -277,16 +299,15 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/catalog-config: 03591c7a519ba131f59c34349ac071649a610510e8ceaa96dd8cd858d705cfb5
-        checksum/coordinator-config: 399275c5fd30e39533a9b8e94bbd0e09f7ed3fc09c798511d3f4b1541e43125c
-
+        checksum/catalog-config: b0ba248e78e90f062d3ff749cc7e70282eb101e41f7efb955c54676fd4f5ff83
+        checksum/coordinator-config: d79e02d1876d7844a8461ecce7ab013241c43241db58b568442c4a4a45a09b53
       labels:
-        helm.sh/chart: trino-1.42.2
-        app.kubernetes.io/name: trino
-        app.kubernetes.io/instance: trino
-        app.kubernetes.io/version: "480"
-        app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/component: coordinator
+        app.kubernetes.io/instance: trino
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: trino
+        app.kubernetes.io/version: "484"
+        helm.sh/chart: trino-1.45.0
         trino.io/network-policy-protection: disabled
     spec:
       serviceAccountName: default
@@ -309,7 +330,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: trino-coordinator
-          image: trinodb/trino:480
+          image: trinodb/trino:484
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -373,12 +394,12 @@ metadata:
   name: trino-worker
   namespace: adhar-system
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
-    app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
-    app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: worker
+    app.kubernetes.io/instance: trino
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     trino.io/network-policy-protection: disabled
   annotations:
     {}
@@ -394,15 +415,15 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/catalog-config: 03591c7a519ba131f59c34349ac071649a610510e8ceaa96dd8cd858d705cfb5
-        checksum/worker-config: a505ee15c7e17b59e36ce690fc96a56ec74ae9f95927742564806ddb5aee1eda
+        checksum/catalog-config: b0ba248e78e90f062d3ff749cc7e70282eb101e41f7efb955c54676fd4f5ff83
+        checksum/worker-config: b52914f2b10e6488ae93ae64536db6c9b0a9d951ce3731ac508e81fbf39c1757
       labels:
-        helm.sh/chart: trino-1.42.2
-        app.kubernetes.io/name: trino
-        app.kubernetes.io/instance: trino
-        app.kubernetes.io/version: "480"
-        app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/component: worker
+        app.kubernetes.io/instance: trino
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: trino
+        app.kubernetes.io/version: "484"
+        helm.sh/chart: trino-1.45.0
         trino.io/network-policy-protection: disabled
     spec:
       serviceAccountName: default
@@ -419,10 +440,13 @@ spec:
         - name: schemas-volume
           configMap:
             name: trino-schemas-volume-worker
+        - name: access-control-volume
+          configMap:
+            name: trino-access-control-volume-worker
       terminationGracePeriodSeconds: 30
       containers:
         - name: trino-worker
-          image: trinodb/trino:480
+          image: trinodb/trino:484
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -441,6 +465,8 @@ spec:
               name: catalog-volume
             - mountPath: /etc/trino/schemas
               name: schemas-volume
+            - mountPath: /etc/trino/access-control
+              name: access-control-volume
           ports:
             - name: http
               containerPort: 8080
@@ -482,11 +508,11 @@ kind: Pod
 metadata:
   name: trino-test-connection
   labels:
-    helm.sh/chart: trino-1.42.2
-    app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "480"
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/version: "484"
+    helm.sh/chart: trino-1.45.0
     app.kubernetes.io/component: test
     test: connection
   annotations:
@@ -494,7 +520,7 @@ metadata:
 spec:
   containers:
     - name: cli
-      image: trinodb/trino:480
+      image: trinodb/trino:484
       command: ['trino']
       args:
       - trino://trino:8080

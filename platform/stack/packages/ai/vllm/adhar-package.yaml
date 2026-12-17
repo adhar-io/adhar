@@ -6,9 +6,9 @@ kind: AdharPackage
 name: vllm
 category: ai
 # Tracks the upstream vLLM release the manifests pin (vllm/vllm-openai-cpu and
-# vllm/vllm-openai are both tagged v0.29.0), since this package renders no chart.
-version: "0.29.0"
-appVersion: v0.29.0
+# vllm/vllm-openai are both tagged v0.35.0), since this package renders no chart.
+version: "0.35.0"
+appVersion: v0.35.0
 description: Self-hosted, OpenAI-compatible LLM inference with vLLM — a GPU profile for real serving and a CPU profile for local development.
 maintainer:
   name: Adhar Platform Team

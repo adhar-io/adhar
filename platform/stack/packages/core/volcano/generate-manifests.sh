@@ -15,9 +15,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="1.16.0"
+CHART_VERSION="1.16.1"
 CHART_URL="https://github.com/volcano-sh/helm-charts/releases/download/volcano-${CHART_VERSION}/volcano-${CHART_VERSION}.tgz"
-CHART_SHA256="7f559fc8277e5023ae78b00a1b158b89eedf85afd27730f13511d1bb3527422d"
+CHART_SHA256="cb69a888613000bcc41c7a55883a2b0fc696fe6dd2ae646cbe5a0ae7794e42e7"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT

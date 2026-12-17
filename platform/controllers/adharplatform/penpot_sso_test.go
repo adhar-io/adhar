@@ -28,7 +28,7 @@ import (
 const (
 	penpotKeycloakInCluster = "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/"
 	penpotKeycloakPublic    = "https://keycloak.adhar.localtest.me:8443/realms/adhar/protocol/openid-connect/"
-	// The Penpot chart's published default PENPOT_SECRET_KEY (chart 1.9.0 values.yaml).
+	// The Penpot chart's published default PENPOT_SECRET_KEY (chart 1.9.0 through 1.17.0 values.yaml).
 	penpotChartDefaultSecretKey = "kmZ96pAxhTgk3HZvvBkPeVTspGBneKVLEpO_3ecORs_gwACENZ77z05zCe7skvPsQ3jI3QgkULQOWCuLjmjQsg"
 )
 

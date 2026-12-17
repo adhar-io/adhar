@@ -21,12 +21,13 @@ router:
     failureMode: FailOpen
   proxy:
     proxyType: agentgateway
-    # The chart's preset tags the sidecar with the CHART version
-    # (cr.agentgateway.dev/agentgateway:v0.10.0), which is not a published
-    # agentgateway image — ImagePullBackOff on the 2026-09-15 DO bring-up. Pin
+    # The chart's preset image is not a released agentgateway: v0.10.0 tagged
+    # it with the CHART version (cr.agentgateway.dev/agentgateway:v0.10.0, no
+    # such image — ImagePullBackOff on the 2026-09-15 DO bring-up), and v1.x
+    # points it at the moving `latest-dev` development build. Pin
     # the same agentgateway release the platform's data plane runs
-    # (ai/agentgateway: cr.agentgateway.dev/controller:v1.5.0).
-    image: cr.agentgateway.dev/agentgateway:v1.5.0
+    # (ai/agentgateway: cr.agentgateway.dev/controller:v1.8.1).
+    image: cr.agentgateway.dev/agentgateway:v1.8.1
     args: ["-f", "/config/config.yaml"]
     resources:
       requests: {cpu: 100m, memory: 256Mi}

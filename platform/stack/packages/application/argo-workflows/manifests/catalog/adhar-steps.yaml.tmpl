@@ -52,7 +52,7 @@ spec:
     # way, and the steps it guards say so —
     #   when: "{{`{{tasks.approve.outputs.parameters.decision}}`}} == approve"
     # When `timeout` passes with no decision, Argo resumes the node with each
-    # output's default (v4.1.6 executeSuspend → OverrideOutputParametersWithDefault),
+    # output's default (v4.1.7 executeSuspend → OverrideOutputParametersWithDefault),
     # so an unanswered approval is a REJECTION. An empty timeout waits until the
     # workflow's own deadline (6 h by default) fails the run.
     - name: approval

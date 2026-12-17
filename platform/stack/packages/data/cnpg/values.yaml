@@ -27,3 +27,16 @@ resources:
     memory: 200Mi
   limits:
     memory: 400Mi
+
+# The default operand for a Cluster that names no image. CNPG 1.30.3 and 1.31.0
+# moved this default to PostgreSQL 19.0 (`19.0-system-trixie`), a new MAJOR, so
+# without this pin a fresh cluster's databases would come up on PostgreSQL 19
+# while every existing one (stamped by the defaulting webhook) stays on 18 —
+# two majors on one platform, and the apps on top of them certified against 18.
+# The Database composition emits `imageName` only when it is pinned explicitly
+# (CLAUDE.md), so THIS is what every platform database gets. Moving to 19 is a
+# planned migration (pg_upgrade via `spec.imageName`), not an operator bump.
+# Kept at the default 1.30.2 shipped, so the operator bump changes nothing here.
+config:
+  data:
+    POSTGRES_IMAGE_NAME: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie

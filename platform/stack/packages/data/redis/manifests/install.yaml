@@ -2263,6 +2263,8 @@ spec:
                     description: |-
                       MaxMemoryPercentOfLimit is the percentage of the Redis container memory limit to be used as maxmemory.
                       When set with a memory limit, the operator also exports the computed value via the REDIS_MAX_MEMORY environment variable.
+                      This feature requires the GenerateConfigInInitContainer feature gate to be enabled on the operator;
+                      without it the REDIS_MAX_MEMORY value is exported but never applied to the Redis configuration.
                     maximum: 100
                     minimum: 1
                     type: integer
@@ -5626,6 +5628,12 @@ spec:
                 type: integer
               clusterVersion:
                 default: v7
+                description: |-
+                  ClusterVersion is the major version of the Redis image in use, written as
+                  `v6`, `v7`, `v8` and so on. It must match the major version of the image
+                  configured for the cluster: Redis 7+ features such as hostname based
+                  cluster announcements and CLUSTER ADDSLOTSRANGE are enabled for `v7` and
+                  every later major version, and disabled for `v6` and older.
                 type: string
               env:
                 items:
@@ -6526,6 +6534,8 @@ spec:
                     description: |-
                       MaxMemoryPercentOfLimit is the percentage of the Redis container memory limit to be used as maxmemory.
                       When set with a memory limit, the operator also exports the computed value via the REDIS_MAX_MEMORY environment variable.
+                      This feature requires the GenerateConfigInInitContainer feature gate to be enabled on the operator;
+                      without it the REDIS_MAX_MEMORY value is exported but never applied to the Redis configuration.
                     maximum: 100
                     minimum: 1
                     type: integer
@@ -8114,6 +8124,8 @@ spec:
                         description: |-
                           MaxMemoryPercentOfLimit is the percentage of the Redis container memory limit to be used as maxmemory.
                           When set with a memory limit, the operator also exports the computed value via the REDIS_MAX_MEMORY environment variable.
+                          This feature requires the GenerateConfigInInitContainer feature gate to be enabled on the operator;
+                          without it the REDIS_MAX_MEMORY value is exported but never applied to the Redis configuration.
                         maximum: 100
                         minimum: 1
                         type: integer
@@ -9794,6 +9806,8 @@ spec:
                         description: |-
                           MaxMemoryPercentOfLimit is the percentage of the Redis container memory limit to be used as maxmemory.
                           When set with a memory limit, the operator also exports the computed value via the REDIS_MAX_MEMORY environment variable.
+                          This feature requires the GenerateConfigInInitContainer feature gate to be enabled on the operator;
+                          without it the REDIS_MAX_MEMORY value is exported but never applied to the Redis configuration.
                         maximum: 100
                         minimum: 1
                         type: integer
@@ -15581,6 +15595,8 @@ spec:
                     description: |-
                       MaxMemoryPercentOfLimit is the percentage of the Redis container memory limit to be used as maxmemory.
                       When set with a memory limit, the operator also exports the computed value via the REDIS_MAX_MEMORY environment variable.
+                      This feature requires the GenerateConfigInInitContainer feature gate to be enabled on the operator;
+                      without it the REDIS_MAX_MEMORY value is exported but never applied to the Redis configuration.
                     maximum: 100
                     minimum: 1
                     type: integer
@@ -17044,6 +17060,20 @@ spec:
                   parallelSyncs:
                     default: "1"
                     type: string
+                  pdb:
+                    description: |-
+                      PodDisruptionBudget configures a PodDisruptionBudget for the Sentinel pods.
+                      The top-level spec.pdb covers only the Redis pods.
+                    properties:
+                      enabled:
+                        type: boolean
+                      maxUnavailable:
+                        format: int32
+                        type: integer
+                      minAvailable:
+                        format: int32
+                        type: integer
+                    type: object
                   persistentVolumeClaimRetentionPolicy:
                     description: |-
                       StatefulSetPersistentVolumeClaimRetentionPolicy describes the policy used for PVCs
@@ -25843,12 +25873,75 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name : redis-operator
-    helm.sh/chart : redis-operator-0.26.1
+    helm.sh/chart : redis-operator-0.28.0
     app.kubernetes.io/managed-by : Helm
     app.kubernetes.io/instance : redis
-    app.kubernetes.io/version : 0.26.0
+    app.kubernetes.io/version : 0.28.0
     app.kubernetes.io/component: service-account
     app.kubernetes.io/part-of : redis
+---
+# Source: redis-operator/templates/aggregate-roles.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: redis-operator-view
+  labels:
+    app.kubernetes.io/name : redis-operator
+    helm.sh/chart : redis-operator-0.28.0
+    app.kubernetes.io/managed-by : Helm
+    app.kubernetes.io/instance : redis
+    app.kubernetes.io/version : 0.28.0
+    app.kubernetes.io/component: role
+    app.kubernetes.io/part-of : redis
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+- apiGroups:
+  - redis.redis.opstreelabs.in
+  resources:
+  - redis
+  - redis/status
+  - redisclusters
+  - redisclusters/status
+  - redisreplications
+  - redisreplications/status
+  - redissentinels
+  - redissentinels/status
+  verbs:
+  - get
+  - list
+  - watch
+---
+# Source: redis-operator/templates/aggregate-roles.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: redis-operator-edit
+  labels:
+    app.kubernetes.io/name : redis-operator
+    helm.sh/chart : redis-operator-0.28.0
+    app.kubernetes.io/managed-by : Helm
+    app.kubernetes.io/instance : redis
+    app.kubernetes.io/version : 0.28.0
+    app.kubernetes.io/component: role
+    app.kubernetes.io/part-of : redis
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+- apiGroups:
+  - redis.redis.opstreelabs.in
+  resources:
+  - redis
+  - redisclusters
+  - redisreplications
+  - redissentinels
+  verbs:
+  - create
+  - delete
+  - deletecollection
+  - patch
+  - update
 ---
 # Source: redis-operator/templates/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -25857,13 +25950,12 @@ metadata:
   name: redis-operator
   labels:
     app.kubernetes.io/name : redis-operator
-    helm.sh/chart : redis-operator-0.26.1
+    helm.sh/chart : redis-operator-0.28.0
     app.kubernetes.io/managed-by : Helm
     app.kubernetes.io/instance : redis
-    app.kubernetes.io/version : 0.26.0
+    app.kubernetes.io/version : 0.28.0
     app.kubernetes.io/component: role
     app.kubernetes.io/part-of : redis
-    rbac.authorization.k8s.io/aggregate-to-admin: "true"
 rules:
 - apiGroups:
   - redis.redis.opstreelabs.in
@@ -25987,10 +26079,10 @@ metadata:
   name: redis-operator
   labels:
     app.kubernetes.io/name : redis-operator
-    helm.sh/chart : redis-operator-0.26.1
+    helm.sh/chart : redis-operator-0.28.0
     app.kubernetes.io/managed-by : Helm
     app.kubernetes.io/instance : redis
-    app.kubernetes.io/version : 0.26.0
+    app.kubernetes.io/version : 0.28.0
     app.kubernetes.io/component: role-binding
     app.kubernetes.io/part-of : redis
 subjects:
@@ -26010,10 +26102,10 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: redis-operator
-    helm.sh/chart: redis-operator-0.26.1
+    helm.sh/chart: redis-operator-0.28.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/instance: redis
-    app.kubernetes.io/version: 0.26.0
+    app.kubernetes.io/version: 0.28.0
     app.kubernetes.io/component: operator
     app.kubernetes.io/part-of: redis
 spec:
@@ -26035,7 +26127,7 @@ spec:
       - name: "redis-operator"
         securityContext:
           {}
-        image: "ghcr.io/ot-container-kit/redis-operator/redis-operator:v0.26.0"
+        image: "ghcr.io/ot-container-kit/redis-operator/redis-operator:v0.28.0"
         imagePullPolicy: Always
         livenessProbe:
           httpGet:
@@ -26064,7 +26156,7 @@ spec:
           protocol: TCP
         env:
         - name: INIT_CONTAINER_IMAGE
-          value: ghcr.io/ot-container-kit/redis-operator/redis-operator:v0.26.0
+          value: ghcr.io/ot-container-kit/redis-operator/redis-operator:v0.28.0
         - name: ENABLE_WEBHOOKS
           value: "false"
         - name: SERVICE_DNS_DOMAIN
@@ -26078,3 +26170,8 @@ spec:
             memory: 500Mi
       serviceAccountName: "redis-operator"
       serviceAccount: "redis-operator"
+---
+# Source: redis-operator/templates/aggregate-roles.yaml
+# Aggregate the Redis custom resources into the builtin view, edit and admin ClusterRoles.
+# Credentials are only referenced via secretRefs (redisSecret, TLS, ACL, valueFrom), never stored in the CRs.
+# Only valid as ClusterRoles, hence cluster scope only.

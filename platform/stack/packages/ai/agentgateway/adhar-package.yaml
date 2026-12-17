@@ -5,8 +5,8 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: agentgateway
 category: ai
-version: "1.5.0"
-appVersion: v1.5.0
+version: "1.8.1"
+appVersion: v1.8.1
 description: 'AI data plane (ADR-0025): one governed endpoint for LLM completions, federated MCP tools and A2A, with JWT/RBAC, prompt guardrails, token budgets and OTel traces.'
 maintainer:
   name: Adhar Platform Team

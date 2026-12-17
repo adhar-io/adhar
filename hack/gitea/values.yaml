@@ -52,10 +52,15 @@ image:
   registry: "docker.gitea.com"
   repository: gitea
   # Overrides the image tag whose default is the chart appVersion (1.27.0 on
-  # chart 12.7.0). Pinned ahead of the chart on 2026-11-28 for the 18 security
-  # fixes of 1.27.3; no chart packages 1.27.1-1.27.3. Set back to "" once a
-  # chart whose appVersion is at least this is taken.
-  tag: "1.27.3"
+  # chart 12.7.0). Pinned ahead of the chart: upstream dropped the "1." prefix
+  # (28.0.0 is what 1.28.0 would have been; 28.1-28.4 are its maintenance
+  # releases) and the 28 series carries ~80 security fixes the 1.27 line never
+  # received. The only chart packaging 28 is 13.0.0, still a release candidate
+  # and a breaking restructure (bitnami subcharts removed), so the chart stays.
+  # Gitea migrates its database forward on start and cannot run on it again
+  # at an older version: going back means restoring a backup. Set back to ""
+  # once a chart whose appVersion is at least this is taken.
+  tag: "28.4.0"
   digest: ""
   pullPolicy: IfNotPresent
   rootless: true
@@ -445,12 +450,22 @@ gitea:
     #  RUN_MODE: dev
     # Webhooks are how the platform's CI starts: an org-level hook posts every
     # push to the Tekton EventListeners (el-app-ci / el-adhar-ci, adhar-controlplane
-    # Service names). Gitea's default ALLOWED_HOST_LIST is `external`, which
+    # Service names). Before Gitea 28 the default ALLOWED_HOST_LIST was `external`, which
     # refuses private and cluster-internal targets — every delivery failed with
     # "webhook can only call allowed HTTP servers" and no scaffolded app was
     # ever built by CI (2026-09-15 DO bring-up).
-    webhook:
-      ALLOWED_HOST_LIST: external,private,*.svc.cluster.local
+    #
+    # Gitea 28 moved the list to [security] (`[webhook] ALLOWED_HOST_LIST` is
+    # deprecated, and when set it still overrides this one) and removed the
+    # `external` preset — an entry Gitea now drops with a startup error. In
+    # EGRESS_MODE `lax` (stated so Gitea does not warn about relying on the
+    # default) public targets are always allowed, and this list only admits
+    # non-public ones: `private` covers the RFC 1918 + CGNAT ranges every
+    # ClusterIP sits in, on every port (a portless entry in lax mode). Pull
+    # mirrors and migrations are governed by [migrations], not by this.
+    security:
+      EGRESS_MODE: lax
+      ALLOWED_HOST_LIST: private,*.svc.cluster.local
     # Nothing in Gitea is visible without signing in: no anonymous browsing,
     # API reads, raw files or git clone (2026-10-21 — anonymous visitors could
     # list and read every repository). Every platform reader authenticates:

@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: external-dns
 category: application
-version: "1.21.1"
+version: "1.24.0"
 description: ExternalDNS controller that publishes Gateway and Service hostnames to the configured cloud DNS provider.
 maintainer:
   name: Adhar Platform Team

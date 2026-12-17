@@ -10,7 +10,7 @@ import (
 // they are routed by the template's namespace, so every series they read must
 // be a namespaced template's (cluster_scope="false") and never a platform
 // template in adhar-system, which the engine alerts already own. They read only
-// the two template series Argo Workflows v4.1.6 exports
+// the two template series Argo Workflows v4.1.7 exports
 // (argo_workflows_workflowtemplate_triggered_total and the
 // argo_workflows_workflowtemplate_runtime histogram); a misspelt series reads
 // as a template that never fails. And "failing" needs a floor on the run count,
@@ -58,7 +58,7 @@ func TestTemplateServiceLevelAlertsReadOnlyTeamTemplates(t *testing.T) {
 			switch {
 			case strings.HasPrefix(metric, "argo_workflows_"):
 				if !exported[metric] {
-					t.Errorf("%s reads %s, which Argo Workflows v4.1.6 does not export for templates", name, metric)
+					t.Errorf("%s reads %s, which Argo Workflows v4.1.7 does not export for templates", name, metric)
 				}
 				if !strings.Contains(sel, `cluster_scope="false"`) {
 					t.Errorf("%s reads %s without cluster_scope=\"false\": ClusterWorkflowTemplates are the platform's", name, metric)

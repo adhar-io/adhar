@@ -4,7 +4,6 @@
   "crd": "nodepools.container.gcp.m.upbound.io",
   "version": "v1beta1",
   "spec": {
-    "type": "object",
     "properties": {
       "forProvider": {
         "properties": {
@@ -383,8 +382,27 @@
                   "insecureKubeletReadonlyPortEnabled": {
                     "type": "string"
                   },
+                  "memoryManager": {
+                    "properties": {
+                      "policy": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
                   "podPidsLimit": {
                     "type": "number"
+                  },
+                  "topologyManager": {
+                    "properties": {
+                      "policy": {
+                        "type": "string"
+                      },
+                      "scope": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
                   }
                 },
                 "type": "object"
@@ -752,16 +770,22 @@
         },
         "type": "object"
       },
-      "writeConnectionSecretToRef": {
-        "properties": {
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
+      "managementPolicies": {
+        "default": [
+          "*"
         ],
-        "type": "object"
+        "items": {
+          "enum": [
+            "Observe",
+            "Create",
+            "Update",
+            "Delete",
+            "LateInitialize",
+            "*"
+          ],
+          "type": "string"
+        },
+        "type": "array"
       },
       "providerConfigRef": {
         "default": {
@@ -782,23 +806,18 @@
         ],
         "type": "object"
       },
-      "managementPolicies": {
-        "default": [
-          "*"
-        ],
-        "items": {
-          "enum": [
-            "Observe",
-            "Create",
-            "Update",
-            "Delete",
-            "LateInitialize",
-            "*"
-          ],
-          "type": "string"
+      "writeConnectionSecretToRef": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
         },
-        "type": "array"
+        "required": [
+          "name"
+        ],
+        "type": "object"
       }
-    }
+    },
+    "type": "object"
   }
 }

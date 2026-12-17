@@ -123,7 +123,7 @@ spec:
   templates:
     - name: report
       container:
-        image: docker.io/alpine/k8s:1.37.1
+        image: docker.io/alpine/k8s:1.37.4
         securityContext:
           allowPrivilegeEscalation: false
           capabilities: { drop: [ALL] }
@@ -191,7 +191,7 @@ spec:
   templates:
     - name: report
       container:
-        image: docker.io/alpine/k8s:1.37.1
+        image: docker.io/alpine/k8s:1.37.4
         securityContext:
           allowPrivilegeEscalation: false
           capabilities: { drop: [ALL] }
@@ -262,7 +262,7 @@ spec:
   templates:
     - name: report
       container:
-        image: docker.io/alpine/k8s:1.37.1
+        image: docker.io/alpine/k8s:1.37.4
         securityContext:
           allowPrivilegeEscalation: false
           capabilities: { drop: [ALL] }
@@ -319,7 +319,7 @@ spec:
   templates:
     - name: refresh
       container:
-        image: docker.io/alpine/k8s:1.37.1
+        image: docker.io/alpine/k8s:1.37.4
         securityContext:
           allowPrivilegeEscalation: false
           capabilities: { drop: [ALL] }
@@ -380,7 +380,7 @@ spec:
   templates:
     - name: report
       container:
-        image: docker.io/alpine/k8s:1.37.1
+        image: docker.io/alpine/k8s:1.37.4
         securityContext:
           allowPrivilegeEscalation: false
           capabilities: { drop: [ALL] }
@@ -461,7 +461,7 @@ spec:
           - name: untagged-retention-hours
           - name: delete-untagged
       container:
-        image: docker.io/alpine/k8s:1.37.1
+        image: docker.io/alpine/k8s:1.37.4
         securityContext:
           allowPrivilegeEscalation: false
           capabilities: { drop: [ALL] }
@@ -532,7 +532,7 @@ spec:
   templates:
     - name: scan
       container:
-        image: docker.io/alpine/k8s:1.37.1
+        image: docker.io/alpine/k8s:1.37.4
         securityContext:
           allowPrivilegeEscalation: false
           capabilities: { drop: [ALL] }

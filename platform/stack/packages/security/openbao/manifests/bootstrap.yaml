@@ -589,9 +589,9 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: bootstrap
-          # Pinned to the chart's appVersion (openbao/openbao 0.29.4 -> v2.6.2)
+          # Pinned to the server's image (values.yaml server.image.tag, v2.6.6)
           # so the CLI and the server always speak the same API.
-          image: quay.io/openbao/openbao:2.6.2
+          image: quay.io/openbao/openbao:2.6.6
           command: ["/bin/sh", "/scripts/bootstrap.sh"]
           volumeMounts:
             - name: script
@@ -665,7 +665,7 @@ spec:
           containers:
             - name: reconcile
               # Same image as the server and the bootstrap Job (CLI == API).
-              image: quay.io/openbao/openbao:2.6.2
+              image: quay.io/openbao/openbao:2.6.6
               command: ["/bin/sh", "/scripts/oidc-reconcile.sh"]
               env:
                 - {name: HOME, value: /tmp}

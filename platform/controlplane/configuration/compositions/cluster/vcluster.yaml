@@ -115,7 +115,7 @@ spec:
                   name: vcluster
                   repository: https://charts.loft.sh
                   # Pinned to the DataPlane controller's version. Bump both together.
-                  version: "0.36.1"
+                  version: "0.38.1"
                 namespace: {{ $ns }}
                 values:
                   {{- if $version }}

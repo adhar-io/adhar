@@ -551,11 +551,13 @@ cannot remove.
 
 ## 5. Kubernetes version
 
-Default: `globals.DefaultKubernetesVersion` = **v1.37.0**.
+Default: `globals.DefaultKubernetesVersion` = **v1.38.0**, on every provider.
+
+When a provider cannot run the requested version yet, `adhar up` refuses before it builds anything and names the version that does work: Kind when `kindest/node:<version>` is not published (pass `--kube-version` with the newest published image, e.g. `v1.37.0`), and a managed service (EKS, AKS, GKE, DOKS) when it does not offer that minor (pin `kubeVersion` to the newest minor it offers, or use `clusterMode: compute`, which installs any released minor with kubeadm).
 
 | Precedence (highest first) | Where |
 | --- | --- |
-| 1. `adhar up --kube-version v1.37.0` | CLI flag — applies to **every** provider, not just Kind |
+| 1. `adhar up --kube-version v1.38.0` | CLI flag — applies to **every** provider, not just Kind |
 | 2. `kubeVersion` or `version` in the environment's `clusterConfig` | `config.yaml` |
 | 3. `globals.DefaultKubernetesVersion` | Compiled in |
 
@@ -766,12 +768,13 @@ both `-t` and `DIGITALOCEAN_ACCESS_TOKEN` when its config has a `context:`; use
 `doctl --context default -t "$TOKEN"`.
 ([TROUBLESHOOTING §5.5](TROUBLESHOOTING.md#55-a-scoped-digitalocean-token-401s-on-v2account).)
 
-**external-dns.** The platform ships v0.15.1, which still carries the in-tree
+**external-dns.** The platform ships v0.20.0 (chart 1.24.0), which still carries the in-tree
 `digitalocean` provider, and avoids its Endpoints-sync crash on large clusters
 by leaving out the `service` source (it publishes `gateway-httproute` and
-`ingress` only) and raising `--request-timeout`. Releases ≥ v0.19 dropped the
-in-tree `digitalocean` provider: bumping it means switching to the DigitalOcean
-webhook provider.
+`ingress` only) and raising `--request-timeout`. v0.20.0 is the LAST release
+with the in-tree `digitalocean` provider (v0.21.0 removed it; checked against
+the tagged source on 2026-12-17): moving past it means switching to the
+DigitalOcean webhook provider.
 
 **Teardown** (`adhar down -f config.yaml --env dev`) removes everything the
 cluster created in the account: droplets, the CCM-provisioned LoadBalancer(s)

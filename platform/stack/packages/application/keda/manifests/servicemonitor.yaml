@@ -1,5 +1,5 @@
 # KEDA Prometheus ServiceMonitor
-# Not emitted by the chart (keda-2.20.0 rendered with prometheus.*.enabled off).
+# Not emitted by the chart (keda-2.21.2 rendered with prometheus.*.enabled off).
 # The metrics API server still declares a "metrics" port (8080) on the
 # "keda-operator-metrics-apiserver" Service serving keda_metrics_adapter_* /
 # controller_runtime_* / workqueue_* metrics at /metrics, so that is scraped here.

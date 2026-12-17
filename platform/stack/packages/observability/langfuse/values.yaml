@@ -152,7 +152,7 @@ langfuse:
     image:
       registry: docker.io
       repository: langfuse/langfuse
-      tag: "4.88.0"
+      tag: "4.98.0"
     # Measured idle ~450-600 MiB (Next.js server + the OTLP ingestion route).
     # The chart's guidance is 2 CPU / 4 GiB for heavy ingestion; a platform's
     # own AI traffic is a few requests a second.
@@ -175,7 +175,7 @@ langfuse:
     image:
       registry: docker.io
       repository: langfuse/langfuse-worker
-      tag: "4.88.0"
+      tag: "4.98.0"
     resources:
       requests: {cpu: 200m, memory: 768Mi}
       limits: {memory: 2Gi}

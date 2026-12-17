@@ -46,7 +46,7 @@ spec:
 # EnableHandlingTimeHistogram), per gRPC method — what the console BFF and the
 # CLI actually wait on.
 #
-# How v4.1.6 serves /metrics (server/apiserver/argoserver.go, the `/metrics`
+# How v4.1.7 serves /metrics (server/apiserver/argoserver.go, the `/metrics`
 # handler): on the UI port 2746 (`web`), plain HTTP here (--secure=false), and
 # AUTHENTICATED unless ARGO_SERVER_METRICS_AUTH=false — the request's
 # Authorization header goes through the same gatekeeper as every API call

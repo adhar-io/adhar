@@ -205,7 +205,7 @@ spec:
                                         restartPolicy = "OnFailure"
                                         containers = [{
                                             name = "trigger"
-                                            image = "bitnami/kubectl:latest"
+                                            image = "docker.io/alpine/k8s:1.37.4"
                                             command = ["/bin/sh"]
                                             args = [
                                                 "-c",

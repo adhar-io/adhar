@@ -421,7 +421,7 @@ spec:
                           seccompProfile: {type: RuntimeDefault}
                         containers:
                           - name: provision
-                            image: docker.io/alpine/k8s:1.31.1
+                            image: docker.io/alpine/k8s:1.37.4
                             env:
                               - {name: HOME, value: /tmp}
                               - {name: TOLGEE_URL, value: "http://tolgee.adhar-system.svc.cluster.local:8080"}

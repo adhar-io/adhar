@@ -19,7 +19,7 @@ metadata:
   name: openbao
   namespace: adhar-system
   labels:
-    helm.sh/chart: openbao-0.29.4
+    helm.sh/chart: openbao-0.29.6
     app.kubernetes.io/name: openbao
     app.kubernetes.io/instance: openbao
     app.kubernetes.io/managed-by: Helm
@@ -31,7 +31,7 @@ metadata:
   name: openbao-config
   namespace: adhar-system
   labels:
-    helm.sh/chart: openbao-0.29.4
+    helm.sh/chart: openbao-0.29.6
     app.kubernetes.io/name: openbao
     app.kubernetes.io/instance: openbao
     app.kubernetes.io/managed-by: Helm
@@ -103,7 +103,7 @@ kind: ClusterRoleBinding
 metadata:
   name: openbao-server-binding
   labels:
-    helm.sh/chart: openbao-0.29.4
+    helm.sh/chart: openbao-0.29.6
     app.kubernetes.io/name: openbao
     app.kubernetes.io/instance: openbao
     app.kubernetes.io/managed-by: Helm
@@ -144,7 +144,7 @@ metadata:
   name: openbao-internal
   namespace: adhar-system
   labels:
-    helm.sh/chart: openbao-0.29.4
+    helm.sh/chart: openbao-0.29.6
     app.kubernetes.io/name: openbao
     app.kubernetes.io/instance: openbao
     app.kubernetes.io/managed-by: Helm
@@ -173,7 +173,7 @@ metadata:
   name: openbao
   namespace: adhar-system
   labels:
-    helm.sh/chart: openbao-0.29.4
+    helm.sh/chart: openbao-0.29.6
     app.kubernetes.io/name: openbao
     app.kubernetes.io/instance: openbao
     app.kubernetes.io/managed-by: Helm
@@ -201,7 +201,7 @@ metadata:
   name: openbao-ui
   namespace: adhar-system
   labels:
-    helm.sh/chart: openbao-0.29.4
+    helm.sh/chart: openbao-0.29.6
     app.kubernetes.io/name: openbao-ui
     app.kubernetes.io/instance: openbao
     app.kubernetes.io/managed-by: Helm
@@ -288,7 +288,7 @@ spec:
             - name: AGENT_INJECT_VAULT_AUTH_PATH
               value: auth/kubernetes
             - name: AGENT_INJECT_VAULT_IMAGE
-              value: "quay.io/openbao/openbao:2.6.2"
+              value: "quay.io/openbao/openbao:2.6.6"
             - name: AGENT_INJECT_TLS_AUTO
               value: openbao-agent-injector-cfg
             - name: AGENT_INJECT_TLS_AUTO_HOSTS
@@ -373,7 +373,7 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: openbao-0.29.4
+        helm.sh/chart: openbao-0.29.6
         app.kubernetes.io/name: openbao
         app.kubernetes.io/instance: openbao
         component: server
@@ -414,7 +414,7 @@ spec:
       containers:
         - name: openbao
           
-          image: "quay.io/openbao/openbao:2.6.2"
+          image: "quay.io/openbao/openbao:2.6.6"
           imagePullPolicy: IfNotPresent
           command:
           - "/bin/sh"
@@ -582,7 +582,7 @@ spec:
     fsGroup: 1000
   containers:
     - name: openbao-server-test
-      image: quay.io/openbao/openbao:2.6.2
+      image: quay.io/openbao/openbao:2.6.6
       securityContext:
         allowPrivilegeEscalation: false
       imagePullPolicy: IfNotPresent

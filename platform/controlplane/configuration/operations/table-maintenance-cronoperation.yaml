@@ -115,7 +115,7 @@ spec:
                                   "enableServiceLinks": False,
                                   "containers": [{
                                       "name": "maintenance",
-                                      "image": "docker.io/alpine/k8s:1.31.0",
+                                      "image": "docker.io/alpine/k8s:1.37.4",
                                       "command": ["/bin/bash", "-c", SCRIPT],
                                       "env": [
                                           {"name": "ENDPOINT", "value": ENDPOINT},

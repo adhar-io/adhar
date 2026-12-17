@@ -1,9 +1,9 @@
 # agentgateway — platform values (ADR-0025).
 #
-# Chart:  oci://cr.agentgateway.dev/charts/agentgateway  v1.5.0
-# CRDs:   oci://cr.agentgateway.dev/charts/agentgateway-crds  v1.5.0
-# Images: cr.agentgateway.dev/controller:v1.5.0  (control plane)
-#         cr.agentgateway.dev/agentgateway:v1.5.0 (data plane / proxy pods)
+# Chart:  oci://cr.agentgateway.dev/charts/agentgateway  v1.8.1
+# CRDs:   oci://cr.agentgateway.dev/charts/agentgateway-crds  v1.8.1
+# Images: cr.agentgateway.dev/controller:v1.8.1  (control plane)
+#         cr.agentgateway.dev/agentgateway:v1.8.1 (data plane / proxy pods)
 #
 # Every key below is a DELIBERATE deviation from the chart defaults; anything
 # not listed here keeps the upstream default on purpose. Regenerate
@@ -41,7 +41,7 @@ controller:
   # fallback. An explicit tag is what the repo's "never a floating tag" rule
   # requires and what the marketplace contract's appVersion records.
   image:
-    tag: v1.5.0
+    tag: v1.8.1
     # DEVIATION (default: IfNotPresent is inherited from image.pullPolicy).
     # Stated explicitly because the tag is immutable — no reason to re-pull.
     pullPolicy: IfNotPresent
@@ -82,7 +82,7 @@ proxy:
   image:
     # DEVIATION (default: ""). Same pinning rule as the controller: the proxy
     # pods the controller provisions for each Gateway run this exact tag.
-    tag: v1.5.0
+    tag: v1.8.1
 
 # --- Registry ----------------------------------------------------------------
 image:
@@ -120,14 +120,12 @@ monitoring:
   enabled: false
 
 # --- Experimental APIs -------------------------------------------------------
-agentgatewayModels:
-  # DELIBERATELY OFF (chart default). The AgentgatewayModel API is marked
-  # experimental upstream. The unified model-name routing in
-  # manifests/llm-routes.yaml is built from the STABLE primitives instead
-  # (a PreRouting transformation that lifts `.model` out of the JSON body into
-  # an `x-model` header, plus ordinary HTTPRoute header matches), so the
-  # platform does not depend on an experimental CRD.
-  enabled: false
+# agentgatewayModels.enabled is gone (v1.6 defaulted it on, v1.8 removed the
+# switch): the controller always serves the AgentgatewayModel API now. The
+# platform still creates NO AgentgatewayModel: the unified model-name routing in
+# manifests/llm-routes.yaml is built from the STABLE primitives instead (a
+# PreRouting transformation that lifts `.model` out of the JSON body into an
+# `x-model` header, plus ordinary HTTPRoute header matches).
 
 inferenceExtension:
   # DELIBERATELY OFF (chart default). Gateway API Inference Extension
@@ -137,8 +135,11 @@ inferenceExtension:
   enabled: false
 
 istio:
-  # DELIBERATELY OFF (chart default). The platform's data path is Cilium, not
-  # an Istio mesh.
+  # DELIBERATELY OFF. The platform's data path is Cilium, not an Istio mesh, and
+  # the Istio CRDs are not installed. `enabled` (new in v1.8, default true) only
+  # grants the controller RBAC on ServiceEntry/WorkloadEntry; upstream says to
+  # turn it off where those CRDs do not exist.
+  enabled: false
   autoEnabled: false
 
 # --- Discovery ---------------------------------------------------------------

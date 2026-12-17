@@ -1,4 +1,4 @@
-# Dapr Prometheus monitors. The chart renders none (dapr 1.18.3, values.yaml
+# Dapr Prometheus monitors. The chart renders none (dapr 1.19.3, values.yaml
 # global.prometheus: every control-plane binary and every daprd serve their
 # metrics on port 9090). Prometheus selects every ServiceMonitor and PodMonitor
 # ({} selectors), so these are scraped as-is. What reads them: the Grafana

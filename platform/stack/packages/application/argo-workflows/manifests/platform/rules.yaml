@@ -1,7 +1,7 @@
 # Alerts for the workflow engine (docs/design/0026 §5.10), routed like every other
 # platform alert to the console's Notification Center through Alertmanager.
 #
-# Metric names are v4.1.6's (docs/metrics.md at the tag, util/telemetry): the
+# Metric names are v4.1.7's (docs/metrics.md at the tag, util/telemetry): the
 # Prometheus exporter prefixes `argo_workflows_` and adds NO suffix
 # (UnderscoreEscapingWithoutSuffixes), so a counter keeps the name it is documented
 # with — argo_workflows_error_count, argo_workflows_total_count. `job` is
@@ -75,7 +75,7 @@ spec:
     # Per-template service levels (W5). Every run that starts from a saved
     # template is counted per template as it enters each phase
     # (argo_workflows_workflowtemplate_triggered_total{name, namespace,
-    # cluster_scope, phase}; docs/metrics.md at v4.1.6). The PodMonitor honours
+    # cluster_scope, phase}; docs/metrics.md at v4.1.7). The PodMonitor honours
     # labels, so `namespace` is the TEMPLATE's namespace, and the Notification
     # Center routes the alert to the team that owns it rather than to platform
     # staff. Platform templates (cluster_scope true, or adhar-system) stay with

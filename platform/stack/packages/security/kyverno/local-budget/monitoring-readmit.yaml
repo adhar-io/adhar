@@ -58,7 +58,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: readmit
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           env:
             - {name: HOME, value: /tmp}
             - {name: NS, value: adhar-system}

@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: vault
 category: security
-version: "0.34.1"
+version: "0.35.0"
 description: HashiCorp Vault — the platform's secret backend, consumed by External Secrets so workloads see native Secrets.
 maintainer:
   name: Adhar Platform Team

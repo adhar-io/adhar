@@ -108,7 +108,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: mint
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -206,7 +206,7 @@ spec:
   repository: ghcr.io/k8sgpt-ai/k8sgpt
   # Pinned: the scanner's analyzers and the operator's Result schema move
   # together. Bump with the operator chart after a verified run.
-  version: v0.4.39
+  version: v0.4.41
   ai:
     enabled: true
     backend: openai

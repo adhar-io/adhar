@@ -24,51 +24,54 @@ spec:
     # ---------------------------------------------------------------------------
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-aws-eks
-      version: ">=v2.0.0"
+      version: ">=v2.10.0"
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-aws-ec2
-      version: ">=v2.0.0"
+      version: ">=v2.10.0"
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-aws-rds
-      version: ">=v2.0.0"
+      version: ">=v2.10.0"
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-aws-iam
-      version: ">=v2.0.0"
+      version: ">=v2.10.0"
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-aws-s3
-      version: ">=v2.0.0"
+      version: ">=v2.10.0"
 
     # ---------------------------------------------------------------------------
-    # Azure - Upbound official providers (v2, *.azure.m.upbound.io).
+    # Azure - Upbound official providers (v2, *.azure.m.upbound.io). Bounded below
+    # v3: v3 removes v1beta1 storage versions and needs a storage-version migration
+    # first (see providers/cloud/provider-packages.yaml).
     # ---------------------------------------------------------------------------
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-azure-containerservice
-      version: ">=v2.0.0"
+      version: ">=v2.8.0 <v3.0.0"
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-azure-network
-      version: ">=v2.0.0"
+      version: ">=v2.8.0 <v3.0.0"
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-azure-sql
-      version: ">=v2.0.0"
+      version: ">=v2.8.0 <v3.0.0"
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-azure-storage
-      version: ">=v2.0.0"
+      version: ">=v2.8.0 <v3.0.0"
 
     # ---------------------------------------------------------------------------
-    # GCP - Upbound official providers (v2, *.gcp.m.upbound.io).
+    # GCP - Upbound official providers (v2, *.gcp.m.upbound.io). Bounded below v3
+    # for the same reason as Azure.
     # ---------------------------------------------------------------------------
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-gcp-container
-      version: ">=v2.0.0"
+      version: ">=v2.6.0 <v3.0.0"
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-gcp-compute
-      version: ">=v2.0.0"
+      version: ">=v2.6.0 <v3.0.0"
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-gcp-sql
-      version: ">=v2.0.0"
+      version: ">=v2.6.0 <v3.0.0"
     - type: Provider
       package: xpkg.crossplane.io/crossplane-contrib/provider-gcp-storage
-      version: ">=v2.0.0"
+      version: ">=v2.6.0 <v3.0.0"
 
     # ---------------------------------------------------------------------------
     # DigitalOcean & Civo - community providers.
@@ -84,37 +87,41 @@ spec:
 
     # ---------------------------------------------------------------------------
     # Kubernetes - serves namespaced Objects under kubernetes.m.crossplane.io
-    # (requires v1.2.0+). Backbone of every Kubernetes-native composition.
+    # (v1.2.0+). Backbone of every Kubernetes-native composition. From v1.4 an
+    # Object without Create in managementPolicies is never created, and from v1.5
+    # an Observe-only Object whose target is missing reads Ready=False.
     # ---------------------------------------------------------------------------
     - type: Provider
       package: xpkg.upbound.io/crossplane-contrib/provider-kubernetes
-      version: ">=v1.2.0"
+      version: ">=v1.5.0"
 
     # ---------------------------------------------------------------------------
     # Helm - serves namespaced Releases under helm.m.crossplane.io
-    # (requires v1.2.0+). Used to install platform add-ons.
+    # (v1.2.0+). Used to install platform add-ons. v1.4+ embeds Helm 4
+    # (server-side apply for new installs); v1.6 embeds Helm 4.3.3, which refuses a
+    # chart whose values.schema.json has an external $ref.
     # ---------------------------------------------------------------------------
     - type: Provider
       package: xpkg.upbound.io/crossplane-contrib/provider-helm
-      version: ">=v1.2.0"
+      version: ">=v1.6.0"
 
     # ---------------------------------------------------------------------------
     # Composition Functions
     # ---------------------------------------------------------------------------
     - type: Function
       package: xpkg.upbound.io/crossplane-contrib/function-kcl
-      version: ">=v0.12.0"
+      version: ">=v0.13.3"
     - type: Function
       package: xpkg.upbound.io/crossplane-contrib/function-go-templating
-      version: ">=v0.9.0"
+      version: ">=v0.13.3"
     - type: Function
       package: xpkg.upbound.io/crossplane-contrib/function-patch-and-transform
-      version: ">=v0.8.0"
+      version: ">=v0.11.3"
     # Sets the composite Ready condition from the readiness of composed resources.
     - type: Function
       package: xpkg.upbound.io/crossplane-contrib/function-auto-ready
-      version: ">=v0.4.0"
+      version: ">=v0.7.5"
     # Powers day-2 Operations (Operation/CronOperation/WatchOperation) logic.
     - type: Function
       package: xpkg.upbound.io/crossplane-contrib/function-python
-      version: ">=v0.2.0"
+      version: ">=v0.6.0"

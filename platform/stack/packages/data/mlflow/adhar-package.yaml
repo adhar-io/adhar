@@ -7,8 +7,8 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: mlflow
 category: data
-version: "3.8.1"
-appVersion: "v3.8.1"
+version: "3.18.1"
+appVersion: "v3.18.1"
 description: MLflow experiment tracking and model registry, CNPG-backed with artifacts in the platform RustFS object store and Keycloak SSO via oauth2-proxy.
 maintainer:
   name: Adhar Platform Team

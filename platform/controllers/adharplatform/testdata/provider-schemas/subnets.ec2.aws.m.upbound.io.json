@@ -33,11 +33,94 @@
           "enableResourceNameDnsAaaaRecordOnLaunch": {
             "type": "boolean"
           },
+          "ipv4IpamPoolId": {
+            "type": "string"
+          },
+          "ipv4IpamPoolIdRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "ipv4IpamPoolIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "ipv4NetmaskLength": {
+            "type": "number"
+          },
           "ipv6CidrBlock": {
+            "type": "string"
+          },
+          "ipv6IpamPoolId": {
             "type": "string"
           },
           "ipv6Native": {
             "type": "boolean"
+          },
+          "ipv6NetmaskLength": {
+            "type": "number"
           },
           "mapCustomerOwnedIpOnLaunch": {
             "type": "boolean"
@@ -170,11 +253,94 @@
           "enableResourceNameDnsAaaaRecordOnLaunch": {
             "type": "boolean"
           },
+          "ipv4IpamPoolId": {
+            "type": "string"
+          },
+          "ipv4IpamPoolIdRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "ipv4IpamPoolIdSelector": {
+            "properties": {
+              "matchControllerRef": {
+                "type": "boolean"
+              },
+              "matchLabels": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "properties": {
+                  "resolution": {
+                    "default": "Required",
+                    "enum": [
+                      "Required",
+                      "Optional"
+                    ],
+                    "type": "string"
+                  },
+                  "resolve": {
+                    "enum": [
+                      "Always",
+                      "IfNotPresent"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "ipv4NetmaskLength": {
+            "type": "number"
+          },
           "ipv6CidrBlock": {
+            "type": "string"
+          },
+          "ipv6IpamPoolId": {
             "type": "string"
           },
           "ipv6Native": {
             "type": "boolean"
+          },
+          "ipv6NetmaskLength": {
+            "type": "number"
           },
           "mapCustomerOwnedIpOnLaunch": {
             "type": "boolean"

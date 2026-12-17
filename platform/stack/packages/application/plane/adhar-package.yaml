@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: plane
 category: application
-version: "1.8.0"
+version: "1.9.2"
 description: Plane Community Edition project and issue tracking, routed through the platform Gateway.
 maintainer:
   name: Adhar Platform Team

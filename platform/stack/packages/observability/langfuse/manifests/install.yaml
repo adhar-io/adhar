@@ -1,6 +1,6 @@
 # LANGFUSE INSTALL RESOURCES
 # This file is auto-generated with 'platform/stack/packages/observability/langfuse/generate-manifests.sh'
-# chart langfuse/langfuse 2.3.2, app 4.88.0. Do not edit: change values.yaml.
+# chart langfuse/langfuse 2.4.1, app 4.98.0. Do not edit: change values.yaml.
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -8,10 +8,10 @@ metadata:
   name: langfuse
   namespace: adhar-system
   labels:
-    helm.sh/chart: langfuse-2.3.2
+    helm.sh/chart: langfuse-2.4.1
     app.kubernetes.io/name: langfuse
     app.kubernetes.io/instance: langfuse
-    app.kubernetes.io/version: 4.88.0
+    app.kubernetes.io/version: 4.98.0
     app.kubernetes.io/managed-by: Helm
 automountServiceAccountToken: false
 ---
@@ -21,10 +21,10 @@ metadata:
   name: langfuse-web
   namespace: adhar-system
   labels:
-    helm.sh/chart: langfuse-2.3.2
+    helm.sh/chart: langfuse-2.4.1
     app.kubernetes.io/name: langfuse
     app.kubernetes.io/instance: langfuse
-    app.kubernetes.io/version: 4.88.0
+    app.kubernetes.io/version: 4.98.0
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -44,10 +44,10 @@ metadata:
   name: langfuse-web
   namespace: adhar-system
   labels:
-    helm.sh/chart: langfuse-2.3.2
+    helm.sh/chart: langfuse-2.4.1
     app.kubernetes.io/name: langfuse
     app.kubernetes.io/instance: langfuse
-    app.kubernetes.io/version: 4.88.0
+    app.kubernetes.io/version: 4.98.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: web
   annotations:
@@ -89,7 +89,7 @@ spec:
           capabilities:
             drop:
             - ALL
-        image: docker.io/langfuse/langfuse:4.88.0
+        image: docker.io/langfuse/langfuse:4.98.0
         imagePullPolicy: IfNotPresent
         env:
         - name: NODE_ENV
@@ -332,10 +332,10 @@ metadata:
   name: langfuse-worker
   namespace: adhar-system
   labels:
-    helm.sh/chart: langfuse-2.3.2
+    helm.sh/chart: langfuse-2.4.1
     app.kubernetes.io/name: langfuse
     app.kubernetes.io/instance: langfuse
-    app.kubernetes.io/version: 4.88.0
+    app.kubernetes.io/version: 4.98.0
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: worker
   annotations:
@@ -377,7 +377,7 @@ spec:
           capabilities:
             drop:
             - ALL
-        image: docker.io/langfuse/langfuse-worker:4.88.0
+        image: docker.io/langfuse/langfuse-worker:4.98.0
         imagePullPolicy: IfNotPresent
         env:
         - name: NODE_ENV

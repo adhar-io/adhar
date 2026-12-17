@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -170,11 +171,20 @@ func rel(t *testing.T, path string) string {
 	return path
 }
 
-// Gitea's default webhook.ALLOWED_HOST_LIST is `external`, which refuses the
-// cluster-internal Tekton EventListeners every platform CI hook points at —
-// nothing scaffolded is ever built. And `passwordMode: keepUpdated` resets the
-// rotated admin password on every pod restart, locking out everything that
-// reads Secret/gitea-credential. Both are bootstrap values, so guard them here.
+// Gitea's webhook allow list decides whether the cluster-internal Tekton
+// EventListeners every platform CI hook points at can be called at all — with
+// a list that refuses them nothing scaffolded is ever built. And
+// `passwordMode: keepUpdated` resets the rotated admin password on every pod
+// restart, locking out everything that reads Secret/gitea-credential. Both are
+// bootstrap values, so guard them here.
+//
+// From Gitea 28 the list is `[security] ALLOWED_HOST_LIST` under an
+// EGRESS_MODE: `[webhook] ALLOWED_HOST_LIST` is deprecated and, when present,
+// OVERRIDES the security list, and the `external` preset no longer exists — an
+// entry naming it is dropped with a startup error. So the rendered config must
+// carry the list in [security], in lax mode (public targets allowed, the list
+// admits the non-public ones), name `private` (every ClusterIP), and carry no
+// webhook-level list or `external` preset that would quietly shadow it.
 func TestGiteaBootstrapValuesKeepCIAndRotationWorking(t *testing.T) {
 	for _, name := range []string{"values.yaml", "values-ha.yaml"} {
 		path := filepath.Join(stackRoot(t), "..", "..", "hack", "gitea", name)
@@ -182,21 +192,50 @@ func TestGiteaBootstrapValuesKeepCIAndRotationWorking(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := string(raw)
-		if !strings.Contains(s, "ALLOWED_HOST_LIST: external,private,*.svc.cluster.local") {
-			t.Errorf("%s: webhook.ALLOWED_HOST_LIST must allow adhar-controlplane targets (el-app-ci / el-adhar-ci)", name)
-		}
-		if strings.Contains(s, "passwordMode: keepUpdated") {
+		if strings.Contains(string(raw), "passwordMode: keepUpdated") {
 			t.Errorf("%s: gitea.admin.passwordMode keepUpdated undoes the platform's password rotation on restart", name)
 		}
 	}
+	tmpl := regexp.MustCompile(`\{\{[^}]*\}\}`)
 	for _, name := range []string{"install.yaml", "install-ha.yaml"} {
 		raw, err := os.ReadFile(filepath.Join("resources", "gitea", name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(raw), "ALLOWED_HOST_LIST=external,private,*.svc.cluster.local") {
-			t.Errorf("resources/gitea/%s: embedded manifest lacks the webhook allow-list — regenerate it", name)
+		var cfg map[string]string
+		for _, doc := range strings.Split(tmpl.ReplaceAllString(string(raw), "X"), "\n---\n") {
+			var obj struct {
+				Kind       string                `yaml:"kind"`
+				Metadata   struct{ Name string } `yaml:"metadata"`
+				StringData map[string]string     `yaml:"stringData"`
+			}
+			if yaml.Unmarshal([]byte(doc), &obj) == nil && obj.Kind == "Secret" && obj.Metadata.Name == "gitea-inline-config" {
+				cfg = obj.StringData
+			}
+		}
+		if cfg == nil {
+			t.Fatalf("resources/gitea/%s: no Secret gitea-inline-config — regenerate it", name)
+		}
+		security := strings.Split(cfg["security"], "\n")
+		if !slices.Contains(security, "ALLOWED_HOST_LIST=private,*.svc.cluster.local") {
+			t.Errorf("resources/gitea/%s: [security] is %q; it must allow the adhar-controlplane webhook targets "+
+				"(el-app-ci / el-adhar-ci) with ALLOWED_HOST_LIST=private,*.svc.cluster.local", name, cfg["security"])
+		}
+		if !slices.Contains(security, "EGRESS_MODE=lax") {
+			t.Errorf("resources/gitea/%s: [security] does not state EGRESS_MODE=lax; strict mode would refuse every "+
+				"public webhook target and the list would no longer mean what the values say", name)
+		}
+		if strings.Contains(cfg["webhook"], "ALLOWED_HOST_LIST") {
+			t.Errorf("resources/gitea/%s: [webhook] ALLOWED_HOST_LIST is set (%q); from Gitea 28 it is deprecated and "+
+				"overrides [security]", name, cfg["webhook"])
+		}
+		for section, body := range cfg {
+			for _, line := range strings.Split(body, "\n") {
+				k, v, _ := strings.Cut(line, "=")
+				if strings.HasSuffix(k, "HOST_LIST") && slices.Contains(strings.Split(v, ","), "external") {
+					t.Errorf("resources/gitea/%s: [%s] %s names the `external` preset, which Gitea 28 removed", name, section, k)
+				}
+			}
 		}
 	}
 }

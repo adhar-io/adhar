@@ -50,16 +50,22 @@ set -euo pipefail
 # Requires helm, curl and python3 with PyYAML. Run from anywhere.
 
 CHART_REPO="https://go.temporal.io/helm-charts"
-CHART_VERSION="1.8.0"
+CHART_VERSION="1.9.0"
 # The repo index points the tarball at the GitHub release asset.
 CHART_URL="https://github.com/temporalio/helm-charts/releases/download/temporal-${CHART_VERSION}/temporal-${CHART_VERSION}.tgz"
-# sha256 of temporal-1.8.0.tgz as published in the repo index (2026-11-03).
-CHART_SHA256="e65b454d620129f3d7da2c16611a7f754e2d89b20b7a135dc5f0916a062f3a9e"
-APP_VERSION="1.32.2"
+# sha256 of temporal-1.9.0.tgz as published in the repo index (2026-12-08).
+CHART_SHA256="040c3128f023ec1c9c81aa18cceed00a6ca039a74c0b7112a451b041905d0f0d"
+# 1.32.3 is a SECURITY release (system-role check on ES search-attribute
+# operations, CVE fixes, Alpine refresh), so D-38's security exemption adopts it
+# inside its 14-day wait.
+APP_VERSION="1.32.3"
 # CVE-2026-87858 (internal admin API reachable from namespace write) is fixed in
 # 1.30.7, 1.31.3 and 1.32.0. Never below.
 MIN_VERSION="1.32.0"
-UI_VERSION="2.58.1"
+# D-38: the newest UI at least 14 days old (2.59.0, 2026-12-03 — the chart
+# 1.9.0 default too). 2.60.x/2.61.0 are not security releases; 2.61.0
+# (2026-12-16) becomes eligible on 2026-12-30.
+UI_VERSION="2.59.0"
 # 2.58.1 disables grpc-gateway's X-HTTP-Method-Override (CVE-2026-37236).
 UI_MIN_VERSION="2.58.1"
 # numHistoryShards is IMMUTABLE after the first install; measured in T0 V-6.

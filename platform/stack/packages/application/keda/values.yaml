@@ -14,3 +14,23 @@ resources:
   webhooks:
     requests:
       cpu: 50m
+
+# Every probe names a timeout above the kubelet's one second: the chart's own
+# default is 1s on all six (keda-2.21.2), which kills a healthy pod on a loaded
+# node (TestNoProbeShipsAOneSecondTimeout). Until 2026-12 this was a hand-edit
+# of install.yaml, which every regeneration reverted.
+operator:
+  livenessProbe:
+    timeoutSeconds: 5
+  readinessProbe:
+    timeoutSeconds: 5
+metricsServer:
+  livenessProbe:
+    timeoutSeconds: 5
+  readinessProbe:
+    timeoutSeconds: 5
+webhooks:
+  livenessProbe:
+    timeoutSeconds: 5
+  readinessProbe:
+    timeoutSeconds: 5

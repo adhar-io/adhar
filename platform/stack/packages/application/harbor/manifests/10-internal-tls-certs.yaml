@@ -77,7 +77,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: mint
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           env:
             - {name: NS, value: adhar-system}
             # A CA this Job OWNS. It must not be `adhar-cert`: on a cluster with

@@ -75,7 +75,7 @@ spec:
   steps:
     - name: scaffold
       # alpine/k8s carries git AND kubectl: the namespaces are read off the project.
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       env:
         - {name: GIT_USER, valueFrom: {secretKeyRef: {name: gitea-ci-creds, key: username}}}
         - {name: GIT_PASS, valueFrom: {secretKeyRef: {name: gitea-ci-creds, key: password}}}
@@ -301,7 +301,7 @@ spec:
       - {name: PARAM_REPO_NAME, value: "$(params.repo-name)"}
   steps:
     - name: register
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       script: |
         #!/bin/bash
         set -euo pipefail

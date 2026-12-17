@@ -364,7 +364,7 @@ func TestDaprRulesCoverTheControlPlaneAndTheSidecars(t *testing.T) {
 	}
 }
 
-// daprMetrics is what Dapr 1.18.3 publishes, read from its source
+// daprMetrics is what Dapr 1.19.3 publishes, read from its source
 // (pkg/diagnostics, pkg/{scheduler,placement,operator,injector,sentry}/monitoring).
 // daprd exports through OpenCensus: a counter keeps its view's name with no
 // `_total` appended, so dapr_http_server_request_count is right and
@@ -433,7 +433,7 @@ func setOf(xs ...string) map[string]bool {
 	return out
 }
 
-// daprMetricKnown reports whether name is a series Dapr 1.18.3 publishes.
+// daprMetricKnown reports whether name is a series Dapr 1.19.3 publishes.
 func daprMetricKnown(name string) bool {
 	if daprMetrics[name] {
 		return true
@@ -500,7 +500,7 @@ func TestDaprPanelsAndRulesUseMetricsDaprPublishes(t *testing.T) {
 				case m == "dapr_http_server_response_count":
 					t.Errorf("%s reads dapr_http_server_response_count, which daprd registers only with increasedCardinality: true — the environments' adhar-dapr turns it off; use dapr_http_server_request_count", src)
 				case !daprMetricKnown(m):
-					t.Errorf("%s reads %s, which Dapr 1.18.3 does not publish", src, m)
+					t.Errorf("%s reads %s, which Dapr 1.19.3 does not publish", src, m)
 				}
 			}
 		}

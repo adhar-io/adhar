@@ -709,6 +709,10 @@ func createLocalDevelopmentCluster(ctx context.Context, cmd *cobra.Command, args
 	if err := validate(); err != nil {
 		return err
 	}
+	kindVersion, err := localKindVersion(ctx, globals.DefaultClusterName)
+	if err != nil {
+		return err
+	}
 
 	var localFiles []string
 	var localDirs []string
@@ -768,7 +772,7 @@ func createLocalDevelopmentCluster(ctx context.Context, cmd *cobra.Command, args
 		RecreateCluster:           recreateCluster,
 		KubeConfigPath:            kubeConfigPath,
 		DevPassword:               devPassword,
-		KubeVersion:               kubeVersion,
+		KubeVersion:               kindVersion,
 		ExtraPortsMapping:         extraPortsMapping,
 		KindConfigPath:            kindConfigPath,
 		ExtraPackages:             extraPackages,
@@ -817,7 +821,7 @@ func createLocalDevelopmentCluster(ctx context.Context, cmd *cobra.Command, args
 			ResolvedRegion:   "local",
 			ResolvedType:     config.EnvironmentTypeNonProduction,
 			ResolvedClusterConfig: []config.KeyValueConfig{
-				{Key: "kubeVersion", Value: kubeVersion},
+				{Key: "kubeVersion", Value: kindVersion},
 				{Key: "controlPlaneReplicas", Value: "1"},
 				{Key: "workerReplicas", Value: "0"},
 			},
@@ -990,6 +994,39 @@ func behindProxy() bool {
 	// check if we are in codespaces: https://docs.github.com/en/codespaces/developing-in-a-codespace
 	_, ok := os.LookupEnv("CODESPACES")
 	return ok
+}
+
+// localKindVersion is the Kubernetes version the local Kind cluster boots
+// (--kube-version, default globals.DefaultKubernetesVersion) as a kindest/node
+// tag. When the cluster is about to be CREATED (none exists, or --recreate) a
+// version with no published node image is refused here, before the
+// certificate trust, the registry caches or the checklist start — the default
+// itself on the day a Kubernetes minor ships, when Kind has not published its
+// image yet. An existing cluster keeps running whatever it runs.
+func localKindVersion(ctx context.Context, name string) (string, error) {
+	v, err := kind.NodeVersion(kubeVersion)
+	if err != nil {
+		return "", err
+	}
+	if !recreateCluster {
+		if exists, err := kindClusterExists(name); err == nil && exists {
+			return v, nil
+		}
+	}
+	return ensureKindNodeImage(ctx, v)
+}
+
+// ensureKindNodeImage and kindClusterExists are variables so tests need
+// neither Docker Hub nor a container runtime.
+var ensureKindNodeImage = kind.EnsureNodeImage
+
+// kindClusterExists reports whether the named Kind cluster exists.
+var kindClusterExists = func(name string) (bool, error) {
+	c, err := kind.NewCluster(name, "", "", "", "", nil, v1alpha1.BuildCustomizationSpec{})
+	if err != nil {
+		return false, err
+	}
+	return c.Exists()
 }
 
 // validate validates the up command arguments

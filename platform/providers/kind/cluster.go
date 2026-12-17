@@ -139,6 +139,13 @@ func (c *Cluster) getConfig() ([]byte, error) {
 }
 
 func NewCluster(name, kubeVersion, kubeConfigPath, kindConfigPath, extraPortsMapping string, registryConfig []string, cfg v1alpha1.BuildCustomizationSpec) (*Cluster, error) {
+	// The node image is kindest/node:<kubeVersion>: normalise the tag here;
+	// whether it is PUBLISHED is checked only when a cluster is about to be
+	// created (Reconcile), so an existing cluster is never refused for it.
+	kubeVersion, err := NodeVersion(kubeVersion)
+	if err != nil {
+		return nil, err
+	}
 	detectOpt, err := utils.DetectKindNodeProvider()
 	if err != nil {
 		return nil, err
@@ -226,6 +233,12 @@ func (c *Cluster) Reconcile(ctx context.Context, recreate bool) error {
 			c.liftNodePidsLimit(ctx)
 			return nil
 		}
+	}
+
+	// About to create: the node image must exist, or `kind create cluster`
+	// fails on a pull after the PKI and caches were set up.
+	if _, err := EnsureNodeImage(ctx, c.kubeVersion); err != nil {
+		return err
 	}
 
 	if err := c.ensurePlatformPKI(); err != nil {

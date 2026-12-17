@@ -146,8 +146,9 @@ func TestHarborCoreKeepsItsPinnedClusterIP(t *testing.T) {
 	}
 }
 
-// Harbor publishes amd64 images only, and on an arm64 node — every local Kind
-// cluster on Apple Silicon — it runs because of one containerd detail: a tag
+// Until v2.16.0 (the first release with real linux/arm64 images) Harbor
+// published amd64 images only, and on an arm64 node — every local Kind
+// cluster on Apple Silicon — it ran because of one containerd detail: a tag
 // that resolves to a SINGLE manifest is pulled without a platform check and the
 // node emulates amd64, while a tag that resolves to an image INDEX is searched
 // for linux/arm64 and fails with `no match for platform in manifest` when it

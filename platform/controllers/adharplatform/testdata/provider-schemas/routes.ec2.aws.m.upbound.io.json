@@ -391,6 +391,9 @@
             },
             "type": "object"
           },
+          "odbNetworkArn": {
+            "type": "string"
+          },
           "region": {
             "type": "string"
           },
@@ -1082,6 +1085,9 @@
               }
             },
             "type": "object"
+          },
+          "odbNetworkArn": {
+            "type": "string"
           },
           "routeTableId": {
             "type": "string"

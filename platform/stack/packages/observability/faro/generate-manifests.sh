@@ -2,7 +2,7 @@
 set -e
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="1.12.1"
+CHART_VERSION="1.17.0"
 
 echo "# FARO INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/observability/faro/generate-manifests.sh'" >>${INSTALL_YAML}

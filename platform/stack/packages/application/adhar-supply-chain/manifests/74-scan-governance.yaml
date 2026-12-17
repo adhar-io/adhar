@@ -512,7 +512,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: seed
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 128Mi}
@@ -582,7 +582,7 @@ spec:
       - {name: PARAM_REPO_NAME, value: "$(params.repo-name)"}
   steps:
     - name: resolve
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       volumeMounts:
         - {name: buildpack-exceptions, mountPath: /etc/trivy-exceptions, readOnly: true}
       script: |
@@ -748,7 +748,7 @@ spec:
       - {name: PARAM_PIPELINERUN, value: "$(params.pipelinerun)"}
   steps:
     - name: predicates
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       volumeMounts:
         - {name: work, mountPath: /work}
         - {name: scan-lib, mountPath: /lib/adhar-scan, readOnly: true}
@@ -862,7 +862,7 @@ spec:
     # (fit-findings.jq, fit-summary.jq and fit_results below;
     # TestScanGateResultsFitATerminationMessage).
     - name: findings
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       volumeMounts:
         - {name: scan-lib, mountPath: /lib/adhar-scan, readOnly: true}
       script: |
@@ -888,7 +888,7 @@ spec:
         tr -d '\n' < /tmp/f > "$(results.findings.path)"
         echo "scan-findings result: $(jq length /tmp/f) of $(jq length "$OUT/findings.json") (full list: .git/adhar-scan/findings.json)"
     - name: gate
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       volumeMounts:
         - {name: scan-lib, mountPath: /lib/adhar-scan, readOnly: true}
       script: |
@@ -1010,7 +1010,7 @@ spec:
       - {name: PARAM_PIPELINERUN, value: "$(params.pipelinerun)"}
   steps:
     - name: report
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       volumeMounts:
         - {name: scan-lib, mountPath: /lib/adhar-scan, readOnly: true}
       script: |

@@ -19,7 +19,7 @@ set -e
 # ingress and auth stay off.
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="3.10.0"
+CHART_VERSION="3.11.2"
 
 echo "# POLICY REPORTER INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/security/adhar-policy-reporter/generate-manifests.sh'" >>${INSTALL_YAML}

@@ -2,7 +2,7 @@
 set -e
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="1.42.2"
+CHART_VERSION="1.45.0"
 
 echo "# TRINO INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/data/trino/generate-manifests.sh'" >>${INSTALL_YAML}

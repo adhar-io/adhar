@@ -1,6 +1,6 @@
 # Dapr
 
-Dapr 1.18.3: service invocation, pub/sub, state, locks, configuration, secrets,
+Dapr 1.19.3: service invocation, pub/sub, state, locks, configuration, secrets,
 bindings, actors, workflows and the Jobs API, delivered to an app as a `daprd`
 sidecar. Enabled in the production profile; off in the local one.
 

@@ -1,5 +1,5 @@
 # llm-d router — RENDERED from oci://ghcr.io/llm-d/charts/llm-d-router-standalone
-# v0.10.0 with ../values.yaml (`helm template llm-d <chart> -n adhar-system
+# v1.1.0 with ../values.yaml (`helm template llm-d <chart> -n adhar-system
 # -f values.yaml`). Regenerate with generate-manifests.sh; do not hand-edit.
 #
 # What this is: the llm-d "router" — an endpoint picker (EPP) that schedules
@@ -16,7 +16,7 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: llm-d-epp
-    app.kubernetes.io/version: "v0.10.0"
+    app.kubernetes.io/version: "v1.1.0"
 ---
 # Source: llm-d-router-standalone/templates/epp.yaml
 apiVersion: v1
@@ -26,7 +26,7 @@ metadata:
   namespace: adhar-system
 data:
   default-plugins.yaml: |
-    apiVersion: llm-d.ai/v1alpha1
+    apiVersion: llm-d.ai/v1
     kind: EndpointPickerConfig
     plugins:
     - type: queue-scorer
@@ -55,7 +55,7 @@ data:
     #   - active-request-scorer  : prefers the least busy endpoint
     #   - session-affinity-scorer: keeps a session pinned to the same endpoint
     # Select it by setting router.epp.pluginsConfigFile: payload-agnostic.yaml
-    apiVersion: llm-d.ai/v1alpha1
+    apiVersion: llm-d.ai/v1
     kind: EndpointPickerConfig
     plugins:
     - type: passthrough-parser
@@ -76,7 +76,7 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: agentgateway
+  name: llm-d-agentgateway
   namespace: adhar-system
 data:
   config.yaml: |-
@@ -111,6 +111,42 @@ data:
         8000: 8000
 ---
 # Source: llm-d-router-standalone/templates/epp.yaml
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: "llm-d-adhar-system-epp"
+  labels:
+    app.kubernetes.io/name: llm-d-epp
+    app.kubernetes.io/version: "v1.1.0"
+rules:
+- apiGroups:
+    - authentication.k8s.io
+  resources:
+    - tokenreviews
+  verbs:
+    - create
+- apiGroups:
+    - authorization.k8s.io
+  resources:
+    - subjectaccessreviews
+  verbs:
+    - create
+---
+# Source: llm-d-router-standalone/templates/epp.yaml
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: "llm-d-adhar-system-epp"
+subjects:
+- kind: ServiceAccount
+  name: llm-d-epp
+  namespace: adhar-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: "llm-d-adhar-system-epp"
+---
+# Source: llm-d-router-standalone/templates/epp.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -118,7 +154,7 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: llm-d-epp
-    app.kubernetes.io/version: "v0.10.0"
+    app.kubernetes.io/version: "v1.1.0"
 rules:
 - apiGroups: [""]
   resources: ["pods"]
@@ -147,7 +183,8 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: llm-d-epp
-    app.kubernetes.io/version: "v0.10.0"
+    app.kubernetes.io/version: "v1.1.0"
+    llm-d.ai/model-server-type: "vllm"
 spec:
   selector:
     llm-d-router-standalone: llm-d-epp
@@ -175,7 +212,7 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: llm-d-epp
-    app.kubernetes.io/version: "v0.10.0"
+    app.kubernetes.io/version: "v1.1.0"
     llm-d.ai/igw-mode: llm-d-router-standalone
 spec:
   replicas: 1
@@ -186,6 +223,10 @@ spec:
     # quickly take over. This is particularly important in the high availability set up with leader
     # election, as the rolling update strategy would prevent the old leader being killed because
     # otherwise the maxUnavailable would be 100%.
+    #
+    # With replicas > 1 this also means the Deployment never reports Available=True,
+    # because standby replicas stay NotReady by design. Set router.epp.deploymentStrategy
+    # if that blocks your tooling; see "Multi-replica EPP and Helm --wait" in the chart README.
     type: Recreate
   selector:
     matchLabels:
@@ -195,6 +236,8 @@ spec:
       labels:
         llm-d-router-standalone: llm-d-epp
         llm-d.ai/igw-mode: llm-d-router-standalone
+      annotations:
+        checksum/config: fcc03d585dfefc4a52a943f7cc20de1e8c361f6714d0d2a6a7908e20741e6433
     spec:
 
       serviceAccountName: llm-d-epp
@@ -202,7 +245,7 @@ spec:
       terminationGracePeriodSeconds: 130
       containers:
         - name: agentgateway-proxy
-          image: cr.agentgateway.dev/agentgateway:v1.5.0
+          image: cr.agentgateway.dev/agentgateway:v1.8.1
           imagePullPolicy: IfNotPresent
           args:
             - "-f"
@@ -232,6 +275,11 @@ spec:
             periodSeconds: 1
             successThreshold: 1
             timeoutSeconds: 2
+          # Give endpoint removal time to propagate before SIGTERM.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           resources:
             limits:
               memory: 1Gi
@@ -243,7 +291,7 @@ spec:
               mountPath: /config
               readOnly: true
         - name: epp
-          image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v0.10.0
+          image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0
           imagePullPolicy: IfNotPresent
           args:
               - --endpoint-selector
@@ -275,19 +323,33 @@ spec:
               containerPort: 9003
             - name: metrics
               containerPort: 9090
+          # Startup gets its own budget so liveness cannot restart the
+          # container while it is still initializing.
+          startupProbe:
+            grpc:
+              port: 9003
+              service: liveness
+            periodSeconds: 5
+            failureThreshold: 60
+            timeoutSeconds: 5
           livenessProbe:
             grpc:
               port: 9003
-              service: inference-extension
-            initialDelaySeconds: 5
+              service: liveness
             periodSeconds: 10
             timeoutSeconds: 5
           readinessProbe:
             grpc:
               port: 9003
-              service: inference-extension
+              service: readiness
             periodSeconds: 2
             timeoutSeconds: 5
+          # Give endpoint removal time to propagate before SIGTERM.
+          # Kubelet performs the delay without a shell in the distroless EPP image.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           env:
             - name: NAMESPACE
               valueFrom:
@@ -297,6 +359,13 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            # Without a soft limit the Go GC lets garbage grow to twice the live heap,
+            # which can pass the container limit and get the EPP OOM-killed.
+            - name: GOMEMLIMIT
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
+                  divisor: "1"
             
           volumeMounts:
             - name: plugins-config-volume
@@ -305,7 +374,7 @@ spec:
       volumes:
         - name: agentgateway-config-template
           configMap:
-            name: agentgateway
+            name: llm-d-agentgateway
             items:
               - key: config.yaml
                 path: config.yaml

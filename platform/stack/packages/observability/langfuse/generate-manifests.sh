@@ -43,11 +43,11 @@ set -euo pipefail
 #
 # Requires helm, curl and python3 with PyYAML. Run from anywhere.
 
-CHART_VERSION="2.3.2"
-APP_VERSION="4.88.0"
+CHART_VERSION="2.4.1"
+APP_VERSION="4.98.0"
 CHART_URL="https://github.com/langfuse/langfuse-k8s/releases/download/langfuse-${CHART_VERSION}/langfuse-${CHART_VERSION}.tgz"
-# sha256 of langfuse-2.3.2.tgz as published in https://langfuse.github.io/langfuse-k8s/index.yaml
-CHART_SHA256="fca996f05a349cbe5d38ab7d0f4cfff447217bc77510a396a5d15d2c2c5ead76"
+# sha256 of langfuse-2.4.1.tgz as published in https://langfuse.github.io/langfuse-k8s/index.yaml
+CHART_SHA256="b199fb7bffdd3ad875cbd5b68c045213ecd37031c1697816fc9cf5020c0f3c67"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${HERE}"

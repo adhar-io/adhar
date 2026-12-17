@@ -4,7 +4,7 @@
 # delivery is fire-and-forget at both ends:
 #   * Gitea delivers a push once and does not retry;
 #   * the EventListener answers 202 Accepted BEFORE it runs its triggers
-#     (tektoncd/triggers v0.37.3 pkg/sink/sink.go: processTrigger runs in a
+#     (tektoncd/triggers v0.38.1 pkg/sink/sink.go: processTrigger runs in a
 #     goroutine), so Gitea records a success even when the interceptor call
 #     that decides the trigger then fails.
 # On GCP (2026-12-04, 19:02-19:07Z) four Applications were scaffolded in a
@@ -610,7 +610,7 @@ spec:
               emptyDir: {}
           containers:
             - name: catchup
-              image: docker.io/alpine/k8s:1.31.0
+              image: docker.io/alpine/k8s:1.37.4
               command: [python3, -I, /scripts/catchup.py]
               env:
                 - {name: HOME, value: /tmp}

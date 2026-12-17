@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: open-metadata
 category: data
-version: "2.0.1"
+version: "2.1.2"
 description: OpenMetadata data catalog, lineage and governance, backed by CNPG PostgreSQL and OpenSearch.
 maintainer:
   name: Adhar Platform Team

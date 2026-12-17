@@ -1,6 +1,6 @@
 # VOLCANO (batch scheduler) INSTALL RESOURCES
 # This file is auto-generated with 'platform/stack/packages/core/volcano/generate-manifests.sh'
-# Volcano v1.16.0
+# Volcano v1.16.1
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -11425,12 +11425,13 @@ spec:
         - --admission-conf=/admission.local.config/configmap/volcano-admission.conf
         - --webhook-namespace=adhar-system
         - --webhook-service-name=volcano-admission-service
+        - --enable-root-queue-protection=true
         - --enable-healthz=true
         - --logtostderr
         - --port=8443
         - -v=2
         - 2>&1
-        image: docker.io/volcanosh/vc-webhook-manager:v1.16.0
+        image: docker.io/volcanosh/vc-webhook-manager:v1.16.1
         imagePullPolicy: IfNotPresent
         name: admission
         resources:
@@ -11519,7 +11520,7 @@ spec:
           requests:
             cpu: 100m
             memory: 256Mi
-        image: docker.io/volcanosh/vc-controller-manager:v1.16.0
+        image: docker.io/volcanosh/vc-controller-manager:v1.16.1
         args:
         - --logtostderr
         - --enable-healthz=true
@@ -11598,7 +11599,7 @@ spec:
       serviceAccount: volcano-scheduler
       containers:
       - name: volcano-scheduler
-        image: docker.io/volcanosh/vc-scheduler:v1.16.0
+        image: docker.io/volcanosh/vc-scheduler:v1.16.1
         resources:
           limits:
             memory: 1Gi

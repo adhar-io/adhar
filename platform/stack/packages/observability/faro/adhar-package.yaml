@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: faro
 category: observability
-version: "1.12.1"
+version: "1.17.0"
 description: Grafana Faro receiver (an Alloy instance) ingesting browser RUM telemetry through the platform Gateway.
 maintainer:
   name: Adhar Platform Team

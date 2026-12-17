@@ -105,7 +105,7 @@ func ciliumOperatorFixture(namespace string, readySince time.Time, available int
 func managedFieldsEntry(manager string, op metav1.ManagedFieldsOperationType, subresource, fields string, at metav1.Time) metav1.ManagedFieldsEntry {
 	return metav1.ManagedFieldsEntry{
 		Manager: manager, Operation: op, Subresource: subresource, Time: &at,
-		APIVersion: gatewayAPIGroup + "/v1", FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(fields)},
+		APIVersion: gatewayAPIGroup + "/v1", FieldsType: "FieldsV1", FieldsV1: metav1.NewFieldsV1(fields),
 	}
 }
 

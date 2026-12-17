@@ -239,6 +239,11 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 	name := spec.Name
 	clusterID := fmt.Sprintf("gcp/%s/%s", p.config.ProjectID, name)
 	log.Printf("Creating managed GKE cluster %s in %s", name, p.config.Zone)
+	// The version before the network: GKE refuses a version it does not offer
+	// only when the cluster itself is created.
+	if err := p.checkGKEVersion(ctx, spec.Version); err != nil {
+		return nil, err
+	}
 	// GKE node boot disks draw on the same SSD_TOTAL_GB (disk_auto.go). GKE
 	// runs the control plane, so only the workers' type is used.
 	p.resolveAutoDiskType(ctx, spec)
@@ -541,4 +546,34 @@ func (p *Provider) managedListClusters(ctx context.Context) ([]*types.Cluster, e
 		clusters = append(clusters, p.gkeToCluster(fmt.Sprintf("gcp/%s/%s", p.config.ProjectID, c.Name), c))
 	}
 	return clusters, nil
+}
+
+// listGKEVersions lists the control-plane versions GKE offers in the
+// provider's location for a cluster with no release channel — what
+// gkeCluster requests when a version is pinned. A variable so tests need no
+// Google Cloud.
+var listGKEVersions = func(ctx context.Context, p *Provider) ([]string, error) {
+	if p.containerService == nil {
+		return nil, nil
+	}
+	cfg, err := p.containerService.Projects.Locations.GetServerConfig(p.gkeParent()).Context(ctx).Do()
+	if err != nil {
+		return nil, err
+	}
+	return cfg.ValidMasterVersions, nil
+}
+
+// checkGKEVersion refuses a Kubernetes version GKE does not offer here
+// (provider.CheckManagedVersionOffered). When GKE cannot be asked the create
+// goes ahead and GKE itself is the judge, as before.
+func (p *Provider) checkGKEVersion(ctx context.Context, requested string) error {
+	if provider.ManagedVersion(requested) == "" {
+		return nil
+	}
+	offered, err := listGKEVersions(ctx, p)
+	if err != nil {
+		log.Printf("Warning: could not list the Kubernetes versions GKE offers in %s (%v); GKE will judge %s itself", p.config.Zone, err, requested)
+		return nil
+	}
+	return provider.CheckManagedVersionOffered("GKE", requested, offered)
 }

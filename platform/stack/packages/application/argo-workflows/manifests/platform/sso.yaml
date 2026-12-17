@@ -18,7 +18,7 @@
 # with SSO_DELEGATE_RBAC_TO_NAMESPACE=true (server-patch.yaml), so for a request
 # IN a namespace it also looks for a ServiceAccount there whose rule matches, and
 # uses it when its precedence beats the account above
-# (server/auth/gatekeeper.go rbacAuthorization, v4.1.6). Every Environment and
+# (server/auth/gatekeeper.go rbacAuthorization, v4.1.7). Every Environment and
 # Project home composes two (compositions/env, compositions/project):
 #   argo-sso-team-operator  'org-<org>-admin', and the team when its access is
 #                           admin or edit    -> adhar-argo-team-operator  precedence 6

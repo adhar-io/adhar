@@ -11,7 +11,7 @@
 # label, and the resulting `job` label is the Service name, "vllm" — which is
 # what dashboard.yaml's $job template variable is regex-scoped to.
 #
-# METRIC NAMES (v0.29.0, vllm/v1/metrics/loggers.py — all labelled
+# METRIC NAMES (v0.35.0, vllm/v1/metrics/loggers.py — all labelled
 # model_name + engine):
 #   Gauges     vllm:num_requests_running, vllm:num_requests_waiting,
 #              vllm:kv_cache_usage_perc

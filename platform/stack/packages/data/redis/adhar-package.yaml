@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: redis
 category: data
-version: "0.26.1"
+version: "0.28.0"
 description: ot-container-kit Redis operator plus a standalone Redis instance with the Prometheus redis_exporter sidecar.
 maintainer:
   name: Adhar Platform Team

@@ -11,6 +11,8 @@ metadata:
     app.kubernetes.io/name: vault-agent-injector
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "1.8.0"
+    helm.sh/chart: "vault-0.35.0"
 ---
 # Source: vault/templates/server-serviceaccount.yaml
 apiVersion: v1
@@ -19,10 +21,11 @@ metadata:
   name: vault
   namespace: adhar-system
   labels:
-    helm.sh/chart: vault-0.34.1
     app.kubernetes.io/name: vault
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "2.2.2"
+    helm.sh/chart: "vault-0.35.0"
 ---
 # Source: vault/templates/server-config-configmap.yaml
 apiVersion: v1
@@ -31,10 +34,11 @@ metadata:
   name: vault-config
   namespace: adhar-system
   labels:
-    helm.sh/chart: vault-0.34.1
     app.kubernetes.io/name: vault
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "2.2.2"
+    helm.sh/chart: "vault-0.35.0"
 data:
   extraconfig-from-values.hcl: |-
     ui = true
@@ -69,6 +73,8 @@ metadata:
     app.kubernetes.io/name: vault-agent-injector
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "1.8.0"
+    helm.sh/chart: "vault-0.35.0"
 rules:
 - apiGroups: ["admissionregistration.k8s.io"]
   resources: ["mutatingwebhookconfigurations"]
@@ -87,6 +93,8 @@ metadata:
     app.kubernetes.io/name: vault-agent-injector
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "1.8.0"
+    helm.sh/chart: "vault-0.35.0"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -102,10 +110,11 @@ kind: ClusterRoleBinding
 metadata:
   name: vault-server-binding
   labels:
-    helm.sh/chart: vault-0.34.1
     app.kubernetes.io/name: vault
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "2.2.2"
+    helm.sh/chart: "vault-0.35.0"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -125,6 +134,8 @@ metadata:
     app.kubernetes.io/name: vault-agent-injector
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "1.8.0"
+    helm.sh/chart: "vault-0.35.0"
   
 spec:
   ports:
@@ -144,10 +155,11 @@ metadata:
   name: vault-internal
   namespace: adhar-system
   labels:
-    helm.sh/chart: vault-0.34.1
     app.kubernetes.io/name: vault
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "2.2.2"
+    helm.sh/chart: "vault-0.35.0"
     vault-internal: "true"
   annotations:
 
@@ -174,10 +186,11 @@ metadata:
   name: vault
   namespace: adhar-system
   labels:
-    helm.sh/chart: vault-0.34.1
     app.kubernetes.io/name: vault
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "2.2.2"
+    helm.sh/chart: "vault-0.35.0"
   annotations:
 
 spec:
@@ -203,10 +216,11 @@ metadata:
   name: vault-ui
   namespace: adhar-system
   labels:
-    helm.sh/chart: vault-0.34.1
     app.kubernetes.io/name: vault-ui
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "2.2.2"
+    helm.sh/chart: "vault-0.35.0"
 spec:
   selector:
     app.kubernetes.io/name: vault
@@ -231,6 +245,8 @@ metadata:
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
     component: webhook
+    app.kubernetes.io/version: "1.8.0"
+    helm.sh/chart: "vault-0.35.0"
 spec:
   replicas: 1
   selector:
@@ -245,6 +261,7 @@ spec:
         app.kubernetes.io/name: vault-agent-injector
         app.kubernetes.io/instance: vault
         component: webhook
+        app.kubernetes.io/version: "1.8.0"
     spec:
       
       affinity:
@@ -271,7 +288,7 @@ spec:
       containers:
         - name: sidecar-injector
           
-          image: "hashicorp/vault-k8s:1.7.6"
+          image: "hashicorp/vault-k8s:1.8.0"
           imagePullPolicy: "IfNotPresent"
           securityContext:
             allowPrivilegeEscalation: false
@@ -288,7 +305,7 @@ spec:
             - name: AGENT_INJECT_VAULT_AUTH_PATH
               value: auth/kubernetes
             - name: AGENT_INJECT_VAULT_IMAGE
-              value: "hashicorp/vault:2.0.4"
+              value: "hashicorp/vault:2.2.2"
             - name: AGENT_INJECT_TLS_AUTO
               value: vault-agent-injector-cfg
             - name: AGENT_INJECT_TLS_AUTO_HOSTS
@@ -359,6 +376,8 @@ metadata:
     app.kubernetes.io/name: vault
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "2.2.2"
+    helm.sh/chart: "vault-0.35.0"
 spec:
   serviceName: vault-internal
   podManagementPolicy: Parallel
@@ -373,10 +392,11 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: vault-0.34.1
         app.kubernetes.io/name: vault
         app.kubernetes.io/instance: vault
         component: server
+        app.kubernetes.io/version: "2.2.2"
+        helm.sh/chart: "vault-0.35.0"
       annotations:
     spec:
       
@@ -413,7 +433,7 @@ spec:
       containers:
         - name: vault
           
-          image: hashicorp/vault:2.0.4
+          image: hashicorp/vault:2.2.2
           imagePullPolicy: IfNotPresent
           command:
           - "/bin/sh"
@@ -537,6 +557,8 @@ metadata:
     app.kubernetes.io/name: vault-agent-injector
     app.kubernetes.io/instance: vault
     app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/version: "1.8.0"
+    helm.sh/chart: "vault-0.35.0"
 webhooks:
   - name: vault.hashicorp.com
     failurePolicy: Ignore
@@ -571,11 +593,14 @@ metadata:
   namespace: adhar-system
   annotations:
     "helm.sh/hook": test
+  labels:
+    app.kubernetes.io/version: "2.2.2"
+    helm.sh/chart: "vault-0.35.0"
 spec:
   
   containers:
     - name: vault-server-test
-      image: hashicorp/vault:2.0.4
+      image: hashicorp/vault:2.2.2
       imagePullPolicy: IfNotPresent
       env:
         - name: VAULT_ADDR

@@ -889,7 +889,7 @@ func TestAffinityRelocatorIsDeployedWithTheLeastItNeeds(t *testing.T) {
 		t.Fatal("exactly one loop may run: two would race to move the same assistant")
 	}
 	c := sgDig(pod, "containers", 0).(map[string]any)
-	if img := c["image"]; img != "docker.io/alpine/k8s:1.31.0" {
+	if img := c["image"]; img != "docker.io/alpine/k8s:1.37.4" {
 		t.Errorf("image %v: use the tekton-pruner's image, which already runs here", img)
 	}
 	if cmd := fmt.Sprint(c["command"]); cmd != "[python3 -I /scripts/relocate.py]" {
@@ -1019,15 +1019,17 @@ func TestAffinityRelocatorMatchesTektonsAffinityAssistantLabels(t *testing.T) {
 		}
 	}
 	// The Tekton release the platform pins is the one these labels were read
-	// from (tektoncd/pipeline v1.18.0 pkg/workspace/affinity_assistant_names.go
+	// from (tektoncd/pipeline v1.19.0 pkg/workspace/affinity_assistant_names.go
 	// and pkg/internal/affinityassistant/transformer.go, both byte-identical
 	// to v0.65.0, the release the relocator was written against); a bump must
-	// re-check. Compared for the v0.65.0 -> v1.18.0 move (2026-11-27):
+	// re-check. Compared for the v0.65.0 -> v1.18.0 move (2026-11-27) and again
+	// for v1.18.0 -> v1.19.0 (2026-12-17: both files and
+	// pkg/reconciler/pipelinerun/affinity_assistant.go byte-identical):
 	// pipelinerun.go still calls createOrUpdateAffinityAssistantsAndPVCs only
 	// while IsBeforeFirstTaskRun, so the reconciler never undoes a relocation.
 	install := readStackFile(t, "application/tekton/manifests/install.yaml")
-	if !strings.Contains(install, "version: v1.18.0") {
-		t.Error("Tekton is no longer v1.18.0: re-check the affinity-assistant labels, its coschedule mode and " +
+	if !strings.Contains(install, "version: v1.19.0") {
+		t.Error("Tekton is no longer v1.19.0: re-check the affinity-assistant labels, its coschedule mode and " +
 			"that the reconciler still leaves an assistant alone after the first TaskRun, then update this guard")
 	}
 	flags := docsOf(t, "application/tekton/manifests/install.yaml")

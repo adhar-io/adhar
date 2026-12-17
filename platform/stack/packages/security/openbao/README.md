@@ -29,8 +29,9 @@ Deployed as a single-node, persistent **standalone** server (see
 
 | | |
 | --- | --- |
-| Helm chart | `openbao/openbao` **0.29.4** (`https://openbao.github.io/openbao-helm`) |
-| App version | OpenBao **v2.6.2** (`quay.io/openbao/openbao:2.6.2`) |
+| Helm chart | `openbao/openbao` **0.29.6** (`https://openbao.github.io/openbao-helm`) |
+| App version | OpenBao **v2.6.6** (`quay.io/openbao/openbao:2.6.6`, pinned in `values.yaml` `server.image.tag`; the chart's appVersion is v2.6.3) |
+| Next minor | **Blocked**: OpenBao 2.7 removed the `file` storage backend this server uses — migrate the storage (`bao operator migrate` to raft/pebbledb) before chart 0.30.x |
 | License | MPL-2.0 |
 
 `generate-manifests.sh` passes `--kube-version 1.32.0` because the chart declares

@@ -7,7 +7,7 @@ INSTALL_YAML="manifests/install.yaml"
 # flux2 2.19 source-controller CRDs below no longer serve — the controller
 # crash-looped forever on "timed out waiting for cache to be synced for Kind
 # *v1beta2.Bucket" (2026-09-15 DO bring-up). 0.16.x watches v1.
-CHART_VERSION="0.16.5"
+CHART_VERSION="0.17.0"
 
 echo "# TERRAFORM INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/infrastructure/terraform/generate-manifests.sh'" >>${INSTALL_YAML}
@@ -21,7 +21,7 @@ helm template --namespace adhar-system tf-controller terraform/tofu-controller -
 # CRDs, which nothing else on the platform ships (GitOps is ArgoCD). Render only that
 # controller from the flux2 chart; without it tf-controller crash-loops on
 # "timed out waiting for cache to be synced for Kind *v1.GitRepository".
-FLUX2_CHART_VERSION="2.19.0"
+FLUX2_CHART_VERSION="2.20.0"
 helm repo add fluxcd-community https://fluxcd-community.github.io/helm-charts --force-update
 helm repo update fluxcd-community
 echo "---" >>${INSTALL_YAML}

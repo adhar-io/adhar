@@ -94,7 +94,7 @@ vet: ## Run go vet against code.
 
 .PHONY: test
 test: manifests generate stack-bundle fmt vet setup-envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -timeout 30m $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+	assets="$$($(ENVTEST_ASSETS))" && KUBEBUILDER_ASSETS="$$assets" go test -timeout 30m $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
 # TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
 # The default setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
@@ -160,7 +160,8 @@ e2e-volcano-rehearsal: setup-envtest ## Volcano (pinned tag) on the shipped RBAC
 		mkdir -p "$(VOLCANO_BIN_DIR)"; \
 		for c in scheduler controller-manager; do (cd "$$src"/volcano-* && CGO_ENABLED=0 go build -o "$(VOLCANO_BIN_DIR)/vc-$$c" ./cmd/$$c); done; \
 	fi; \
-	KUBEBUILDER_ASSETS="$$($(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" VOLCANO_BIN_DIR="$(VOLCANO_BIN_DIR)" \
+	assets="$$($(ENVTEST_ASSETS))"; \
+	KUBEBUILDER_ASSETS="$$assets" VOLCANO_BIN_DIR="$(VOLCANO_BIN_DIR)" \
 		go test ./platform/controllers/adharplatform/ -run 'TestVolcanoComponentsRunOnTheirNarrowedRBAC' -count=1 -v
 
 .PHONY: stack-bundle
@@ -391,14 +392,19 @@ GORELEASER ?= $(LOCALBIN)/goreleaser
 GORELEASER_VERSION ?= v2.8.2
 
 ## Tool Versions
-KUSTOMIZE_VERSION ?= v5.6.0
-CONTROLLER_TOOLS_VERSION ?= v0.17.2
+KUSTOMIZE_VERSION ?= v5.8.3
+CONTROLLER_TOOLS_VERSION ?= v0.23.0
 #ENVTEST_VERSION is the version of controller-runtime release branch to fetch the envtest setup script (i.e. release-0.20)
 ENVTEST_VERSION ?= $(shell go list -m -f "{{ .Version }}" sigs.k8s.io/controller-runtime | awk -F'[v.]' '{printf "release-%d.%d", $$2, $$3}')
-#ENVTEST_K8S_VERSION is the version of Kubernetes to use for setting up ENVTEST binaries (i.e. 1.31)
+#ENVTEST_K8S_VERSION is the version of Kubernetes to use for setting up ENVTEST binaries (i.e. 1.31):
+# the minor k8s.io/api targets. Its assets are published days to weeks after a
+# Kubernetes release, so ENVTEST_ASSETS (hack/envtest/assets.sh) uses it when
+# setup-envtest can fetch it and otherwise the newest published minor below it,
+# printing which one it used.
 ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -F'[v.]' '{printf "1.%d", $$3}')
+ENVTEST_ASSETS = ./hack/envtest/assets.sh $(ENVTEST) $(LOCALBIN) $(ENVTEST_K8S_VERSION)
 GOLANGCI_LINT_VERSION ?= latest
-HELM_VERSION ?= v4.2.4
+HELM_VERSION ?= v4.3.3
 # The kyverno CLI `make policy-test` runs: the version of the admission controller
 # the platform deploys (platform/stack/packages/security/kyverno, chart 3.10.0), so
 # a fixture proves what the cluster will actually admit. 1.20 runs ONLY the
@@ -417,8 +423,8 @@ $(CONTROLLER_GEN): $(LOCALBIN)
 
 .PHONY: setup-envtest
 setup-envtest: envtest ## Download the binaries required for ENVTEST in the local bin directory.
-	@echo "Setting up envtest binaries for Kubernetes version $(ENVTEST_K8S_VERSION)..."
-	@$(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path || { \
+	@echo "Setting up envtest binaries for Kubernetes version $(ENVTEST_K8S_VERSION) (or the newest published below it)..."
+	@$(ENVTEST_ASSETS) || { \
 		echo "Error: Failed to set up envtest binaries for version $(ENVTEST_K8S_VERSION)."; \
 		exit 1; \
 	}

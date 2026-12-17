@@ -6,6 +6,13 @@
 ingress:
   enabled: false
 
+# The image is pinned past the chart's appVersion (8gears chart 2.1.1 renders
+# 2.36.8 and is the newest chart on 2026-12-17). It stays on the 2.x line: n8n
+# 3.x is `latest` upstream, but it is a major release this chart was not
+# written for, so moving to it is its own change.
+image:
+  tag: "2.50.14"
+
 # the main (n8n) application config. The main.config dict is rendered into a
 # ConfigMap as environment variables (nested keys joined with "_", uppercased).
 main:

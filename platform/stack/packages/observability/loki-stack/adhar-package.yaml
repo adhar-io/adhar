@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: loki-stack
 category: observability
-version: "7.3.0"
+version: "22.2.0"
 description: Grafana Loki log store (MinIO-backed) plus the ingestion route workload-cluster Alloy agents ship to.
 maintainer:
   name: Adhar Platform Team

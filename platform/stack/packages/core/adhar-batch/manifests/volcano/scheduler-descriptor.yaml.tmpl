@@ -40,7 +40,7 @@ metadata:
     app.kubernetes.io/managed-by: adhar
 data:
   scheduler: volcano
-  version: v1.16.0
+  version: v1.16.1
   gang: "true"
   rootQueue: adhar-batch
   prodDeservedCPU: '{{ or .BatchProdDeservedCPU "5500m" }}'

@@ -8,7 +8,7 @@ HACK_DIR="$(cd "$(dirname "$0")" && pwd)" # Ensure HACK_DIR is an absolute path
 MANIFEST_DIR="$HACK_DIR/../../platform/controllers/adharplatform/resources/argocd"
 INSTALL_YAML="$MANIFEST_DIR/install.yaml"
 INSTALL_HA_YAML="$MANIFEST_DIR/install-ha.yaml"
-ARGOCD_VERSION="10.20.0" # argo-cd chart 10.20.0 packages Argo CD app v3.6.3 (TestArgoCDVersionIsPinnedConsistently)
+ARGOCD_VERSION="10.20.12" # argo-cd chart 10.20.12 (appVersion v3.6.6, global.image.tag pinned ahead in both values files) packages Argo CD app v3.6.7 (TestArgoCDVersionIsPinnedConsistently)
 ARGOCD_NAMESPACE="adhar-system"
 
 mkdir -p "$MANIFEST_DIR" # Ensure directory exists

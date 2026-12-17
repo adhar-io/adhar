@@ -87,7 +87,7 @@ spec:
           enableServiceLinks: false
           containers:
             - name: ingest
-              image: docker.getcollate.io/openmetadata/ingestion:2.0.1
+              image: docker.getcollate.io/openmetadata/ingestion:2.1.2
               env:
                 - {name: OM, value: http://openmetadata.adhar-system.svc.cluster.local:8585}
                 - {name: OM_ADMIN_EMAIL, value: admin@open-metadata.org}

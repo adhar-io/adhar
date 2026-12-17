@@ -14,8 +14,8 @@ name: temporal
 category: application
 # The server version; generate-manifests.sh, this field and the install.yaml
 # header agree (TestTemporalIsPinnedToAPatchedRelease).
-version: "1.32.2"
-appVersion: "1.32.2"
+version: "1.32.3"
+appVersion: "1.32.3"
 description: Temporal, the platform's durable workflow engine — human tasks, signals, timers and sagas that run from minutes to months, multi-tenant per project, beside Argo Workflows.
 maintainer:
   name: Adhar Platform Team
@@ -26,8 +26,8 @@ homepage: https://temporal.io
 adharCompatibility:
   minVersion: "0.1.0"
   notes: >-
-    Rendered from the temporalio/temporal Helm chart 1.8.0 (server 1.32.2, UI
-    2.58.1) by generate-manifests.sh; never below server 1.32.0 (CVE-2026-87858)
+    Rendered from the temporalio/temporal Helm chart 1.9.0 (server 1.32.3, UI
+    2.59.0) by generate-manifests.sh; never below server 1.32.0 (CVE-2026-87858)
     or UI 2.58.1 (CVE-2026-37236), and upgraded one minor at a time.
     numHistoryShards (128) and the archival URI are fixed at the first install.
 dependencies:

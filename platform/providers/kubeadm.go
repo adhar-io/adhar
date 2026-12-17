@@ -43,7 +43,7 @@ var KubeadmDefaultK8sMinor = minorOf(globals.DefaultKubernetesVersion, kubeadmFa
 
 // kubeadmFallbackK8sMinor is used only if globals carries an unparseable
 // version; it must never be the value anyone edits to change the platform.
-const kubeadmFallbackK8sMinor = "1.37"
+const kubeadmFallbackK8sMinor = "1.38"
 
 // minorOf extracts "MAJOR.MINOR" from "v1.37.0" / "1.37" / "1.37.2", or
 // returns fallback when the input has no numeric major.minor.

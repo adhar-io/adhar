@@ -51,7 +51,7 @@ spec:
             {{- $name := $xr.metadata.name -}}
             {{- $ns := $xr.metadata.namespace -}}
             {{- $p := dig "spec" "parameters" dict $xr -}}
-            {{- $version := dig "version" "5.26.4" $p -}}
+            {{- $version := dig "version" "5.26.35" $p -}}
             {{- $image := dig "image" "" $p -}}
             {{- if not $image }}{{ $image = printf "docker.io/library/neo4j:%s-community" $version }}{{ end -}}
             {{- $disk := dig "storageSize" "20Gi" $p -}}

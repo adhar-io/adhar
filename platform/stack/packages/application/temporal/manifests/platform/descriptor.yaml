@@ -24,7 +24,7 @@ metadata:
     argocd.argoproj.io/sync-wave: "6"
     argocd.argoproj.io/sync-options: Delete=false,Prune=false
 data:
-  version: "1.32.2"
+  version: "1.32.3"
   # gRPC and HTTP of the PUBLIC frontend; both TLS, both authorised by JWT.
   address: temporal-frontend.adhar-system.svc.cluster.local:7233
   httpAddress: https://temporal-frontend.adhar-system.svc.cluster.local:7243

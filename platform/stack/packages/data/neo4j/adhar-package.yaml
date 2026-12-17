@@ -5,7 +5,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: neo4j
 category: data
-version: "5.26.4"
+version: "5.26.35"
 description: Neo4j Community graph database — the store behind the platform knowledge graph and adhar-ai's reasoning over it.
 maintainer:
   name: Adhar Platform Team

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Edits the penpot chart (1.9.0) cannot express, re-applied after every
+"""Edits the penpot chart (1.17.0) cannot express, re-applied after every
 `helm template` by generate-manifests.sh. Text-level and idempotent, so the
 rest of the rendered file stays byte-for-byte what the chart produced.
 
@@ -38,7 +38,7 @@ INIT = """      serviceAccountName: penpot
         fsGroup: 1001
       initContainers:
         - name: wait-for-keycloak
-          image: docker.io/curlimages/curl:8.11.1
+          image: docker.io/curlimages/curl:8.24.0
           env:
             - name: KEYCLOAK_JWKS_URI
               value: "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/certs"

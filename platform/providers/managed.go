@@ -134,6 +134,69 @@ func ManagedVersion(requested string) string {
 	return parts[0] + "." + parts[1]
 }
 
+// CheckManagedVersionOffered refuses a requested Kubernetes version whose
+// minor the managed service does not offer, naming the newest minor it does.
+//
+// The platform default moves to a new Kubernetes minor the day kubeadm can
+// install it, and the managed services follow weeks to months later: on
+// 2026-12-17 the default was v1.38.0 while EKS, AKS, GKE and DOKS offered at
+// most 1.37. EKS, AKS and GKE then reject the create — EKS only AFTER the IAM
+// roles, VPC and subnets exist — and DOKS used to quietly build its newest
+// version instead. Each managed create calls this FIRST, with the versions the
+// cloud lists (any spelling: "1.37", "1.37.2", "1.37.2-do.1",
+// "1.37.2-gke.1100"). An empty request (the service picks), a request that is
+// not a version, or an empty list (the cloud could not be asked) passes: the
+// check refuses only what it knows the cloud will not build.
+func CheckManagedVersionOffered(service, requested string, offered []string) error {
+	want := ManagedVersion(requested)
+	wantMinor, ok := parseMinor(want)
+	if !ok || len(offered) == 0 {
+		return nil
+	}
+	newest, newestMinor := "", [2]int{}
+	for _, o := range offered {
+		m, ok := parseMinor(ManagedVersion(o))
+		if !ok {
+			continue
+		}
+		if m == wantMinor {
+			return nil
+		}
+		if newest == "" || m[0] > newestMinor[0] || (m[0] == newestMinor[0] && m[1] > newestMinor[1]) {
+			newest, newestMinor = fmt.Sprintf("%d.%d", m[0], m[1]), m
+		}
+	}
+	if newest == "" {
+		return nil
+	}
+	return fmt.Errorf("%s does not offer Kubernetes %s yet; the newest version it offers is %s. "+
+		"Pin `kubeVersion: v%s` in the environment's clusterConfig (or pass `adhar up --kube-version v%s`), or use clusterMode: compute, which installs %s with kubeadm",
+		service, want, newest, newest, newest, want)
+}
+
+// parseMinor parses "MAJOR.MINOR".
+func parseMinor(v string) ([2]int, bool) {
+	var out [2]int
+	parts := strings.Split(v, ".")
+	if len(parts) != 2 {
+		return out, false
+	}
+	for i, p := range parts {
+		n := 0
+		if p == "" {
+			return out, false
+		}
+		for _, r := range p {
+			if r < '0' || r > '9' {
+				return out, false
+			}
+			n = n*10 + int(r-'0')
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
 // ExecKubeconfig renders a kubeconfig whose user authenticates through a
 // client-go credential exec plugin — the standard shape for EKS
 // (`aws eks get-token`) and GKE (`gke-gcloud-auth-plugin`). caB64 is the

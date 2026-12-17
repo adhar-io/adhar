@@ -4,7 +4,7 @@
 # argo-server answers POST /api/v1/events/<ns>/<discriminator> AS ITS CALLER
 # (--auth-mode=client): it lists that namespace's WorkflowEventBindings, reads
 # the template each matching binding names and creates the Workflow, all with
-# the bearer's own client (argo-workflows v4.1.6 server/event/event_server.go,
+# the bearer's own client (argo-workflows v4.1.7 server/event/event_server.go,
 # dispatch/operation.go). Those three permissions, and nothing else, are what
 # the relay's ServiceAccount holds.
 #

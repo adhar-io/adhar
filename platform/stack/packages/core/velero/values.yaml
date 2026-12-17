@@ -8,9 +8,20 @@ deployNodeAgent: true
 # Opt-in file backup (see manifests/schedules.yaml for the full reasoning): the
 # opt-out default had Velero copy the object store into itself and fill the disk.
 defaultVolumesToFsBackup: false
+# The server's newest 1.18 patch (CVE fixes, and "backup queue permanently
+# stuck", #10521). Chart 12.2.6 ships v1.18.2. The only CRD change since is an
+# ADDITIVE optional Restore.spec.resourcePolicy (v1.18.5), which the chart's
+# 1.18.2 CRDs do not carry -- nothing here sets it, so the older schema is
+# harmless. Velero 1.19 waits for a chart that renders it.
+image:
+  tag: v1.18.5
+# The AWS plugin follows the SERVER's minor (plugin README "Compatibility":
+# v1.14.x <-> Velero v1.18.x). It sat at v1.8.2 -- the Velero 1.12 plugin --
+# through two chart bumps. v1.10+ is aws-sdk-go-v2, which attaches a CRC32
+# checksum to every upload by default; see checksumAlgorithm below.
 initContainers:
   - name: velero-plugin-for-aws
-    image: velero/velero-plugin-for-aws:v1.8.2
+    image: velero/velero-plugin-for-aws:v1.14.5
     imagePullPolicy: IfNotPresent
     volumeMounts:
       - mountPath: /target
@@ -37,3 +48,9 @@ configuration:
         region: minio
         s3Url: http://rustfs.adhar-system.svc.cluster.local:9000
         s3ForcePathStyle: "true"
+        # No flexible checksum on uploads. aws-sdk-go-v2 (plugin v1.10+)
+        # defaults to CRC32, which the plugin README lists as breaking several
+        # S3-compatible stores (XAmzContentSHA256Mismatch on Ceph/B2); RustFS is
+        # not on that list either way, and "" is the documented setting for a
+        # non-AWS endpoint. Integrity is still the TLS/TCP stream + ETag.
+        checksumAlgorithm: ""

@@ -158,6 +158,14 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 	if spec.Provider != "kind" {
 		return nil, fmt.Errorf("provider mismatch: expected kind, got %s", spec.Provider)
 	}
+	// Kind boots kindest/node:<version>: refuse a version with no published
+	// image before anything is created, and normalise the tag ("1.37.0" →
+	// "v1.37.0") so the image reference is one that exists.
+	nodeVersion, err := EnsureNodeImage(ctx, spec.Version)
+	if err != nil {
+		return nil, err
+	}
+	spec.Version = nodeVersion
 
 	cluster := &types.Cluster{
 		ID:        fmt.Sprintf("kind-%s", spec.Name),

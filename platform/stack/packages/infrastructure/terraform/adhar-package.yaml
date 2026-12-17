@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: terraform
 category: infrastructure
-version: "v0.15.1"
+version: "v0.17.0"
 description: tf-controller (Flux IaC) running Terraform/OpenTofu plans as Kubernetes resources, with the Flux source controller.
 maintainer:
   name: Adhar Platform Team

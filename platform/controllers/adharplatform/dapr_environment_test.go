@@ -468,7 +468,7 @@ func TestDaprTierDatabasesKeepEnvironmentsApart(t *testing.T) {
 // Dapr registers every pathMatching entry (plus its /v1.0/invoke/{app_id}/method
 // variant) in a Go ServeMux at sidecar start, and ServeMux PANICS on a
 // conflicting or malformed pattern — every sidecar in the environment would
-// crash. This registers them exactly as Dapr 1.18.3 does
+// crash. This registers them exactly as Dapr 1.19.3 does
 // (pkg/diagnostics/http_monitoring_path_matching.go) and checks the labels.
 func TestDaprPathPatternsRegisterLikeDaprRegistersThem(t *testing.T) {
 	conf := daprEnvManifests(daprEnvRender(t, daprEnvXR("dev", nil), daprCluster(true, false)))["dapr-configuration"]

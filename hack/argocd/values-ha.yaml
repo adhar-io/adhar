@@ -60,7 +60,12 @@ global:
     # -- If defined, a repository applied to all Argo CD deployments
     repository: quay.io/argoproj/argocd
     # -- Overrides the global Argo CD image tag whose default is the chart appVersion
-    tag: ""
+    # Pinned AHEAD of the chart: argo-cd 10.20.12 packages v3.6.6, and v3.6.7
+    # (2026-12-15) is the only 3.6 release carrying the fixes for two critical
+    # repo-server command-execution advisories (GHSA-32j2-vqvw-hj3m,
+    # GHSA-43vj-mr2c-f2gw). Set to "" again once a chart packages >= v3.6.7.
+    # Same value in values-ha.yaml (TestArgoCDVersionIsPinnedConsistently).
+    tag: v3.6.7
     # -- If defined, a imagePullPolicy applied to all Argo CD deployments
     imagePullPolicy: IfNotPresent
 
@@ -2378,7 +2383,7 @@ redis:
       # -- Repository to use for the redis-exporter
       repository: ghcr.io/oliver006/redis_exporter
       # -- Tag to use for the redis-exporter
-      tag: v1.97.0
+      tag: v1.100.0
       # -- Image pull policy for the redis-exporter
       # @default -- `""` (defaults to global.image.imagePullPolicy)
       imagePullPolicy: ""
@@ -2676,7 +2681,7 @@ redis-ha:
     # -- Repository to use for the redis-exporter
     image: ghcr.io/oliver006/redis_exporter
     # -- Tag to use for the redis-exporter
-    tag: v1.97.0
+    tag: v1.100.0
   persistentVolume:
     # -- Configures persistence on Redis nodes
     enabled: false

@@ -96,8 +96,11 @@ spec:
       containers:
         - name: neo4j
           # Pinned to the 5.x LTS: a graph store is the last thing that should
-          # follow a floating tag across a major version.
-          image: docker.io/library/neo4j:5.26.4-community
+          # follow a floating tag across a major version. 5.26.35 (from 5.26.4,
+          # 2026-12-17) is the newest patch of that LTS; a patch inside 5.26
+          # keeps the store format. Moving to the calendar-versioned releases
+          # (2025.x and later) is a planned migration, not a bump.
+          image: docker.io/library/neo4j:5.26.35-community
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

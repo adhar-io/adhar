@@ -137,10 +137,10 @@ Bootstrap manifests (Cilium, Gateway API, Gateway, CNPG, ArgoCD, Gitea, Crosspla
 |---|---|---|
 | Kubernetes (default) | `v1.37.0` | `globals.DefaultKubernetesVersion`; `adhar up --kube-version` overrides on **every** provider, then the environment's `clusterConfig`, then this default |
 | Cilium | `v1.20.5` | `platform/controllers/adharplatform/resources/cilium/` |
-| ArgoCD | `v3.6.3` (chart 10.20.0) | `.../resources/argocd/` |
-| Gitea | `1.27.3` (chart 12.7.0) | `.../resources/gitea/` |
+| ArgoCD | `v3.6.7` (chart 10.20.12) | `.../resources/argocd/` |
+| Gitea | `28.4.0` (chart 12.7.0) | `.../resources/gitea/` |
 | Crossplane | `v2.5.0` | `.../resources/crossplane/` |
-| CNPG (HA mode only) | `1.30.2` (chart 0.29.2) | `.../resources/cnpg/` |
+| CNPG (HA mode only) | `1.31.0` (chart 0.30.0) | `.../resources/cnpg/` |
 
 A worker added later by `adhar cluster scale` or the node autoscaler takes its version from the **running control plane**, so a scaled cluster cannot skew.
 

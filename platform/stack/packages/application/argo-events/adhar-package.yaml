@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: argo-events
 category: application
-version: "2.4.26"
+version: "2.4.30"
 description: 'Argo Events event-driven automation: event sources, sensors and triggers that start workflows from external events.'
 maintainer:
   name: Adhar Platform Team

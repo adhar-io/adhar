@@ -1,6 +1,6 @@
 package adharplatform
 
-// W5 (docs/design/0026 §14): argo-server's API metrics. v4.1.6 serves /metrics
+// W5 (docs/design/0026 §14): argo-server's API metrics. v4.1.7 serves /metrics
 // on the UI port and authenticates it like any API call
 // (server/apiserver/argoserver.go): in client mode a bearer token passes once a
 // SelfSubjectReview made with it succeeds, with no RBAC check after. The scrape

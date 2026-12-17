@@ -76,7 +76,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: setup
-          image: docker.io/curlimages/curl:8.11.1
+          image: docker.io/curlimages/curl:8.24.0
           env:
             # In-cluster Service from install.yaml (metabase:80 -> 3000).
             # Deliberately NOT the external URL: that one goes through the

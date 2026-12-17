@@ -5,7 +5,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: karmada
 category: core
-version: "1.19.0"
+version: "1.19.2"
 description: Karmada multi-cluster control plane — registers member clusters and propagates workloads across clouds with PropagationPolicy and OverridePolicy.
 maintainer:
   name: Adhar Platform Team
@@ -18,7 +18,7 @@ adharCompatibility:
 dependencies: []
 provenance:
   sourceRepo: https://github.com/adhar-io/adhar
-  upstreamChart: karmada-io/karmada (release asset karmada-chart-v1.19.0.tgz)
+  upstreamChart: karmada-io/karmada (release asset karmada-chart-v1.19.2.tgz)
   signed: true                 # release artifacts are Cosign-keyless signed by the GoReleaser pipeline
   cosignKeyless: true          # Sigstore Fulcio + Rekor, ADR-0019
   scanned: true

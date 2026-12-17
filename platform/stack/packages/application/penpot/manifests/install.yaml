@@ -8,11 +8,34 @@ metadata:
   name: penpot
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.9.0
+    helm.sh/chart: penpot-1.17.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.17.2"
+    app.kubernetes.io/version: "2.20.0"
     app.kubernetes.io/managed-by: Helm
+---
+# Source: penpot/templates/admin-console-service.yml
+apiVersion: v1
+kind: Service
+metadata:
+  name: penpot-admin-console
+  namespace: adhar-system
+  labels:
+    helm.sh/chart: penpot-1.17.0
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  type: ClusterIP
+  ports:
+    - port: 3000
+      targetPort: 3000
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/name: penpot-admin-console
+    app.kubernetes.io/instance: penpot
 ---
 # Source: penpot/templates/backend-service.yml
 apiVersion: v1
@@ -21,10 +44,10 @@ metadata:
   name: penpot-backend
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.9.0
+    helm.sh/chart: penpot-1.17.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.17.2"
+    app.kubernetes.io/version: "2.20.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -44,10 +67,10 @@ metadata:
   name: penpot-exporter
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.9.0
+    helm.sh/chart: penpot-1.17.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.17.2"
+    app.kubernetes.io/version: "2.20.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -67,10 +90,10 @@ metadata:
   name: penpot
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.9.0
+    helm.sh/chart: penpot-1.17.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.17.2"
+    app.kubernetes.io/version: "2.20.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -83,6 +106,78 @@ spec:
     app.kubernetes.io/name: penpot-frontend
     app.kubernetes.io/instance: penpot
 ---
+# Source: penpot/templates/admin-console-deployment.yml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: penpot-admin-console
+  namespace: adhar-system
+  labels:
+    helm.sh/chart: penpot-1.17.0
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: penpot-admin-console
+      app.kubernetes.io/instance: penpot
+  template:
+    metadata:
+      labels:
+        app: penpot-admin-console
+        app.kubernetes.io/name: penpot-admin-console
+        app.kubernetes.io/instance: penpot
+    spec:
+      serviceAccountName: penpot
+      securityContext:
+        fsGroup: 1001
+      containers:
+        - name: penpot-admin-console
+          image: "penpotapp/admin-console:2.20.0"
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - all
+            readOnlyRootFilesystem: false
+            runAsNonRoot: true
+            runAsUser: 1001
+          env:
+            - name: PENPOT_PUBLIC_URI
+              value: "https://penpot.adhar.localtest.me:8443"
+            - name: PENPOT_INTERNAL_URI
+              value: http://penpot:8080
+            - name: PENPOT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: penpot-secret-key
+                  key: secretKey
+            # PosgreSQL connection settings
+            - name: PENPOT_DATABASE_URI
+              value: "postgresql://penpot-postgresql.adhar-system.svc.cluster.local:5432/penpot"
+            - name: PENPOT_DATABASE_USERNAME
+              value: "penpot"
+            - name: PENPOT_DATABASE_PASSWORD
+              value: "penpot"
+            # Extra environments
+          volumeMounts:
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          resources:
+            limits: {}
+            requests:
+              cpu: 10m
+              memory: 128Mi
+      volumes:
+---
 # Source: penpot/templates/backend-deployment.yml
 apiVersion: apps/v1
 kind: Deployment
@@ -90,10 +185,10 @@ metadata:
   name: penpot-backend
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.9.0
+    helm.sh/chart: penpot-1.17.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.17.2"
+    app.kubernetes.io/version: "2.20.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   selector:
@@ -115,7 +210,7 @@ spec:
         fsGroup: 1001
       initContainers:
         - name: wait-for-keycloak
-          image: docker.io/curlimages/curl:8.11.1
+          image: docker.io/curlimages/curl:8.24.0
           env:
             - name: KEYCLOAK_JWKS_URI
               value: "http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar/protocol/openid-connect/certs"
@@ -145,7 +240,7 @@ spec:
             capabilities: {drop: [all]}
       containers:
         - name: penpot-backend
-          image: "penpotapp/backend:2.17.2"
+          image: "penpotapp/backend:2.20.0"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -161,6 +256,8 @@ spec:
               value: "https://penpot.adhar.localtest.me:8443"
             - name: PENPOT_FLAGS
               value: "enable-registration enable-login-with-password enable-login-with-oidc disable-email-verification enable-access-tokens"
+            - name: PENPOT_HTTP_SERVER_MAX_BODY_SIZE
+              value: "367001600"
             - name: PENPOT_SECRET_KEY
               valueFrom:
                 secretKeyRef:
@@ -178,6 +275,8 @@ spec:
               value: "penpot"
             - name: PENPOT_DATABASE_PASSWORD
               value: "penpot"
+            - name: PENPOT_ADMIN_CONSOLE_URI
+              value: http://penpot-admin-console:3000
             # Valkey/Redis connection settings
             - name: PENPOT_REDIS_URI
               value: "redis://penpot-valkey.adhar-system.svc.cluster.local:6379/0"
@@ -272,10 +371,10 @@ metadata:
   name: penpot-exporter
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.9.0
+    helm.sh/chart: penpot-1.17.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.17.2"
+    app.kubernetes.io/version: "2.20.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   replicas: 1
@@ -297,7 +396,7 @@ spec:
         fsGroup: 1001
       containers:
         - name: penpot-exporter
-          image: "penpotapp/exporter:2.17.2"
+          image: "penpotapp/exporter:2.20.0"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -332,6 +431,17 @@ spec:
             requests:
               cpu: 20m
               memory: 192Mi
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            timeoutSeconds: 5
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - sleep
+                - "5"
       volumes:
 ---
 # Source: penpot/templates/frontend-deployment.yml
@@ -341,10 +451,10 @@ metadata:
   name: penpot-frontend
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.9.0
+    helm.sh/chart: penpot-1.17.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.17.2"
+    app.kubernetes.io/version: "2.20.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   selector:
@@ -366,7 +476,7 @@ spec:
         fsGroup: 1001
       containers:
         - name: penpot-frontend
-          image: "penpotapp/frontend:2.17.2"
+          image: "penpotapp/frontend:2.20.0"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -385,16 +495,16 @@ spec:
               value: http://penpot-backend:6060
             - name: PENPOT_EXPORTER_URI
               value: http://penpot-exporter:6061
-            - name: PENPOT_INTERNAL_RESOLVER
-              valueFrom:
-                fieldRef:
-                  fieldPath: status.podIP
+            - name: PENPOT_ADMIN_CONSOLE_URI
+              value: http://penpot-admin-console.adhar-system.svc.cluster.local:3000
             - name: PENPOT_TERMS_OF_SERVICE_URI
               value: ""
             - name: PENPOT_PRIVACY_POLICY_URI
               value: ""
             - name: PENPOT_HTTP_SERVER_MAX_BODY_SIZE
               value: "367001600"
+            - name: PENPOT_CSP_MODE
+              value: "report-only"
             # Extra environments
           volumeMounts:
             - mountPath: /opt/data/assets
@@ -412,3 +522,46 @@ spec:
       volumes:
       - name: app-data
         emptyDir: {}
+---
+# Source: penpot/templates/tests/test-connection.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "penpot-test-connection"
+  namespace: adhar-system
+  labels:
+    helm.sh/chart: penpot-1.17.0
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  securityContext:
+    fsGroup: 1001
+  containers:
+    - name: readyz
+      image: curlimages/curl:8.11.1
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - all
+        readOnlyRootFilesystem: false
+        runAsNonRoot: true
+        runAsUser: 1001
+      args:
+        - --fail
+        - --silent
+        - --show-error
+        - --max-time
+        - "10"
+        - --retry
+        - "12"
+        - --retry-delay
+        - "5"
+        - --retry-connrefused
+        - http://penpot:8080/readyz

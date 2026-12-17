@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: velero
 category: core
-version: "12.1.0"
+version: "12.2.6"
 description: Velero backup and restore of platform Kubernetes state; the default backup schedules ship enabled.
 maintainer:
   name: Adhar Platform Team

@@ -673,6 +673,9 @@ spec:
                         x-kubernetes-map-type: atomic
                       storageClassName:
                         type: string
+                      volumeAttributesClassName:
+                        description: VolumeAttributesClassName references a VolumeAttributesClass for the PVC.
+                        type: string
                     type: object
                   volume:
                     description: Volume is a Kubernetes volume specification.
@@ -841,6 +844,9 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                       storageClassName:
+                        type: string
+                      volumeAttributesClassName:
+                        description: VolumeAttributesClassName references a VolumeAttributesClass for the PVC.
                         type: string
                     type: object
                   s3:
@@ -3097,6 +3103,9 @@ spec:
                             x-kubernetes-map-type: atomic
                           storageClassName:
                             type: string
+                          volumeAttributesClassName:
+                            description: VolumeAttributesClassName references a VolumeAttributesClass for the PVC.
+                            type: string
                         type: object
                       volume:
                         description: Volume is a Kubernetes volume specification.
@@ -4027,6 +4036,9 @@ spec:
                             type: object
                             x-kubernetes-map-type: atomic
                           storageClassName:
+                            type: string
+                          volumeAttributesClassName:
+                            description: VolumeAttributesClassName references a VolumeAttributesClass for the PVC.
                             type: string
                         type: object
                     type: object
@@ -5510,6 +5522,13 @@ spec:
                   serviceMonitor:
                     description: ServiceMonitor defines the ServiceMonior object.
                     properties:
+                      enabled:
+                        description: 'Enabled is a flag to enable the ServiceMonitor creation. It defaults to true when metrics are enabled.
+
+                          When disabled, the exporter is still deployed, but no ServiceMonitor is created,
+
+                          and the ServiceMonitor CRD is no longer required to be installed in the cluster.'
+                        type: boolean
                       interval:
                         description: Interval for scraping metrics.
                         type: string
@@ -8033,6 +8052,9 @@ spec:
                         x-kubernetes-map-type: atomic
                       storageClassName:
                         type: string
+                      volumeAttributesClassName:
+                        description: VolumeAttributesClassName references a VolumeAttributesClass for the PVC.
+                        type: string
                     type: object
                   waitForVolumeResize:
                     description: 'WaitForVolumeResize indicates whether to wait for the PVCs to be resized before marking the MariaDB object as ready. This will block other operations such as cluster recovery while the resize is in progress.
@@ -8537,6 +8559,9 @@ spec:
                               type: object
                               x-kubernetes-map-type: atomic
                             storageClassName:
+                              type: string
+                            volumeAttributesClassName:
+                              description: VolumeAttributesClassName references a VolumeAttributesClass for the PVC.
                               type: string
                           type: object
                       type: object
@@ -9498,6 +9523,9 @@ spec:
                         x-kubernetes-map-type: atomic
                       storageClassName:
                         type: string
+                      volumeAttributesClassName:
+                        description: VolumeAttributesClassName references a VolumeAttributesClass for the PVC.
+                        type: string
                     type: object
                 type: object
               connection:
@@ -10455,6 +10483,13 @@ spec:
                   serviceMonitor:
                     description: ServiceMonitor defines the ServiceMonior object.
                     properties:
+                      enabled:
+                        description: 'Enabled is a flag to enable the ServiceMonitor creation. It defaults to true when metrics are enabled.
+
+                          When disabled, the exporter is still deployed, but no ServiceMonitor is created,
+
+                          and the ServiceMonitor CRD is no longer required to be installed in the cluster.'
+                        type: boolean
                       interval:
                         description: Interval for scraping metrics.
                         type: string
@@ -10879,6 +10914,132 @@ spec:
                   - listener
                   - name
                   - router
+                  type: object
+                type: array
+              sidecarContainers:
+                description: SidecarContainers to be used in the Pod.
+                items:
+                  description: Container object definition.
+                  properties:
+                    args:
+                      description: Args to be used in the Container.
+                      items:
+                        type: string
+                      type: array
+                    command:
+                      description: Command to be used in the Container.
+                      items:
+                        type: string
+                      type: array
+                    env:
+                      description: Env represents the environment variables to be injected in a container.
+                      items:
+                        description: 'Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#envvarsource-v1-core.'
+                        properties:
+                          name:
+                            description: Name of the environment variable. Must be a C_IDENTIFIER.
+                            type: string
+                          value:
+                            type: string
+                          valueFrom:
+                            description: 'Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#envvarsource-v1-core.'
+                            properties:
+                              configMapKeyRef:
+                                description: 'Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#configmapkeyselector-v1-core.'
+                                properties:
+                                  key:
+                                    type: string
+                                  name:
+                                    default: ''
+                                    type: string
+                                required:
+                                - key
+                                type: object
+                                x-kubernetes-map-type: atomic
+                              fieldRef:
+                                description: 'Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#objectfieldselector-v1-core.'
+                                properties:
+                                  apiVersion:
+                                    type: string
+                                  fieldPath:
+                                    type: string
+                                required:
+                                - fieldPath
+                                type: object
+                                x-kubernetes-map-type: atomic
+                              secretKeyRef:
+                                description: 'Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#secretkeyselector-v1-core.'
+                                properties:
+                                  key:
+                                    type: string
+                                  name:
+                                    default: ''
+                                    type: string
+                                required:
+                                - key
+                                type: object
+                                x-kubernetes-map-type: atomic
+                            type: object
+                        required:
+                        - name
+                        type: object
+                      type: array
+                    image:
+                      description: Image name to be used by the container. The supported format is `<image>:<tag>`.
+                      type: string
+                    imagePullPolicy:
+                      description: ImagePullPolicy is the image pull policy. One of `Always`, `Never` or `IfNotPresent`. If not defined, it defaults to `IfNotPresent`.
+                      enum:
+                      - Always
+                      - Never
+                      - IfNotPresent
+                      type: string
+                    name:
+                      description: Name to be given to the container.
+                      type: string
+                    resources:
+                      description: Resources describes the compute resource requirements.
+                      properties:
+                        limits:
+                          additionalProperties:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          description: ResourceList is a set of (resource name, quantity) pairs.
+                          type: object
+                        requests:
+                          additionalProperties:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          description: ResourceList is a set of (resource name, quantity) pairs.
+                          type: object
+                      type: object
+                    volumeMounts:
+                      description: VolumeMounts to be used in the Container.
+                      items:
+                        description: 'Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#volumemount-v1-core.'
+                        properties:
+                          mountPath:
+                            type: string
+                          name:
+                            description: This must match the Name of a Volume.
+                            type: string
+                          readOnly:
+                            type: boolean
+                          subPath:
+                            type: string
+                        required:
+                        - mountPath
+                        - name
+                        type: object
+                      type: array
+                  required:
+                  - image
                   type: object
                 type: array
               startupProbe:
@@ -12062,6 +12223,9 @@ spec:
                         x-kubernetes-map-type: atomic
                       storageClassName:
                         type: string
+                      volumeAttributesClassName:
+                        description: VolumeAttributesClassName references a VolumeAttributesClass for the PVC.
+                        type: string
                     type: object
                   volume:
                     description: Volume is a Kubernetes volume specification.
@@ -12282,6 +12446,9 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                       storageClassName:
+                        type: string
+                      volumeAttributesClassName:
+                        description: VolumeAttributesClassName references a VolumeAttributesClass for the PVC.
                         type: string
                     type: object
                   s3:
@@ -13641,6 +13808,9 @@ spec:
                         x-kubernetes-map-type: atomic
                       storageClassName:
                         type: string
+                      volumeAttributesClassName:
+                        description: VolumeAttributesClassName references a VolumeAttributesClass for the PVC.
+                        type: string
                     type: object
                   volume:
                     description: Volume is a Kubernetes volume specification.
@@ -14895,10 +15065,10 @@ kind: ServiceAccount
 metadata:
   name: mariadb-operator-cert-controller-cert-controller
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator-cert-controller
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -14908,10 +15078,10 @@ kind: ServiceAccount
 metadata:
   name: mariadb-operator
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -14921,17 +15091,17 @@ kind: ServiceAccount
 metadata:
   name: mariadb-operator-webhook
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator-webhook
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
 ---
 apiVersion: v1
 data:
-  MARIADB_OPERATOR_IMAGE: ghcr.io/mariadb-operator/mariadb-operator:26.10.1
+  MARIADB_OPERATOR_IMAGE: ghcr.io/mariadb-operator/mariadb-operator:26.10.2
   MARIADB_GALERA_LIB_PATH: /usr/lib/galera/libgalera_smm.so
   MARIADB_DEFAULT_VERSION: '12.3'
   RELATED_IMAGE_MARIADB: mariadb:12.3.3
@@ -15419,10 +15589,10 @@ kind: Service
 metadata:
   name: mariadb-operator-cert-controller-metrics
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator-cert-controller
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -15440,10 +15610,10 @@ kind: Service
 metadata:
   name: mariadb-operator-metrics
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -15461,10 +15631,10 @@ kind: Service
 metadata:
   name: mariadb-operator-webhook
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator-webhook
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -15482,10 +15652,10 @@ kind: Service
 metadata:
   name: mariadb-operator-webhook-metrics
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator-webhook
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -15503,10 +15673,10 @@ kind: Deployment
 metadata:
   name: mariadb-operator-cert-controller
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator-cert-controller
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -15525,7 +15695,7 @@ spec:
       serviceAccountName: mariadb-operator-cert-controller-cert-controller
       automountServiceAccountToken: true
       containers:
-      - image: ghcr.io/mariadb-operator/mariadb-operator:26.10.1
+      - image: ghcr.io/mariadb-operator/mariadb-operator:26.10.2
         imagePullPolicy: IfNotPresent
         name: cert-controller
         args:
@@ -15566,10 +15736,10 @@ kind: Deployment
 metadata:
   name: mariadb-operator
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -15582,7 +15752,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 30a21b2086bb1fc70b4df960f56275d2bb11233df1aaa0a10beb416485ebe631
+        checksum/config: 714eb7c01ec11f7ca74cf9a1870784417c9fb9f987b6b541b3e27a3ee672e334
       labels:
         app.kubernetes.io/name: mariadb-operator
         app.kubernetes.io/instance: mariadb-operator
@@ -15591,7 +15761,7 @@ spec:
       automountServiceAccountToken: true
       terminationGracePeriodSeconds: 10
       containers:
-      - image: ghcr.io/mariadb-operator/mariadb-operator:26.10.1
+      - image: ghcr.io/mariadb-operator/mariadb-operator:26.10.2
         imagePullPolicy: IfNotPresent
         name: controller
         args:
@@ -15629,10 +15799,10 @@ kind: Deployment
 metadata:
   name: mariadb-operator-webhook
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator-webhook
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -15652,7 +15822,7 @@ spec:
       automountServiceAccountToken: true
       hostNetwork: false
       containers:
-      - image: ghcr.io/mariadb-operator/mariadb-operator:26.10.1
+      - image: ghcr.io/mariadb-operator/mariadb-operator:26.10.2
         imagePullPolicy: IfNotPresent
         name: webhook
         args:
@@ -15703,10 +15873,10 @@ kind: ServiceMonitor
 metadata:
   name: mariadb-operator-cert-controller
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator-cert-controller
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -15728,10 +15898,10 @@ kind: ServiceMonitor
 metadata:
   name: mariadb-operator
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -15753,10 +15923,10 @@ kind: ServiceMonitor
 metadata:
   name: mariadb-operator-webhook
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator-webhook
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     argocd.argoproj.io/sync-wave: '0'
@@ -15778,10 +15948,10 @@ kind: ValidatingWebhookConfiguration
 metadata:
   name: mariadb-operator-webhook
   labels:
-    helm.sh/chart: mariadb-operator-26.10.1
+    helm.sh/chart: mariadb-operator-26.10.2
     app.kubernetes.io/name: mariadb-operator-webhook
     app.kubernetes.io/instance: mariadb-operator
-    app.kubernetes.io/version: 26.10.1
+    app.kubernetes.io/version: 26.10.2
     app.kubernetes.io/managed-by: Helm
   annotations:
     k8s.mariadb.com/webhook: ''

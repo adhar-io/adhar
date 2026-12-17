@@ -24,9 +24,9 @@ set -e
 INSTALL_YAML="manifests/install.yaml"
 CLUSTER_YAML="manifests/cluster.yaml"
 
-CRDS_VERSION="26.10.1"
-OPERATOR_VERSION="26.10.1"
-CLUSTER_VERSION="26.10.1"
+CRDS_VERSION="26.10.2"
+OPERATOR_VERSION="26.10.2"
+CLUSTER_VERSION="26.10.2"
 
 helm repo add mariadb-operator https://helm.mariadb.com/mariadb-operator --force-update
 helm repo update mariadb-operator

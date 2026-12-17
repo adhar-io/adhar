@@ -97,8 +97,8 @@ spec:
       secret: {}
     tolerations: []
     topologySpreadConstraints: []
-    image: docker.io/opensearchproject/opensearch-dashboards:3.8.0
-    version: 3.8.0
+    image: docker.io/opensearchproject/opensearch-dashboards:3.10.0
+    version: 3.10.0
   general:
     additionalConfig:
       s3.client.default.endpoint: rustfs.adhar-system.svc.cluster.local:9000
@@ -139,9 +139,9 @@ spec:
         client: default
       type: s3
     vendor: Opensearch
-    image: docker.io/opensearchproject/opensearch:3.8.0
+    image: docker.io/opensearchproject/opensearch:3.10.1
     serviceName: opensearch
-    version: 3.8.0
+    version: 3.10.1
   initHelper:
     imagePullPolicy: IfNotPresent
     imagePullSecrets: []
@@ -151,8 +151,8 @@ spec:
       requests:
         cpu: 50m
         memory: 64Mi
-    version: '1.36'
-    image: docker.io/busybox:1.36
+    version: 1.37.0
+    image: docker.io/busybox:1.37.0
   nodePools:
   - component: nodes
     diskSize: 20Gi

@@ -958,7 +958,7 @@ func TestRustFSPolicyStatementsKeepOneActionFamily(t *testing.T) {
 //     active list was just ["NexusAuthenticatingRealm"]: no header realm, so
 //     Nexus drew its own sign-in form behind a working Keycloak proxy, and no
 //     NpmToken realm either, so `npm publish` had no bearer-token realm.
-//     The valid ids in 3.79.1 are ConanToken, DefaultRole, DockerToken,
+//     The valid ids in 3.79.1 and 3.86.5 are ConanToken, DefaultRole, DockerToken,
 //     LdapRealm, NexusAuthenticatingRealm, NpmToken, NuGetApiKey, rutauth-realm.
 //  2. The capability-exists check used `grep -c ... || echo 0`. `grep -c`
 //     PRINTS "0" and also EXITS 1 when it matches nothing, so the fallback
@@ -992,7 +992,7 @@ func TestNexusEnablesTheHeaderRealmThatCarriesKeycloak(t *testing.T) {
 	}
 	for _, id := range payload {
 		if !valid[id] {
-			t.Errorf("the realm payload names %q, which Nexus 3.79.1 does not have; it validates the "+
+			t.Errorf("the realm payload names %q, which Nexus 3.86.5 does not have; it validates the "+
 				"array as a whole, so one unknown id leaves NO realms active", id)
 		}
 	}

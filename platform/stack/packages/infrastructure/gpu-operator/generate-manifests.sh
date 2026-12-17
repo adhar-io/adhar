@@ -4,7 +4,7 @@
 set -e
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="v26.7.1"
+CHART_VERSION="v26.7.3"
 
 echo "# GPU-OPERATOR INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/infrastructure/gpu-operator/generate-manifests.sh'" >>${INSTALL_YAML}

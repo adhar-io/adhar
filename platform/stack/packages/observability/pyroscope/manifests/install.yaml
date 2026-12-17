@@ -8,10 +8,10 @@ metadata:
   name: pyroscope
   namespace: adhar-system
   labels:
-    helm.sh/chart: pyroscope-2.2.1
+    helm.sh/chart: pyroscope-2.5.1
     app.kubernetes.io/name: pyroscope
     app.kubernetes.io/instance: pyroscope
-    app.kubernetes.io/version: "2.2.1"
+    app.kubernetes.io/version: "2.5.1"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: "all"
 spec:
@@ -29,10 +29,10 @@ metadata:
   name: pyroscope
   namespace: adhar-system
   labels:
-    helm.sh/chart: pyroscope-2.2.1
+    helm.sh/chart: pyroscope-2.5.1
     app.kubernetes.io/name: pyroscope
     app.kubernetes.io/instance: pyroscope
-    app.kubernetes.io/version: "2.2.1"
+    app.kubernetes.io/version: "2.5.1"
     app.kubernetes.io/managed-by: Helm
 ---
 # Source: pyroscope/templates/configmap-overrides.yaml
@@ -42,10 +42,10 @@ metadata:
   name: pyroscope-overrides-config
   namespace: adhar-system
   labels:
-    helm.sh/chart: pyroscope-2.2.1
+    helm.sh/chart: pyroscope-2.5.1
     app.kubernetes.io/name: pyroscope
     app.kubernetes.io/instance: pyroscope
-    app.kubernetes.io/version: "2.2.1"
+    app.kubernetes.io/version: "2.5.1"
     app.kubernetes.io/managed-by: Helm
 data:
   overrides.yaml: |
@@ -59,10 +59,10 @@ metadata:
   name: pyroscope-config
   namespace: adhar-system
   labels:
-    helm.sh/chart: pyroscope-2.2.1
+    helm.sh/chart: pyroscope-2.5.1
     app.kubernetes.io/name: pyroscope
     app.kubernetes.io/instance: pyroscope
-    app.kubernetes.io/version: "2.2.1"
+    app.kubernetes.io/version: "2.5.1"
     app.kubernetes.io/managed-by: Helm
 data:
   config.yaml: |
@@ -73,11 +73,12 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: pyroscope-discovery
+  namespace: adhar-system
   labels:
-    helm.sh/chart: pyroscope-2.2.1
+    helm.sh/chart: pyroscope-2.5.1
     app.kubernetes.io/name: pyroscope
     app.kubernetes.io/instance: pyroscope
-    app.kubernetes.io/version: "2.2.1"
+    app.kubernetes.io/version: "2.5.1"
     app.kubernetes.io/managed-by: Helm
 rules:
 - apiGroups:
@@ -98,11 +99,12 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: pyroscope-discovery
+  namespace: adhar-system
   labels:
-    helm.sh/chart: pyroscope-2.2.1
+    helm.sh/chart: pyroscope-2.5.1
     app.kubernetes.io/name: pyroscope
     app.kubernetes.io/instance: pyroscope
-    app.kubernetes.io/version: "2.2.1"
+    app.kubernetes.io/version: "2.5.1"
     app.kubernetes.io/managed-by: Helm
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -120,10 +122,10 @@ metadata:
   name: pyroscope-memberlist
   namespace: adhar-system
   labels:
-    helm.sh/chart: pyroscope-2.2.1
+    helm.sh/chart: pyroscope-2.5.1
     app.kubernetes.io/name: pyroscope
     app.kubernetes.io/instance: pyroscope
-    app.kubernetes.io/version: "2.2.1"
+    app.kubernetes.io/version: "2.5.1"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -147,10 +149,10 @@ metadata:
   name: pyroscope
   namespace: adhar-system
   labels:
-    helm.sh/chart: pyroscope-2.2.1
+    helm.sh/chart: pyroscope-2.5.1
     app.kubernetes.io/name: pyroscope
     app.kubernetes.io/instance: pyroscope
-    app.kubernetes.io/version: "2.2.1"
+    app.kubernetes.io/version: "2.5.1"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: "all"
 spec:
@@ -180,10 +182,10 @@ metadata:
   name: pyroscope-headless
   namespace: adhar-system
   labels:
-    helm.sh/chart: pyroscope-2.2.1
+    helm.sh/chart: pyroscope-2.5.1
     app.kubernetes.io/name: pyroscope
     app.kubernetes.io/instance: pyroscope
-    app.kubernetes.io/version: "2.2.1"
+    app.kubernetes.io/version: "2.5.1"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: "all"
 spec:
@@ -215,10 +217,10 @@ metadata:
   name: pyroscope
   namespace: adhar-system
   labels:
-    helm.sh/chart: pyroscope-2.2.1
+    helm.sh/chart: pyroscope-2.5.1
     app.kubernetes.io/name: pyroscope
     app.kubernetes.io/instance: pyroscope
-    app.kubernetes.io/version: "2.2.1"
+    app.kubernetes.io/version: "2.5.1"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: "all"
 spec:
@@ -233,9 +235,9 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: ece059f0571ef0ddc29bade1f635427e247f1d04d1ae3bd51ed2002a50b2de6e
+        checksum/config: 0859686768a8a46b9c0ab89d22e25a7106dc7f8cfdf02f8881d7f0d91ddfe7d1
         profiles.grafana.com/service_repository: "https://github.com/grafana/pyroscope"
-        profiles.grafana.com/service_git_ref: "v2.2.1"
+        profiles.grafana.com/service_git_ref: "v2.5.1"
         profiles.grafana.com/cpu.port_name: http2
         profiles.grafana.com/cpu.scrape: "true"
         profiles.grafana.com/goroutine.port_name: http2
@@ -258,7 +260,7 @@ spec:
         - name: "pyroscope"
           securityContext:
             {}
-          image: "grafana/pyroscope:2.2.1"
+          image: "grafana/pyroscope:2.5.1"
           imagePullPolicy: IfNotPresent
           args:
             - "-target=all"

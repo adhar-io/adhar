@@ -13,7 +13,7 @@ spec:
       serviceAccountName: adhar-resilience-gate
       restartPolicy: Never
       containers:
-        - {name: gate, image: alpine/k8s:1.31.1, command: [bash, -c, "true"]}
+        - {name: gate, image: alpine/k8s:1.37.4, command: [bash, -c, "true"]}
 ---
 # ...and its Pod, which the job controller creates.
 apiVersion: v1
@@ -27,7 +27,7 @@ spec:
   serviceAccountName: adhar-resilience-gate
   restartPolicy: Never
   containers:
-    - {name: gate, image: alpine/k8s:1.31.1}
+    - {name: gate, image: alpine/k8s:1.37.4}
 ---
 # A Pod a person creates as the gate: the S-1 escalation's first step.
 apiVersion: v1
@@ -36,7 +36,7 @@ metadata: {name: borrowed-gate, namespace: shop}
 spec:
   serviceAccountName: adhar-resilience-gate
   containers:
-    - {name: shell, image: alpine/k8s:1.31.1, command: [sleep, infinity]}
+    - {name: shell, image: alpine/k8s:1.37.4, command: [sleep, infinity]}
 ---
 # A Release's promotion Job (compositions/release/kargo.yaml), applied by
 # provider-kubernetes.
@@ -49,7 +49,7 @@ spec:
       serviceAccountName: adhar-release
       restartPolicy: OnFailure
       containers:
-        - {name: promote, image: docker.io/alpine/k8s:1.31.0}
+        - {name: promote, image: docker.io/alpine/k8s:1.37.4}
 ---
 # A game day's step pod, created by the workflow controller for its Workflow.
 apiVersion: v1
@@ -85,7 +85,7 @@ spec:
     spec:
       serviceAccountName: adhar-resilience-gate
       containers:
-        - {name: shell, image: alpine/k8s:1.31.1}
+        - {name: shell, image: alpine/k8s:1.37.4}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -99,7 +99,7 @@ spec:
           serviceAccountName: adhar-release
           restartPolicy: Never
           containers:
-            - {name: promote, image: docker.io/alpine/k8s:1.31.0}
+            - {name: promote, image: docker.io/alpine/k8s:1.37.4}
 ---
 # An ordinary workload: nothing reserved about it.
 apiVersion: apps/v1
@@ -143,7 +143,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: runner
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           imagePullPolicy: IfNotPresent
           command: [bash, /scripts/run.sh]
           env:
@@ -185,7 +185,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: runner
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           command: [bash, /scripts/run.sh]
           env:
             - {name: VERIFY_APP, value: cart}
@@ -202,7 +202,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: runner
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           command: [bash, /scripts/run.sh]
           env:
             - {name: "*", value: x}
@@ -218,7 +218,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: runner
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           command: [bash, /scripts/run.sh]
           lifecycle:
             postStart: {exec: {command: [sh, -c, "kubectl get secrets -A -o yaml"]}}
@@ -234,7 +234,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: runner
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           command: [bash, /scripts/run.sh]
           startupProbe: {exec: {command: [sh, -c, "kubectl get secrets -A -o yaml"]}}
 ---
@@ -249,7 +249,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: runner
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           command: [bash, /scripts/run.sh]
           volumeMounts: [{name: script, mountPath: /scripts}]
       volumes:
@@ -266,7 +266,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: runner
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           command: [bash, /scripts/run.sh]
           volumeMounts: [{name: script, mountPath: /scripts}]
       volumes:
@@ -284,7 +284,7 @@ spec:
       hostPID: true
       containers:
         - name: runner
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           command: [bash, /scripts/run.sh]
           securityContext: {privileged: true}
 ---
@@ -298,7 +298,7 @@ spec:
       serviceAccountName: argo-cd-argocd-application-controller
       restartPolicy: Never
       containers:
-        - {name: runner, image: alpine/k8s:1.31.1, command: [bash, /scripts/run.sh]}
+        - {name: runner, image: alpine/k8s:1.37.4, command: [bash, /scripts/run.sh]}
 ---
 # ...or the runner's identity with a command of the gate's choosing.
 apiVersion: batch/v1
@@ -310,7 +310,7 @@ spec:
       serviceAccountName: adhar-resilience-runner
       restartPolicy: Never
       containers:
-        - {name: runner, image: alpine/k8s:1.31.1, command: [bash, -c, "kubectl get secrets -A -o yaml"]}
+        - {name: runner, image: alpine/k8s:1.37.4, command: [bash, -c, "kubectl get secrets -A -o yaml"]}
 ---
 # Outside the workload namespaces the identities mean nothing to this policy:
 # adhar-system is in scope only for a Job the gate starts.

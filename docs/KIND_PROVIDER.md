@@ -10,7 +10,7 @@ no configuration file, and the only path exercised continuously by CI.
 | | |
 |---|---|
 | Provisioning model | Kind (Kubernetes in containers) on Docker, Podman or nerdctl; Adhar supplies the CNI |
-| Kubernetes | `globals.DefaultKubernetesVersion` (v1.37.0) unless pinned |
+| Kubernetes | `globals.DefaultKubernetesVersion` (v1.38.0) unless pinned. Kind boots `kindest/node:<version>`; until that image is published `adhar up` refuses before creating anything and names the newest published one — pass it with `--kube-version` (v1.37.0 on 2026-12-17) |
 | Package set | The curated local profile — about twenty of the 100+ packages in the catalogue (`adhar stack list` for the live set): the console with its database, SSO and object store (Keycloak, CNPG, RustFS, External Secrets, cert-manager, Kyverno), the golden path (Tekton, buildpack, Harbor, supply-chain with its Kyverno policies) and the delivery chain its output depends on (Nexus, adhar-libraries, Kargo, Argo Rollouts), plus metrics-server and kube-prometheus. Heavy or off-path services (Kafka, Dapr, KEDA, Headlamp, the Loki/Tempo/Mimir pipelines, preview environments) stay wired but disabled |
 
 ## 1. Requirements

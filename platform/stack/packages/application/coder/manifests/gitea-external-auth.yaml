@@ -290,7 +290,7 @@ spec:
           # The Coder server image, same as every other Job in this package: it
           # ships curl and base64, which is all this needs. Using it avoids
           # pulling a second image just to POST twice.
-          image: ghcr.io/coder/coder:v2.37.0
+          image: ghcr.io/coder/coder:v2.40.2
           env:
             - name: HOME
               value: /tmp

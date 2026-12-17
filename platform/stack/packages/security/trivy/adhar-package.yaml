@@ -5,7 +5,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: trivy
 category: security
-version: 0.33.1         # tracks the aqua/trivy-operator Helm chart version (generate-manifests.sh)
+version: 0.39.0         # tracks the aqua/trivy-operator Helm chart version (generate-manifests.sh)
 description: Trivy Operator continuously scans cluster workloads for vulnerabilities, misconfigurations and secrets, writing results to CRDs.
 maintainer:
   name: Adhar Platform Team

@@ -14,7 +14,13 @@ set -e
 #
 # Keep GATEWAY_API_VERSION in sync with the Cilium version in hack/cilium.
 
-GATEWAY_API_VERSION="v1.6.1"
+# v1.6.3 is what Cilium 1.20.5 is built and conformance-tested against
+# (sigs.k8s.io/gateway-api in its go.mod; its docs pin the same). v1.7.0 waits
+# for a Cilium release built against it: Cilium would silently ignore the v1.7
+# fields, and v1.7's safe-upgrades policy (stripped below, but present wherever
+# someone installed the upstream bundle) refuses any later apply of a pre-v1.7
+# bundle, so the move is one-way.
+GATEWAY_API_VERSION="v1.6.3"
 HACK_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Anchored to the script location so output lands in the same place regardless
 # of the directory the script is invoked from.

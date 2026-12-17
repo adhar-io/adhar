@@ -57,7 +57,7 @@ spec:
                       description: Human-friendly name shown in the console (defaults to the resource name).
                     version:
                       type: string
-                      default: "3.8.0"
+                      default: "3.10.1"
                       description: >-
                         OpenSearch engine version (Dashboards follows it). Keep in step with the
                         platform cluster in data/opensearch: the operator downloads a

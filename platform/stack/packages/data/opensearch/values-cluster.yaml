@@ -31,16 +31,23 @@ cluster:
   name: opensearch
 
   general:
-    # OpenSearch 3.8.0, the version this package already ran — the operator is
-    # the change here, not the engine.
+    # OpenSearch 3.10.1 (from 3.8.0 on 2026-12-17): a MINOR move inside major
+    # 3, so the data directory is read as is and the operator rolls the nodes.
+    # It cannot be moved back — an index written by 3.10 is refused by 3.8 —
+    # and a major (4.x) is a planned migration, not a bump. The Search XRD and
+    # composition default to the same version
+    # (TestSearchTracksThePlatformOpenSearchVersion).
     #
-    # 3.9.0 exists and is NOT used on purpose: `monitoring.enable` below makes
-    # the operator download the Prometheus exporter plugin whose release is
-    # version-matched to OpenSearch (prometheus-exporter-<version>.0.zip), and
-    # Aiven-Open/prometheus-exporter-plugin-for-opensearch tops out at 3.8.0.0.
-    # On 3.9.0 the init step fetches a URL that 404s and every node fails to
-    # start. Move both together, never the engine alone.
-    version: "3.8.0"
+    # `monitoring.enable` below makes the operator download the Prometheus
+    # exporter plugin whose release is version-matched to OpenSearch
+    # (prometheus-exporter-<version>.0.zip from
+    # Aiven-Open/prometheus-exporter-plugin-for-opensearch). An engine version
+    # with no matching plugin release fetches a URL that 404s and every node
+    # fails to start (3.9.0 did, until the plugin caught up). Before moving the
+    # engine, check that
+    #   https://github.com/Aiven-Open/prometheus-exporter-plugin-for-opensearch/releases/download/<v>.0/prometheus-exporter-<v>.0.zip
+    # answers 200 — 3.10.1.0 does. Move both together, never the engine alone.
+    version: "3.10.1"
     image: docker.io/opensearchproject/opensearch
     imagePullPolicy: IfNotPresent
 
@@ -150,7 +157,7 @@ cluster:
 
   initHelper:
     image: docker.io/busybox
-    version: "1.36"
+    version: "1.37.0"
     resources:
       requests:
         cpu: 50m
@@ -200,7 +207,9 @@ cluster:
 
   dashboards:
     enable: true
-    version: "3.8.0"
+    # Dashboards releases trail the engine by a patch: 3.10.0 is the newest
+    # published image and serves a 3.10.x cluster (same major.minor).
+    version: "3.10.0"
     image: docker.io/opensearchproject/opensearch-dashboards
     imagePullPolicy: IfNotPresent
     replicas: 1

@@ -238,6 +238,13 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 	name := spec.Name
 	log.Printf("▣ Creating managed EKS cluster '%s' in %s...\n", name, p.config.Region)
 
+	// The version before ANYTHING: EKS refuses a minor it does not offer only
+	// at CreateCluster, after the IAM roles, VPC, subnets and security group
+	// below already exist.
+	if err := p.checkEKSVersion(ctx, spec.Version); err != nil {
+		return nil, err
+	}
+
 	// IAM first: a refusal there must leave no network behind (the first live
 	// EKS run created its subnets and security group, then IAM said no).
 	clusterRoleName, nodeRoleName := eksRoleNames(name)
@@ -918,4 +925,32 @@ func (p *Provider) managedHealth(ctx context.Context, clusterName string) (*type
 		}
 	}
 	return h, nil
+}
+
+// checkEKSVersion refuses a Kubernetes version EKS does not offer in this
+// region (provider.CheckManagedVersionOffered). When EKS cannot be asked the
+// create goes ahead and EKS itself is the judge, as before.
+func (p *Provider) checkEKSVersion(ctx context.Context, requested string) error {
+	if p.eksClient == nil || provider.ManagedVersion(requested) == "" {
+		return nil
+	}
+	var offered []string
+	in := &eks.DescribeClusterVersionsInput{}
+	for {
+		out, err := p.eksClient.DescribeClusterVersions(ctx, in)
+		if err != nil {
+			log.Printf("Warning: could not list the Kubernetes versions EKS offers (%v); EKS will judge %s itself", err, requested)
+			return nil
+		}
+		for _, v := range out.ClusterVersions {
+			if v.Status != ekstypes.ClusterVersionStatusUnsupported {
+				offered = append(offered, aws.ToString(v.ClusterVersion))
+			}
+		}
+		if aws.ToString(out.NextToken) == "" {
+			break
+		}
+		in.NextToken = out.NextToken
+	}
+	return provider.CheckManagedVersionOffered("EKS", requested, offered)
 }

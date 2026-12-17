@@ -68,7 +68,7 @@ func schemalessCRDKinds(t *testing.T) map[string]bool {
 // new app could get environments and no push could build.
 func TestNoIgnoreDifferencesReachIntoASchemalessCRD(t *testing.T) {
 	schemaless := schemalessCRDKinds(t)
-	// Tekton TRIGGERS still ships schemaless roots (v0.37.3). Tekton PIPELINES
+	// Tekton TRIGGERS still ships schemaless roots (v0.38.1). Tekton PIPELINES
 	// did until v0.65.0 and has carried structural schemas since v0.70.0, so
 	// its kinds left this set with the move to v1.18.0 (2026-11-27) and are
 	// held to their schema by TestEveryShippedTektonObjectFitsItsCRDSchema.

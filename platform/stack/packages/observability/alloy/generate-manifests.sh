@@ -6,7 +6,7 @@ INSTALL_YAML="manifests/install.yaml"
 # otel-engine container) exists since Alloy v1.13 and is public preview since
 # v1.21.0. Bump controller.extraContainers[otel-engine].image in values.yaml
 # together with this: the render below refuses two different images.
-CHART_VERSION="1.15.0"
+CHART_VERSION="1.17.0"
 
 helm repo add grafana https://grafana.github.io/helm-charts --force-update
 helm repo update

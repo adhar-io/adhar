@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Edits the dapr chart (1.18.3) cannot be told to make, re-applied after every
+"""Edits the dapr chart (1.19.3) cannot be told to make, re-applied after every
 `helm template` by generate-manifests.sh. Text-level and idempotent.
 
 The scheduler's template hard-codes three replicas AND the three-member etcd

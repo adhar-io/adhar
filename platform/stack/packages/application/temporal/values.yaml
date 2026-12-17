@@ -1,11 +1,13 @@
-# Chart values for temporalio/temporal 1.8.0 — the ONLY place a chart knob
+# Chart values for temporalio/temporal 1.9.0 — the ONLY place a chart knob
 # changes (docs/design/0029-temporal-durable-workflows.md §5.2). Rendered by
 # generate-manifests.sh, which then post-renders what the chart cannot express
 # and ASSERTS the rendered server config (§5.1 step 4): a key the chart ignores
 # fails the generator rather than shipping silently.
 #
 # Every path below was read from the chart's values.yaml and templates at the
-# temporal-1.8.0 tag (2026-12-02). Traps the chart sets for a guess:
+# temporal-1.8.0 tag (2026-12-02) and re-diffed at temporal-1.9.0 (2026-12-17:
+# image tags and the namespace Job's container names only, a Job this package
+# disables). Traps the chart sets for a guess:
 #   * per-service `additionalEnv` REPLACES server.additionalEnv, it does not merge
 #     (server-deployment.yaml: `default $.Values.server.additionalEnv
 #     $serviceValues.additionalEnv`) — so the services that need the archive
@@ -18,13 +20,13 @@
 server:
   image:
     repository: temporalio/server
-    tag: 1.32.2
+    tag: 1.32.3
     pullPolicy: IfNotPresent
   replicaCount: 1
   metrics:
     # The package ships its own ServiceMonitor with the namespace relabelling
     # (manifests/platform/metrics.yaml); the chart's would scrape without it.
-    # This global switch is NOT enough on its own: chart 1.8.0 defaults
+    # This global switch is NOT enough on its own: chart 1.9.0 defaults
     # server.<component>.metrics.annotations.enabled to true for every
     # component and `dig`s that first, so each component below repeats it.
     # Left on, every pod advertises prometheus.io/scrape and Alloy's
@@ -308,7 +310,7 @@ admintools:
   enabled: false
   image:
     repository: temporalio/admin-tools
-    tag: "1.32.2"
+    tag: "1.32.3"
     pullPolicy: IfNotPresent
   additionalVolumes:
     - name: db-ca
@@ -340,7 +342,7 @@ web:
   replicaCount: 1
   image:
     repository: temporalio/ui
-    tag: 2.58.1
+    tag: 2.59.0
     pullPolicy: IfNotPresent
   readinessProbe:
     initialDelaySeconds: 10

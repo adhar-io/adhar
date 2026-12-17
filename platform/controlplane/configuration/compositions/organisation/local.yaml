@@ -526,7 +526,7 @@ spec:
                           # 1. Reuse the organisation's object-store secret if it
                           #    already has one, else mint one. Never logged.
                           - name: prepare
-                            image: docker.io/alpine/k8s:1.37.1
+                            image: docker.io/alpine/k8s:1.37.4
                             securityContext:
                               allowPrivilegeEscalation: false
                               readOnlyRootFilesystem: true
@@ -585,7 +585,7 @@ spec:
                               limits: { memory: 128Mi }
                         containers:
                           - name: setup
-                            image: docker.io/alpine/k8s:1.37.1
+                            image: docker.io/alpine/k8s:1.37.4
                             securityContext:
                               allowPrivilegeEscalation: false
                               readOnlyRootFilesystem: true

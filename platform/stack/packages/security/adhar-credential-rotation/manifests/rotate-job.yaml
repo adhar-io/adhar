@@ -161,7 +161,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: rotate
-          image: docker.io/library/ubuntu:22.04
+          image: docker.io/library/ubuntu:24.04
           command: ["/bin/bash", "-c"]
           args:
             - |

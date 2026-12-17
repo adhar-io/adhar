@@ -630,8 +630,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   group: tekton.dev
   preserveUnknownFields: false
@@ -1794,8 +1794,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   group: tekton.dev
   preserveUnknownFields: false
@@ -3380,8 +3380,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   group: tekton.dev
   preserveUnknownFields: false
@@ -11027,8 +11027,11 @@ spec:
                 type: integer
                 format: int64
               pipelineSpec:
-                description: 'PipelineSpec contains the exact spec used to instantiate
-                  the run.
+                description: 'PipelineSpec contains the Pipeline spec used to instantiate
+                  the run, without documentation-only descriptions by default.
+
+                  Descriptions are retained when keep-status-spec-descriptions is
+                  true at snapshot creation.
 
                   See Pipeline.spec (API version: tekton.dev/v1)'
                 x-kubernetes-preserve-unknown-fields: true
@@ -11645,8 +11648,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   group: tekton.dev
   preserveUnknownFields: false
@@ -13212,8 +13215,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   group: tekton.dev
   preserveUnknownFields: false
@@ -22970,8 +22973,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   group: tekton.dev
   preserveUnknownFields: false
@@ -29067,8 +29070,11 @@ spec:
                           type: string
                 x-kubernetes-list-type: atomic
               taskSpec:
-                description: TaskSpec contains the Spec from the dereferenced Task
-                  definition used to instantiate this TaskRun.
+                description: 'TaskSpec contains the Task spec used to instantiate
+                  the run, without documentation-only descriptions by default.
+
+                  Descriptions are retained when keep-status-spec-descriptions is
+                  true at snapshot creation.'
                 type: object
                 properties:
                   description:
@@ -33278,8 +33284,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   group: tekton.dev
   versions:
@@ -33443,7 +33449,7 @@ metadata:
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
@@ -33453,7 +33459,7 @@ metadata:
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
 webhooks:
 - admissionReviewVersions:
   - v1
@@ -33473,7 +33479,7 @@ metadata:
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
 webhooks:
 - admissionReviewVersions:
   - v1
@@ -33493,7 +33499,7 @@ metadata:
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
 webhooks:
 - admissionReviewVersions:
   - v1
@@ -33976,7 +33982,7 @@ metadata:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: adhar-system
 data:
-  version: v1.18.0
+  version: v1.19.0
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -34247,9 +34253,13 @@ data:
     metrics-protocol: prometheus
 
 
-    # Metrics endpoint (for grpc/http protocols)
+    # Metrics endpoint (required for grpc/http protocols)
 
-    # Default: empty (uses default OTLP endpoint)
+    # For http/protobuf, include the signal path, for example:
+
+    # http://otel-collector.observability.svc.cluster.local:4318/v1/metrics
+
+    # A URL without a path targets "/".
 
     metrics-endpoint: ""
 
@@ -34285,9 +34295,13 @@ data:
     tracing-protocol: none
 
 
-    # Tracing endpoint (for grpc/http protocols)
+    # Tracing endpoint (required for grpc/http protocols)
 
-    # Default: empty
+    # For http/protobuf, include the signal path, for example:
+
+    # http://otel-collector.observability.svc.cluster.local:4318/v1/traces
+
+    # A URL without a path targets "/".
 
     tracing-endpoint: ""
 
@@ -34488,10 +34502,10 @@ metadata:
     app.kubernetes.io/name: controller
     app.kubernetes.io/component: controller
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v1.18.0
+    app.kubernetes.io/version: v1.19.0
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   replicas: 1
   selector:
@@ -34506,11 +34520,11 @@ spec:
         app.kubernetes.io/name: controller
         app.kubernetes.io/component: controller
         app.kubernetes.io/instance: default
-        app.kubernetes.io/version: v1.18.0
+        app.kubernetes.io/version: v1.19.0
         app.kubernetes.io/part-of: adhar-system
-        pipeline.tekton.dev/release: v1.18.0
+        pipeline.tekton.dev/release: v1.19.0
         app: adhar-system-controller
-        version: v1.18.0
+        version: v1.19.0
     spec:
       affinity:
         nodeAffinity:
@@ -34535,16 +34549,16 @@ spec:
       serviceAccountName: adhar-system-controller
       containers:
       - name: adhar-system-controller
-        image: ghcr.io/tektoncd/pipeline/controller-10a3e32792f33651396d02b6855a6e36:v1.18.0@sha256:3d0910d54c4f96d714c4926d6c2713d818e2eade2be25f1300b472cdc1e23916
+        image: ghcr.io/tektoncd/pipeline/controller-10a3e32792f33651396d02b6855a6e36:v1.19.0@sha256:8cf2bd722c977489cc7456e0762dd904a1cd7c259b0bc9cd0d6c46240d8b5faa
         args:
         - -entrypoint-image
-        - ghcr.io/tektoncd/pipeline/entrypoint-bff0a22da108bc2f16c818c97641a296:v1.18.0@sha256:e9cccf854254cb01b5941eef86179f4027da7b0e69682f815875ca5de8cf99d8
+        - ghcr.io/tektoncd/pipeline/entrypoint-bff0a22da108bc2f16c818c97641a296:v1.19.0@sha256:cd4b414746e5d80d076af092fae23ce2e98d2c21f3b57c80572c7f0494c53c50
         - -nop-image
-        - ghcr.io/tektoncd/pipeline/nop-8eac7c133edad5df719dc37b36b62482:v1.18.0@sha256:2c216f80d2f269cad2b66ab39822eaf036c3d4070a54fda962db66616ab0d57c
+        - ghcr.io/tektoncd/pipeline/nop-8eac7c133edad5df719dc37b36b62482:v1.19.0@sha256:584cf0b7911628ea8a5e53e8fee5bc85d2d6df50e3cb6722b8b9ba0379afd5cb
         - -sidecarlogresults-image
-        - ghcr.io/tektoncd/pipeline/sidecarlogresults-7501c6a20d741631510a448b48ab098f:v1.18.0@sha256:26c32e8ad1be9b39299fe3d8f5158b6a78da8221178b3e0c1ec098b9dde63e46
+        - ghcr.io/tektoncd/pipeline/sidecarlogresults-7501c6a20d741631510a448b48ab098f:v1.19.0@sha256:0250ec73deaefb36190f118a79b66feaaaeeea43784b8291eb790410c8936367
         - -workingdirinit-image
-        - ghcr.io/tektoncd/pipeline/workingdirinit-0c558922ec6a1b739e550e349f2d5fc1:v1.18.0@sha256:0045dc1270211fed99b69da620eafc083c7f2ec0a3f09446697fd47e5490db2f
+        - ghcr.io/tektoncd/pipeline/workingdirinit-0c558922ec6a1b739e550e349f2d5fc1:v1.19.0@sha256:e0d02f0847d5b9b184e2e855bb3d60043cc498b7939c6668f8b9be4856b95a2a
         - -shell-image
         - cgr.dev/chainguard/busybox@sha256:19f02276bf8dbdd62f069b922f10c65262cc34b710eea26ff928129a736be791
         - -shell-image-win
@@ -34629,11 +34643,11 @@ metadata:
     app.kubernetes.io/name: controller
     app.kubernetes.io/component: controller
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v1.18.0
+    app.kubernetes.io/version: v1.19.0
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
     app: adhar-system-controller
-    version: v1.18.0
+    version: v1.19.0
   name: adhar-system-controller
   namespace: adhar-system
 spec:
@@ -34662,10 +34676,10 @@ metadata:
     app.kubernetes.io/name: events
     app.kubernetes.io/component: events
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v1.18.0
+    app.kubernetes.io/version: v1.19.0
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   replicas: 1
   selector:
@@ -34680,11 +34694,11 @@ spec:
         app.kubernetes.io/name: events
         app.kubernetes.io/component: events
         app.kubernetes.io/instance: default
-        app.kubernetes.io/version: v1.18.0
+        app.kubernetes.io/version: v1.19.0
         app.kubernetes.io/part-of: adhar-system
-        pipeline.tekton.dev/release: v1.18.0
+        pipeline.tekton.dev/release: v1.19.0
         app: tekton-events-controller
-        version: v1.18.0
+        version: v1.19.0
     spec:
       affinity:
         nodeAffinity:
@@ -34698,7 +34712,7 @@ spec:
       serviceAccountName: tekton-events-controller
       containers:
       - name: tekton-events-controller
-        image: ghcr.io/tektoncd/pipeline/events-a9042f7efb0cbade2a868a1ee5ddd52c:v1.18.0@sha256:3a255940accf019c4cb6065068e68720a381934dbdcdc1137e390d56999e99fa
+        image: ghcr.io/tektoncd/pipeline/events-a9042f7efb0cbade2a868a1ee5ddd52c:v1.19.0@sha256:53bcb51df8a4b8aed73e6a0ae0cf9a4e7a4dde95fac6f886d056cee58a4e26c3
         args: []
         volumeMounts:
         - name: config-logging
@@ -34774,11 +34788,11 @@ metadata:
     app.kubernetes.io/name: events
     app.kubernetes.io/component: events
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v1.18.0
+    app.kubernetes.io/version: v1.19.0
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
     app: tekton-events-controller
-    version: v1.18.0
+    version: v1.19.0
   name: tekton-events-controller
   namespace: adhar-system
 spec:
@@ -35097,10 +35111,10 @@ metadata:
     app.kubernetes.io/name: resolvers
     app.kubernetes.io/component: resolvers
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v1.18.0
+    app.kubernetes.io/version: v1.19.0
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   replicas: 1
   selector:
@@ -35115,11 +35129,11 @@ spec:
         app.kubernetes.io/name: resolvers
         app.kubernetes.io/component: resolvers
         app.kubernetes.io/instance: default
-        app.kubernetes.io/version: v1.18.0
+        app.kubernetes.io/version: v1.19.0
         app.kubernetes.io/part-of: adhar-system
-        pipeline.tekton.dev/release: v1.18.0
+        pipeline.tekton.dev/release: v1.19.0
         app: adhar-system
-        version: v1.18.0
+        version: v1.19.0
     spec:
       affinity:
         nodeAffinity:
@@ -35144,7 +35158,7 @@ spec:
       serviceAccountName: adhar-system
       containers:
       - name: controller
-        image: ghcr.io/tektoncd/pipeline/resolvers-ff86b24f130c42b88983d3c13993056d:v1.18.0@sha256:206dec94a4de1675cd24461e482b56c322b28d4198c008e43814653c7123d68c
+        image: ghcr.io/tektoncd/pipeline/resolvers-ff86b24f130c42b88983d3c13993056d:v1.19.0@sha256:8b9ace9fc464c60e81f4b786ce28a657da58769a903faa0ceb54c807c9d4c84a
         command:
         - /sbin/tini
         - --
@@ -35213,11 +35227,11 @@ metadata:
     app.kubernetes.io/name: resolvers
     app.kubernetes.io/component: resolvers
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v1.18.0
+    app.kubernetes.io/version: v1.19.0
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
     app: adhar-system-remote-resolvers
-    version: v1.18.0
+    version: v1.19.0
   name: adhar-system-remote-resolvers
   namespace: adhar-system
 spec:
@@ -35246,10 +35260,10 @@ metadata:
     app.kubernetes.io/name: webhook
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v1.18.0
+    app.kubernetes.io/version: v1.19.0
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   minReplicas: 1
   maxReplicas: 5
@@ -35274,10 +35288,10 @@ metadata:
     app.kubernetes.io/name: webhook
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v1.18.0
+    app.kubernetes.io/version: v1.19.0
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
-    version: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
+    version: v1.19.0
 spec:
   selector:
     matchLabels:
@@ -35291,11 +35305,11 @@ spec:
         app.kubernetes.io/name: webhook
         app.kubernetes.io/component: webhook
         app.kubernetes.io/instance: default
-        app.kubernetes.io/version: v1.18.0
+        app.kubernetes.io/version: v1.19.0
         app.kubernetes.io/part-of: adhar-system
-        pipeline.tekton.dev/release: v1.18.0
+        pipeline.tekton.dev/release: v1.19.0
         app: adhar-system-webhook
-        version: v1.18.0
+        version: v1.19.0
     spec:
       affinity:
         nodeAffinity:
@@ -35320,7 +35334,7 @@ spec:
       serviceAccountName: adhar-system-webhook
       containers:
       - name: webhook
-        image: ghcr.io/tektoncd/pipeline/webhook-d4749e605405422fd87700164e31b2d1:v1.18.0@sha256:98e1c1f9e42fd7755724eb9706ffb8acf1b339b88f56347136b6aebab2e44fc3
+        image: ghcr.io/tektoncd/pipeline/webhook-d4749e605405422fd87700164e31b2d1:v1.19.0@sha256:edda0f299ee5eb9fb7e50597bebe99e4865bed9fa53d26a0d2da6549253da45e
         resources:
           requests:
             cpu: 100m
@@ -35400,11 +35414,11 @@ metadata:
     app.kubernetes.io/name: webhook
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v1.18.0
+    app.kubernetes.io/version: v1.19.0
     app.kubernetes.io/part-of: adhar-system
-    pipeline.tekton.dev/release: v1.18.0
+    pipeline.tekton.dev/release: v1.19.0
     app: adhar-system-webhook
-    version: v1.18.0
+    version: v1.19.0
   name: adhar-system-webhook
   namespace: adhar-system
 spec:
@@ -35484,6 +35498,7 @@ rules:
   - eventlisteners
   - triggerbindings
   - triggertemplates
+  - scheduledtemplates
   - triggers
   - eventlisteners/finalizers
   verbs:
@@ -35503,6 +35518,7 @@ rules:
   - eventlisteners/status
   - triggerbindings/status
   - triggertemplates/status
+  - scheduledtemplates/status
   - triggers/status
   verbs:
   - get
@@ -35885,8 +35901,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
-    version: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
+    version: v0.38.1
 spec:
   group: triggers.tekton.dev
   scope: Cluster
@@ -35917,8 +35933,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
-    version: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
+    version: v0.38.1
 spec:
   group: triggers.tekton.dev
   scope: Cluster
@@ -35958,8 +35974,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
-    version: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
+    version: v0.38.1
 spec:
   group: triggers.tekton.dev
   scope: Namespaced
@@ -36031,8 +36047,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
-    version: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
+    version: v0.38.1
 spec:
   group: triggers.tekton.dev
   scope: Namespaced
@@ -36059,12 +36075,44 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: scheduledtemplates.triggers.tekton.dev
+  labels:
+    app.kubernetes.io/instance: default
+    app.kubernetes.io/part-of: tekton-triggers
+    triggers.tekton.dev/release: v0.38.1
+    version: v0.38.1
+spec:
+  group: triggers.tekton.dev
+  scope: Namespaced
+  names:
+    kind: ScheduledTemplate
+    plural: scheduledtemplates
+    singular: scheduledtemplate
+    shortNames:
+    - st
+    categories:
+    - tekton
+    - tekton-triggers
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        x-kubernetes-preserve-unknown-fields: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: triggers.triggers.tekton.dev
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
-    version: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
+    version: v0.38.1
 spec:
   group: triggers.tekton.dev
   scope: Namespaced
@@ -36104,8 +36152,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
-    version: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
+    version: v0.38.1
 spec:
   group: triggers.tekton.dev
   scope: Namespaced
@@ -36145,8 +36193,8 @@ metadata:
   labels:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
-    version: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
+    version: v0.38.1
 spec:
   group: triggers.tekton.dev
   scope: Namespaced
@@ -36188,7 +36236,7 @@ metadata:
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
@@ -36198,7 +36246,7 @@ metadata:
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
 webhooks:
 - admissionReviewVersions:
   - v1
@@ -36218,7 +36266,7 @@ metadata:
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
 webhooks:
 - admissionReviewVersions:
   - v1
@@ -36238,7 +36286,7 @@ metadata:
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
 webhooks:
 - admissionReviewVersions:
   - v1
@@ -36267,13 +36315,12 @@ rules:
 - apiGroups:
   - triggers.tekton.dev
   resources:
-  - clustertriggerbindings
-  - clusterinterceptors
   - eventlisteners
   - interceptors
   - triggers
   - triggerbindings
   - triggertemplates
+  - scheduledtemplates
   verbs:
   - create
   - delete
@@ -36303,6 +36350,7 @@ rules:
   - triggers
   - triggerbindings
   - triggertemplates
+  - scheduledtemplates
   verbs:
   - get
   - list
@@ -36383,7 +36431,7 @@ metadata:
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
 data:
-  version: v0.37.3
+  version: v0.38.1
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -36656,11 +36704,11 @@ metadata:
     app.kubernetes.io/name: controller
     app.kubernetes.io/component: controller
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v0.37.3
+    app.kubernetes.io/version: v0.38.1
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
     app: tekton-triggers-controller
-    version: v0.37.3
+    version: v0.38.1
   name: tekton-triggers-controller
   namespace: adhar-system
 spec:
@@ -36684,9 +36732,9 @@ metadata:
     app.kubernetes.io/name: controller
     app.kubernetes.io/component: controller
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v0.37.3
+    app.kubernetes.io/version: v0.38.1
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
 spec:
   replicas: 1
   selector:
@@ -36701,11 +36749,11 @@ spec:
         app.kubernetes.io/name: controller
         app.kubernetes.io/component: controller
         app.kubernetes.io/instance: default
-        app.kubernetes.io/version: v0.37.3
+        app.kubernetes.io/version: v0.38.1
         app.kubernetes.io/part-of: tekton-triggers
         app: tekton-triggers-controller
-        triggers.tekton.dev/release: v0.37.3
-        version: v0.37.3
+        triggers.tekton.dev/release: v0.38.1
+        version: v0.38.1
     spec:
       affinity:
         nodeAffinity:
@@ -36730,13 +36778,13 @@ spec:
       serviceAccountName: tekton-triggers-controller
       containers:
       - name: tekton-triggers-controller
-        image: ghcr.io/tektoncd/triggers/controller-f656ca31de179ab913fa76abc255c315:v0.37.3@sha256:32ea1c4cda1374df997301e6b71acafad9e31db76026bc0b430c9a8ada98a8ba
+        image: ghcr.io/tektoncd/triggers/controller-f656ca31de179ab913fa76abc255c315:v0.38.1@sha256:fe819b198f3c9cbe9373d91f89d447dccb8aa40d7541e763de23beb9789001df
         args:
         - -logtostderr
         - -stderrthreshold
         - INFO
         - -el-image
-        - ghcr.io/tektoncd/triggers/eventlistenersink-7ad1faa98cddbcb0c24990303b220bb8:v0.37.3@sha256:42ae10a226b05e7baaa7969bfb81e636bc0749177713efb178e61f91cc3f7442
+        - ghcr.io/tektoncd/triggers/eventlistenersink-7ad1faa98cddbcb0c24990303b220bb8:v0.38.1@sha256:fc8c054d7fa7c96edb4aacac53dd1428559c413cf396b1653f0c6615e6a7d885
         - -el-port
         - '8080'
         - -el-security-context=true
@@ -36751,6 +36799,8 @@ spec:
         - '120'
         - -el-timeouthandler
         - '30'
+        - -el-max-body-size
+        - '3145728'
         - -el-httpclient-readtimeout
         - '30'
         - -el-httpclient-keep-alive
@@ -36806,11 +36856,11 @@ metadata:
     app.kubernetes.io/name: webhook
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v0.37.3
+    app.kubernetes.io/version: v0.38.1
     app.kubernetes.io/part-of: tekton-triggers
     app: tekton-triggers-webhook
-    version: v0.37.3
-    triggers.tekton.dev/release: v0.37.3
+    version: v0.38.1
+    triggers.tekton.dev/release: v0.38.1
 spec:
   ports:
   - name: https-webhook
@@ -36831,9 +36881,9 @@ metadata:
     app.kubernetes.io/name: webhook
     app.kubernetes.io/component: webhook
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v0.37.3
+    app.kubernetes.io/version: v0.38.1
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
 spec:
   replicas: 1
   selector:
@@ -36848,16 +36898,16 @@ spec:
         app.kubernetes.io/name: webhook
         app.kubernetes.io/component: webhook
         app.kubernetes.io/instance: default
-        app.kubernetes.io/version: v0.37.3
+        app.kubernetes.io/version: v0.38.1
         app.kubernetes.io/part-of: tekton-triggers
         app: tekton-triggers-webhook
-        triggers.tekton.dev/release: v0.37.3
-        version: v0.37.3
+        triggers.tekton.dev/release: v0.38.1
+        version: v0.38.1
     spec:
       serviceAccountName: tekton-triggers-webhook
       containers:
       - name: webhook
-        image: ghcr.io/tektoncd/triggers/webhook-dd1edc925ee1772a9f76e2c1bc291ef6:v0.37.3@sha256:1d11bb20fda34b19816eb4c49961baa0c48479cac7289b227ee3f5e07bd8cf17
+        image: ghcr.io/tektoncd/triggers/webhook-dd1edc925ee1772a9f76e2c1bc291ef6:v0.38.1@sha256:9e5a0b3932c119dd48385d563b6c4d6b0a965528c8d23ba77694a73de3ddd447
         env:
         - name: SYSTEM_NAMESPACE
           valueFrom:
@@ -36905,7 +36955,7 @@ metadata:
     app.kubernetes.io/component: interceptors
     app.kubernetes.io/instance: default
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -36927,9 +36977,9 @@ metadata:
     app.kubernetes.io/name: core-interceptors
     app.kubernetes.io/component: interceptors
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v0.37.3
+    app.kubernetes.io/version: v0.38.1
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
 spec:
   replicas: 1
   selector:
@@ -36944,16 +36994,16 @@ spec:
         app.kubernetes.io/name: core-interceptors
         app.kubernetes.io/component: interceptors
         app.kubernetes.io/instance: default
-        app.kubernetes.io/version: v0.37.3
+        app.kubernetes.io/version: v0.38.1
         app.kubernetes.io/part-of: tekton-triggers
         app: tekton-triggers-core-interceptors
-        triggers.tekton.dev/release: v0.37.3
-        version: v0.37.3
+        triggers.tekton.dev/release: v0.38.1
+        version: v0.38.1
     spec:
       serviceAccountName: tekton-triggers-core-interceptors
       containers:
       - name: tekton-triggers-core-interceptors
-        image: ghcr.io/tektoncd/triggers/interceptors-3176d6a3f314c3655b30bfd36e421dd5:v0.37.3@sha256:d6ae25666afc1df491c7d55995427b00def5777ad9a99e6a0b1a226d96c329d7
+        image: ghcr.io/tektoncd/triggers/interceptors-3176d6a3f314c3655b30bfd36e421dd5:v0.38.1@sha256:91051d989977340e523c51b9ee49aa1429c3e851d5f4cb6e18bc35cdacfcecb9
         ports:
         - containerPort: 8443
         args:
@@ -37019,11 +37069,11 @@ metadata:
     app.kubernetes.io/name: tekton-triggers-core-interceptors
     app.kubernetes.io/component: interceptors
     app.kubernetes.io/instance: default
-    app.kubernetes.io/version: v0.37.3
+    app.kubernetes.io/version: v0.38.1
     app.kubernetes.io/part-of: tekton-triggers
-    triggers.tekton.dev/release: v0.37.3
+    triggers.tekton.dev/release: v0.38.1
     app: tekton-triggers-core-interceptors
-    version: v0.37.3
+    version: v0.38.1
   name: tekton-triggers-core-interceptors
   namespace: adhar-system
 spec:
@@ -37295,7 +37345,7 @@ subjects:
 ---
 apiVersion: v1
 data:
-  version: v0.74.0
+  version: v0.75.0
 kind: ConfigMap
 metadata:
   labels:
@@ -37313,9 +37363,9 @@ metadata:
     app.kubernetes.io/instance: default
     app.kubernetes.io/name: dashboard
     app.kubernetes.io/part-of: tekton-dashboard
-    app.kubernetes.io/version: v0.74.0
-    dashboard.tekton.dev/release: v0.74.0
-    version: v0.74.0
+    app.kubernetes.io/version: v0.75.0
+    dashboard.tekton.dev/release: v0.75.0
+    version: v0.75.0
   name: tekton-dashboard
   namespace: adhar-system
 spec:
@@ -37339,9 +37389,9 @@ metadata:
     app.kubernetes.io/instance: default
     app.kubernetes.io/name: dashboard
     app.kubernetes.io/part-of: tekton-dashboard
-    app.kubernetes.io/version: v0.74.0
-    dashboard.tekton.dev/release: v0.74.0
-    version: v0.74.0
+    app.kubernetes.io/version: v0.75.0
+    dashboard.tekton.dev/release: v0.75.0
+    version: v0.75.0
   name: tekton-dashboard
   namespace: adhar-system
 spec:
@@ -37360,7 +37410,7 @@ spec:
         app.kubernetes.io/instance: default
         app.kubernetes.io/name: dashboard
         app.kubernetes.io/part-of: tekton-dashboard
-        app.kubernetes.io/version: v0.74.0
+        app.kubernetes.io/version: v0.75.0
       name: tekton-dashboard
     spec:
       affinity:
@@ -37401,7 +37451,7 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
-        image: ghcr.io/tektoncd/dashboard/dashboard-9623576a202fe86c8b7d1bc489905f86:v0.74.0@sha256:8ee17097dd8d21ab083db6de6006252413444f60b35b4af50ff4e9f1115c911b
+        image: ghcr.io/tektoncd/dashboard/dashboard-9623576a202fe86c8b7d1bc489905f86:v0.75.0@sha256:eed7061331d298c00948d6134248482bbda42dbe8ba379372e1aafe9d21ae42e
         livenessProbe:
           httpGet:
             path: /health

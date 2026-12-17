@@ -227,14 +227,14 @@ spec:
         # 1. k9s (arch-aware) into the shared volume. Best-effort: if the
         #    download is blocked the shell still has kubectl/helm/kustomize.
         - name: install-k9s
-          image: curlimages/curl:8.10.1
+          image: curlimages/curl:8.24.0
           command: [sh, -c]
           args:
             - |
               set -u
               arch=$(uname -m)
               case "$arch" in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) a=amd64;; esac
-              ver=v0.32.5
+              ver=v0.60.0
               url="https://github.com/derailed/k9s/releases/download/${ver}/k9s_Linux_${a}.tar.gz"
               echo "fetching $url"
               if curl -sSL --max-time 60 "$url" -o /tmp/k9s.tgz; then
@@ -251,7 +251,7 @@ spec:
         #    not. Best-effort exactly like k9s above: on failure the shell is
         #    still colour-capable, it just loses full-screen redraw fidelity.
         - name: install-terminfo
-          image: alpine:3.21
+          image: alpine:3.25
           command: [sh, -c]
           args:
             - |
@@ -271,7 +271,7 @@ spec:
           # bash 5.2. NOTE: it does NOT ship kubectx/kubens (an earlier version
           # of this comment claimed it did) — the rc file's `kns` function
           # covers that need without another download.
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           env:
             # /shared first so k9s (init container 1) is on PATH.
             - name: PATH

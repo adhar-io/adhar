@@ -1,0 +1,14 @@
+# Values for the grafana/k6-operator chart (CHART_VERSION in generate-manifests.sh).
+#
+# The controller manager's memory limit is raised from the chart's 100Mi to
+# 256Mi. That was a hand-edit of install.yaml on 2026-09-20 (the GCP bring-up,
+# a3bd0308) which the next regeneration silently reverted; it lives here so it
+# survives every chart bump. The rest restates the chart defaults it travels with.
+manager:
+  resources:
+    limits:
+      cpu: 100m
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 50Mi

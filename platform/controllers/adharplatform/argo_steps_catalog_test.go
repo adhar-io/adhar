@@ -6,7 +6,7 @@ package adharplatform
 //   - an Argo expression the seed-time Go template rendered away reaches Argo
 //     as "" and the step breaks in someone else's workflow;
 //   - an approval whose decision has no default `reject` resumes on timeout
-//     with no decision (v4.1.6 OverrideOutputParametersWithDefault refuses a
+//     with no decision (v4.1.7 OverrideOutputParametersWithDefault refuses a
 //     supplied output without a default), and one without its question /
 //     approvers / forbidSelfApproval inputs is treated by the console and the
 //     CLI as a TIMER, which nobody may approve;
@@ -207,7 +207,7 @@ func TestPlatformStepPodsArePinnedSizedAndNonRoot(t *testing.T) {
 
 // The approval contract the console (model.ts approvalOf, isTimerNode) and the
 // CLI (platform/workflows approval.go, IsTimer) read, and §17 Q2's answer: on
-// v4.1.6 an expired suspend resumes with each supplied output's DEFAULT
+// v4.1.7 an expired suspend resumes with each supplied output's DEFAULT
 // (operator.go executeSuspend → OverrideOutputParametersWithDefault), so the
 // decision's default IS what an unanswered approval decides.
 func TestApprovalStepRejectsWhenNobodyDecides(t *testing.T) {
@@ -243,7 +243,7 @@ func TestApprovalStepRejectsWhenNobodyDecides(t *testing.T) {
 			t.Errorf("approval output %q is not valueFrom.supplied; argo-server's set refuses it", n)
 		}
 		if _, ok := vf["default"]; !ok {
-			t.Errorf("approval output %q has no default; v4.1.6 fails the node on timeout without one", n)
+			t.Errorf("approval output %q has no default; v4.1.7 fails the node on timeout without one", n)
 		}
 	}
 	if d := outputs[workflows.OutputDecision]; d != nil {

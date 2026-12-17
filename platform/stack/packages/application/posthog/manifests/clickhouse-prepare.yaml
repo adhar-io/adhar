@@ -117,7 +117,7 @@ spec:
             limits: {memory: 256Mi}
       containers:
         - name: repair-migration
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           command:
             - /bin/sh
             - -ec

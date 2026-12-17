@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: dagster
 category: data
-version: "1.13.21"
+version: "1.13.34"
 description: Dagster orchestration for data assets and pipelines, with the webserver behind Keycloak SSO.
 maintainer:
   name: Adhar Platform Team

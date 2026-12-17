@@ -9,11 +9,11 @@ metadata:
   namespace: adhar-system
   name: plane-srv-account
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 ---
 # Source: plane-ce/templates/config-secrets/app-env.yaml
 apiVersion: v1
@@ -23,11 +23,11 @@ metadata:
   namespace: adhar-system
   name: plane-app-secrets
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 stringData:
   REDIS_URL: "redis://plane-redis.adhar-system.svc.cluster.local:6379/"
   DATABASE_URL: "postgresql://plane:plane@plane-pgdb.adhar-system.svc.cluster.local/plane"
@@ -41,11 +41,11 @@ metadata:
   namespace: adhar-system
   name: plane-doc-store-secrets
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 stringData:
   FILE_SIZE_LIMIT: "5242880"
   AWS_S3_BUCKET_NAME: "plane"
@@ -62,11 +62,11 @@ metadata:
   namespace: adhar-system
   name: plane-live-secrets
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 stringData:
   REDIS_URL: "redis://plane-redis.adhar-system.svc.cluster.local:6379/"
 ---
@@ -78,11 +78,11 @@ metadata:
   namespace: adhar-system
   name: plane-pgdb-secrets
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 stringData:
   POSTGRES_PASSWORD: "plane"
   POSTGRES_DB: "plane"
@@ -96,11 +96,11 @@ metadata:
   namespace: adhar-system
   name: plane-rabbitmq-secrets
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 stringData:
   RABBITMQ_DEFAULT_USER: "plane"
   RABBITMQ_DEFAULT_PASS: "plane"
@@ -112,11 +112,11 @@ metadata:
   namespace: adhar-system
   name: plane-app-vars
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 data:
   SENTRY_DSN: ""
   SENTRY_ENVIRONMENT: ""
@@ -125,6 +125,7 @@ data:
   GUNICORN_WORKERS: "1"
   MINIO_ENDPOINT_SSL: "1"
   API_KEY_RATE_LIMIT: "60/minute"
+  ENABLE_DRF_SPECTACULAR: "0"
   WEB_URL: "https://plane.adhar.localtest.me:8443"
   CORS_ALLOWED_ORIGINS: "http://plane.adhar.localtest.me:8443,https://plane.adhar.localtest.me:8443"
 ---
@@ -135,11 +136,11 @@ metadata:
   namespace: adhar-system
   name: plane-live-vars
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 data:
   API_BASE_URL: "http://plane-api.adhar-system.svc.cluster.local:8000/"
   LIVE_BASE_PATH: "/live"
@@ -152,11 +153,11 @@ metadata:
   name: plane-admin
   labels:
     app.name: adhar-system-plane-admin
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   clusterIP: None
   ports:
@@ -175,11 +176,11 @@ metadata:
   name: plane-api
   labels:
     app.name: adhar-system-plane-api
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   clusterIP: None
   ports:
@@ -198,11 +199,11 @@ metadata:
   name: plane-live
   labels:
     app.name: adhar-system-plane-live
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   clusterIP: None
   ports:
@@ -221,11 +222,11 @@ metadata:
   name: plane-pgdb
   labels:
     app.name: adhar-system-plane-pgdb
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   clusterIP: None
   ports:
@@ -244,11 +245,11 @@ metadata:
   name: plane-rabbitmq
   labels:
     app.name: adhar-system-plane-rabbitmq
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   clusterIP: None
   ports:
@@ -271,11 +272,11 @@ metadata:
   name: plane-redis
   labels:
     app.name: adhar-system-plane-redis
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   clusterIP: None
   ports:
@@ -294,11 +295,11 @@ metadata:
   name: plane-space
   labels:
     app.name: adhar-system-plane-space
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   clusterIP: None
   ports:
@@ -317,11 +318,11 @@ metadata:
   name: plane-web
   labels:
     app.name: adhar-system-plane-web
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   clusterIP: None
   ports:
@@ -339,11 +340,11 @@ metadata:
   namespace: adhar-system
   name: plane-admin-wl
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   replicas: 1
   selector:
@@ -354,13 +355,11 @@ spec:
       namespace: adhar-system
       labels:
         app.name: adhar-system-plane-admin
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
-      annotations:
-        timestamp: "pinned-by-generate-manifests"
+        app.kubernetes.io/version: "1.5.1"
     spec:
       containers:
       - name: plane-admin
@@ -390,11 +389,11 @@ metadata:
   namespace: adhar-system
   name: plane-api-wl
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   replicas: 1
   selector:
@@ -405,13 +404,13 @@ spec:
       namespace: adhar-system
       labels:
         app.name: adhar-system-plane-api
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
+        app.kubernetes.io/version: "1.5.1"
       annotations:
-        timestamp: "pinned-by-generate-manifests"
+        checksum/config: "36fa0837fce0192d762ed55512a6f67cfafe5293da6df0f5bfc6038ada30a85d"
     spec:
       containers:
       - name: plane-api
@@ -462,11 +461,11 @@ metadata:
   namespace: adhar-system
   name: plane-beat-worker-wl
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   replicas: 1
   selector:
@@ -477,13 +476,13 @@ spec:
       namespace: adhar-system
       labels:
         app.name: adhar-system-plane-beat-worker
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
+        app.kubernetes.io/version: "1.5.1"
       annotations:
-        timestamp: "pinned-by-generate-manifests"
+        checksum/config: "36fa0837fce0192d762ed55512a6f67cfafe5293da6df0f5bfc6038ada30a85d"
     spec:
       containers:
       - name: plane-beat-worker
@@ -525,11 +524,11 @@ metadata:
   namespace: adhar-system
   name: plane-live-wl
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   replicas: 1
   selector:
@@ -540,13 +539,13 @@ spec:
       namespace: adhar-system
       labels:
         app.name: adhar-system-plane-live
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
+        app.kubernetes.io/version: "1.5.1"
       annotations:
-        timestamp: "pinned-by-generate-manifests"
+        checksum/config: "7df9f026535bd958412df2b441f465e7d36e9f4a0d36246951726373fbe36ee5"
     spec:
       containers:
       - name: plane-live
@@ -580,11 +579,11 @@ metadata:
   namespace: adhar-system
   name: plane-space-wl
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   replicas: 1
   selector:
@@ -595,13 +594,11 @@ spec:
       namespace: adhar-system
       labels:
         app.name: adhar-system-plane-space
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
-      annotations:
-        timestamp: "pinned-by-generate-manifests"
+        app.kubernetes.io/version: "1.5.1"
     spec:
       containers:
       - name: plane-space
@@ -626,11 +623,11 @@ metadata:
   namespace: adhar-system
   name: plane-web-wl
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   replicas: 1
   selector:
@@ -641,13 +638,11 @@ spec:
       namespace: adhar-system
       labels:
         app.name: adhar-system-plane-web
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
-      annotations:
-        timestamp: "pinned-by-generate-manifests"
+        app.kubernetes.io/version: "1.5.1"
     spec:
       initContainers:
       - name: auto-sso-index
@@ -698,11 +693,11 @@ metadata:
   namespace: adhar-system
   name: plane-worker-wl
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   replicas: 1
   selector:
@@ -713,13 +708,13 @@ spec:
       namespace: adhar-system
       labels:
         app.name: adhar-system-plane-worker
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
+        app.kubernetes.io/version: "1.5.1"
       annotations:
-        timestamp: "pinned-by-generate-manifests"
+        checksum/config: "36fa0837fce0192d762ed55512a6f67cfafe5293da6df0f5bfc6038ada30a85d"
     spec:
       containers:
       - name: plane-worker
@@ -729,11 +724,11 @@ spec:
         tty: true
         resources:
           requests:
-            memory: 704Mi
-            cpu: 50m
+            memory: "704Mi"
+            cpu: "50m"
           limits:
-            memory: 1536Mi
-            cpu: 500m
+            memory: "1536Mi"
+            cpu: "500m"
         command:
           - ./bin/docker-entrypoint-worker.sh
         envFrom:
@@ -761,11 +756,11 @@ metadata:
   namespace: adhar-system
   name: plane-pgdb-wl
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   selector:
     matchLabels:
@@ -775,11 +770,11 @@ spec:
     metadata:
       labels:
         app.name: adhar-system-plane-pgdb
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
+        app.kubernetes.io/version: "1.5.1"
     spec:
       containers:
       - image: postgres:15.7-alpine
@@ -822,11 +817,11 @@ metadata:
   namespace: adhar-system
   name: plane-rabbitmq-wl
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   selector:
     matchLabels:
@@ -836,11 +831,11 @@ spec:
     metadata:
       labels:
         app.name: adhar-system-plane-rabbitmq
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
+        app.kubernetes.io/version: "1.5.1"
     spec:
       containers:
       - image: rabbitmq:3.13.6-management-alpine
@@ -883,11 +878,11 @@ metadata:
   namespace: adhar-system
   name: plane-redis-wl
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   selector:
     matchLabels:
@@ -897,11 +892,11 @@ spec:
     metadata:
       labels:
         app.name: adhar-system-plane-redis
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
+        app.kubernetes.io/version: "1.5.1"
     spec:
       containers:
       - image: valkey/valkey:7.2.11-alpine
@@ -941,24 +936,24 @@ metadata:
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
   labels:
-    helm.sh/chart: plane-ce-1.8.0
+    helm.sh/chart: plane-ce-1.9.2
     app.kubernetes.io/name: plane-ce
     app.kubernetes.io/instance: plane
     app.kubernetes.io/managed-by: Helm
-    app.kubernetes.io/version: "1.4.1"
+    app.kubernetes.io/version: "1.5.1"
 spec:
   backoffLimit: 3
   template:
     metadata:
       labels:
         app.name: adhar-system-plane-api-migrate
-        helm.sh/chart: plane-ce-1.8.0
+        helm.sh/chart: plane-ce-1.9.2
         app.kubernetes.io/name: plane-ce
         app.kubernetes.io/instance: plane
         app.kubernetes.io/managed-by: Helm
-        app.kubernetes.io/version: "1.4.1"
+        app.kubernetes.io/version: "1.5.1"
       annotations:
-        timestamp: "pinned-by-generate-manifests"
+        checksum/config: "36fa0837fce0192d762ed55512a6f67cfafe5293da6df0f5bfc6038ada30a85d"
     spec:
       containers:
       - name: plane-api-migrate

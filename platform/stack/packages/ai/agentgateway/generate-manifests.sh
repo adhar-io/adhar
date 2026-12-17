@@ -12,7 +12,7 @@ INSTALL_YAML="manifests/install.yaml"
 # the main chart's crds/ directory, so `--include-crds` on the main chart alone
 # renders nothing. Both charts are templated, CRDs first, so a single
 # install.yaml applies in dependency order.
-CHART_VERSION="v1.5.0"
+CHART_VERSION="v1.8.1"
 
 echo "# AGENTGATEWAY INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/ai/agentgateway/generate-manifests.sh'" >>${INSTALL_YAML}
@@ -43,11 +43,19 @@ helm template --namespace adhar-system agentgateway oci://cr.agentgateway.dev/ch
 # against a not-yet-established CRD. Wave -5 matches the repo's first-boot
 # ordering rule (CRDs before controllers before CRs).
 python3 - "${INSTALL_YAML}" <<'PY'
-import sys, re
+import json, sys, re, yaml
 path = sys.argv[1]
 docs = open(path).read().split('\n---\n')
 out, n = [], 0
 for d in docs:
+    # Since v1.8.1 the CRD chart ships each CRD as ONE line of compact JSON
+    # (a Flux packaging fix upstream). Expand those to YAML, so the file stays
+    # reviewable and the wave annotation below can find `kind:`.
+    lines = [l for l in d.split('\n') if l.strip() and not l.lstrip().startswith('#')]
+    if lines and lines[-1].lstrip().startswith('{"'):
+        head = '\n'.join(l for l in d.split('\n') if l.lstrip().startswith('#'))
+        body = yaml.safe_dump(json.loads(lines[-1]), sort_keys=False, width=1000)
+        d = (head + '\n' if head else '') + body.rstrip('\n')
     if re.search(r'^kind:\s*CustomResourceDefinition\s*$', d, re.M):
         if 'argocd.argoproj.io/sync-wave' not in d:
             # Insert under the existing metadata.annotations block, or create one.
@@ -58,6 +66,8 @@ for d in docs:
             n += 1
     out.append(d)
 open(path, 'w').write('\n---\n'.join(out))
+if n != 4:
+    sys.exit("expected to annotate the 4 agentgateway CRDs with sync-wave -5, annotated %d" % n)
 print("annotated %d CRDs with sync-wave -5" % n)
 PY
 

@@ -6,7 +6,7 @@ The platform's shared search and analytics cluster, managed by the
 | | |
 |---|---|
 | Operator | `opensearch-operator` chart **3.0.14** (app 3.0.0) |
-| Cluster | `opensearch-cluster` chart **3.3.5**, OpenSearch **3.8.0** |
+| Cluster | `opensearch-cluster` chart **3.3.5**, OpenSearch **3.10.1**, Dashboards **3.10.0** |
 | API group | `opensearch.org/v1` (the legacy `opensearch.opster.io` CRDs are **not** installed) |
 | Namespace | `adhar-system` |
 | Enabled | production only (`localSafe: false`) |
@@ -102,14 +102,18 @@ Two separate scrapes, and it is worth keeping them apart:
 
 ## Version coupling — read before bumping
 
-`general.version` in `values-cluster.yaml` is pinned to **3.8.0** and must not be
-raised on its own. With monitoring enabled the operator downloads a Prometheus
-exporter plugin whose release is version-matched to OpenSearch
-(`prometheus-exporter-<version>.0.zip`), and
-[Aiven-Open/prometheus-exporter-plugin-for-opensearch](https://github.com/Aiven-Open/prometheus-exporter-plugin-for-opensearch/releases)
-tops out at 3.8.0.0. On OpenSearch 3.9.0 that fetch 404s and **every node fails
-to start**. Move the engine and the plugin together, or set
-`general.monitoring.pluginUrl` explicitly.
+`general.version` in `values-cluster.yaml` is pinned to **3.10.1** (from 3.8.0 on
+2026-12-17) and must not be raised on its own. With monitoring enabled the
+operator downloads a Prometheus exporter plugin whose release is version-matched
+to OpenSearch (`prometheus-exporter-<version>.0.zip`) from
+[Aiven-Open/prometheus-exporter-plugin-for-opensearch](https://github.com/Aiven-Open/prometheus-exporter-plugin-for-opensearch/releases).
+An engine version with no matching plugin release 404s that fetch and **every
+node fails to start** (3.9.0 did, while the plugin topped out at 3.8.0.0).
+Before a bump, check the `<version>.0` release asset answers 200, or set
+`general.monitoring.pluginUrl` explicitly. The Search XRD default and its
+composition move in the same change (`TestSearchTracksThePlatformOpenSearchVersion`).
+A minor move cannot be reversed (indices written by the newer minor are refused
+by the older one); a major (4.x) is a planned migration.
 
 ## Known sharp edges
 

@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: penpot
 category: application
-version: "1.9.0"
+version: "1.17.0"
 description: Penpot open-source design and prototyping tool, with in-namespace PostgreSQL and Valkey for local use.
 maintainer:
   name: Adhar Platform Team

@@ -176,7 +176,7 @@ and restarting Strapi — the Secret is re-applied on every start. Visiting
 ### Verified (2026-10-24)
 
 Locally against Strapi 5.57.0 (SQLite and Postgres 16) behind the real
-`oauth2-proxy:v7.7.1` with this package's flags and Keycloak 26, driven by
+`oauth2-proxy:v7.15.6` with this package's flags and Keycloak 26, driven by
 headless Chrome: Keycloak login → Strapi dashboard ("Hello Alice", Super Admin)
 with no Strapi form; developer → Author, engineer → Editor, re-sync both ways,
 no-group user refused and deactivated (old session 401); forged headers,

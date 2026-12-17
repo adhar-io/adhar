@@ -8,7 +8,7 @@ kind: AdharPackage
 name: opensearch
 category: data
 version: "3.0.14"
-description: The OpenSearch Kubernetes operator and the platform's shared OpenSearch 3.8 cluster — search and analytics, with Dashboards, generated credentials, Prometheus metrics, index lifecycle policies and daily snapshots to the object store, all as reconciled CRs.
+description: The OpenSearch Kubernetes operator and the platform's shared OpenSearch 3.10 cluster — search and analytics, with Dashboards, generated credentials, Prometheus metrics, index lifecycle policies and daily snapshots to the object store, all as reconciled CRs.
 maintainer:
   name: Adhar Platform Team
   url: https://github.com/adhar-io/adhar

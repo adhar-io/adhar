@@ -4,7 +4,6 @@
   "crd": "clusters.container.gcp.m.upbound.io",
   "version": "v1beta1",
   "spec": {
-    "type": "object",
     "properties": {
       "forProvider": {
         "properties": {
@@ -80,6 +79,17 @@
               "httpLoadBalancing": {
                 "properties": {
                   "disabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "lustreCsiDriverConfig": {
+                "properties": {
+                  "enableLegacyLustrePort": {
+                    "type": "boolean"
+                  },
+                  "enabled": {
                     "type": "boolean"
                   }
                 },
@@ -474,6 +484,23 @@
           },
           "ipAllocationPolicy": {
             "properties": {
+              "additionalIpRangesConfig": {
+                "items": {
+                  "properties": {
+                    "podIpv4RangeNames": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "subnetwork": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "additionalPodRangesConfig": {
                 "properties": {
                   "podRangeNames": {
@@ -964,8 +991,27 @@
                   "insecureKubeletReadonlyPortEnabled": {
                     "type": "string"
                   },
+                  "memoryManager": {
+                    "properties": {
+                      "policy": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
                   "podPidsLimit": {
                     "type": "number"
+                  },
+                  "topologyManager": {
+                    "properties": {
+                      "policy": {
+                        "type": "string"
+                      },
+                      "scope": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
                   }
                 },
                 "type": "object"
@@ -1501,6 +1547,17 @@
           "project": {
             "type": "string"
           },
+          "rbacBindingConfig": {
+            "properties": {
+              "enableInsecureBindingSystemAuthenticated": {
+                "type": "boolean"
+              },
+              "enableInsecureBindingSystemUnauthenticated": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
           "releaseChannel": {
             "properties": {
               "channel": {
@@ -1698,16 +1755,22 @@
         ],
         "type": "object"
       },
-      "writeConnectionSecretToRef": {
-        "properties": {
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
+      "managementPolicies": {
+        "default": [
+          "*"
         ],
-        "type": "object"
+        "items": {
+          "enum": [
+            "Observe",
+            "Create",
+            "Update",
+            "Delete",
+            "LateInitialize",
+            "*"
+          ],
+          "type": "string"
+        },
+        "type": "array"
       },
       "providerConfigRef": {
         "default": {
@@ -1728,23 +1791,18 @@
         ],
         "type": "object"
       },
-      "managementPolicies": {
-        "default": [
-          "*"
-        ],
-        "items": {
-          "enum": [
-            "Observe",
-            "Create",
-            "Update",
-            "Delete",
-            "LateInitialize",
-            "*"
-          ],
-          "type": "string"
+      "writeConnectionSecretToRef": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
         },
-        "type": "array"
+        "required": [
+          "name"
+        ],
+        "type": "object"
       }
-    }
+    },
+    "type": "object"
   }
 }

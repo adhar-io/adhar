@@ -58,7 +58,14 @@ spec:
             runAsGroup: 65532
             runAsNonRoot: true
             runAsUser: 65532
-          image: registry.k8s.io/external-dns/external-dns:v0.15.1
+          # v0.20.0 is the LAST release with the in-tree `digitalocean` provider
+          # (provider/digitalocean was removed in v0.21.0, and DigitalOcean is the
+          # platform's live-verified cloud). Moving past it means running the
+          # DigitalOcean webhook provider for that one cloud first. v0.20.0 still
+          # writes and reads the old TXT ownership format beside the new one, so
+          # records published by v0.15.1 stay owned; the Gateway source still
+          # honours external-dns.alpha.kubernetes.io/target (source/gateway.go).
+          image: registry.k8s.io/external-dns/external-dns:v0.20.0
           imagePullPolicy: IfNotPresent
           args:
             - --log-level=info

@@ -75,7 +75,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: nudge
-          image: alpine/k8s:1.31.1
+          image: alpine/k8s:1.37.4
           env:
             - {name: HARBOR_USER, valueFrom: {secretKeyRef: {name: harbor-push, key: username}}}
             - {name: HARBOR_PASS, valueFrom: {secretKeyRef: {name: harbor-push, key: password}}}

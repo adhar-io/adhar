@@ -155,14 +155,15 @@ Crossplane — test it ([§8.4](#84-practice)).
 
 ## 3. Kubernetes version
 
-The platform default is `globals.DefaultKubernetesVersion` = **v1.37.0**.
+The platform default is `globals.DefaultKubernetesVersion` = **v1.38.0**.
+When a provider cannot run the requested version yet, `adhar up` refuses before it builds anything and names the version that does work: Kind when `kindest/node:<version>` is not published (pass `--kube-version` with the newest published image, e.g. `v1.37.0`), and a managed service (EKS, AKS, GKE, DOKS) when it does not offer that minor (pin `kubeVersion` to the newest minor it offers, or use `clusterMode: compute`, which installs any released minor with kubeadm).
 Precedence, highest first:
 
 | Precedence | Where |
 | --- | --- |
-| 1. `adhar up --kube-version v1.37.0` | CLI flag — applies to **every** provider, not just Kind |
+| 1. `adhar up --kube-version v1.38.0` | CLI flag — applies to **every** provider, not just Kind |
 | 2. `kubeVersion` / `version` in the environment's `clusterConfig` | `config.yaml` |
-| 3. `globals.DefaultKubernetesVersion` | Compiled in (v1.37.0) |
+| 3. `globals.DefaultKubernetesVersion` | Compiled in (v1.38.0) |
 
 Only an *explicitly passed* flag overrides what the environment configured, so a
 newer CLI cannot silently repin your clusters.

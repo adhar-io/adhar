@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: k6
 category: application
-version: "4.6.0"
+version: "4.8.0"
 description: Grafana k6 Operator that runs distributed load tests as Kubernetes jobs from TestRun resources.
 maintainer:
   name: Adhar Platform Team

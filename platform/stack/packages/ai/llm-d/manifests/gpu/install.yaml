@@ -14,7 +14,7 @@
 #
 # MODEL (verified on the HuggingFace hub)
 #   Qwen/Qwen3.6-27B-FP8 — Apache-2.0, UNGATED (no HF token), FP8 weights of
-#   ~28 GB (architecture Qwen3_5ForConditionalGeneration, which vLLM v0.29.0
+#   ~28 GB (architecture Qwen3_5ForConditionalGeneration, which vLLM v0.35.0
 #   lists as supported). Tool calling uses the hermes `<tool_call>` format and
 #   the template emits `<think>` blocks, hence the two parsers below.
 #
@@ -32,7 +32,7 @@
 #   3. Conventionally a `nvidia.com/gpu` NoSchedule taint on that pool, which
 #   the toleration below matches.
 #
-# IMAGE: vllm/vllm-openai:v0.29.0 — the official CUDA build. Pinned, never
+# IMAGE: vllm/vllm-openai:v0.35.0 — the official CUDA build. Pinned, never
 # :latest (ADR-0019 / disallow-latest-tag). Entrypoint is ["vllm", "serve"].
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -120,7 +120,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: vllm
-          image: vllm/vllm-openai:v0.29.0
+          image: vllm/vllm-openai:v0.35.0
           imagePullPolicy: IfNotPresent
           args:
             - "Qwen/Qwen3.6-27B-FP8"

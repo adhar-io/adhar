@@ -8,7 +8,7 @@ kind: AdharPackage
 name: prefect
 category: data
 version: "0.1.0"
-appVersion: 3-latest
+appVersion: "3.9.8"
 description: Prefect Server (OSS) for Python-native workflow orchestration; self-contained SQLite backend by default.
 maintainer:
   name: Adhar Platform Team

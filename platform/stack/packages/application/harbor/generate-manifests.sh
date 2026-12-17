@@ -8,29 +8,30 @@ cd "$(dirname "$0")"
 
 INSTALL_YAML="manifests/install.yaml"
 CHART_REPO="https://helm.goharbor.io"
-CHART_VERSION="1.19.4"
-# The Harbor release every image is pinned to — chart 1.19.4's own appVersion.
+CHART_VERSION="1.20.0"
+# The Harbor release every image is pinned to — chart 1.20.0's own appVersion.
 # The ten image tags are still set explicitly below, so a chart that lags its
-# release (1.19.5 for v2.15.5 was tagged upstream but not in the chart
-# repository on 2026-11-28) can be rendered at that release by changing this
-# one line; keep it in step with CHART_VERSION otherwise.
+# release can be rendered at that release by changing this one line; keep it
+# in step with CHART_VERSION otherwise.
 #
-# NOT v2.15.5, although it is newer (2026-11-28): upstream published every
-# v2.15.5 image as an OCI image INDEX holding linux/amd64 plus a build
-# attestation, where v2.15.2 and v2.15.4 are single amd64 manifests. Harbor
-# ships no arm64 image, and on an arm64 node — every local Kind cluster on
-# Apple Silicon — it has only ever run because containerd pulls a single
-# manifest without checking its platform, and the node emulates amd64. An index
-# IS checked, finds no linux/arm64 entry, and every Harbor pod sits in
-# ErrImagePull on `no match for platform in manifest`. Step 4 below refuses to
-# render such a release; v2.15.5 needs upstream arm64 images or the amd64
-# manifests pinned by digest.
+# v2.16.0 (2026-11-10) is the first release whose images are real multi-arch
+# indexes (linux/amd64 + linux/arm64, upstream PR #22311). Until then Harbor
+# shipped amd64 only, and on an arm64 node — every local Kind cluster on Apple
+# Silicon — it ran only because containerd pulls a SINGLE manifest without
+# checking its platform and the node emulates amd64. v2.15.5 was skipped for
+# that reason: every image was an index of linux/amd64 plus a build
+# attestation, which IS checked, has no linux/arm64 entry, and leaves every
+# Harbor pod in ErrImagePull on `no match for platform in manifest`. Step 4
+# below refuses to render such a release, so check the manifest type of every
+# tag, not just that it exists, before a bump.
 #
-# Going back below v2.15.3 is NOT a re-render: v2.15.3 added schema migration
-# 0181 (three columns widened to bigint), core applies it on first start, and
-# an older core then refuses to start on a schema version it has no file for.
-# Roll back by restoring harbor-database, or stay.
-HARBOR_VERSION="v2.15.4"
+# harbor-db stays on PostgreSQL 18 (it carries PG 15 only for pg_upgrade), so
+# v2.15.4 -> v2.16.0 changes no on-disk major. Going back is NOT a re-render:
+# core applies the new release's schema migrations on first start, and an
+# older core then refuses to start on a schema version it has no file for
+# (v2.15.3 added 0181, three columns widened to bigint). Roll back by restoring
+# harbor-database, or stay.
+HARBOR_VERSION="v2.16.0"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT

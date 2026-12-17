@@ -3,7 +3,7 @@
 [llm-d](https://llm-d.ai) in standalone mode: an endpoint-picker router (EPP)
 with an agentgateway sidecar in front of vLLM model servers, reached by every
 caller on the platform by naming a `local/*` model. Router chart
-**v0.10.0**, vLLM **v0.29.0**.
+**v1.1.0**, vLLM **v0.35.0**.
 
 ```
   adhar-ai / k8sgpt / anyone ──▶ agentgateway (ai/agentgateway)
@@ -20,8 +20,8 @@ caller on the platform by naming a `local/*` model. Router chart
 | Element | Path | Contents |
 |---|---|---|
 | `llm-d` | `manifests/` | the router (EPP + agentgateway sidecar), its CRDs, and the `llm-d-decode` Service |
-| `llm-d-cpu` | `manifests/cpu/` | model-cache PVC + `vllm/vllm-openai-cpu:v0.29.0` serving `Qwen/Qwen2.5-0.5B-Instruct` — runs on any node, the development proof |
-| `llm-d-gpu` | `manifests/gpu/` | model-cache PVC, optional HF-token ExternalSecret, `vllm/vllm-openai:v0.29.0` serving **`Qwen/Qwen3.6-27B-FP8` on one GPU** |
+| `llm-d-cpu` | `manifests/cpu/` | model-cache PVC + `vllm/vllm-openai-cpu:v0.35.0` serving `Qwen/Qwen2.5-0.5B-Instruct` — runs on any node, the development proof |
+| `llm-d-gpu` | `manifests/gpu/` | model-cache PVC, optional HF-token ExternalSecret, `vllm/vllm-openai:v0.35.0` serving **`Qwen/Qwen3.6-27B-FP8` on one GPU** |
 
 Enable `llm-d` **plus exactly one profile**. Both Deployments are named
 `llm-d-decode` and claim the same PVC; enabling both makes two Applications

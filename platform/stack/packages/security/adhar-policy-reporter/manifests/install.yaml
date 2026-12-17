@@ -6,9 +6,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-kyverno-plugin
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 automountServiceAccountToken: true
 
 ---
@@ -20,11 +20,11 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/component: reporting
     app.kubernetes.io/part-of: policy-reporter
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 
 ---
 apiVersion: v1
@@ -35,9 +35,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-ui
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 automountServiceAccountToken: true
 
 ---
@@ -49,11 +49,11 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/component: reporting
     app.kubernetes.io/part-of: policy-reporter
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 type: Opaque
 data:
   host: aHR0cDovL3BvbGljeS1yZXBvcnRlcjo4MDgw
@@ -70,14 +70,14 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/component: reporting
     app.kubernetes.io/part-of: policy-reporter
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 type: Opaque
 data:
-  config.yaml: Y3JkOgogIHRhcmdldENvbmZpZzogZmFsc2UKCnRhcmdldDoKICBsb2tpOgogICAgY29uZmlnOgogICAgICBob3N0OiAiIgogICAgICBjZXJ0aWZpY2F0ZTogIiIKICAgICAgc2tpcFRMUzogZmFsc2UKICAgICAgcGF0aDogIiIKICAgIG5hbWU6IAogICAgc2VjcmV0UmVmOiAiIgogICAgbW91bnRlZFNlY3JldDogIiIKICAgIG1pbmltdW1TZXZlcml0eTogIiIKICAgIHNraXBFeGlzdGluZ09uU3RhcnR1cDogdHJ1ZQoKICBlbGFzdGljc2VhcmNoOgogICAgY29uZmlnOgogICAgICBob3N0OiAiIgogICAgICBjZXJ0aWZpY2F0ZTogIiIKICAgICAgc2tpcFRMUzogZmFsc2UKICAgICAgdXNlcm5hbWU6ICIiCiAgICAgIHBhc3N3b3JkOiAiIgogICAgICBhcGlLZXk6ICIiCiAgICAgIGluZGV4OiAicG9saWN5LXJlcG9ydGVyIgogICAgICByb3RhdGlvbjogImRhaWx5IgogICAgICB0eXBlbGVzc0FwaTogImZhbHNlIgogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIHNsYWNrOgogICAgY29uZmlnOgogICAgICB3ZWJob29rOiAiIgogICAgICBjaGFubmVsOiAiIgogICAgICBjZXJ0aWZpY2F0ZTogCiAgICAgIHNraXBUTFM6IAogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIGRpc2NvcmQ6CiAgICBjb25maWc6CiAgICAgIHdlYmhvb2s6ICIiCiAgICAgIGNlcnRpZmljYXRlOiAiIgogICAgICBza2lwVExTOiBmYWxzZQogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIHRlYW1zOgogICAgY29uZmlnOgogICAgICB3ZWJob29rOiAiIgogICAgICBjZXJ0aWZpY2F0ZTogIiIKICAgICAgc2tpcFRMUzogZmFsc2UKICAgIG5hbWU6IAogICAgc2VjcmV0UmVmOiAiIgogICAgbW91bnRlZFNlY3JldDogIiIKICAgIG1pbmltdW1TZXZlcml0eTogIiIKICAgIHNraXBFeGlzdGluZ09uU3RhcnR1cDogdHJ1ZQoKICB3ZWJob29rOgogICAgY29uZmlnOgogICAgICB3ZWJob29rOiAiIgogICAgICBjZXJ0aWZpY2F0ZTogIiIKICAgICAgc2tpcFRMUzogZmFsc2UKICAgICAga2VlcGFsaXZlOgogICAgICAgIGludGVydmFsOiAiMCIKICAgIG5hbWU6IAogICAgc2VjcmV0UmVmOiAiIgogICAgbW91bnRlZFNlY3JldDogIiIKICAgIG1pbmltdW1TZXZlcml0eTogIiIKICAgIHNraXBFeGlzdGluZ09uU3RhcnR1cDogdHJ1ZQoKICB0ZWxlZ3JhbToKICAgIGNvbmZpZzoKICAgICAgY2hhdElkOiAiIgogICAgICB0b2tlbjogIiIKICAgICAgd2ViaG9vazogCiAgICAgIGNlcnRpZmljYXRlOiAiIgogICAgICBza2lwVExTOiBmYWxzZQogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIGdvb2dsZUNoYXQ6CiAgICBjb25maWc6CiAgICAgIHdlYmhvb2s6ICIiCiAgICAgIGNlcnRpZmljYXRlOiAiIgogICAgICBza2lwVExTOiBmYWxzZQogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIGppcmE6CiAgICBjb25maWc6CiAgICAgIGhvc3Q6ICIiCiAgICAgIHVzZXJuYW1lOiAiIgogICAgICBwYXNzd29yZDogIiIKICAgICAgYXBpVG9rZW46ICIiCiAgICAgIGFwaVZlcnNpb246ICJ2MyIKICAgICAgc3VtbWFyeVRlbXBsYXRlOiAiIgogICAgICBwcm9qZWN0S2V5OiAiIgogICAgICBpc3N1ZVR5cGU6ICIiCiAgICAgIGNlcnRpZmljYXRlOiAiIgogICAgICBza2lwVExTOiBmYWxzZQogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIGFsZXJ0TWFuYWdlcjoKICAgIGNvbmZpZzoKICAgICAgaG9zdDogIiIKICAgICAgY2VydGlmaWNhdGU6ICIiCiAgICAgIHNraXBUTFM6IGZhbHNlCiAgICBuYW1lOiAKICAgIHNlY3JldFJlZjogIiIKICAgIG1vdW50ZWRTZWNyZXQ6ICIiCiAgICBtaW5pbXVtU2V2ZXJpdHk6ICIiCiAgICBza2lwRXhpc3RpbmdPblN0YXJ0dXA6IHRydWUKCiAgczM6CiAgICBjb25maWc6CiAgICAgIGFjY2Vzc0tleUlkOiAKICAgICAgc2VjcmV0QWNjZXNzS2V5OiAgCiAgICAgIHJlZ2lvbjogCiAgICAgIGVuZHBvaW50OiAKICAgICAgYnVja2V0OiAKICAgICAgYnVja2V0S2V5RW5hYmxlZDogZmFsc2UKICAgICAga21zS2V5SWQ6IAogICAgICBzZXJ2ZXJTaWRlRW5jcnlwdGlvbjogCiAgICAgIHBhdGhTdHlsZTogZmFsc2UKICAgICAgcHJlZml4OiAKICAgIG5hbWU6IAogICAgc2VjcmV0UmVmOiAiIgogICAgbW91bnRlZFNlY3JldDogIiIKICAgIG1pbmltdW1TZXZlcml0eTogIiIKICAgIHNraXBFeGlzdGluZ09uU3RhcnR1cDogdHJ1ZQoKICBraW5lc2lzOgogICAgY29uZmlnOgogICAgICBhY2Nlc3NLZXlJZDogCiAgICAgIHNlY3JldEFjY2Vzc0tleTogIAogICAgICByZWdpb246IAogICAgICBlbmRwb2ludDogCiAgICAgIHN0cmVhbU5hbWU6IAogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIHNlY3VyaXR5SHViOgogICAgY29uZmlnOgogICAgICBhY2Nlc3NLZXlJZDogIiIKICAgICAgc2VjcmV0QWNjZXNzS2V5OiAgIiIKICAgICAgcmVnaW9uOiAKICAgICAgZW5kcG9pbnQ6IAogICAgICBhY2NvdW50SWQ6ICIiCiAgICAgIHByb2R1Y3ROYW1lOiAKICAgICAgY29tcGFueU5hbWU6IAogICAgICBkZWxheUluU2Vjb25kczogMgogICAgICBzeW5jaHJvbml6ZTogdHJ1ZQogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIGdjczoKICAgIGNvbmZpZzoKICAgICAgY3JlZGVudGlhbHM6IAogICAgICBidWNrZXQ6IAogICAgICBwcmVmaXg6IAogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgp3b3JrZXI6IDUKbWV0cmljczoKICBjdXN0b21MYWJlbHM6IFtdCiAgZW5hYmxlZDogdHJ1ZQogIGZpbHRlcjoge30KICBtb2RlOiBkZXRhaWxlZApzb3VyY2VGaWx0ZXJzOgogIC0gZGlzYWJsZUNsdXN0ZXJSZXBvcnRzOiBmYWxzZQogICAga2luZHM6CiAgICAgIGV4Y2x1ZGU6IFtdCiAgICBzZWxlY3RvcjoKICAgICAgc291cmNlczoKICAgICAgLSBreXZlcm5vCiAgICAgIC0gS3l2ZXJub1ZhbGlkYXRpbmdQb2xpY3kKICAgICAgLSBLeXZlcm5vSW1hZ2VWYWxpZGF0aW5nUG9saWN5CiAgICB1bmNvbnRyb2xsZWRPbmx5OiB0cnVlCgpsZWFkZXJFbGVjdGlvbjoKICBlbmFibGVkOiBmYWxzZQogIHJlbGVhc2VPbkNhbmNlbDogdHJ1ZQogIGxlYXNlRHVyYXRpb246IDE1CiAgcmVuZXdEZWFkbGluZTogMTAKICByZXRyeVBlcmlvZDogMgpyZWRpczoKICBhZGRyZXNzOiAiIgogIGNlcnRpZmljYXRlOiAiIgogIGNsaWVudENlcnQ6ICIiCiAgY2xpZW50S2V5OiAiIgogIGRhdGFiYXNlOiAwCiAgZW5hYmxlZDogZmFsc2UKICBwYXNzd29yZDogIiIKICBwcmVmaXg6IHBvbGljeS1yZXBvcnRlcgogIHNlY3JldFJlZjogIiIKICBza2lwVExTOiBmYWxzZQogIHVzZXJuYW1lOiAiIgoKbG9nZ2luZzoKICBzZXJ2ZXI6IGZhbHNlCiAgZW5jb2Rpbmc6IGNvbnNvbGUKICBsb2dMZXZlbDogMAoKYXBpOgogIGJhc2ljQXV0aDoKICAgIHVzZXJuYW1lOiAKICAgIHBhc3N3b3JkOiAKICAgIHNlY3JldFJlZjogCgpkYXRhYmFzZToKICB0eXBlOiAKICBkYXRhYmFzZTogCiAgdXNlcm5hbWU6IAogIHBhc3N3b3JkOiAKICBob3N0OiAKICBlbmFibGVTU0w6IGZhbHNlCiAgZHNuOiAKICBtYXhPcGVuQ29ubmVjdGlvbnM6IDI1CiAgbWF4SWRsZUNvbm5lY3Rpb25zOiAyNQogIGNvbm5lY3Rpb25NYXhJZGxlVGltZTogMAogIGNvbm5lY3Rpb25NYXhMaWZldGltZTogMAogIHRpbWVvdXQ6IDEwCiAgbWV0cmljczogZmFsc2UKICBzZWNyZXRSZWY6IAogIG1vdW50ZWRTZWNyZXQ6IApwZXJpb2RpY1N5bmM6CiAgZW5hYmxlZDogZmFsc2UKICBpbnRlcnZhbDogMzAKYXV0b01lbW9yeUxpbWl0OgogIGVuYWJsZWQ6IHRydWUKICByYXRpbzogMC45Cg==
+  config.yaml: cmVzdDoKICB3YWl0Rm9ySW5pdGlhbFJlcG9ydHM6IGZhbHNlCgptY3A6CiAgZW5hYmxlZDogZmFsc2UKICBwb3J0OiA5MDkwCgpjcmQ6CiAgdGFyZ2V0Q29uZmlnOiBmYWxzZQoKdGFyZ2V0OgogIGxva2k6CiAgICBjb25maWc6CiAgICAgIGhvc3Q6ICIiCiAgICAgIGNlcnRpZmljYXRlOiAiIgogICAgICBza2lwVExTOiBmYWxzZQogICAgICBwYXRoOiAiIgogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIGVsYXN0aWNzZWFyY2g6CiAgICBjb25maWc6CiAgICAgIGhvc3Q6ICIiCiAgICAgIGNlcnRpZmljYXRlOiAiIgogICAgICBza2lwVExTOiBmYWxzZQogICAgICB1c2VybmFtZTogIiIKICAgICAgcGFzc3dvcmQ6ICIiCiAgICAgIGFwaUtleTogIiIKICAgICAgaW5kZXg6ICJwb2xpY3ktcmVwb3J0ZXIiCiAgICAgIHJvdGF0aW9uOiAiZGFpbHkiCiAgICAgIHR5cGVsZXNzQXBpOiAiZmFsc2UiCiAgICBuYW1lOiAKICAgIHNlY3JldFJlZjogIiIKICAgIG1vdW50ZWRTZWNyZXQ6ICIiCiAgICBtaW5pbXVtU2V2ZXJpdHk6ICIiCiAgICBza2lwRXhpc3RpbmdPblN0YXJ0dXA6IHRydWUKCiAgc2xhY2s6CiAgICBjb25maWc6CiAgICAgIHdlYmhvb2s6ICIiCiAgICAgIGNoYW5uZWw6ICIiCiAgICAgIGNlcnRpZmljYXRlOiAKICAgICAgc2tpcFRMUzogCiAgICBuYW1lOiAKICAgIHNlY3JldFJlZjogIiIKICAgIG1vdW50ZWRTZWNyZXQ6ICIiCiAgICBtaW5pbXVtU2V2ZXJpdHk6ICIiCiAgICBza2lwRXhpc3RpbmdPblN0YXJ0dXA6IHRydWUKCiAgZGlzY29yZDoKICAgIGNvbmZpZzoKICAgICAgd2ViaG9vazogIiIKICAgICAgY2VydGlmaWNhdGU6ICIiCiAgICAgIHNraXBUTFM6IGZhbHNlCiAgICBuYW1lOiAKICAgIHNlY3JldFJlZjogIiIKICAgIG1vdW50ZWRTZWNyZXQ6ICIiCiAgICBtaW5pbXVtU2V2ZXJpdHk6ICIiCiAgICBza2lwRXhpc3RpbmdPblN0YXJ0dXA6IHRydWUKCiAgdGVhbXM6CiAgICBjb25maWc6CiAgICAgIHdlYmhvb2s6ICIiCiAgICAgIGNlcnRpZmljYXRlOiAiIgogICAgICBza2lwVExTOiBmYWxzZQogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIHdlYmhvb2s6CiAgICBjb25maWc6CiAgICAgIHdlYmhvb2s6ICIiCiAgICAgIGNlcnRpZmljYXRlOiAiIgogICAgICBza2lwVExTOiBmYWxzZQogICAgICBrZWVwYWxpdmU6CiAgICAgICAgaW50ZXJ2YWw6ICIwIgogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIHRlbGVncmFtOgogICAgY29uZmlnOgogICAgICBjaGF0SWQ6ICIiCiAgICAgIHRva2VuOiAiIgogICAgICB3ZWJob29rOiAKICAgICAgY2VydGlmaWNhdGU6ICIiCiAgICAgIHNraXBUTFM6IGZhbHNlCiAgICBuYW1lOiAKICAgIHNlY3JldFJlZjogIiIKICAgIG1vdW50ZWRTZWNyZXQ6ICIiCiAgICBtaW5pbXVtU2V2ZXJpdHk6ICIiCiAgICBza2lwRXhpc3RpbmdPblN0YXJ0dXA6IHRydWUKCiAgZ29vZ2xlQ2hhdDoKICAgIGNvbmZpZzoKICAgICAgd2ViaG9vazogIiIKICAgICAgY2VydGlmaWNhdGU6ICIiCiAgICAgIHNraXBUTFM6IGZhbHNlCiAgICBuYW1lOiAKICAgIHNlY3JldFJlZjogIiIKICAgIG1vdW50ZWRTZWNyZXQ6ICIiCiAgICBtaW5pbXVtU2V2ZXJpdHk6ICIiCiAgICBza2lwRXhpc3RpbmdPblN0YXJ0dXA6IHRydWUKCiAgamlyYToKICAgIGNvbmZpZzoKICAgICAgaG9zdDogIiIKICAgICAgdXNlcm5hbWU6ICIiCiAgICAgIHBhc3N3b3JkOiAiIgogICAgICBhcGlUb2tlbjogIiIKICAgICAgYXBpVmVyc2lvbjogInYzIgogICAgICBzdW1tYXJ5VGVtcGxhdGU6ICIiCiAgICAgIHByb2plY3RLZXk6ICIiCiAgICAgIGlzc3VlVHlwZTogIiIKICAgICAgY2VydGlmaWNhdGU6ICIiCiAgICAgIHNraXBUTFM6IGZhbHNlCiAgICBuYW1lOiAKICAgIHNlY3JldFJlZjogIiIKICAgIG1vdW50ZWRTZWNyZXQ6ICIiCiAgICBtaW5pbXVtU2V2ZXJpdHk6ICIiCiAgICBza2lwRXhpc3RpbmdPblN0YXJ0dXA6IHRydWUKCiAgYWxlcnRNYW5hZ2VyOgogICAgY29uZmlnOgogICAgICBob3N0OiAiIgogICAgICBjZXJ0aWZpY2F0ZTogIiIKICAgICAgc2tpcFRMUzogZmFsc2UKICAgIG5hbWU6IAogICAgc2VjcmV0UmVmOiAiIgogICAgbW91bnRlZFNlY3JldDogIiIKICAgIG1pbmltdW1TZXZlcml0eTogIiIKICAgIHNraXBFeGlzdGluZ09uU3RhcnR1cDogdHJ1ZQoKICBzMzoKICAgIGNvbmZpZzoKICAgICAgYWNjZXNzS2V5SWQ6IAogICAgICBzZWNyZXRBY2Nlc3NLZXk6ICAKICAgICAgcmVnaW9uOiAKICAgICAgZW5kcG9pbnQ6IAogICAgICBidWNrZXQ6IAogICAgICBidWNrZXRLZXlFbmFibGVkOiBmYWxzZQogICAgICBrbXNLZXlJZDogCiAgICAgIHNlcnZlclNpZGVFbmNyeXB0aW9uOiAKICAgICAgcGF0aFN0eWxlOiBmYWxzZQogICAgICBwcmVmaXg6IAogICAgbmFtZTogCiAgICBzZWNyZXRSZWY6ICIiCiAgICBtb3VudGVkU2VjcmV0OiAiIgogICAgbWluaW11bVNldmVyaXR5OiAiIgogICAgc2tpcEV4aXN0aW5nT25TdGFydHVwOiB0cnVlCgogIGtpbmVzaXM6CiAgICBjb25maWc6CiAgICAgIGFjY2Vzc0tleUlkOiAKICAgICAgc2VjcmV0QWNjZXNzS2V5OiAgCiAgICAgIHJlZ2lvbjogCiAgICAgIGVuZHBvaW50OiAKICAgICAgc3RyZWFtTmFtZTogCiAgICBuYW1lOiAKICAgIHNlY3JldFJlZjogIiIKICAgIG1vdW50ZWRTZWNyZXQ6ICIiCiAgICBtaW5pbXVtU2V2ZXJpdHk6ICIiCiAgICBza2lwRXhpc3RpbmdPblN0YXJ0dXA6IHRydWUKCiAgc2VjdXJpdHlIdWI6CiAgICBjb25maWc6CiAgICAgIGFjY2Vzc0tleUlkOiAiIgogICAgICBzZWNyZXRBY2Nlc3NLZXk6ICAiIgogICAgICByZWdpb246IAogICAgICBlbmRwb2ludDogCiAgICAgIGFjY291bnRJZDogIiIKICAgICAgcHJvZHVjdE5hbWU6IAogICAgICBjb21wYW55TmFtZTogCiAgICAgIGRlbGF5SW5TZWNvbmRzOiAyCiAgICAgIHN5bmNocm9uaXplOiB0cnVlCiAgICBuYW1lOiAKICAgIHNlY3JldFJlZjogIiIKICAgIG1vdW50ZWRTZWNyZXQ6ICIiCiAgICBtaW5pbXVtU2V2ZXJpdHk6ICIiCiAgICBza2lwRXhpc3RpbmdPblN0YXJ0dXA6IHRydWUKCiAgZ2NzOgogICAgY29uZmlnOgogICAgICBjcmVkZW50aWFsczogCiAgICAgIGJ1Y2tldDogCiAgICAgIHByZWZpeDogCiAgICBuYW1lOiAKICAgIHNlY3JldFJlZjogIiIKICAgIG1vdW50ZWRTZWNyZXQ6ICIiCiAgICBtaW5pbXVtU2V2ZXJpdHk6ICIiCiAgICBza2lwRXhpc3RpbmdPblN0YXJ0dXA6IHRydWUKCndvcmtlcjogNQptZXRyaWNzOgogIGN1c3RvbUxhYmVsczogW10KICBlbmFibGVkOiB0cnVlCiAgZmlsdGVyOiB7fQogIG1vZGU6IGRldGFpbGVkCnNvdXJjZUZpbHRlcnM6CiAgLSBkaXNhYmxlQ2x1c3RlclJlcG9ydHM6IGZhbHNlCiAgICBraW5kczoKICAgICAgZXhjbHVkZTogW10KICAgIHNlbGVjdG9yOgogICAgICBzb3VyY2VzOgogICAgICAtIGt5dmVybm8KICAgICAgLSBLeXZlcm5vVmFsaWRhdGluZ1BvbGljeQogICAgICAtIEt5dmVybm9JbWFnZVZhbGlkYXRpbmdQb2xpY3kKICAgIHVuY29udHJvbGxlZE9ubHk6IHRydWUKCmxlYWRlckVsZWN0aW9uOgogIGVuYWJsZWQ6IGZhbHNlCiAgcmVsZWFzZU9uQ2FuY2VsOiB0cnVlCiAgbGVhc2VEdXJhdGlvbjogMTUKICByZW5ld0RlYWRsaW5lOiAxMAogIHJldHJ5UGVyaW9kOiAyCnJlZGlzOgogIGFkZHJlc3M6ICIiCiAgY2VydGlmaWNhdGU6ICIiCiAgY2xpZW50Q2VydDogIiIKICBjbGllbnRLZXk6ICIiCiAgZGF0YWJhc2U6IDAKICBlbmFibGVkOiBmYWxzZQogIHBhc3N3b3JkOiAiIgogIHByZWZpeDogcG9saWN5LXJlcG9ydGVyCiAgc2VjcmV0UmVmOiAiIgogIHNraXBUTFM6IGZhbHNlCiAgdXNlcm5hbWU6ICIiCgpsb2dnaW5nOgogIHNlcnZlcjogZmFsc2UKICBlbmNvZGluZzogY29uc29sZQogIGxvZ0xldmVsOiAwCgphcGk6CiAgYmFzaWNBdXRoOgogICAgdXNlcm5hbWU6IAogICAgcGFzc3dvcmQ6IAogICAgc2VjcmV0UmVmOiAKCmRhdGFiYXNlOgogIHR5cGU6IAogIGRhdGFiYXNlOiAKICB1c2VybmFtZTogCiAgcGFzc3dvcmQ6IAogIGhvc3Q6IAogIGVuYWJsZVNTTDogZmFsc2UKICBkc246IAogIG1heE9wZW5Db25uZWN0aW9uczogMjUKICBtYXhJZGxlQ29ubmVjdGlvbnM6IDI1CiAgY29ubmVjdGlvbk1heElkbGVUaW1lOiAwCiAgY29ubmVjdGlvbk1heExpZmV0aW1lOiAwCiAgdGltZW91dDogMTAKICBtZXRyaWNzOiBmYWxzZQogIHNlY3JldFJlZjogCiAgbW91bnRlZFNlY3JldDogCnBlcmlvZGljU3luYzoKICBlbmFibGVkOiBmYWxzZQogIGludGVydmFsOiAzMAphdXRvTWVtb3J5TGltaXQ6CiAgZW5hYmxlZDogdHJ1ZQogIHJhdGlvOiAwLjkK
 
 ---
 apiVersion: v1
@@ -88,9 +88,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-kyverno-plugin
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 type: Opaque
 data:
   config.yaml: bGVhZGVyRWxlY3Rpb246CiAgZW5hYmxlZDogZmFsc2UKICByZWxlYXNlT25DYW5jZWw6IHRydWUKICBsZWFzZUR1cmF0aW9uOiAxNQogIHJlbmV3RGVhZGxpbmU6IDEwCiAgcmV0cnlQZXJpb2Q6IDIKICBsb2NrTmFtZToga3l2ZXJuby1wbHVnaW4KCmxvZ2dpbmc6CiAgYXBpOiBmYWxzZQogIHNlcnZlcjogZmFsc2UKICBlbmNvZGluZzogY29uc29sZQogIGxvZ0xldmVsOiAwCgpzZXJ2ZXI6CiAgYmFzaWNBdXRoOgogICAgdXNlcm5hbWU6IAogICAgcGFzc3dvcmQ6IAogICAgc2VjcmV0UmVmOiAKCmNvcmU6CiAgaG9zdDogaHR0cDovL3BvbGljeS1yZXBvcnRlcjo4MDgwCmJsb2NrUmVwb3J0czoKICAgIGVuYWJsZWQ6IGZhbHNlCiAgICBldmVudE5hbWVzcGFjZTogZGVmYXVsdAogICAgcG9saWN5UmVwb3J0OgogICAgICBhbm5vdGF0aW9uczogW10KICAgICAgbGFiZWxzOiBbXQogICAgcmVzdWx0czoKICAgICAga2VlcE9ubHlMYXRlc3Q6IGZhbHNlCiAgICAgIG1heFBlclJlcG9ydDogMjAwCiAgICBzb3VyY2U6IEt5dmVybm8gRXZlbnQK
@@ -104,9 +104,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-ui
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 type: Opaque
 data:
   config.yaml: bG9nZ2luZzoKICBhcGk6IGZhbHNlCiAgc2VydmVyOiBmYWxzZQogIGVuY29kaW5nOiBjb25zb2xlCiAgbG9nTGV2ZWw6IDAKCnNlcnZlcjoKICBwb3J0OiA4MDgwCiAgY29yczogdHJ1ZQogIG92ZXJ3cml0ZUhvc3Q6IHRydWUKICBzZXNzaW9uczoKICAgIHN0b3JhZ2U6IGZpbGVzeXN0ZW0KICAgIHRlbXBEaXI6IC90bXAKCnVpOgogIGRpc3BsYXlNb2RlOiAKICBiYW5uZXI6IAogIGxvZ286CiAgICBwYXRoOiAKICAgIGRpc2FibGVkOiBmYWxzZQoKY3JkczoKICBjdXN0b21Cb2FyZDogZmFsc2UKICBjbHVzdGVyOiBmYWxzZQoKY2x1c3RlcnM6CiAgLSBuYW1lOiBhZGhhcgogICAgc2VjcmV0UmVmOiBwb2xpY3ktcmVwb3J0ZXItdWktZGVmYXVsdC1jbHVzdGVyCgpzb3VyY2VzOgogIC0gbmFtZToga3l2ZXJubwogICAgdHlwZTogcmVzdWx0CiAgICBleGNlcHRpb25zOiBmYWxzZQogICAgZXhjbHVkZXM6CiAgICAgIHJlc3VsdHM6CiAgICAgIC0gd2FybgogICAgICAtIGVycm9yCiAgLSBleGNlcHRpb25zOiBmYWxzZQogICAgZXhjbHVkZXM6CiAgICAgIHJlc3VsdHM6CiAgICAgIC0gd2FybgogICAgICAtIGVycm9yCiAgICBuYW1lOiBLeXZlcm5vVmFsaWRhdGluZ1BvbGljeQogICAgdHlwZTogcmVzdWx0CiAgLSBleGNlcHRpb25zOiBmYWxzZQogICAgZXhjbHVkZXM6CiAgICAgIHJlc3VsdHM6CiAgICAgIC0gd2FybgogICAgICAtIGVycm9yCiAgICBuYW1lOiBLeXZlcm5vSW1hZ2VWYWxpZGF0aW5nUG9saWN5CiAgICB0eXBlOiByZXN1bHQKICAtIGV4Y2VwdGlvbnM6IGZhbHNlCiAgICBleGNsdWRlczoKICAgICAgcmVzdWx0czoKICAgICAgLSB3YXJuCiAgICAgIC0gZXJyb3IKICAgIG5hbWU6IEt5dmVybm9NdXRhdGluZ1BvbGljeQogICAgdHlwZTogcmVzdWx0Cm9wZW5JRENvbm5lY3Q6CiAgICBjYWxsYmFja1VybDogIiIKICAgIGNlcnRpZmljYXRlOiAiIgogICAgY2xpZW50SWQ6ICIiCiAgICBjbGllbnRTZWNyZXQ6ICIiCiAgICBkaXNjb3ZlcnlVcmw6ICIiCiAgICBlbmFibGVkOiBmYWxzZQogICAgZ3JvdXBDbGFpbTogIiIKICAgIHBrY2U6IGZhbHNlCiAgICBzY29wZXM6IFtdCiAgICBzZWNyZXRSZWY6ICIiCiAgICBza2lwVExTOiBmYWxzZQpvYXV0aDoKICAgIGNhbGxiYWNrVXJsOiAiIgogICAgY2xpZW50SWQ6ICIiCiAgICBjbGllbnRTZWNyZXQ6ICIiCiAgICBlbmFibGVkOiBmYWxzZQogICAgcHJvdmlkZXI6ICIiCiAgICBzY29wZXM6IFtdCiAgICBzZWNyZXRSZWY6ICIiCg==
@@ -119,11 +119,11 @@ metadata:
     rbac.authorization.k8s.io/aggregate-to-admin: 'true'
     app.kubernetes.io/name: policy-reporter
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/component: reporting
     app.kubernetes.io/part-of: policy-reporter
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
   name: policy-reporter
 rules:
 - apiGroups:
@@ -189,9 +189,9 @@ metadata:
     rbac.authorization.k8s.io/aggregate-to-admin: 'true'
     app.kubernetes.io/name: policy-reporter-kyverno-plugin
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
   name: policy-reporter-kyverno-plugin
 rules:
 - apiGroups:
@@ -227,11 +227,11 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/component: reporting
     app.kubernetes.io/part-of: policy-reporter
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 roleRef:
   kind: ClusterRole
   name: policy-reporter
@@ -249,9 +249,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-kyverno-plugin
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 roleRef:
   kind: ClusterRole
   name: policy-reporter-kyverno-plugin
@@ -268,9 +268,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-kyverno-plugin
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
   name: policy-reporter-kyverno-plugin-secret-reader
   namespace: adhar-system
 rules:
@@ -288,11 +288,11 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/component: reporting
     app.kubernetes.io/part-of: policy-reporter
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
   name: policy-reporter-secret-reader
   namespace: adhar-system
 rules:
@@ -312,9 +312,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-ui
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
   name: policy-reporter-ui-secret-reader
   namespace: adhar-system
 rules:
@@ -334,9 +334,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-kyverno-plugin
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 roleRef:
   kind: Role
   name: policy-reporter-kyverno-plugin-secret-reader
@@ -355,11 +355,11 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/component: reporting
     app.kubernetes.io/part-of: policy-reporter
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 roleRef:
   kind: Role
   name: policy-reporter-secret-reader
@@ -378,9 +378,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-ui
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 roleRef:
   kind: Role
   name: policy-reporter-ui-secret-reader
@@ -399,9 +399,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-kyverno-plugin
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 spec:
   type: ClusterIP
   ports:
@@ -422,11 +422,11 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/component: reporting
     app.kubernetes.io/part-of: policy-reporter
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 spec:
   type: ClusterIP
   ports:
@@ -447,9 +447,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-ui
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 spec:
   type: ClusterIP
   ports:
@@ -470,11 +470,11 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/component: reporting
     app.kubernetes.io/part-of: policy-reporter
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 spec:
   replicas: 1
   revisionHistoryLimit: 10
@@ -487,11 +487,11 @@ spec:
       labels:
         app.kubernetes.io/name: policy-reporter
         app.kubernetes.io/instance: policy-reporter
-        app.kubernetes.io/version: 3.10.0
+        app.kubernetes.io/version: 3.11.2
         app.kubernetes.io/part-of: policy-reporter
-        helm.sh/chart: policy-reporter-3.10.0
+        helm.sh/chart: policy-reporter-3.11.2
       annotations:
-        checksum/secret: c24c48f06b91092d8762958fb2dcd973624a727640cc86aab6a055266a6491f1
+        checksum/secret: 73b9396d68e540850ccd530485d92fcf818d565065a18c1f05af2c0d4cb16a3b
     spec:
       serviceAccountName: policy-reporter
       automountServiceAccountToken: true
@@ -499,7 +499,7 @@ spec:
         fsGroup: 1234
       containers:
       - name: policy-reporter
-        image: ghcr.io/kyverno/policy-reporter:3.10.0
+        image: ghcr.io/kyverno/policy-reporter:3.11.2
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
@@ -527,12 +527,12 @@ spec:
           protocol: TCP
         livenessProbe:
           httpGet:
-            path: /ready
+            path: /healthz
             port: http
           timeoutSeconds: 3
         readinessProbe:
           httpGet:
-            path: /healthz
+            path: /ready
             port: http
           timeoutSeconds: 3
         resources:
@@ -575,9 +575,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-kyverno-plugin
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 spec:
   replicas: 1
   revisionHistoryLimit: 10
@@ -588,13 +588,13 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/secret: bfcbdf8279de6c5bc659165b7b632f57357a423745fb8d27fa7da10497eb4590
+        checksum/secret: ea0689202e876d4a526b435b71316a7d9b0ece424cbcb51fa10d7a45c123fcfa
       labels:
         app.kubernetes.io/name: policy-reporter-kyverno-plugin
         app.kubernetes.io/instance: policy-reporter
-        app.kubernetes.io/version: 3.10.0
+        app.kubernetes.io/version: 3.11.2
         app.kubernetes.io/managed-by: Helm
-        helm.sh/chart: policy-reporter-3.10.0
+        helm.sh/chart: policy-reporter-3.11.2
     spec:
       serviceAccountName: policy-reporter-kyverno-plugin
       automountServiceAccountToken: true
@@ -614,7 +614,7 @@ spec:
           runAsUser: 1234
           seccompProfile:
             type: RuntimeDefault
-        image: ghcr.io/kyverno/policy-reporter/kyverno-plugin:0.7.1
+        image: ghcr.io/kyverno/policy-reporter/kyverno-plugin:0.7.3
         imagePullPolicy: IfNotPresent
         args:
         - run
@@ -661,9 +661,9 @@ metadata:
   labels:
     app.kubernetes.io/name: policy-reporter-ui
     app.kubernetes.io/instance: policy-reporter
-    app.kubernetes.io/version: 3.10.0
+    app.kubernetes.io/version: 3.11.2
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: policy-reporter-3.10.0
+    helm.sh/chart: policy-reporter-3.11.2
 spec:
   replicas: 1
   revisionHistoryLimit: 10
@@ -674,14 +674,14 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/secret: 9ab74f11cad74890759c2040e4c4d15398efdaae91a029ecee2d042a2c64f7a5
-        checksum/cluster-secret: f2bf626a63f521350d2aa0732903578f8ff3fd7d61e6aff476e212c5c2f1d3d9
+        checksum/secret: 9cfdae540b70e25b37b33a63aa627aa83637bc31c01425b75698872dccc36630
+        checksum/cluster-secret: b71a2dade69d9408266c0b0f00265ce8c4e43197cfeb2d5b979ab33362c781a9
       labels:
         app.kubernetes.io/name: policy-reporter-ui
         app.kubernetes.io/instance: policy-reporter
-        app.kubernetes.io/version: 3.10.0
+        app.kubernetes.io/version: 3.11.2
         app.kubernetes.io/managed-by: Helm
-        helm.sh/chart: policy-reporter-3.10.0
+        helm.sh/chart: policy-reporter-3.11.2
     spec:
       serviceAccountName: policy-reporter-ui
       automountServiceAccountToken: true
@@ -701,7 +701,7 @@ spec:
           runAsUser: 1234
           seccompProfile:
             type: RuntimeDefault
-        image: ghcr.io/kyverno/policy-reporter-ui:2.8.1
+        image: ghcr.io/kyverno/policy-reporter-ui:2.9.1
         imagePullPolicy: IfNotPresent
         args:
         - run

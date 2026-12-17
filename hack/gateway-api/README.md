@@ -25,7 +25,7 @@ The **experimental** channel serves `v1alpha2`, so we vendor that bundle.
 bash hack/gateway-api/generate-manifests.sh
 ```
 
-This downloads the pinned `GATEWAY_API_VERSION` (currently `v1.5.1`) experimental
+This downloads the pinned `GATEWAY_API_VERSION` (currently `v1.6.3`, the version Cilium 1.20.5 builds against) experimental
 bundle, strips the `safe-upgrades` ValidatingAdmissionPolicy (which would block
 applying experimental CRDs over standard ones), and writes
 `platform/controllers/adharplatform/resources/gateway-api/crds.yaml` (embedded

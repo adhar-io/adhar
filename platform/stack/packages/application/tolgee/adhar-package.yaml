@@ -6,7 +6,7 @@ kind: AdharPackage
 name: tolgee
 category: application
 version: "0.1.0"
-appVersion: 3.236.1
+appVersion: 3.261.0
 description: >-
   Tolgee localisation platform — the single source of every frontend
   application's UI text. Postgres through a `Database`, files in RustFS,

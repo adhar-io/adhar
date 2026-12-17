@@ -24,7 +24,7 @@ import (
 //	ADHAR_E2E_VOLCANO_COMPLETE_WITHIN=<d> A2.3: the manager's end to the last worker's (default 30s)
 //	ADHAR_E2E_VOLCANO_SCENARIO_TIMEOUT   one scheduling scenario, start to end (default 20m)
 //	ADHAR_E2E_VOLCANO_NATIVE_TIMEOUT     A2.10: descriptor gone → every BatchJob native, and back (default 15m)
-//	ADHAR_E2E_KUBE_VERSION=<v>           passed to `adhar up --kube-version` (default: the CLI's, v1.37.x)
+//	ADHAR_E2E_KUBE_VERSION=<v>           passed to `adhar up --kube-version` (default: the CLI's, v1.38.0; Kind needs a published kindest/node image)
 //	ADHAR_E2E_VOLCANO_KUBE_MINOR=<n>     the lowest Kubernetes minor the canary accepts (default 37, design §4.6)
 type VolcanoConfig struct {
 	Enabled bool

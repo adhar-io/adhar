@@ -9,8 +9,8 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: openbao
 category: security
-version: "0.29.4"
-appVersion: "v2.6.2"
+version: "0.29.6"
+appVersion: "v2.6.6"
 description: OpenBao — the Linux Foundation fork of HashiCorp Vault (MPL-2.0); the platform's secret backend, consumed by External Secrets so workloads see native Secrets.
 maintainer:
   name: Adhar Platform Team

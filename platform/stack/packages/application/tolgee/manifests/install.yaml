@@ -68,7 +68,7 @@ spec:
         # loop's back-off then outlasts the database by minutes. The image ships
         # pg_isready (its base is postgres:alpine), so nothing extra is pulled.
         - name: wait-for-db
-          image: docker.io/tolgee/tolgee:v3.236.1
+          image: docker.io/tolgee/tolgee:v3.261.0
           command: [/bin/sh, -c]
           args:
             - |
@@ -83,7 +83,7 @@ spec:
             limits: {memory: 64Mi}
       containers:
         - name: tolgee
-          image: docker.io/tolgee/tolgee:v3.236.1
+          image: docker.io/tolgee/tolgee:v3.261.0
           ports:
             - {name: http, containerPort: 8080}
           # Release a STALE Liquibase lock, then start Tolgee exactly as the

@@ -6,7 +6,7 @@
 # serviceMonitorSelector, so this is picked up cluster-wide with no extra
 # release label; the resulting `job` label is the Service name "kargo-api".
 #
-# Best-effort: the chart (kargo-1.12.7) can render a metrics Service and
+# Best-effort: the chart (kargo-1.12.9) can render a metrics Service and
 # ServiceMonitor of its own for the controller and the management controller
 # (`controller.metrics.*`, `managementController.metrics.*`), which is also
 # where Kargo's promotion metrics (new in 1.12) are served. Both are off in

@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: pyroscope
 category: observability
-version: "2.2.1"
+version: "2.5.1"
 description: Grafana Pyroscope continuous profiling store, wired into Grafana as a profiles datasource.
 maintainer:
   name: Adhar Platform Team

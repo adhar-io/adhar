@@ -1,6 +1,20 @@
 # LOKI INSTALL RESOURCES
 # This file is auto-generated with 'platform/stack/packages/observability/loki-stack/generate-manifests.sh'
 ---
+# Source: loki/templates/memcached/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: loki-memcached
+  namespace: adhar-system
+  labels:
+    helm.sh/chart: loki-22.2.0
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/instance: loki
+    app.kubernetes.io/version: "3.7.11"
+    app.kubernetes.io/component: memcached
+automountServiceAccountToken: false
+---
 # Source: loki/templates/serviceaccount.yaml
 apiVersion: v1
 kind: ServiceAccount
@@ -8,12 +22,11 @@ metadata:
   name: loki
   namespace: adhar-system
   labels:
-    helm.sh/chart: loki-7.3.0
+    helm.sh/chart: loki-22.2.0
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
-    app.kubernetes.io/version: "3.6.11"
+    app.kubernetes.io/version: "3.7.11"
 automountServiceAccountToken: true
-
 ---
 # Source: loki/templates/config.yaml
 apiVersion: v1
@@ -22,10 +35,10 @@ metadata:
   name: loki
   namespace: adhar-system
   labels:
-    helm.sh/chart: loki-7.3.0
+    helm.sh/chart: loki-22.2.0
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
-    app.kubernetes.io/version: "3.6.11"
+    app.kubernetes.io/version: "3.7.11"
 data:
   config.yaml: |
     
@@ -61,6 +74,9 @@ data:
       scheduler_address: ""
     index_gateway:
       mode: simple
+    ingester:
+      wal:
+        flush_on_shutdown: true
     limits_config:
       allow_structured_metadata: true
       ingestion_burst_size_mb: 64
@@ -75,8 +91,15 @@ data:
       split_queries_by_interval: 15m
       volume_enabled: true
     memberlist:
+      abort_if_cluster_join_fails: false
+      advertise_port: 7946
+      bind_port: 7946
       join_members:
       - loki-memberlist.adhar-system.svc.cluster.local
+      max_join_backoff: 1m
+      max_join_retries: 10
+      min_join_backoff: 1s
+      rejoin_interval: 90s
     pattern_ingester:
       enabled: false
     querier:
@@ -108,10 +131,18 @@ data:
         schema: v13
         store: tsdb
     server:
+      graceful_shutdown_timeout: 5s
       grpc_listen_port: 9095
+      grpc_server_max_concurrent_streams: 1000
+      grpc_server_max_recv_msg_size: 104857600
+      grpc_server_max_send_msg_size: 104857600
+      grpc_server_min_time_between_pings: 10s
+      grpc_server_ping_without_stream_allowed: true
       http_listen_port: 3100
-      http_server_read_timeout: 600s
-      http_server_write_timeout: 600s
+      http_server_idle_timeout: 30s
+      http_server_read_timeout: 10m0s
+      http_server_write_timeout: 10m0s
+      log_level: info
     storage_config:
       bloom_shipper:
         working_directory: /var/loki/data/bloomshipper
@@ -128,7 +159,6 @@ data:
       use_thanos_objstore: false
     tracing:
       enabled: false
-
 ---
 # Source: loki/templates/runtime-configmap.yaml
 apiVersion: v1
@@ -137,27 +167,25 @@ metadata:
   name: loki-runtime
   namespace: adhar-system
   labels:
-    helm.sh/chart: loki-7.3.0
+    helm.sh/chart: loki-22.2.0
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
-    app.kubernetes.io/version: "3.6.11"
+    app.kubernetes.io/version: "3.7.11"
 data:
   runtime-config.yaml: |
     {}
-
 ---
 # Source: loki/templates/backend/clusterrole.yaml
 kind: ClusterRole
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   labels:
-    helm.sh/chart: loki-7.3.0
+    helm.sh/chart: loki-22.2.0
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
-    app.kubernetes.io/version: "3.6.11"
+    app.kubernetes.io/version: "3.7.11"
   name: loki-clusterrole
 rules: []
-
 ---
 # Source: loki/templates/backend/clusterrolebinding.yaml
 kind: ClusterRoleBinding
@@ -165,10 +193,10 @@ apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: loki-clusterrolebinding
   labels:
-    helm.sh/chart: loki-7.3.0
+    helm.sh/chart: loki-22.2.0
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
-    app.kubernetes.io/version: "3.6.11"
+    app.kubernetes.io/version: "3.7.11"
 subjects:
   - kind: ServiceAccount
     name: loki
@@ -178,6 +206,79 @@ roleRef:
   name: loki-clusterrole
   apiGroup: rbac.authorization.k8s.io
 ---
+# Source: loki/templates/monolithic/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: "loki"
+  namespace: "adhar-system"
+  labels:
+    helm.sh/chart: loki-22.2.0
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/instance: loki
+    app.kubernetes.io/version: "3.7.11"
+    app.kubernetes.io/component: "single-binary"
+  annotations:
+spec:
+  type: ClusterIP
+  publishNotReadyAddresses: true
+  ports:
+    - name: http-metrics
+      port: 3100
+      targetPort: http-metrics
+      protocol: TCP
+    - name: grpc
+      port: 9095
+      targetPort: grpc
+      protocol: TCP
+    - name: grpclb
+      port: 9096
+      targetPort: grpc
+      protocol: TCP
+  selector:
+    
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/instance: loki
+    app.kubernetes.io/component: "single-binary"
+---
+# Source: loki/templates/monolithic/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: "loki-headless"
+  namespace: adhar-system
+  labels:
+    helm.sh/chart: loki-22.2.0
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/instance: loki
+    app.kubernetes.io/version: "3.7.11"
+    app.kubernetes.io/component: "single-binary"
+    prometheus.io/service-monitor: "false"
+    variant: headless
+  annotations:
+spec:
+  clusterIP: None
+  type: ClusterIP
+  publishNotReadyAddresses: true
+  ports:
+    - name: http-metrics
+      port: 3100
+      targetPort: http-metrics
+      protocol: TCP
+    - name: grpc
+      port: 9095
+      targetPort: grpc
+      protocol: TCP
+    - name: grpclb
+      port: 9096
+      targetPort: grpc
+      protocol: TCP
+  selector:
+    
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/instance: loki
+    app.kubernetes.io/component: "single-binary"
+---
 # Source: loki/templates/service-memberlist.yaml
 apiVersion: v1
 kind: Service
@@ -185,10 +286,10 @@ metadata:
   name: loki-memberlist
   namespace: adhar-system
   labels:
-    helm.sh/chart: loki-7.3.0
+    helm.sh/chart: loki-22.2.0
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
-    app.kubernetes.io/version: "3.6.11"
+    app.kubernetes.io/version: "3.7.11"
   annotations:
 spec:
   type: ClusterIP
@@ -202,76 +303,19 @@ spec:
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
     app.kubernetes.io/part-of: memberlist
-
 ---
-# Source: loki/templates/single-binary/service-headless.yaml
-apiVersion: v1
-kind: Service
-metadata:
-  name: loki-headless
-  namespace: adhar-system
-  labels:
-    helm.sh/chart: loki-7.3.0
-    app.kubernetes.io/name: loki
-    app.kubernetes.io/instance: loki
-    app.kubernetes.io/version: "3.6.11"
-    variant: headless
-    prometheus.io/service-monitor: "false"
-  annotations:
-spec:
-  clusterIP: None
-  ports:
-    - name: http-metrics
-      port: 3100
-      targetPort: http-metrics
-      protocol: TCP
-  selector:
-    app.kubernetes.io/name: loki
-    app.kubernetes.io/instance: loki
-
----
-# Source: loki/templates/single-binary/service.yaml
-apiVersion: v1
-kind: Service
-metadata:
-  name: loki
-  namespace: adhar-system
-  labels:
-    helm.sh/chart: loki-7.3.0
-    app.kubernetes.io/name: loki
-    app.kubernetes.io/instance: loki
-    app.kubernetes.io/version: "3.6.11"
-  annotations:
-spec:
-  type: ClusterIP
-  ports:
-    - name: http-metrics
-      port: 3100
-      targetPort: http-metrics
-      protocol: TCP
-    - name: grpc
-      port: 9095
-      targetPort: grpc
-      protocol: TCP
-  selector:
-    app.kubernetes.io/name: loki
-    app.kubernetes.io/instance: loki
-    app.kubernetes.io/component: single-binary
-
----
-# Source: loki/templates/single-binary/statefulset.yaml
+# Source: loki/templates/monolithic/workload.yaml
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: loki
-  namespace: adhar-system
+  name: "loki"
+  namespace: "adhar-system"
   labels:
-    helm.sh/chart: loki-7.3.0
+    helm.sh/chart: loki-22.2.0
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
-    app.kubernetes.io/version: "3.6.11"
+    app.kubernetes.io/version: "3.7.11"
     app.kubernetes.io/component: single-binary
-    app.kubernetes.io/part-of: memberlist
 spec:
   replicas: 1
   podManagementPolicy: Parallel
@@ -280,10 +324,6 @@ spec:
       partition: 0
   serviceName: loki-headless
   revisionHistoryLimit: 10
-  
-  persistentVolumeClaimRetentionPolicy:
-    whenDeleted: Delete
-    whenScaled: Delete
   selector:
     matchLabels:
       app.kubernetes.io/name: loki
@@ -292,8 +332,8 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 858e06cc517f472d5aef0cf042115a38a5b50b6ca77d296078a217d14a1643d9
-        storage/size: "50Gi"
+        checksum/config: 0f2e6e0b2fb660122ed09215e893628912e798076843525b218d6b462ffaecc7
+        storage/size: 50Gi
         kubectl.kubernetes.io/default-container: "loki"
       labels:
         app.kubernetes.io/name: loki
@@ -302,67 +342,17 @@ spec:
         app.kubernetes.io/part-of: memberlist
     spec:
       serviceAccountName: loki
-      automountServiceAccountToken: true
       enableServiceLinks: true
-      
+      automountServiceAccountToken: true
       securityContext:
         fsGroup: 10001
         fsGroupChangePolicy: OnRootMismatch
         runAsGroup: 10001
         runAsNonRoot: true
         runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 30
-      containers:
-        - name: loki
-          image: docker.io/grafana/loki:3.6.11
-          imagePullPolicy: IfNotPresent
-          args:
-            - -config.file=/etc/loki/config/config.yaml
-            - -target=all
-            - -config.expand-env=true
-          ports:
-            - name: http-metrics
-              containerPort: 3100
-              protocol: TCP
-            - name: grpc
-              containerPort: 9095
-              protocol: TCP
-            - name: http-memberlist
-              containerPort: 7946
-              protocol: TCP
-          envFrom:
-            - secretRef:
-                name: loki-s3-credentials
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-              - ALL
-            readOnlyRootFilesystem: true
-          readinessProbe:
-            failureThreshold: 3
-            httpGet:
-              path: /ready
-              port: http-metrics
-            initialDelaySeconds: 15
-            periodSeconds: 10
-            successThreshold: 1
-            timeoutSeconds: 5
-          volumeMounts:
-            - name: tmp
-              mountPath: /tmp
-            - name: config
-              mountPath: /etc/loki/config
-            - name: runtime-config
-              mountPath: /etc/loki/runtime-config
-            - name: storage
-              mountPath: /var/loki
-          resources:
-            limits:
-              memory: 4Gi
-            requests:
-              cpu: 200m
-              memory: 1Gi
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -373,7 +363,7 @@ spec:
                 app.kubernetes.io/name: 'loki'
             topologyKey: kubernetes.io/hostname
       volumes:
-        - name: tmp
+        - name: temp
           emptyDir: {}
         - name: config
           configMap:
@@ -384,15 +374,86 @@ spec:
         - name: runtime-config
           configMap:
             name: loki-runtime
+      containers:
+        - name: loki
+          image: docker.io/grafana/loki:3.7.11
+          imagePullPolicy: IfNotPresent
+          args:
+            - -config.file=/etc/loki/config/config.yaml
+            - -config.expand-env=true
+            - -memberlist.advertise-addr=$(POD_IP)
+            - -target=all
+          ports:
+            - name: http-metrics
+              containerPort: 3100
+              protocol: TCP
+            - name: grpc
+              containerPort: 9095
+              protocol: TCP
+            - name: http-memberlist
+              containerPort: 7946
+              protocol: TCP
+          env:
+            - name: GOMEMLIMIT
+              value: 3481MiB
+            - name: GOGC
+              value: "80"
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          envFrom:
+            - secretRef:
+                name: loki-s3-credentials
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
+          livenessProbe:
+            failureThreshold: 10
+            httpGet:
+              path: /loki/api/v1/status/buildinfo
+              port: http-metrics
+            periodSeconds: 30
+            successThreshold: 1
+            timeoutSeconds: 5
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /ready
+              port: http-metrics
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/loki/config
+            - name: runtime-config
+              mountPath: /etc/loki/runtime-config
+            - name: storage
+              mountPath: /var/loki
+            - name: temp
+              mountPath: /tmp
+          resources:
+            limits:
+              memory: 4Gi
+            requests:
+              cpu: 200m
+              memory: 1Gi
   volumeClaimTemplates:
     - apiVersion: v1
       kind: PersistentVolumeClaim
       metadata:
         name: storage
       spec:
+        storageClassName: adhar-block
         accessModes:
           - ReadWriteOnce
-        storageClassName: adhar-block
         resources:
           requests:
             storage: "50Gi"

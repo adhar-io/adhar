@@ -6102,8 +6102,6 @@ spec:
                     type: string
                 type: object
             required:
-            - default
-            - driverType
             - image
             type: object
             x-kubernetes-validations:
@@ -6562,7 +6560,9 @@ spec:
         description: 'NodeFeature resource holds the features discovered for one node
           in the
 
-          cluster.'
+          cluster.
+
+          NodeFeature is namespaced.'
         properties:
           apiVersion:
             description: 'APIVersion defines the versioned schema of this representation
@@ -6696,7 +6696,11 @@ spec:
   - name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: NodeFeatureGroup resource holds Node pools by featureGroup
+        description: 'NodeFeatureGroup resource holds Node pools by featureGroup.
+
+          NodeFeatureGroup is namespaced (short name `nfg`) and has a status subresource.
+
+          Only objects in the namespace of nfd-master are processed.'
         properties:
           apiVersion:
             description: 'APIVersion defines the versioned schema of this representation
@@ -7044,6 +7048,8 @@ spec:
                 description: Nodes is a list of FeatureGroupNode in the cluster that
                   match the featureGroupRules
                 items:
+                  description: FeatureGroupNode is a node that matches the rules of
+                    a NodeFeatureGroup.
                   properties:
                     name:
                       description: Name of the node.
@@ -7087,7 +7093,9 @@ spec:
       openAPIV3Schema:
         description: 'NodeFeatureRule resource specifies a configuration for feature-based
 
-          customization of node objects, such as node labeling.'
+          customization of node objects, such as node labeling.
+
+          NodeFeatureRule is cluster-scoped (short name `nfr`).'
         properties:
           apiVersion:
             description: 'APIVersion defines the versioned schema of this representation
@@ -7501,10 +7509,10 @@ metadata:
   name: node-feature-discovery
   namespace: adhar-system
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
 ---
 apiVersion: v1
@@ -7514,9 +7522,9 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: gpu-operator
-    helm.sh/chart: gpu-operator-v26.7.1
+    helm.sh/chart: gpu-operator-v26.7.3
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v26.7.1
+    app.kubernetes.io/version: v26.7.3
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: gpu-operator
 ---
@@ -7526,10 +7534,10 @@ metadata:
   name: gpu-operator-node-feature-discovery-master-conf
   namespace: adhar-system
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
 data:
   nfd-master.conf: 'extraLabelNs:
@@ -7542,10 +7550,10 @@ metadata:
   name: gpu-operator-node-feature-discovery-worker-conf
   namespace: adhar-system
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
 data:
   nfd-worker.conf: "sources:\n  pci:\n    deviceClassWhitelist:\n    - \"02\"\n  \
@@ -7559,9 +7567,9 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: gpu-operator
-    helm.sh/chart: gpu-operator-v26.7.1
+    helm.sh/chart: gpu-operator-v26.7.3
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v26.7.1
+    app.kubernetes.io/version: v26.7.3
     app.kubernetes.io/managed-by: Helm
 data:
   dedicated: "version: v1\nflags:\n  migStrategy: none"
@@ -7575,10 +7583,10 @@ kind: ClusterRole
 metadata:
   name: gpu-operator-node-feature-discovery
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
 rules:
 - apiGroups:
@@ -7636,10 +7644,10 @@ kind: ClusterRole
 metadata:
   name: gpu-operator-node-feature-discovery-gc
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
 rules:
 - apiGroups:
@@ -7670,9 +7678,9 @@ metadata:
   name: gpu-operator
   labels:
     app.kubernetes.io/name: gpu-operator
-    helm.sh/chart: gpu-operator-v26.7.1
+    helm.sh/chart: gpu-operator-v26.7.3
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v26.7.1
+    app.kubernetes.io/version: v26.7.3
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: gpu-operator
 rules:
@@ -7749,6 +7757,7 @@ rules:
   - list
   - watch
   - delete
+  - patch
 - apiGroups:
   - events.k8s.io
   resources:
@@ -7852,6 +7861,7 @@ rules:
   - create
   - update
   - patch
+  - delete
 - apiGroups:
   - coordination.k8s.io
   resources:
@@ -7908,10 +7918,10 @@ kind: ClusterRoleBinding
 metadata:
   name: gpu-operator-node-feature-discovery
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -7927,10 +7937,10 @@ kind: ClusterRoleBinding
 metadata:
   name: gpu-operator-node-feature-discovery-gc
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -7947,9 +7957,9 @@ metadata:
   name: gpu-operator
   labels:
     app.kubernetes.io/name: gpu-operator
-    helm.sh/chart: gpu-operator-v26.7.1
+    helm.sh/chart: gpu-operator-v26.7.3
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v26.7.1
+    app.kubernetes.io/version: v26.7.3
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: gpu-operator
 subjects:
@@ -7967,10 +7977,10 @@ metadata:
   name: gpu-operator-node-feature-discovery-worker
   namespace: adhar-system
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
 rules:
 - apiGroups:
@@ -7996,9 +8006,9 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: gpu-operator
-    helm.sh/chart: gpu-operator-v26.7.1
+    helm.sh/chart: gpu-operator-v26.7.3
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v26.7.1
+    app.kubernetes.io/version: v26.7.3
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: gpu-operator
 rules:
@@ -8108,10 +8118,10 @@ metadata:
   name: gpu-operator-node-feature-discovery-worker
   namespace: adhar-system
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -8129,9 +8139,9 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: gpu-operator
-    helm.sh/chart: gpu-operator-v26.7.1
+    helm.sh/chart: gpu-operator-v26.7.3
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v26.7.1
+    app.kubernetes.io/version: v26.7.3
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: gpu-operator
 subjects:
@@ -8149,10 +8159,10 @@ metadata:
   name: gpu-operator-node-feature-discovery-worker
   namespace: adhar-system
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
     role: worker
 spec:
@@ -8172,7 +8182,7 @@ spec:
         app.kubernetes.io/instance: gpu-operator
         role: worker
       annotations:
-        checksum/config: 82df218e3da9f857c4a6b14fede44dc2e43055a6218cddfe56f6f2c2a07a1a41
+        checksum/config: dd788e6f3707725404ff141753c6b32415d39073b9b7cb466f40605513370c2c
     spec:
       dnsPolicy: ClusterFirstWithHostNet
       priorityClassName: system-node-critical
@@ -8189,7 +8199,7 @@ spec:
             - ALL
           readOnlyRootFilesystem: true
           runAsNonRoot: true
-        image: registry.k8s.io/nfd/node-feature-discovery:v0.19.0
+        image: registry.k8s.io/nfd/node-feature-discovery:v0.20.1
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -8299,10 +8309,10 @@ metadata:
   name: gpu-operator-node-feature-discovery-master
   namespace: adhar-system
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
     role: master
 spec:
@@ -8320,7 +8330,7 @@ spec:
         app.kubernetes.io/instance: gpu-operator
         role: master
       annotations:
-        checksum/config: c78fc7696450fb99b3e50f2a21cfce1bc7dd09202564c1920a3b69661a314163
+        checksum/config: 0304c7f8ec1e21e3a7b90778c9a753c2cb8e64373840591fbdde8638f1c45854
     spec:
       dnsPolicy: ClusterFirstWithHostNet
       priorityClassName: system-node-critical
@@ -8338,7 +8348,7 @@ spec:
             - ALL
           readOnlyRootFilesystem: true
           runAsNonRoot: true
-        image: registry.k8s.io/nfd/node-feature-discovery:v0.19.0
+        image: registry.k8s.io/nfd/node-feature-discovery:v0.20.1
         imagePullPolicy: IfNotPresent
         startupProbe:
           httpGet:
@@ -8408,10 +8418,10 @@ metadata:
   name: gpu-operator-node-feature-discovery-gc
   namespace: adhar-system
   labels:
-    helm.sh/chart: node-feature-discovery-0.19.0
+    helm.sh/chart: node-feature-discovery-0.20.1
     app.kubernetes.io/name: node-feature-discovery
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v0.19.0
+    app.kubernetes.io/version: v0.20.1
     app.kubernetes.io/managed-by: Helm
     role: gc
 spec:
@@ -8437,7 +8447,7 @@ spec:
       hostNetwork: false
       containers:
       - name: gc
-        image: registry.k8s.io/nfd/node-feature-discovery:v0.19.0
+        image: registry.k8s.io/nfd/node-feature-discovery:v0.20.1
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -8460,6 +8470,7 @@ spec:
         - nfd-gc
         args:
         - -gc-interval=1h
+        - -port=8080
         resources:
           limits:
             memory: 1Gi
@@ -8484,9 +8495,9 @@ metadata:
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: gpu-operator
-    helm.sh/chart: gpu-operator-v26.7.1
+    helm.sh/chart: gpu-operator-v26.7.3
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v26.7.1
+    app.kubernetes.io/version: v26.7.3
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: gpu-operator
     nvidia.com/gpu-driver-upgrade-drain.skip: 'true'
@@ -8500,9 +8511,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: gpu-operator
-        helm.sh/chart: gpu-operator-v26.7.1
+        helm.sh/chart: gpu-operator-v26.7.3
         app.kubernetes.io/instance: gpu-operator
-        app.kubernetes.io/version: v26.7.1
+        app.kubernetes.io/version: v26.7.3
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/component: gpu-operator
         app: gpu-operator
@@ -8514,7 +8525,7 @@ spec:
       priorityClassName: system-node-critical
       containers:
       - name: gpu-operator
-        image: nvcr.io/nvidia/gpu-operator:v26.7.1
+        image: nvcr.io/nvidia/gpu-operator:v26.7.3
         imagePullPolicy: IfNotPresent
         command:
         - gpu-operator
@@ -8532,7 +8543,7 @@ spec:
         - name: DRIVER_MANAGER_IMAGE
           value: nvcr.io/nvidia/cloud-native/k8s-driver-manager:v0.12.1
         - name: VALIDATOR_IMAGE
-          value: nvcr.io/nvidia/gpu-operator:v26.7.1
+          value: nvcr.io/nvidia/gpu-operator:v26.7.3
         livenessProbe:
           httpGet:
             path: /healthz
@@ -8581,9 +8592,9 @@ metadata:
   name: cluster-policy
   labels:
     app.kubernetes.io/name: gpu-operator
-    helm.sh/chart: gpu-operator-v26.7.1
+    helm.sh/chart: gpu-operator-v26.7.3
     app.kubernetes.io/instance: gpu-operator
-    app.kubernetes.io/version: v26.7.1
+    app.kubernetes.io/version: v26.7.3
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: gpu-operator
   annotations:
@@ -8597,7 +8608,7 @@ spec:
     runtimeClass: nvidia
   daemonsets:
     labels:
-      helm.sh/chart: gpu-operator-v26.7.1
+      helm.sh/chart: gpu-operator-v26.7.3
       app.kubernetes.io/managed-by: gpu-operator
     tolerations:
     - effect: NoSchedule
@@ -8610,7 +8621,7 @@ spec:
   validator:
     repository: nvcr.io/nvidia
     image: gpu-operator
-    version: v26.7.1
+    version: v26.7.3
     imagePullPolicy: IfNotPresent
     plugin:
       env: []
@@ -8697,7 +8708,7 @@ spec:
     enabled: false
     repository: nvcr.io/nvidia/cloud-native
     image: vgpu-device-manager
-    version: v0.5.1
+    version: v0.5.2
     imagePullPolicy: IfNotPresent
     config:
       default: default
@@ -8707,20 +8718,20 @@ spec:
     defaultMode: 'on'
     repository: nvcr.io/nvidia/cloud-native
     image: k8s-cc-manager
-    version: v0.4.4
+    version: v0.4.5
     imagePullPolicy: IfNotPresent
   toolkit:
     enabled: true
     repository: nvcr.io/nvidia/k8s
     image: container-toolkit
-    version: v1.20.1
+    version: v1.20.2
     imagePullPolicy: IfNotPresent
     installDir: /usr/local/nvidia
   devicePlugin:
     enabled: true
     repository: nvcr.io/nvidia
     image: k8s-device-plugin
-    version: v0.20.1
+    version: v0.20.2
     imagePullPolicy: IfNotPresent
     config:
       name: adhar-gpu-sharing
@@ -8729,13 +8740,13 @@ spec:
     enabled: false
     repository: nvcr.io/nvidia/cloud-native
     image: dcgm
-    version: 4.6.1-1-ubuntu24.04
+    version: 4.7.0-ubuntu24.04
     imagePullPolicy: IfNotPresent
   dcgmExporter:
     enabled: true
     repository: nvcr.io/nvidia/k8s
     image: dcgm-exporter
-    version: 4.6.1-4.8.4-distroless
+    version: 4.7.0-4.9.0-distroless
     imagePullPolicy: IfNotPresent
     serviceMonitor:
       additionalLabels:
@@ -8751,13 +8762,13 @@ spec:
     enabled: true
     repository: nvcr.io/nvidia
     image: k8s-device-plugin
-    version: v0.20.1
+    version: v0.20.2
     imagePullPolicy: IfNotPresent
   migManager:
     enabled: true
     repository: nvcr.io/nvidia/cloud-native
     image: k8s-mig-manager
-    version: v0.15.1
+    version: v0.15.2
     imagePullPolicy: IfNotPresent
     config:
       default: all-disabled
@@ -8767,7 +8778,7 @@ spec:
     enabled: false
     repository: nvcr.io/nvidia
     image: gpu-operator
-    version: v26.7.1
+    version: v26.7.3
     imagePullPolicy: IfNotPresent
   gds:
     enabled: false
@@ -8789,11 +8800,11 @@ spec:
     enabled: true
     repository: nvcr.io/nvidia
     image: kubevirt-gpu-device-plugin
-    version: v1.6.0
+    version: v1.6.1
     imagePullPolicy: IfNotPresent
   kataSandboxDevicePlugin:
     enabled: true
     repository: nvcr.io/nvidia/cloud-native
     image: nvidia-sandbox-device-plugin
-    version: v0.0.5
+    version: v0.0.7
     imagePullPolicy: IfNotPresent

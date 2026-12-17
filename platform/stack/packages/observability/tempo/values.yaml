@@ -3,6 +3,13 @@
 # (chart default) those queries fail with "error finding generators: empty
 # ring" because no generator is registered in the ring.
 tempo:
+  # The newest Tempo 2.x. grafana/tempo 1.24.4 is the last chart of the 2.x line
+  # (it ships 2.9.0); the chart moved to grafana-community/tempo, whose 3.x runs
+  # Tempo 3, which removes the ingester (live-store instead), the compactor and
+  # the local-blocks processor the metrics-generator below depends on — a data
+  # path migration, not a version bump. 2.10 removes vParquet2 (never written
+  # here; the default has been vParquet4) and the OpenCensus receiver (unused).
+  tag: "2.10.11"
   # One tenant per organisation (adhar design 0030 §10): every push carries
   # X-Scope-OrgID. The DaemonSet's OpenTelemetry Engine sends traces to
   # tempo-tenant-router (observability/mimir observability-tenants), which

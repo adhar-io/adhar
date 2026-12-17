@@ -34,8 +34,10 @@ func TestCivoVersionSelection(t *testing.T) {
 		{"v1.36", true, "1.36.0-k3s1", "development", false},
 		{"1.35.0", true, "1.35.0-k3s1", "", false},
 		{"1.37.0-k3s1", true, "1.37.0-k3s1", "development", false},
-		// An upgrade to the platform default means what it says.
-		{globals.DefaultKubernetesVersion, true, "1.37.0-k3s1", "development", false},
+		// An explicit version means what it says.
+		{"v1.37.0", true, "1.37.0-k3s1", "development", false},
+		// ...and one Civo does not offer is an error, not Civo's default.
+		{"v1.38.0", true, "", "", true},
 		// Deprecated only when named exactly; never a talos image.
 		{"1.34", true, "", "", true},
 		{"1.34.2-k3s1", true, "1.34.2-k3s1", "deprecated", false},

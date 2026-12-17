@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: opencost
 category: observability
-version: "2.5.30"
+version: "2.5.36"
 description: OpenCost cost monitoring that attributes cluster spend per namespace, workload and label.
 maintainer:
   name: Adhar Platform Team

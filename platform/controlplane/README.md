@@ -592,7 +592,7 @@ See `examples/` directory for complete samples:
 
 ### Technology Stack
 - **Crossplane**: v2.3.0+ (tested on v2.5.0) 
-- **Function**: function-kcl v0.9.0+
+- **Function**: function-kcl v0.13.3 (KCL 0.13), function-go-templating v0.13.3, function-auto-ready v0.7.5, function-python v0.6.0
 - **Language**: KCL (Kubernetes Configuration Language)
 - **Pattern**: Declarative, GitOps-driven infrastructure
 

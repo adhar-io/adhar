@@ -626,6 +626,26 @@ func (p *Provider) resolveDOKSVersion(ctx context.Context, requested string) (st
 				return v.Slug, nil
 			}
 		}
+		// A minor DOKS does not offer is refused, naming the newest it does.
+		// It used to build DOKS's newest version instead, so a cluster asked
+		// for 1.38 quietly came up on 1.37 and everything that read the
+		// requested version (the recorded cluster spec, the docs) was wrong.
+		offered := make([]string, 0, len(opts.Versions))
+		for _, v := range opts.Versions {
+			offered = append(offered, v.KubernetesVersion)
+		}
+		if err := provider.CheckManagedVersionOffered("DOKS", requested, offered); err != nil {
+			return "", err
+		}
+		// The minor is offered at another patch: its newest slug (DOKS lists
+		// newest first).
+		minor := provider.ManagedVersion(requested)
+		for _, v := range opts.Versions {
+			if provider.ManagedVersion(v.KubernetesVersion) == minor {
+				log.Printf("DOKS offers Kubernetes %s as %q; using it for the requested %q", minor, v.Slug, requested)
+				return v.Slug, nil
+			}
+		}
 		log.Printf("Warning: requested version %q not found among DOKS options, using default %q", requested, opts.Versions[0].Slug)
 	}
 	// Default to the first (latest) available version.

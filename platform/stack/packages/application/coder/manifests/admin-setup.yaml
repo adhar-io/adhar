@@ -82,7 +82,7 @@ spec:
         - name: first-user
           # Same image as the coder Deployment (manifests/install.yaml): the
           # server binary IS the CLI. Entry point is /opt/coder (not on PATH).
-          image: ghcr.io/coder/coder:v2.37.0
+          image: ghcr.io/coder/coder:v2.40.2
           env:
             # In-cluster Service from install.yaml (coder:80 -> container 8080).
             # Deliberately NOT the external URL: the Gateway certificate is

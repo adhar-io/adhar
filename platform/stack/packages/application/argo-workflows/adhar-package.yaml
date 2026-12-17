@@ -6,12 +6,12 @@
 # on in the production profile, opt-in locally. `verification` below is written
 # ONLY by `adhar stack verify --write` from live Argo CD health (ADR-0014) — the
 # record still describes the v4.1.2 dev overlay this package replaced, and the next
-# verified run on the v4.1.6 platform overlay rewrites it.
+# verified run on the v4.1.7 platform overlay rewrites it.
 apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: argo-workflows
 category: application
-version: "v4.1.6"
+version: "v4.1.7"
 description: Argo Workflows, the platform's orchestration engine — DAGs of containers, Kubernetes resources, HTTP calls and approvals for automation, batch and game days.
 maintainer:
   name: Adhar Platform Team
@@ -22,7 +22,7 @@ homepage: https://argo-workflows.readthedocs.io
 adharCompatibility:
   minVersion: "0.1.0"
   notes: >-
-    Vendored from the upstream v4.1.6 release install (cluster-wide) with the
+    Vendored from the upstream v4.1.7 release install (cluster-wide) with the
     MINIMAL CRDs and no PriorityClass (generate-manifests.sh); never below v4.1.4
     (GHSA-vm9v-p987-xm32, GHSA-q65w-j2vp-47c4). Upgrading from v4.1.2 changes the
     SSO cookie format, so every native-UI user signs in once more.

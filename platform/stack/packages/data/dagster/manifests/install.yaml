@@ -7,10 +7,10 @@ kind: ServiceAccount
 metadata:
   name: dagster-dagster-user-deployments-user-deployments
   labels: 
-    helm.sh/chart: dagster-user-deployments-1.13.21
+    helm.sh/chart: dagster-user-deployments-1.13.34
     app.kubernetes.io/name: dagster-user-deployments
     app.kubernetes.io/instance: dagster
-    app.kubernetes.io/version: "1.13.21"
+    app.kubernetes.io/version: "1.13.34"
     app.kubernetes.io/managed-by: Helm
   annotations:
     {}
@@ -22,10 +22,10 @@ kind: ServiceAccount
 metadata:
   name: dagster
   labels: 
-    helm.sh/chart: dagster-1.13.21
+    helm.sh/chart: dagster-1.13.34
     app.kubernetes.io/name: dagster
     app.kubernetes.io/instance: dagster
-    app.kubernetes.io/version: "1.13.21"
+    app.kubernetes.io/version: "1.13.34"
     app.kubernetes.io/managed-by: Helm
   annotations:
     {}
@@ -52,7 +52,7 @@ metadata:
   name: dagster-postgresql-secret
   labels:
     app: "dagster"
-    chart: "dagster-1.13.21"
+    chart: "dagster-1.13.34"
     release: "dagster"
     heritage: "Helm"
 type: Opaque
@@ -66,7 +66,7 @@ metadata:
   name: dagster-dagster-user-deployments-user-deployments-shared-env
   labels:
     app: dagster-user-deployments
-    chart: dagster-user-deployments-1.13.21
+    chart: dagster-user-deployments-1.13.34
     release: dagster
     heritage: Helm
 data:
@@ -84,7 +84,7 @@ metadata:
   name: dagster-daemon-env
   labels:
     app: dagster
-    chart: dagster-1.13.21
+    chart: dagster-1.13.34
     release: dagster
     heritage: Helm
 data:
@@ -92,7 +92,7 @@ data:
   DAGSTER_HOME: "/opt/dagster/dagster_home"
   DAGSTER_K8S_PIPELINE_RUN_NAMESPACE: "adhar-system"
   DAGSTER_K8S_PIPELINE_RUN_ENV_CONFIGMAP: "dagster-pipeline-env"
-  DAGSTER_K8S_PIPELINE_RUN_IMAGE: "docker.io/dagster/user-code-example:1.13.21"
+  DAGSTER_K8S_PIPELINE_RUN_IMAGE: "docker.io/dagster/user-code-example:1.13.34"
   DAGSTER_K8S_PIPELINE_RUN_IMAGE_PULL_POLICY: "Always"
   # This is a list by default, but for backcompat it can be a map. If it's a list, the env is applied directly
   # to the container.
@@ -104,7 +104,7 @@ metadata:
   name: dagster-pipeline-env
   labels:
     app: dagster
-    chart: dagster-1.13.21
+    chart: dagster-1.13.34
     release: dagster
     heritage: Helm
 data:
@@ -112,7 +112,7 @@ data:
   DAGSTER_HOME: "/opt/dagster/dagster_home"
   DAGSTER_K8S_PIPELINE_RUN_NAMESPACE: "adhar-system"
   DAGSTER_K8S_PIPELINE_RUN_ENV_CONFIGMAP: "dagster-pipeline-env"
-  DAGSTER_K8S_PIPELINE_RUN_IMAGE: "docker.io/dagster/user-code-example:1.13.21"
+  DAGSTER_K8S_PIPELINE_RUN_IMAGE: "docker.io/dagster/user-code-example:1.13.34"
   DAGSTER_K8S_PIPELINE_RUN_IMAGE_PULL_POLICY: "Always"
 ---
 # Source: dagster/templates/configmap-env-webserver.yaml
@@ -122,7 +122,7 @@ metadata:
   name: dagster-webserver-env
   labels:
     app: dagster
-    chart: dagster-1.13.21
+    chart: dagster-1.13.34
     release: dagster
     heritage: Helm
 data:
@@ -130,7 +130,7 @@ data:
   DAGSTER_HOME: "/opt/dagster/dagster_home"
   DAGSTER_K8S_PIPELINE_RUN_NAMESPACE: "adhar-system"
   DAGSTER_K8S_PIPELINE_RUN_ENV_CONFIGMAP: "dagster-pipeline-env"
-  DAGSTER_K8S_PIPELINE_RUN_IMAGE: "docker.io/dagster/user-code-example:1.13.21"
+  DAGSTER_K8S_PIPELINE_RUN_IMAGE: "docker.io/dagster/user-code-example:1.13.34"
   DAGSTER_K8S_PIPELINE_RUN_IMAGE_PULL_POLICY: "Always"
   # This is a list by default, but for backcompat it can be a map. If it's a list, the env is applied directly
   # to the container.
@@ -142,7 +142,7 @@ metadata:
   name: dagster-instance
   labels:
     app: dagster
-    chart: dagster-1.13.21
+    chart: dagster-1.13.34
     release: dagster
     heritage: Helm
 data:
@@ -245,7 +245,7 @@ metadata:
   name: dagster-workspace-yaml
   labels:
     app: dagster
-    chart: dagster-1.13.21
+    chart: dagster-1.13.34
     release: dagster
     heritage: Helm
 data:
@@ -258,10 +258,10 @@ apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: dagster-dagster-user-deployments-role
   labels: 
-    helm.sh/chart: dagster-user-deployments-1.13.21
+    helm.sh/chart: dagster-user-deployments-1.13.34
     app.kubernetes.io/name: dagster-user-deployments
     app.kubernetes.io/instance: dagster
-    app.kubernetes.io/version: "1.13.21"
+    app.kubernetes.io/version: "1.13.34"
     app.kubernetes.io/managed-by: Helm
 
 # Allow the Dagster service account to read and write Kubernetes jobs, deployments, pods, and events.
@@ -287,7 +287,7 @@ metadata:
   name: dagster-role
   labels:
     app: dagster
-    chart: dagster-1.13.21
+    chart: dagster-1.13.34
     release: "dagster"
     heritage: "Helm"
 
@@ -313,10 +313,10 @@ apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: dagster-dagster-user-deployments-rolebinding
   labels: 
-    helm.sh/chart: dagster-user-deployments-1.13.21
+    helm.sh/chart: dagster-user-deployments-1.13.34
     app.kubernetes.io/name: dagster-user-deployments
     app.kubernetes.io/instance: dagster
-    app.kubernetes.io/version: "1.13.21"
+    app.kubernetes.io/version: "1.13.34"
     app.kubernetes.io/managed-by: Helm
 
 subjects:
@@ -334,7 +334,7 @@ metadata:
   name: dagster-rolebinding
   labels:
     app: dagster
-    chart: dagster-1.13.21
+    chart: dagster-1.13.34
     release: "dagster"
     heritage: "Helm"
 subjects:
@@ -393,10 +393,10 @@ kind: Service
 metadata:
   name: dagster-dagster-webserver
   labels:
-    helm.sh/chart: dagster-1.13.21
+    helm.sh/chart: dagster-1.13.34
     app.kubernetes.io/name: dagster
     app.kubernetes.io/instance: dagster
-    app.kubernetes.io/version: "1.13.21"
+    app.kubernetes.io/version: "1.13.34"
     app.kubernetes.io/managed-by: Helm
     component: dagster-webserver
   annotations:
@@ -417,10 +417,10 @@ kind: Deployment
 metadata:
   name: dagster-daemon
   labels:
-    helm.sh/chart: dagster-1.13.21
+    helm.sh/chart: dagster-1.13.34
     app.kubernetes.io/name: dagster
     app.kubernetes.io/instance: dagster
-    app.kubernetes.io/version: "1.13.21"
+    app.kubernetes.io/version: "1.13.34"
     app.kubernetes.io/managed-by: Helm
     component: dagster-daemon
     deployment: daemon
@@ -443,8 +443,8 @@ spec:
         component: dagster-daemon
         deployment: daemon
       annotations:
-        checksum/dagster-workspace: c60964ad2ea021725e841b8a0b398de25eecc0eb0d658e17e0398a6c0ed34618
-        checksum/dagster-instance: ade191f05aad99fd232b942b221c516fff3336308f91e60a0c320645fed8931b
+        checksum/dagster-workspace: 9d16291584bd1dc6920456a22ecd546566d9701bc19111531a2d1b9abc15f1e6
+        checksum/dagster-instance: 3bb5692632296ab348bb5c2bfb37fe06e5c43102c29e1c5e9a6c186f79e520bd
     spec:
       imagePullSecrets:
         []
@@ -454,7 +454,7 @@ spec:
         {}
       initContainers:
         - name: check-db-ready
-          image: "docker.io/library/postgres:14.6"
+          image: "docker.io/library/postgres:14.25"
           imagePullPolicy: "IfNotPresent"
           command: ['sh', '-c', 'until pg_isready -h dagster-postgresql -p 5432 -U test; do echo waiting for database; sleep 2; done;']
           securityContext:
@@ -466,7 +466,7 @@ spec:
           securityContext:
             {}
           imagePullPolicy: Always
-          image: "docker.io/dagster/dagster-celery-k8s:1.13.21"
+          image: "docker.io/dagster/dagster-celery-k8s:1.13.34"
           command: [
             "/bin/bash",
             "-c",
@@ -514,10 +514,10 @@ kind: Deployment
 metadata:
   name: dagster-dagster-webserver
   labels:
-    helm.sh/chart: dagster-1.13.21
+    helm.sh/chart: dagster-1.13.34
     app.kubernetes.io/name: dagster
     app.kubernetes.io/instance: dagster
-    app.kubernetes.io/version: "1.13.21"
+    app.kubernetes.io/version: "1.13.34"
     app.kubernetes.io/managed-by: Helm
     component: dagster-webserver
   annotations:
@@ -535,8 +535,8 @@ spec:
         app.kubernetes.io/instance: dagster
         component: dagster-webserver
       annotations:
-        checksum/dagster-workspace: c60964ad2ea021725e841b8a0b398de25eecc0eb0d658e17e0398a6c0ed34618
-        checksum/dagster-instance: ade191f05aad99fd232b942b221c516fff3336308f91e60a0c320645fed8931b
+        checksum/dagster-workspace: 9d16291584bd1dc6920456a22ecd546566d9701bc19111531a2d1b9abc15f1e6
+        checksum/dagster-instance: 3bb5692632296ab348bb5c2bfb37fe06e5c43102c29e1c5e9a6c186f79e520bd
     spec:
       serviceAccountName: dagster
       automountServiceAccountToken: true
@@ -544,7 +544,7 @@ spec:
         {}
       initContainers:
         - name: check-db-ready
-          image: "docker.io/library/postgres:14.6"
+          image: "docker.io/library/postgres:14.25"
           imagePullPolicy: IfNotPresent
           command: ['sh', '-c', 'until pg_isready -h dagster-postgresql -p 5432 -U test; do echo waiting for database; sleep 2; done;']
           securityContext:
@@ -554,7 +554,7 @@ spec:
           securityContext:
             {}
           imagePullPolicy: Always
-          image: "docker.io/dagster/dagster-celery-k8s:1.13.21"
+          image: "docker.io/dagster/dagster-celery-k8s:1.13.34"
           command: [
             "/bin/bash",
             "-c",
@@ -635,8 +635,8 @@ spec:
         fsGroup: 1001
       initContainers:
         - name: init-chmod-data
-          image: docker.io/bitnami/minideb:stretch
-          imagePullPolicy: "Always"
+          image: docker.io/library/postgres:14.25
+          imagePullPolicy: "IfNotPresent"
           resources:
             requests:
               cpu: 100m
@@ -660,7 +660,7 @@ spec:
               mountPath: /dev/shm
       containers:
         - name: dagster-postgresql
-          image: docker.io/library/postgres:14.6
+          image: docker.io/library/postgres:14.25
           imagePullPolicy: "IfNotPresent"
           resources:
             requests:

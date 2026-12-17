@@ -2,7 +2,52 @@
 
 This directory contains Helm values files for deploying Gitea (Git hosting platform) in different environments, optimized for both local development and production use cases.
 
-## 🔼 Version: Gitea v1.27.3 (gitea chart 12.7.0)
+## 🔼 Version: Gitea v28.4.0 (gitea chart 12.7.0)
+
+**App 28.4.0 on chart 12.7.0 (2026-12-17).** Upstream dropped the `1.` prefix:
+28.0.0 is what 1.28.0 would have been, and 28.1–28.4 are its maintenance
+releases (about 80 security fixes that the 1.27 line never received). The only
+chart that packages 28 is 13.0.0, still a release candidate and a breaking
+restructure (bitnami `postgresql`/`valkey` subcharts removed in favour of
+CloudNativePG and valkey-io, image/resources moved under `deployment.*`), so the
+chart stays at 12.7.0 with `image.tag: "28.4.0"` in BOTH values files. Its init
+scripts still work against 28 (`environment-to-ini`/`config edit-ini` are in
+the image; `gitea admin user list` gained a `Type` column the chart's header
+regex still matches). What 28 changed that this platform touches:
+
+- **Egress policy.** `[webhook] ALLOWED_HOST_LIST` is deprecated in favour of
+  `[security] ALLOWED_HOST_LIST` (a webhook list, when set, still overrides it),
+  and the `external` preset is gone (`EGRESS_MODE = lax` allows public targets
+  by default). The values now set `security.EGRESS_MODE: lax` and
+  `security.ALLOWED_HOST_LIST: private,*.svc.cluster.local`;
+  `generate-manifests.sh` refuses a rendering without it, and
+  `TestGiteaBootstrapValuesKeepCIAndRotationWorking` reads the rendered config.
+  **An upgraded cluster keeps the old `[webhook]` line in `app.ini`** (the
+  chart's `config edit-ini --apply-env` never deletes keys): Gitea logs a
+  deprecation warning and drops `external` with a startup error, while
+  `private,*.svc.cluster.local` still admits the EventListeners. Delete the line
+  from `/data/gitea/conf/app.ini` to silence it.
+- **`[server] DOMAIN` is no longer read** — the domain and the default
+  `SSH_DOMAIN` come from `ROOT_URL`. It stays in the values as the generator's
+  host-token anchor; `SSH_DOMAIN` and `ROOT_URL` are set explicitly.
+- **`DISABLE_REGISTRATION` defaults to `true`.** Local sign-up was open until
+  now; Keycloak sign-in still auto-registers (that path checks only
+  `ALLOW_ONLY_INTERNAL_REGISTRATION`), and accounts are pre-created by the
+  `gitea-team-map` job. `ACCOUNT_LINKING=login` and
+  `DEFAULT_ALLOW_CREATE_ORGANIZATION=false` are unchanged keys.
+- **Live notifications** moved from SSE at `/user/events` to a WebSocket at
+  `/-/ws`; without upgrade support at the Gateway Gitea falls back to polling.
+- Pull mirrors and migrations run through an internal proxy under
+  `[migrations]` rules; the `adhar-templates` mirror from github.com is a public
+  target, allowed in lax mode.
+- **No downgrade.** Gitea migrates the database forward on first start; going
+  back to 1.27 means restoring a backup of the Gitea database and `/data`.
+
+**Not yet proven on a cluster.** The first bring-up on 28.4.0 must show org +
+repo creation, the seeding push, the `adhar-templates` pull mirror, the app-ci
+webhook delivery, and Keycloak sign-in.
+
+### History: 1.27.3 on chart 12.7.0
 
 Bumped from v1.26.1 (chart 12.6.0). Regenerate with `./generate-manifests.sh`
 (optional arg overrides the chart version). Minor bump, same chart major — the
@@ -49,13 +94,6 @@ while the one token the controller mints has scope `all` (`utils/gitea.go`).
 **Not yet proven on a cluster** — the first bring-up on this version must show
 org + repo creation, the seeding push (the release also restricts git hook
 permissions), the `adhar-templates` pull mirror and the app-ci webhook.
-
-Upstream then renumbered to v28.x, which no chart packages either. v28.0.0 is
-NOT a drop-in: it routes every Git network operation through
-an internal proxy and removes the `external` host-list preset, which
-`webhook.ALLOWED_HOST_LIST: external,private,*.svc.cluster.local` here relies on
-(CI and Argo CD webhooks) and which the `adhar-templates` pull mirror passes
-through. Re-read those settings before taking a chart that packages v28.
 
 **New in chart 12.7.0, available but not enabled:** `gatewayAPI.*` renders a
 native Gateway API `HTTPRoute`/`BackendTLSPolicy`. Left **disabled** — Adhar

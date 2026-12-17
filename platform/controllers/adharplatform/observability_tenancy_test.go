@@ -237,7 +237,10 @@ func TestTheOTelEngineDecidesTheOrganisationByConnection(t *testing.T) {
 
 // Every Mimir push is split by organisation, whatever URL it was sent to.
 func TestMimirPushesGoThroughTheTenantRouter(t *testing.T) {
-	docs := obsDocs(t, mimirInstall)
+	// Parsed the way Argo CD reads the file: the checksum is the sha256 of the
+	// config the API server stores, final newline included (obsDocs splits on
+	// "\n---" and so clips a block scalar that ends right before the next doc).
+	docs := obsDocsAsApplied(t, mimirInstall)
 	nginx, _ := obsDig(obsDocNamed(t, docs, "ConfigMap", "mimir-gateway-nginx"), "data", "nginx.conf").(string)
 	push := regexp.MustCompile(`location = /api/v1/push \{\s*set \$router mimir-tenant-router\.adhar-system\.svc\.cluster\.local\.;\s*proxy_pass\s+http://\$router:8080/push;\s*\}`)
 	if !push.MatchString(nginx) {

@@ -10,7 +10,7 @@ kind: Provider
 metadata:
   name: provider-kubernetes
 spec:
-  package: xpkg.upbound.io/crossplane-contrib/provider-kubernetes:v1.2.1
+  package: xpkg.upbound.io/crossplane-contrib/provider-kubernetes:v1.5.0
   runtimeConfigRef:
     name: provider-kubernetes
 ---
@@ -19,6 +19,6 @@ kind: Provider
 metadata:
   name: provider-helm
 spec:
-  package: xpkg.upbound.io/crossplane-contrib/provider-helm:v1.2.0
+  package: xpkg.upbound.io/crossplane-contrib/provider-helm:v1.6.0
   runtimeConfigRef:
     name: provider-helm

@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="1.12.7"
+CHART_VERSION="1.12.9"
 CHART="oci://ghcr.io/akuity/kargo-charts/kargo"
 
 # Pull first, render from the tarball. `helm template oci://…` under Helm 4

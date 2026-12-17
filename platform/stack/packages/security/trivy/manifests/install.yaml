@@ -2987,10 +2987,10 @@ metadata:
   name: trivy-operator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 ---
 # Source: trivy-operator/templates/secrets/operator.yaml
@@ -3000,10 +3000,10 @@ metadata:
   name: trivy-operator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 data:
 ---
@@ -3014,10 +3014,10 @@ metadata:
   name: trivy-operator-trivy-config
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 data:
   TRIVY_USERNAME: ""
@@ -3030,10 +3030,10 @@ metadata:
   name: trivy-operator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 data:
   nodeCollector.tolerations: "[{\"effect\":\"NoSchedule\",\"operator\":\"Exists\"}]"
@@ -3062,10 +3062,10 @@ metadata:
   name: trivy-operator-config
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 data:
   OPERATOR_LOG_DEV_MODE: "false"
@@ -3117,14 +3117,14 @@ metadata:
   name: trivy-operator-trivy-config
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 data:
   trivy.repository: "mirror.gcr.io/aquasec/trivy"
-  trivy.tag: "0.74.0"
+  trivy.tag: "0.77.0"
   trivy.imagePullPolicy: "IfNotPresent"
   trivy.additionalVulnerabilityReportFields: ""
   trivy.severity: "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
@@ -3317,10 +3317,10 @@ kind: ClusterRole
 metadata:
   name: aggregate-config-audit-reports-view
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
     rbac.authorization.k8s.io/aggregate-to-view: "true"
     rbac.authorization.k8s.io/aggregate-to-edit: "true"
@@ -3343,10 +3343,10 @@ kind: ClusterRole
 metadata:
   name: aggregate-exposed-secret-reports-view
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
     rbac.authorization.k8s.io/aggregate-to-view: "true"
     rbac.authorization.k8s.io/aggregate-to-edit: "true"
@@ -3369,10 +3369,10 @@ kind: ClusterRole
 metadata:
   name: aggregate-vulnerability-reports-view
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
     rbac.authorization.k8s.io/aggregate-to-view: "true"
     rbac.authorization.k8s.io/aggregate-to-edit: "true"
@@ -3394,10 +3394,10 @@ kind: ClusterRoleBinding
 metadata:
   name: trivy-operator
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -3416,10 +3416,10 @@ metadata:
   name: trivy-operator-leader-election
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 rules:
   - apiGroups:
@@ -3444,10 +3444,10 @@ metadata:
   name: trivy-operator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 rules:
   - apiGroups:
@@ -3476,10 +3476,10 @@ metadata:
   name: trivy-operator-leader-election
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -3497,10 +3497,10 @@ metadata:
   name: trivy-operator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -3518,10 +3518,10 @@ metadata:
   name: trivy-operator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   clusterIP: None
@@ -3564,10 +3564,10 @@ metadata:
   name: trivy-operator
   namespace: adhar-system
   labels:
-    helm.sh/chart: trivy-operator-0.36.0
+    helm.sh/chart: trivy-operator-0.39.0
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: "0.34.0"
+    app.kubernetes.io/version: "0.37.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   replicas: 1
@@ -3580,7 +3580,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 7a772fcc681c3a7a92c681b76e77897573e0735f767679b47740ba4279401040
+        checksum/config: f34e831cbb17afe5398bd4bc087aba88106dcde70948801d00f8768a8920f6b2
         adhar.io/operator-configmap-sha256: 2a3bf4b9085c33d5e213d7fdfadeeaba8283cd9a42ab0472ad125b1d52c60e81
       labels:
         app.kubernetes.io/name: trivy-operator
@@ -3590,7 +3590,7 @@ spec:
       automountServiceAccountToken: true
       containers:
         - name: "trivy-operator"
-          image: "mirror.gcr.io/aquasec/trivy-operator:0.34.0"
+          image: "mirror.gcr.io/aquasec/trivy-operator:0.37.0"
           imagePullPolicy: IfNotPresent
           env:
             - name: OPERATOR_NAMESPACE
@@ -3693,7 +3693,7 @@ spec:
         runAsUser: 65534
       containers:
         - name: trivy-server
-          image: "mirror.gcr.io/aquasec/trivy:0.74.0"
+          image: "mirror.gcr.io/aquasec/trivy:0.77.0"
           imagePullPolicy: "IfNotPresent"
           securityContext:
             privileged: false
@@ -3754,7 +3754,7 @@ metadata:
   labels:
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: 0.34.0
+    app.kubernetes.io/version: 0.37.0
     app.kubernetes.io/managed-by: kubectl
 spec:
   cron: "0 */6 * * *"
@@ -4668,7 +4668,7 @@ metadata:
   labels:
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: 0.34.0
+    app.kubernetes.io/version: 0.37.0
     app.kubernetes.io/managed-by: kubectl
 spec:
   cron: "0 */6 * * *"
@@ -4859,7 +4859,7 @@ metadata:
   labels:
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: 0.34.0
+    app.kubernetes.io/version: 0.37.0
     app.kubernetes.io/managed-by: kubectl
 spec:
   cron: "0 */6 * * *"
@@ -4963,7 +4963,7 @@ metadata:
   labels:
     app.kubernetes.io/name: trivy-operator
     app.kubernetes.io/instance: trivy-operator
-    app.kubernetes.io/version: 0.34.0
+    app.kubernetes.io/version: 0.37.0
     app.kubernetes.io/managed-by: kubectl
 spec:
   cron: "0 */6 * * *"

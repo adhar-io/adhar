@@ -2,7 +2,24 @@
 
 This directory contains Helm values files for deploying ArgoCD (GitOps Continuous Delivery) in different environments, optimized for both local development and production use cases.
 
-## 🔼 Version: Argo CD v3.6.3 (argo-cd chart 10.20.0)
+## 🔼 Version: Argo CD v3.6.7 (argo-cd chart 10.20.12)
+
+**v3.6.7 on chart 10.20.12 (2026-12-17).** The newest chart packages v3.6.6, so
+`global.image.tag: v3.6.7` is pinned ahead of it in BOTH values files: v3.6.7
+is the only 3.6 release with the fixes for two critical repo-server
+command-execution advisories (GHSA-32j2-vqvw-hj3m — symlinks into `.git`;
+GHSA-43vj-mr2c-f2gw — Kustomize Helm release names) and two high ones
+(extension-proxy header forwarding, status-badge XSS). Reset the tag to `""`
+once a chart packages >= v3.6.7. Behaviour changes in 3.6.4–3.6.7
+(`upgrading/3.5-3.6.md`): resources filtered by `resource.selectors` are no
+longer applied (not set here), and Helm 4.3.3 refuses a chart whose
+`values.schema.json` has an external `$ref` (no appset element renders a Helm
+chart through Argo CD). Chart 10.20.1–10.20.12 renamed or removed no values; the
+only rendered difference is the application controller now reading the optional
+`controller.k8s.client.{qps,burst}` keys of `argocd-cmd-params-cm` (unset here).
+`redis_exporter` moved to v1.100.0 with the chart (not rendered: metrics off).
+Argo CD 3.6 is tested on Kubernetes 1.34–1.37; **1.38 is not in upstream's
+tested list** (nor in 3.7.0-rc1's).
 
 Bumped from v3.6.1 (chart 10.12.1) on 2026-11-27 — a patch bump; chart 10.20.0
 also sets a pod-level `seccompProfile: RuntimeDefault` and drops the notifications

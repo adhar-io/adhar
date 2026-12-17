@@ -1,7 +1,7 @@
 package adharplatform
 
 // W5 (docs/design/0026 §14): database-backed semaphores and mutexes. Argo
-// v4.1.6 keys a lock by namespace and name, every namespace shares the
+// v4.1.7 keys a lock by namespace and name, every namespace shares the
 // synchronization tables, and a lock's `namespace:` field overrides the
 // workflow's own — so the database locks ship only together with Kyverno #10,
 // which refuses a lock in another namespace outside adhar-system. Behaviour is
@@ -24,7 +24,7 @@ func TestDatabaseLocksShipWithTheirNamespaceGuard(t *testing.T) {
 		t.Errorf("synchronization.enableAPI = %v; W5 turns on the database locks and their API (argo-server's sync service)", sync["enableAPI"])
 	}
 	if argoStr(sync["controllerName"]) == "" {
-		t.Error("synchronization.controllerName is empty; v4.1.6 keys heartbeats and held locks by it")
+		t.Error("synchronization.controllerName is empty; v4.1.7 keys heartbeats and held locks by it")
 	}
 	// The archive's database, credential and TLS: a second database would be a
 	// second thing to back up, and a wrong secret crash-loops argo-server

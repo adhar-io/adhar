@@ -5,8 +5,8 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: fluent-bit
 category: observability
-version: 0.58.0         # tracks the fluent/fluent-bit Helm chart version (generate-manifests.sh)
-appVersion: 5.1.0       # Fluent Bit application version
+version: 0.59.0         # tracks the fluent/fluent-bit Helm chart version (generate-manifests.sh)
+appVersion: 5.2.1       # Fluent Bit application version
 description: Fluent Bit lightweight log processor and forwarder, offered as an alternative/additional log collector to the default Grafana Alloy pipeline.
 maintainer:
   name: Adhar Platform Team

@@ -165,6 +165,14 @@ frontend:
 exporter:
   resources:
     requests: {cpu: 20m, memory: 192Mi}
+# Penpot 2.19 made the Admin Console a required service (the
+# `enable-admin-console` flag is gone; backend and frontend are pointed at it
+# through PENPOT_ADMIN_CONSOLE_URI), and chart 1.12+ always renders it. The
+# chart ships no requests; give it a small one rather than the namespace's
+# 64Mi default. Not yet measured on a cluster.
+adminConsole:
+  resources:
+    requests: {cpu: 10m, memory: 128Mi}
 
 persistence:
   assets:

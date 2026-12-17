@@ -21,7 +21,7 @@ controllers and scheduler run on narrowed RBAC (D20).
 | File | What it holds |
 |---|---|
 | `values.yaml` | Every decision about the chart, each with its reason. Change this, then run `./generate-manifests.sh`. |
-| `generate-manifests.sh` | Renders the pinned chart (v1.16.0, checked against its sha256) into `manifests/install.yaml` and applies what the chart cannot express. Every edit asserts its anchor, so a chart bump that renames something stops the render. |
+| `generate-manifests.sh` | Renders the pinned chart (v1.16.1, checked against its sha256) into `manifests/install.yaml` and applies what the chart cannot express. Every edit asserts its anchor, so a chart bump that renames something stops the render. |
 | `manifests/install.yaml` | **Generated.** Never edit it by hand. |
 | `manifests/admission-certs.yaml` | cert-manager CA and serving certificate for the webhooks, replacing the chart's helm-hook Job. Ten years, because the binary reads its certificate once at start-up. |
 | `manifests/root-queue.yaml.tmpl` | `Queue adhar-batch`, the parent of every `<org>-<team>-<tier>` leaf. Its `capability` and `deserved` are the cluster's batch ceiling, rendered at seed time (D17): `globalSettings.batch.capacity`, or 30% of the CPU and 20% of the memory of `maxWorkers × worker allocatable` as `adhar up` measures it (`config.ResolveBatchScheduler`). A platform whose seed data predates those fields renders the reference-cluster values (22 CPU / 24 GiB). |

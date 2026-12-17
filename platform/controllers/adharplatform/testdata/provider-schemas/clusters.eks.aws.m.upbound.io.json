@@ -38,6 +38,17 @@
             },
             "type": "object"
           },
+          "controlPlaneScalingConfig": {
+            "properties": {
+              "tier": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "deletionProtection": {
+            "type": "boolean"
+          },
           "enabledClusterLogTypes": {
             "items": {
               "type": "string"
@@ -68,6 +79,78 @@
           "forceUpdateVersion": {
             "type": "boolean"
           },
+          "kubeApiServerConfig": {
+            "properties": {
+              "eventTtl": {
+                "type": "string"
+              },
+              "serviceNodePortRange": {
+                "properties": {
+                  "maxPort": {
+                    "type": "number"
+                  },
+                  "minPort": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "kubeControllerManagerConfig": {
+            "properties": {
+              "horizontalPodAutoscalerControllerConfig": {
+                "properties": {
+                  "horizontalPodAutoscalerSyncPeriod": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "podGcControllerConfig": {
+                "properties": {
+                  "terminatedPodGcThreshold": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "kubeSchedulerConfig": {
+            "properties": {
+              "nodeResourcesFit": {
+                "properties": {
+                  "scoringStrategy": {
+                    "properties": {
+                      "resource": {
+                        "items": {
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "weight": {
+                              "type": "number"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
           "kubernetesNetworkConfig": {
             "properties": {
               "elasticLoadBalancing": {
@@ -95,6 +178,20 @@
               "controlPlanePlacement": {
                 "properties": {
                   "groupName": {
+                    "type": "string"
+                  },
+                  "spreadLevel": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "etcdInstanceType": {
+                "type": "string"
+              },
+              "etcdPlacement": {
+                "properties": {
+                  "spreadLevel": {
                     "type": "string"
                   }
                 },
@@ -249,6 +346,9 @@
           },
           "vpcConfig": {
             "properties": {
+              "controlPlaneEgressMode": {
+                "type": "string"
+              },
               "endpointPrivateAccess": {
                 "type": "boolean"
               },
@@ -475,6 +575,17 @@
             },
             "type": "object"
           },
+          "controlPlaneScalingConfig": {
+            "properties": {
+              "tier": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "deletionProtection": {
+            "type": "boolean"
+          },
           "enabledClusterLogTypes": {
             "items": {
               "type": "string"
@@ -505,6 +616,78 @@
           "forceUpdateVersion": {
             "type": "boolean"
           },
+          "kubeApiServerConfig": {
+            "properties": {
+              "eventTtl": {
+                "type": "string"
+              },
+              "serviceNodePortRange": {
+                "properties": {
+                  "maxPort": {
+                    "type": "number"
+                  },
+                  "minPort": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "kubeControllerManagerConfig": {
+            "properties": {
+              "horizontalPodAutoscalerControllerConfig": {
+                "properties": {
+                  "horizontalPodAutoscalerSyncPeriod": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "podGcControllerConfig": {
+                "properties": {
+                  "terminatedPodGcThreshold": {
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "kubeSchedulerConfig": {
+            "properties": {
+              "nodeResourcesFit": {
+                "properties": {
+                  "scoringStrategy": {
+                    "properties": {
+                      "resource": {
+                        "items": {
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "weight": {
+                              "type": "number"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
           "kubernetesNetworkConfig": {
             "properties": {
               "elasticLoadBalancing": {
@@ -532,6 +715,20 @@
               "controlPlanePlacement": {
                 "properties": {
                   "groupName": {
+                    "type": "string"
+                  },
+                  "spreadLevel": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "etcdInstanceType": {
+                "type": "string"
+              },
+              "etcdPlacement": {
+                "properties": {
+                  "spreadLevel": {
                     "type": "string"
                   }
                 },
@@ -683,6 +880,9 @@
           },
           "vpcConfig": {
             "properties": {
+              "controlPlaneEgressMode": {
+                "type": "string"
+              },
               "endpointPrivateAccess": {
                 "type": "boolean"
               },

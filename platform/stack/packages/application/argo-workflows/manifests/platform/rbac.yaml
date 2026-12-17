@@ -15,7 +15,7 @@
 #
 # Not shipped: the aggregated `watch` role the design proposed (F-11). The
 # upstream aggregate-to-view/edit/admin roles in ../base/install.yaml grant
-# `watch` on workflows, templates, cron workflows and event bindings at v4.1.6,
+# `watch` on workflows, templates, cron workflows and event bindings at v4.1.7,
 # so a team member's console already watches its runs live;
 # TestTeamRolesCanWatchWorkflows fails if a regeneration ever drops it.
 ---

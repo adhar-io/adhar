@@ -34,7 +34,7 @@ func volcanoReconciler(t *testing.T, f *fakeScaler, served bool, objs ...client.
 	volcano.Add(volcanoSchedulingGV.WithKind("Queue"), meta.RESTScopeRoot)
 	c := fake.NewClientBuilder().
 		WithScheme(s).
-		WithRESTMapper(meta.MultiRESTMapper{testrestmapper.TestOnlyStaticRESTMapper(s), volcano}).
+		WithRESTMapper(meta.ToRESTMapperWithContext(meta.MultiRESTMapper{testrestmapper.TestOnlyStaticRESTMapper(s), volcano})).
 		WithObjects(objs...).
 		WithStatusSubresource(&v1alpha1.AdharPlatform{}).
 		Build()

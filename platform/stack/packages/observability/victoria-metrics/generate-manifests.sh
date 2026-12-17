@@ -2,7 +2,7 @@
 set -e
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="0.39.0"
+CHART_VERSION="0.53.0"
 
 echo "# VICTORIA-METRICS INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/observability/victoria-metrics/generate-manifests.sh'" >>${INSTALL_YAML}

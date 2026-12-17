@@ -2,7 +2,7 @@
 set -e
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="0.10.7"
+CHART_VERSION="0.10.8"
 # Every platform package installs into the shared adhar-system namespace
 # (ADR-0011); the package ships no kind:Namespace object (ADR-0011 invariant).
 #

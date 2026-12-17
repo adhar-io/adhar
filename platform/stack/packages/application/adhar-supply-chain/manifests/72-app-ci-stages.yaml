@@ -342,7 +342,7 @@ spec:
           --timeout "${PARAM_SCAN_TIMEOUT}" $found
         echo "manifest scan complete"
     - name: evaluate
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       workingDir: $(workspaces.source.path)
       volumeMounts:
         - {name: scan-lib, mountPath: /lib/adhar-scan, readOnly: true}

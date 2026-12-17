@@ -21,7 +21,7 @@
 # own are more honest than a chart we would have to fight.
 #
 # IMAGE (verified to exist on Docker Hub, 2026-09-12)
-#   vllm/vllm-openai-cpu:v0.29.0  — the OFFICIAL vLLM CPU build, multi-arch
+#   vllm/vllm-openai-cpu:v0.35.0  — the OFFICIAL vLLM CPU build, multi-arch
 #   (amd64 + arm64 in one manifest list), 1.84 GB compressed on x86_64 /
 #   0.88 GB on arm64. It is a separate repository from the GPU image
 #   (vllm/vllm-openai) because the CPU wheels are built from Dockerfile.cpu
@@ -88,7 +88,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: vllm
-          image: vllm/vllm-openai-cpu:v0.29.0
+          image: vllm/vllm-openai-cpu:v0.35.0
           imagePullPolicy: IfNotPresent
           args:
             # Positional model id. Qwen2.5-0.5B-Instruct is ~1.0 GB of weights

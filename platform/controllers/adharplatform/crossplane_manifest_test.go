@@ -9,14 +9,16 @@ package adharplatform
 // in hack/crossplane/{generate-manifests.sh,values*.yaml}; this is the guard
 // that notices if a future bump drops them again.
 //
-// Only the EMBEDDED manifests are checked. The GitOps copy under
-// platform/stack/packages/infrastructure/crossplane/ is a parity-only rendering
-// that must never be installed alongside the bootstrap one (see the REDUNDANCY
-// NOTICE in its generator), and it has never carried either edit.
+// The tests below check the EMBEDDED manifests, except
+// TestCrossplanePackageRunsTheBootstrapVersion: the GitOps copy under
+// platform/stack/packages/infrastructure/crossplane/ is meant to be a
+// parity-only rendering, but the production ApplicationSet enables it, so on
+// those clusters Argo CD's selfHeal makes it the Deployment that runs.
 
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -168,4 +170,69 @@ func keysOf(m map[string]map[string]any) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// The GitOps copy of the Crossplane core must run the version the bootstrap
+// installs. The production ApplicationSet enables infrastructure/crossplane, and
+// Argo CD's selfHeal then wins over the bootstrap manifest for every object both
+// declare — the crossplane Deployment included. A pin left behind is therefore
+// a silent DOWNGRADE of the core on every production cluster: the package sat
+// at v2.4.2 while the bootstrap, CLAUDE.md and the compositions all assumed
+// v2.5.0 (found 2026-12-17). The package must also keep the one edit a chart
+// rendering drops that makes crossplane fail to START in this namespace.
+func TestCrossplanePackageRunsTheBootstrapVersion(t *testing.T) {
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(rel string) string {
+		t.Helper()
+		b, rerr := os.ReadFile(filepath.Join(root, rel))
+		if rerr != nil {
+			t.Fatalf("reading %s: %v", rel, rerr)
+		}
+		return string(b)
+	}
+	bootPin := regexp.MustCompile(`(?m)^CROSSPLANE_VERSION="v?([0-9.]+)"`).FindStringSubmatch(read("hack/crossplane/generate-manifests.sh"))
+	pkgPin := regexp.MustCompile(`(?m)^CHART_VERSION="v?([0-9.]+)"`).FindStringSubmatch(read("platform/stack/packages/infrastructure/crossplane/generate-manifests.sh"))
+	if bootPin == nil || pkgPin == nil {
+		t.Fatal("cannot read CROSSPLANE_VERSION (hack/crossplane) or CHART_VERSION (infrastructure/crossplane) from the generators")
+	}
+	if bootPin[1] != pkgPin[1] {
+		t.Errorf("infrastructure/crossplane pins chart %s but the bootstrap installs %s; Argo CD would run the package's "+
+			"version on every production cluster", pkgPin[1], bootPin[1])
+	}
+
+	imageRe := regexp.MustCompile(`image: "?xpkg\.crossplane\.io/crossplane/crossplane:([^"\s]+)"?`)
+	want := "v" + bootPin[1]
+	for _, rel := range []string{
+		"platform/controllers/adharplatform/resources/crossplane/install.yaml",
+		"platform/controllers/adharplatform/resources/crossplane/install-ha.yaml",
+		"platform/stack/packages/infrastructure/crossplane/manifests/install.yaml",
+	} {
+		body := read(rel)
+		images := imageRe.FindAllStringSubmatch(body, -1)
+		if len(images) == 0 {
+			t.Errorf("%s runs no xpkg.crossplane.io/crossplane/crossplane image; this guard checks nothing", rel)
+		}
+		for _, img := range images {
+			if img[1] != want {
+				t.Errorf("%s runs crossplane:%s, the bootstrap generator pins %s — regenerate it", rel, img[1], want)
+				break
+			}
+		}
+	}
+
+	pkg := read("platform/stack/packages/infrastructure/crossplane/manifests/install.yaml")
+	for _, name := range []string{"crossplane", "crossplane-rbac-manager"} {
+		deploy, ok := deployments(t, pkg)[name]
+		if !ok {
+			t.Errorf("infrastructure/crossplane renders no Deployment/%s", name)
+			continue
+		}
+		if links, present := podSpec(t, deploy)["enableServiceLinks"]; !present || links != false {
+			t.Errorf("infrastructure/crossplane: Deployment/%s does not set enableServiceLinks: false; its generator "+
+				"must re-apply it after helm template, as hack/crossplane does", name)
+		}
+	}
 }

@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: vcluster
 category: core
-version: "0.36.1"
+version: "0.38.1"
 description: vcluster virtual Kubernetes clusters, used as lightweight data planes inside the management cluster.
 maintainer:
   name: Adhar Platform Team

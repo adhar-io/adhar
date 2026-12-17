@@ -140,6 +140,11 @@ func (p *Provider) createManagedCluster(ctx context.Context, spec *types.Cluster
 		resourceGroup = name + "-rg"
 	}
 	log.Printf("Creating managed AKS cluster %s in %s (%s)", name, p.config.Location, resourceGroup)
+	// The version before the resource group: AKS refuses a minor it does not
+	// offer only when the cluster itself is created.
+	if err := p.checkAKSVersion(ctx, spec.Version); err != nil {
+		return nil, err
+	}
 	if err := p.createResourceGroup(ctx, resourceGroup); err != nil {
 		return nil, fmt.Errorf("failed to create resource group: %w", err)
 	}
@@ -476,4 +481,39 @@ func derefInt32(i *int32) int32 {
 
 func derefBool(b *bool) bool {
 	return b != nil && *b
+}
+
+// listAKSVersions lists the Kubernetes minors AKS offers in the provider's
+// location (preview ones included: AKS creates them). A variable so tests
+// need no Azure.
+var listAKSVersions = func(ctx context.Context, p *Provider) ([]string, error) {
+	if p.managedClustersClient == nil {
+		return nil, nil
+	}
+	resp, err := p.managedClustersClient.ListKubernetesVersions(ctx, p.config.Location, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, v := range resp.Values {
+		if v != nil && v.Version != nil {
+			out = append(out, *v.Version)
+		}
+	}
+	return out, nil
+}
+
+// checkAKSVersion refuses a Kubernetes version AKS does not offer in this
+// location (provider.CheckManagedVersionOffered). When AKS cannot be asked the
+// create goes ahead and AKS itself is the judge, as before.
+func (p *Provider) checkAKSVersion(ctx context.Context, requested string) error {
+	if provider.ManagedVersion(requested) == "" {
+		return nil
+	}
+	offered, err := listAKSVersions(ctx, p)
+	if err != nil {
+		log.Printf("Warning: could not list the Kubernetes versions AKS offers in %s (%v); AKS will judge %s itself", p.config.Location, err, requested)
+		return nil
+	}
+	return provider.CheckManagedVersionOffered("AKS", requested, offered)
 }

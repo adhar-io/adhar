@@ -360,7 +360,7 @@ func defaultNodeSize(p v1alpha1.EnvironmentProvider) string {
 const (
 	vclusterChartRepo    = "https://charts.loft.sh"
 	vclusterChartName    = "vcluster"
-	vclusterChartVersion = "0.36.1"
+	vclusterChartVersion = "0.38.1"
 )
 
 // vclusterNamespace is the host namespace a mode=vcluster plane runs in.

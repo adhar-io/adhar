@@ -74,7 +74,7 @@ spec:
           restartPolicy: OnFailure
           containers:
             - name: retrofit
-              image: alpine/k8s:1.31.1
+              image: alpine/k8s:1.37.4
               command: ["/bin/sh", "-c"]
               args:
                 - |
@@ -142,7 +142,7 @@ spec:
       - {name: PARAM_SUBPATH, value: "$(params.subpath)"}
   steps:
     - name: apply
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       script: |
         #!/bin/bash
         set -euo pipefail

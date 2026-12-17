@@ -2,7 +2,7 @@
 set -e
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="2.0.1"
+CHART_VERSION="2.1.2"
 
 echo "# OPEN-METADATA INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/data/open-metadata/generate-manifests.sh'" >>${INSTALL_YAML}

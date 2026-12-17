@@ -311,7 +311,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: bootstrap
-          image: hashicorp/vault:1.21.2
+          image: hashicorp/vault:2.2.2
           command: ["/bin/sh", "/scripts/bootstrap.sh"]
           volumeMounts:
             - name: script

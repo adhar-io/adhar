@@ -1,12 +1,15 @@
 # temporal — the durable workflow engine
 
-Temporal **1.32.2** (chart `temporalio/temporal` 1.8.0, UI 2.58.1) beside Argo
+Temporal **1.32.3** (chart `temporalio/temporal` 1.9.0, UI 2.59.0) beside Argo
 Workflows. Design: [docs/design/0029](../../../../../docs/design/0029-temporal-durable-workflows.md);
 decision: [ADR-0029](../../../../../docs/adr/0029-temporal-alongside-argo-workflows.md).
 Disabled in both profiles until T1 acceptance (D-30); local stays opt-in (Q-6).
 
 Pins chosen on 2026-12-02 under D-38 (newest release at least 14 days old):
-server 1.32.2 (2026-11-02), chart 1.8.0 (2026-11-03), UI 2.58.1 (2026-11-06);
+server 1.32.2 (2026-11-02), chart 1.8.0 (2026-11-03), UI 2.58.1 (2026-11-06).
+Re-checked 2026-12-17: server 1.32.3 / chart 1.9.0 (2026-12-08) adopted under
+D-38's security exemption (1.32.3 is a security release), UI 2.59.0
+(2026-12-03, the newest at least 14 days old; 2.61.0 is eligible 2026-12-30);
 the T0 load generator uses Go SDK v1.51.0 (2026-11-10; v1.52.0 is eligible from
 2026-12-08).
 

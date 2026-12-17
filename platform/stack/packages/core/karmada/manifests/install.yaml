@@ -121,7 +121,7 @@ spec:
           \ has `cm/karmada-version`, but it may be old version, we should wait until\
           \ `.data.karmadaVersion` equal to current `.Values.karmadaImageVersion`.\n\
           while [[ $(kubectl --kubeconfig /etc/kubeconfig get configmap karmada-version\
-          \ -n adhar-system -o jsonpath='{.data.karmadaVersion}') != v1.19.0 ]]; do\n\
+          \ -n adhar-system -o jsonpath='{.data.karmadaVersion}') != v1.19.2 ]]; do\n\
           \  echo \"wait for karmada-static-resource-job finished\"; sleep 2\ndone\n\
           \necho \"karmada-static-resource-job successfully completed since expected\
           \ configmap value was found\"\nEOF\n"
@@ -131,7 +131,7 @@ spec:
           mountPath: /etc/kubeconfig
       containers:
       - name: karmada-aggregated-apiserver
-        image: docker.io/karmada/karmada-aggregated-apiserver:v1.19.0
+        image: docker.io/karmada/karmada-aggregated-apiserver:v1.19.2
         imagePullPolicy: IfNotPresent
         volumeMounts:
         - name: kubeconfig-secret
@@ -382,7 +382,7 @@ spec:
           \ has `cm/karmada-version`, but it may be old version, we should wait until\
           \ `.data.karmadaVersion` equal to current `.Values.karmadaImageVersion`.\n\
           while [[ $(kubectl --kubeconfig /etc/kubeconfig get configmap karmada-version\
-          \ -n adhar-system -o jsonpath='{.data.karmadaVersion}') != v1.19.0 ]]; do\n\
+          \ -n adhar-system -o jsonpath='{.data.karmadaVersion}') != v1.19.2 ]]; do\n\
           \  echo \"wait for karmada-static-resource-job finished\"; sleep 2\ndone\n\
           \necho \"karmada-static-resource-job successfully completed since expected\
           \ configmap value was found\"\nEOF\n"
@@ -392,7 +392,7 @@ spec:
           mountPath: /etc/kubeconfig
       containers:
       - name: karmada-controller-manager
-        image: docker.io/karmada/karmada-controller-manager:v1.19.0
+        image: docker.io/karmada/karmada-controller-manager:v1.19.2
         imagePullPolicy: IfNotPresent
         env:
         - name: POD_IP
@@ -471,7 +471,7 @@ spec:
           \ has `cm/karmada-version`, but it may be old version, we should wait until\
           \ `.data.karmadaVersion` equal to current `.Values.karmadaImageVersion`.\n\
           while [[ $(kubectl --kubeconfig /etc/kubeconfig get configmap karmada-version\
-          \ -n adhar-system -o jsonpath='{.data.karmadaVersion}') != v1.19.0 ]]; do\n\
+          \ -n adhar-system -o jsonpath='{.data.karmadaVersion}') != v1.19.2 ]]; do\n\
           \  echo \"wait for karmada-static-resource-job finished\"; sleep 2\ndone\n\
           \necho \"karmada-static-resource-job successfully completed since expected\
           \ configmap value was found\"\nEOF\n"
@@ -481,7 +481,7 @@ spec:
           mountPath: /etc/kubeconfig
       containers:
       - name: karmada-scheduler
-        image: docker.io/karmada/karmada-scheduler:v1.19.0
+        image: docker.io/karmada/karmada-scheduler:v1.19.2
         imagePullPolicy: IfNotPresent
         env:
         - name: POD_IP
@@ -572,7 +572,7 @@ spec:
           \ has `cm/karmada-version`, but it may be old version, we should wait until\
           \ `.data.karmadaVersion` equal to current `.Values.karmadaImageVersion`.\n\
           while [[ $(kubectl --kubeconfig /etc/kubeconfig get configmap karmada-version\
-          \ -n adhar-system -o jsonpath='{.data.karmadaVersion}') != v1.19.0 ]]; do\n\
+          \ -n adhar-system -o jsonpath='{.data.karmadaVersion}') != v1.19.2 ]]; do\n\
           \  echo \"wait for karmada-static-resource-job finished\"; sleep 2\ndone\n\
           \necho \"karmada-static-resource-job successfully completed since expected\
           \ configmap value was found\"\nEOF\n"
@@ -582,7 +582,7 @@ spec:
           mountPath: /etc/kubeconfig
       containers:
       - name: karmada-webhook
-        image: docker.io/karmada/karmada-webhook:v1.19.0
+        image: docker.io/karmada/karmada-webhook:v1.19.2
         imagePullPolicy: IfNotPresent
         env:
         - name: POD_IP
@@ -670,7 +670,7 @@ spec:
           \ has `cm/karmada-version`, but it may be old version, we should wait until\
           \ `.data.karmadaVersion` equal to current `.Values.karmadaImageVersion`.\n\
           while [[ $(kubectl --kubeconfig /etc/kubeconfig get configmap karmada-version\
-          \ -n adhar-system -o jsonpath='{.data.karmadaVersion}') != v1.19.0 ]]; do\n\
+          \ -n adhar-system -o jsonpath='{.data.karmadaVersion}') != v1.19.2 ]]; do\n\
           \  echo \"wait for karmada-static-resource-job finished\"; sleep 2\ndone\n\
           \necho \"karmada-static-resource-job successfully completed since expected\
           \ configmap value was found\"\nEOF\n"
@@ -892,7 +892,7 @@ spec:
           kubectl apply -f /static-resources/ --kubeconfig /etc/kubeconfig\n\nkubectl\
           \ --kubeconfig /etc/kubeconfig apply -f - <<InnerEOF\napiVersion: v1\nkind:\
           \ ConfigMap\nmetadata:\n  name: karmada-version\n  namespace: adhar-system\n\
-          data:\n  karmadaVersion: v1.19.0\nInnerEOF\n\nEOF\n"
+          data:\n  karmadaVersion: v1.19.2\nInnerEOF\n\nEOF\n"
         volumeMounts:
         - name: karmada-crds-kustomization
           mountPath: /crds
@@ -10767,7 +10767,7 @@ metadata:
   name: karmada-post-delete
   namespace: adhar-system
   labels:
-    helm.sh/chart: karmada-v1.19.0
+    helm.sh/chart: karmada-v1.19.2
   annotations:
     helm.sh/hook: post-delete
     helm.sh/hook-weight: '0'
@@ -10781,7 +10781,7 @@ spec:
     metadata:
       name: karmada
       labels:
-        helm.sh/chart: karmada-v1.19.0
+        helm.sh/chart: karmada-v1.19.2
     spec:
       serviceAccountName: karmada-hook-job
       restartPolicy: Never
@@ -10882,7 +10882,7 @@ spec:
       labels:
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/instance: karmada
-        helm.sh/chart: karmada-v1.19.0
+        helm.sh/chart: karmada-v1.19.2
     spec:
       serviceAccountName: karmada-hook-job
       restartPolicy: Never
@@ -11024,7 +11024,7 @@ spec:
       labels:
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/instance: karmada
-        helm.sh/chart: karmada-v1.19.0
+        helm.sh/chart: karmada-v1.19.2
     spec:
       serviceAccountName: karmada-hook-job
       restartPolicy: Never

@@ -5,8 +5,8 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: alloy
 category: observability
-version: 1.8.2          # tracks the grafana/alloy Helm chart version (generate-manifests.sh)
-appVersion: v1.16.1     # Grafana Alloy application version
+version: 1.17.0          # tracks the grafana/alloy Helm chart version (generate-manifests.sh)
+appVersion: v1.23.0     # Grafana Alloy application version
 description: Grafana Alloy telemetry collector that discovers Kubernetes pods, nodes and services and ships logs to Loki.
 maintainer:
   name: Adhar Platform Team

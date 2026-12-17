@@ -65,7 +65,9 @@ data:
     web_url = "https://gitea.adhar.localtest.me:8443"
     # A repository may tune PR-Agent with this file on its default branch.
     repo_setting = ".pr_agent.toml"
-    # Opened or reopened: describe it, review it, suggest improvements.
+    # Opened or reopened: describe it, review it, suggest improvements. From
+    # 0.51.0 `/improve` is an alias of the reviewer (command_registry), and
+    # get_pr_commands() de-duplicates it, so this runs /describe + /review.
     pr_commands = ["/describe", "/review", "/improve"]
     # New commits on an open PR: refresh the description and the review. Both
     # comments are persistent, so they are edited in place, not re-posted.

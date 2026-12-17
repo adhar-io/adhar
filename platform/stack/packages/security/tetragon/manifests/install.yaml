@@ -10,8 +10,8 @@ metadata:
   labels:
     app.kubernetes.io/name: "tetragon-operator"
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: operator
@@ -25,8 +25,8 @@ metadata:
   labels:
     app.kubernetes.io/name: tetragon
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: agent
@@ -40,8 +40,8 @@ metadata:
   labels:
     app.kubernetes.io/name: "tetragon-operator"
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: operator
@@ -65,8 +65,8 @@ metadata:
   labels:
     app.kubernetes.io/name: tetragon
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: agent
@@ -78,7 +78,8 @@ data:
   enable-process-ns: "true"
   enable-ancestors: ""
   process-cache-size: "65536"
-  export-filename: /var/run/cilium/tetragon/tetragon.log
+  deleted-pod-cache-size: "1024"
+  export-filename: "/var/log/tetragon/tetragon.log"
   export-file-perm: "600"
   export-file-max-size-mb: "10"
   export-file-max-backups: "5"
@@ -94,12 +95,11 @@ data:
     
   export-rate-limit: "-1"
   enable-k8s-api: "true"
-  metrics-server: :2112
-  metrics-label-filter: namespace,workload,pod,binary
-  server-address: unix:///var/run/tetragon/tetragon.sock
-  health-server-address: :6789
+  metrics-server: ":2112"
+  metrics-label-filter: "namespace,workload,pod,binary"
+  server-address: "unix:///var/run/tetragon/tetragon.sock"
+  health-server-address: ":6789"
   health-server-interval: "10"
-  gops-address: localhost:8118
   enable-policy-filter: "true"
   enable-pod-info: "false"
   enable-tracing-policy-crd: "true"
@@ -120,8 +120,8 @@ metadata:
   labels:
     app.kubernetes.io/name: tetragon
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: agent
@@ -166,8 +166,8 @@ metadata:
   labels:
     app.kubernetes.io/name: "tetragon-operator"
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: operator
@@ -220,8 +220,8 @@ metadata:
   labels:
     app.kubernetes.io/name: tetragon
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: agent
@@ -242,8 +242,8 @@ metadata:
   labels:
     app.kubernetes.io/name: "tetragon-operator"
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: operator
@@ -265,8 +265,8 @@ metadata:
   labels:
     app.kubernetes.io/name: tetragon
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: agent
@@ -281,8 +281,8 @@ metadata:
   labels:
     app.kubernetes.io/name: tetragon
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: agent
@@ -304,8 +304,8 @@ metadata:
   labels:
     app.kubernetes.io/name: "tetragon-operator"
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: operator
@@ -327,8 +327,8 @@ metadata:
   labels:
     app.kubernetes.io/name: tetragon
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: agent
@@ -343,8 +343,8 @@ spec:
   selector:
     app.kubernetes.io/name: tetragon
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: agent
@@ -357,8 +357,8 @@ metadata:
   labels:
     app.kubernetes.io/name: tetragon
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: agent
@@ -372,23 +372,38 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/configmap: 5717ebafd2ee885c335019f5a30a99cee944647fa7bd062477475a1da5a5c037
+        checksum/configmap: 6f223442b67befff3a3d6e77330de62905d5a83c4fbb88aa6076620f7a14f744
       labels:
         app.kubernetes.io/name: tetragon
         app.kubernetes.io/instance: tetragon
-        helm.sh/chart: tetragon-1.7.1
-        app.kubernetes.io/version: "1.7.1"
+        helm.sh/chart: tetragon-1.8.0
+        app.kubernetes.io/version: "1.8.0"
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: tetragon
         app.kubernetes.io/component: agent
     spec:
       serviceAccountName: tetragon
       initContainers:
+      - name: mount-bpf-fs
+        image: "quay.io/cilium/tetragon:v1.8.0"
+        imagePullPolicy: "IfNotPresent"
+        terminationMessagePolicy: FallbackToLogsOnError
+        command:
+          - /bin/sh
+          - -c
+        args:
+          - 'grep -q " /sys/fs/bpf bpf " /proc/mounts || mount -t bpf bpf /sys/fs/bpf'
+        securityContext:
+          privileged: true
+        volumeMounts:
+          - mountPath: /sys/fs/bpf
+            mountPropagation: Bidirectional
+            name: bpf-maps
       
       containers:
       - name: export-stdout
         image: "quay.io/cilium/hubble-export-stdout:v1.1.1"
-        imagePullPolicy: IfNotPresent
+        imagePullPolicy: "IfNotPresent"
         terminationMessagePolicy: FallbackToLogsOnError
         securityContext:
           {}
@@ -397,19 +412,28 @@ spec:
         command:
           - hubble-export-stdout  
         args:
-          - /var/run/cilium/tetragon/tetragon.log
+          - "/var/log/tetragon/tetragon.log"
         volumeMounts:
           - name: export-logs
-            mountPath: /var/run/cilium/tetragon
+            mountPath: "/var/log/tetragon"
+      
       - name: tetragon
-        resources:
-          requests:
-            cpu: 20m
-            memory: 224Mi
         securityContext:
-          privileged: true
-        image: "quay.io/cilium/tetragon:v1.7.1"
-        imagePullPolicy: IfNotPresent
+          allowPrivilegeEscalation: false
+          appArmorProfile:
+            type: Unconfined
+          capabilities:
+            add:
+            - SYS_ADMIN
+            - SYS_PTRACE
+            - SYS_RESOURCE
+            - DAC_OVERRIDE
+            - SYSLOG
+            drop:
+            - ALL
+          privileged: false
+        image: "quay.io/cilium/tetragon:v1.8.0"
+        imagePullPolicy: "IfNotPresent"
         terminationMessagePolicy: FallbackToLogsOnError
         args:
           - --config-dir=/etc/tetragon/tetragon.conf.d/
@@ -418,13 +442,13 @@ spec:
             name: tetragon-config
             readOnly: true
           - mountPath: /sys/fs/bpf
-            mountPropagation: Bidirectional
+            mountPropagation: HostToContainer
             name: bpf-maps
           - mountPath: "/var/run/cilium"
             name: cilium-run
           - mountPath: "/var/run/tetragon"
             name: tetragon-run
-          - mountPath: /var/run/cilium/tetragon
+          - mountPath: "/var/log/tetragon"
             name: export-logs
           - mountPath: "/procRoot"
             name: host-proc
@@ -434,16 +458,27 @@ spec:
             valueFrom:
               fieldRef:
                   fieldPath: spec.nodeName
+          
+        resources:
+          requests:
+            cpu: 20m
+            memory: 224Mi
         livenessProbe:
            timeoutSeconds: 60
            grpc:
             port: 6789
             service: "liveness"
+        startupProbe:
+           timeoutSeconds: 60
+           grpc:
+            port: 6789
+            service: "startup"
       
       tolerations:
         - operator: Exists
       hostNetwork: true
-      dnsPolicy: Default
+      hostUsers: true
+      dnsPolicy: "Default"
       terminationGracePeriodSeconds: 1
       volumes:
       - name: cilium-run
@@ -456,7 +491,7 @@ spec:
           type: DirectoryOrCreate
       - name: export-logs
         hostPath:
-          path: /var/run/cilium/tetragon
+          path: "/var/log/tetragon"
           type: DirectoryOrCreate
       - name: tetragon-config
         configMap:
@@ -467,7 +502,7 @@ spec:
           type: DirectoryOrCreate
       - name: host-proc
         hostPath:
-          path: /proc
+          path: "/proc"
           type: Directory
 ---
 # Source: tetragon/templates/operator_deployment.yaml
@@ -477,8 +512,8 @@ metadata:
   labels:
     app.kubernetes.io/name: "tetragon-operator"
     app.kubernetes.io/instance: tetragon
-    helm.sh/chart: tetragon-1.7.1
-    app.kubernetes.io/version: "1.7.1"
+    helm.sh/chart: tetragon-1.8.0
+    app.kubernetes.io/version: "1.8.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: tetragon
     app.kubernetes.io/component: operator
@@ -495,8 +530,8 @@ spec:
       labels:
         app.kubernetes.io/name: "tetragon-operator"
         app.kubernetes.io/instance: tetragon
-        helm.sh/chart: tetragon-1.7.1
-        app.kubernetes.io/version: "1.7.1"
+        helm.sh/chart: tetragon-1.8.0
+        app.kubernetes.io/version: "1.8.0"
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/part-of: tetragon
         app.kubernetes.io/component: operator
@@ -508,9 +543,9 @@ spec:
         args:
           - serve
           - --config-dir=/etc/tetragon/operator.conf.d/
-          - --metrics-bind-address=:2113
-        image: "quay.io/cilium/tetragon-operator:v1.7.1"
-        imagePullPolicy: IfNotPresent
+          - "--metrics-bind-address=:2113"
+        image: "quay.io/cilium/tetragon-operator:v1.8.0"
+        imagePullPolicy: "IfNotPresent"
         volumeMounts:
           - mountPath: /etc/tetragon/operator.conf.d/
             name: tetragon-operator-config
@@ -558,6 +593,7 @@ spec:
               topologyKey: kubernetes.io/hostname
             weight: 100
       serviceAccountName: tetragon-operator-service-account
+      hostUsers: true
       terminationGracePeriodSeconds: 10
       volumes:
         - name: tetragon-operator-config

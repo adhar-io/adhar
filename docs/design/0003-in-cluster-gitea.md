@@ -38,11 +38,11 @@ func (r *AdharPlatformReconciler) ReconcileGitea(ctx, req, resource) (ctrl.Resul
 
 ## 3. Embedded install manifest (`resources/gitea/install.yaml`)
 
-The single-node `install.yaml` (~1500 lines) is a rendered Gitea Helm chart (`gitea-12.7.0`, app `1.27.3` through `image.tag` — the chart's own appVersion is `1.27.0`) plus its bundled datastores, all pinned into `adhar-system`. It is a Go template: `{{ .Host }}`, `{{ .PortSuffix }}` and `{{ .Port }}` are rendered from the platform spec at apply time, so no host is hard-coded:
+The single-node `install.yaml` (~1500 lines) is a rendered Gitea Helm chart (`gitea-12.7.0`, app `28.4.0` through `image.tag` — the chart's own appVersion is `1.27.0`) plus its bundled datastores, all pinned into `adhar-system`. It is a Go template: `{{ .Host }}`, `{{ .PortSuffix }}` and `{{ .Port }}` are rendered from the platform spec at apply time, so no host is hard-coded:
 
 | Object | Kind | Notes |
 |---|---|---|
-| `gitea` | Deployment | `replicas: 1`, image `docker.gitea.com/gitea:1.27.3-rootless`; init containers + main container mount `/data` from PVC `gitea-shared-storage`; CPU limit `2` (receiving the seeding push at the chart's 200m was CFS-throttled) |
+| `gitea` | Deployment | `replicas: 1`, image `docker.gitea.com/gitea:28.4.0-rootless`; init containers + main container mount `/data` from PVC `gitea-shared-storage`; CPU limit `2` (receiving the seeding push at the chart's 200m was CFS-throttled) |
 | `gitea-shared-storage` | PersistentVolumeClaim | `10Gi`, `ReadWriteOnce` (repositories, LFS, avatars) |
 | `gitea-postgresql` | StatefulSet | bundled `bitnami/postgresql`, `5Gi` PVC — Gitea's metadata DB (single-node) |
 | `gitea-valkey-primary` | StatefulSet | bundled `valkey` (`8Gi` PVC) — session + queue backend (redis protocol) |

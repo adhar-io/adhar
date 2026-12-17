@@ -68,7 +68,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: setup
-          image: docker.io/curlimages/curl:8.11.1
+          image: docker.io/curlimages/curl:8.24.0
           env:
             - name: AIRBYTE_URL
               value: http://airbyte-airbyte-server-svc.adhar-system.svc.cluster.local:8001

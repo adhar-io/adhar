@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: cosign
 category: security
-version: "0.10.7"
+version: "0.10.8"
 description: Sigstore policy-controller verifying cosign image signatures at admission against ClusterImagePolicies.
 maintainer:
   name: Adhar Platform Team

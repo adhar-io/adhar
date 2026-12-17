@@ -6,8 +6,12 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   labels: 
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: victoria-metrics
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: victoria-metrics-single-0.39.0
+    app.kubernetes.io/name: victoria-metrics-single
+    app.kubernetes.io/version: v1.158.0
+    helm.sh/chart: victoria-metrics-single-0.53.0
   name: victoria-metrics-victoria-metrics-single-server
   namespace: adhar-system
 ---
@@ -21,8 +25,8 @@ metadata:
     app.kubernetes.io/instance: victoria-metrics
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: victoria-metrics-single
-    app.kubernetes.io/version: v1.144.0
-    helm.sh/chart: victoria-metrics-single-0.39.0
+    app.kubernetes.io/version: v1.158.0
+    helm.sh/chart: victoria-metrics-single-0.53.0
   name: victoria-metrics-victoria-metrics-single-server
 spec:
   type: ClusterIP
@@ -48,8 +52,8 @@ metadata:
     app.kubernetes.io/instance: victoria-metrics
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: victoria-metrics-single
-    app.kubernetes.io/version: v1.144.0
-    helm.sh/chart: victoria-metrics-single-0.39.0
+    app.kubernetes.io/version: v1.158.0
+    helm.sh/chart: victoria-metrics-single-0.53.0
 spec:
   podManagementPolicy: OrderedReady
   updateStrategy: {}
@@ -77,7 +81,7 @@ spec:
         - name: vmsingle
           securityContext: 
             {}
-          image: victoriametrics/victoria-metrics:v1.144.0
+          image: victoriametrics/victoria-metrics:v1.158.0
           imagePullPolicy: IfNotPresent
           args: 
             - --envflag.enable
@@ -109,8 +113,10 @@ spec:
             - name: server-volume
               mountPath: /storage
             
+            
       terminationGracePeriodSeconds: 60
       volumes:
+        
         
   volumeClaimTemplates:
     - apiVersion: v1

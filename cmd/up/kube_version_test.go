@@ -59,8 +59,8 @@ func TestApplyKubeVersionOverride(t *testing.T) {
 		}
 	})
 
-	t.Run("platform default is the 1.37 series", func(t *testing.T) {
-		if got := globals.DefaultKubernetesVersion; got != "v1.37.0" {
+	t.Run("platform default is the 1.38 series", func(t *testing.T) {
+		if got := globals.DefaultKubernetesVersion; got != "v1.38.0" {
 			t.Fatalf("platform default moved to %q; update the docs and the kubeadm minor guard with it", got)
 		}
 	})

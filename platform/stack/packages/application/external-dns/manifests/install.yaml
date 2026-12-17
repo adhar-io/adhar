@@ -8,10 +8,10 @@ metadata:
   name: external-dns
   namespace: adhar-system
   labels:
-    helm.sh/chart: external-dns-1.21.1
+    helm.sh/chart: external-dns-1.24.0
     app.kubernetes.io/name: external-dns
     app.kubernetes.io/instance: external-dns
-    app.kubernetes.io/version: "0.21.0"
+    app.kubernetes.io/version: "0.24.0"
     app.kubernetes.io/managed-by: Helm
 automountServiceAccountToken: true
 ---
@@ -21,10 +21,10 @@ kind: ClusterRole
 metadata:
   name: external-dns
   labels:
-    helm.sh/chart: external-dns-1.21.1
+    helm.sh/chart: external-dns-1.24.0
     app.kubernetes.io/name: external-dns
     app.kubernetes.io/instance: external-dns
-    app.kubernetes.io/version: "0.21.0"
+    app.kubernetes.io/version: "0.24.0"
     app.kubernetes.io/managed-by: Helm
 rules:
   - apiGroups: [""]
@@ -58,10 +58,10 @@ kind: ClusterRoleBinding
 metadata:
   name: external-dns-viewer
   labels:
-    helm.sh/chart: external-dns-1.21.1
+    helm.sh/chart: external-dns-1.24.0
     app.kubernetes.io/name: external-dns
     app.kubernetes.io/instance: external-dns
-    app.kubernetes.io/version: "0.21.0"
+    app.kubernetes.io/version: "0.24.0"
     app.kubernetes.io/managed-by: Helm
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -79,10 +79,10 @@ metadata:
   name: external-dns
   namespace: adhar-system
   labels:
-    helm.sh/chart: external-dns-1.21.1
+    helm.sh/chart: external-dns-1.24.0
     app.kubernetes.io/name: external-dns
     app.kubernetes.io/instance: external-dns
-    app.kubernetes.io/version: "0.21.0"
+    app.kubernetes.io/version: "0.24.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP

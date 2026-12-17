@@ -31,12 +31,29 @@ spec:
         - name: deps
           # The official image ships without the Postgres driver and S3 client;
           # install into a shared volume rather than maintaining a fork.
-          image: ghcr.io/mlflow/mlflow:v3.8.1
+          image: ghcr.io/mlflow/mlflow:v3.18.1
           command: ["sh", "-c", "pip install --no-cache-dir --target /deps psycopg2-binary boto3 >/dev/null && echo deps ready"]
+          volumeMounts: [{name: deps, mountPath: /deps}]
+        - name: db-upgrade
+          # `mlflow server` refuses a backend store whose schema is older than
+          # the release ("Detected out-of-date database schema … run `mlflow db
+          # upgrade`") instead of migrating it, so a version bump of this image
+          # would otherwise crash-loop the server on its existing database. The
+          # upgrade is a forward-only Alembic migration (a no-op on a fresh or
+          # current database); there is no downgrade, which is what the barman
+          # backups of mlflow-db are for.
+          image: ghcr.io/mlflow/mlflow:v3.18.1
+          command: ["sh", "-c", "mlflow db upgrade \"postgresql://${DB_USER}:${DB_PASSWORD}@mlflow-db-rw.adhar-system.svc.cluster.local:5432/mlflow\""]
+          env:
+            - {name: PYTHONPATH, value: /deps}
+            - name: DB_USER
+              valueFrom: {secretKeyRef: {name: mlflow-db-credentials, key: username}}
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: mlflow-db-credentials, key: password}}
           volumeMounts: [{name: deps, mountPath: /deps}]
       containers:
         - name: mlflow
-          image: ghcr.io/mlflow/mlflow:v3.8.1
+          image: ghcr.io/mlflow/mlflow:v3.18.1
           # Registering a model version makes the SERVER resolve the logged
           # model's `models:/` URI through a client of itself and stage the
           # download under its working directory (`./mlruns`); with the image's

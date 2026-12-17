@@ -5,7 +5,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: mariadb-operator
 category: data
-version: "26.10.1"
+version: "26.10.2"
 description: MariaDB operator and the platform's shared MariaDB instance — the MySQL-protocol database, with databases, users, grants and backups as CRDs.
 maintainer:
   name: Adhar Platform Team

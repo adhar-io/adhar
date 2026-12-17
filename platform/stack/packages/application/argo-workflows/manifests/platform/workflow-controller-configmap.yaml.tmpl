@@ -6,8 +6,8 @@
 # own host by the stack staging step like every other package.
 #
 # The controller parses this with yaml.UnmarshalStrict (config/controller.go): a
-# key v4.1.6's Config does not define stops it from loading its configuration at
-# all. Every key below was read against v4.1.6 config/config.go, and
+# key v4.1.7's Config does not define stops it from loading its configuration at
+# all. Every key below was read against v4.1.7 config/config.go, and
 # TestArgoWorkflowDefaultsBoundEveryRun pins the ones that bound a run.
 #
 # There is deliberately NO controller-wide `artifactRepository` (D-12): a team
@@ -212,7 +212,7 @@ data:
   #                       (W5, namespace delegation) teams and organisation
   #                       admins, whose own accounts live in their namespaces.
   #   rootCA              the platform's self-signed edge certificate, when it has
-  #                       one. v4.1.6 APPENDS this to the system roots
+  #                       one. v4.1.7 APPENDS this to the system roots
   #                       (server/auth/sso/clients.go), so it does not stop a
   #                       publicly trusted Keycloak from verifying, and it keeps
   #                       sign-in working while an ACME certificate is still being

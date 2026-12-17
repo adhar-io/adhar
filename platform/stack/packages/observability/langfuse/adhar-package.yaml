@@ -5,8 +5,8 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: langfuse
 category: observability
-version: "2.3.2"
-appVersion: "4.88.0"
+version: "2.4.1"
+appVersion: "4.98.0"
 description: Langfuse LLM tracing, prompts and evaluation for the platform's AI traffic, on the platform's stores plus its own ClickHouse.
 maintainer:
   name: Adhar Platform Team

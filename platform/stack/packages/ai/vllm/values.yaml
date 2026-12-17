@@ -74,7 +74,7 @@ cpu:
   # manifest list covering linux/amd64 (1.84 GB) and linux/arm64 (0.88 GB), so
   # the same tag works on Apple-silicon Kind and on x86 cloud nodes.
   # Pinned — never :latest (ADR-0019, disallow-latest-tag).
-  image: vllm/vllm-openai-cpu:v0.29.0
+  image: vllm/vllm-openai-cpu:v0.35.0
   # ~1.0 GB of bf16 weights (988 MB model.safetensors). Small enough to
   # download and hold in RAM on one Kind node, capable enough that
   # /v1/chat/completions returns coherent text. It is a DEVELOPMENT model —
@@ -123,7 +123,7 @@ gpu:
   # manifests/gpu/install.yaml
   #
   # The official CUDA build, ~10 GB. Same pin discipline.
-  image: vllm/vllm-openai:v0.29.0
+  image: vllm/vllm-openai:v0.35.0
   # UNGATED and Apache-2.0 on the HuggingFace hub, 15.2 GB of bf16 weights in
   # four shards — so the default GPU profile needs no HF token and no
   # click-through licence. Llama-3.1-8B-Instruct and Mistral-7B-Instruct-v0.3
@@ -233,7 +233,7 @@ observability:
   metricsPort: 8000
   scrapeInterval: 30s
   # Grafana folder "Platform", uid adhar-vllm. Every query uses a metric
-  # verified present in v0.29.0; the V0 names (vllm:gpu_cache_usage_perc,
+  # verified present in v0.35.0; the V0 names (vllm:gpu_cache_usage_perc,
   # vllm:cpu_cache_usage_perc, vllm:num_requests_swapped,
   # vllm:avg_generation_throughput_toks_per_s) were REMOVED in the V1 engine and
   # appear nowhere. No GPU-utilisation panel: that needs the NVIDIA DCGM

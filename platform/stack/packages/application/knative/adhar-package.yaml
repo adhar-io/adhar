@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: knative
 category: application
-version: "v1.23.1"
+version: "v1.24.2"
 description: Knative Operator plus Knative Serving (Kourier, ClusterIP behind the platform Gateway) and Eventing — the runtime behind the Function API.
 maintainer:
   name: Adhar Platform Team

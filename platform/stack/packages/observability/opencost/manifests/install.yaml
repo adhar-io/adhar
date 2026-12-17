@@ -8,10 +8,10 @@ metadata:
   name: opencost
   namespace: adhar-system
   labels:
-    helm.sh/chart: opencost-2.5.30
+    helm.sh/chart: opencost-2.5.36
     app.kubernetes.io/name: opencost
     app.kubernetes.io/instance: opencost
-    app.kubernetes.io/version: "1.121.1"
+    app.kubernetes.io/version: "1.121.5"
     app.kubernetes.io/part-of: opencost
     app.kubernetes.io/managed-by: Helm
 automountServiceAccountToken: true
@@ -109,10 +109,10 @@ kind: ClusterRole
 metadata:
   name: opencost
   labels:
-    helm.sh/chart: opencost-2.5.30
+    helm.sh/chart: opencost-2.5.36
     app.kubernetes.io/name: opencost
     app.kubernetes.io/instance: opencost
-    app.kubernetes.io/version: "1.121.1"
+    app.kubernetes.io/version: "1.121.5"
     app.kubernetes.io/part-of: opencost
     app.kubernetes.io/managed-by: Helm
 rules:
@@ -194,10 +194,10 @@ kind: ClusterRoleBinding
 metadata:
   name: opencost
   labels:
-    helm.sh/chart: opencost-2.5.30
+    helm.sh/chart: opencost-2.5.36
     app.kubernetes.io/name: opencost
     app.kubernetes.io/instance: opencost
-    app.kubernetes.io/version: "1.121.1"
+    app.kubernetes.io/version: "1.121.5"
     app.kubernetes.io/part-of: opencost
     app.kubernetes.io/managed-by: Helm
 roleRef:
@@ -216,10 +216,10 @@ metadata:
   name: opencost
   namespace: adhar-system
   labels:
-    helm.sh/chart: opencost-2.5.30
+    helm.sh/chart: opencost-2.5.36
     app.kubernetes.io/name: opencost
     app.kubernetes.io/instance: opencost
-    app.kubernetes.io/version: "1.121.1"
+    app.kubernetes.io/version: "1.121.5"
     app.kubernetes.io/part-of: opencost
     app.kubernetes.io/managed-by: Helm
 spec:
@@ -245,10 +245,10 @@ metadata:
   name: opencost
   namespace: adhar-system
   labels:
-    helm.sh/chart: opencost-2.5.30
+    helm.sh/chart: opencost-2.5.36
     app.kubernetes.io/name: opencost
     app.kubernetes.io/instance: opencost
-    app.kubernetes.io/version: "1.121.1"
+    app.kubernetes.io/version: "1.121.5"
     app.kubernetes.io/part-of: opencost
     app.kubernetes.io/managed-by: Helm
   annotations:
@@ -275,7 +275,7 @@ spec:
       initContainers:
       containers:
         - name: opencost
-          image: ghcr.io/opencost/opencost:1.121.1@sha256:50052694785db32174332670920faf7b7f55d32a91ba3caec1e9207a58338ff5
+          image: ghcr.io/opencost/opencost:1.121.5@sha256:29e7becb7b04b935d85031c7fb43bb3731b53899b3f05353c83c5850619ade3e
           imagePullPolicy: IfNotPresent
           args:
           ports:
@@ -352,7 +352,7 @@ spec:
             - name: MCP_HTTP_PORT
               value: "8081"
         - name: opencost-ui
-          image: ghcr.io/opencost/opencost-ui:1.121.1@sha256:a2eaa7f585f418deba878e81cf571bdcb7ead07becf18a158138e2a39d28dc5c
+          image: ghcr.io/opencost/opencost-ui:1.121.5@sha256:ead6e6dc09c84b34aeb850dfeef84dca9410c9d85fe980d2359a66a14ccde809
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 9090
@@ -388,6 +388,7 @@ spec:
             - name: opencost-ui-nginx-config-volume
               mountPath: /etc/nginx/conf.d/default.nginx.conf
               subPath: default.nginx.conf
+              readOnly: true
       volumes:
         - name: opencost-ui-nginx-config-volume
           configMap:

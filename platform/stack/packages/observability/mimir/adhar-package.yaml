@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: mimir
 category: observability
-version: "6.2.0"
+version: "6.2.3"
 description: Grafana Mimir long-term metrics storage (RustFS-backed), the remote-write endpoint for spoke clusters, and the ruler that evaluates alerts on series only Mimir holds (the OTLP batch meters).
 maintainer:
   name: Adhar Platform Team

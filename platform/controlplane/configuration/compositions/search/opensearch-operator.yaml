@@ -53,7 +53,7 @@ spec:
             {{- $name := $xr.metadata.name -}}
             {{- $ns := $xr.metadata.namespace -}}
             {{- $p := dig "spec" "parameters" dict $xr -}}
-            {{- $version := dig "version" "3.8.0" $p -}}
+            {{- $version := dig "version" "3.10.1" $p -}}
             {{- $nodes := int (dig "nodes" 1 $p) -}}
             {{- $disk := dig "storageSize" "20Gi" $p -}}
             {{- $sc := dig "storageClass" "" $p -}}

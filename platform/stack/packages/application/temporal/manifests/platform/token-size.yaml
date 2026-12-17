@@ -148,7 +148,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           containers:
             - name: check
-              image: docker.io/alpine/k8s:1.31.0
+              image: docker.io/alpine/k8s:1.37.4
               command: [bash, /scripts/check.sh]
               env:
                 - {name: HOME, value: /tmp}

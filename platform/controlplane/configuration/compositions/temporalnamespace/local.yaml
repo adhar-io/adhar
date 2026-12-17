@@ -305,7 +305,7 @@ spec:
                           seccompProfile: { type: RuntimeDefault }
                         containers:
                           - name: provision
-                            image: temporalio/admin-tools:1.32.2
+                            image: temporalio/admin-tools:1.32.3
                             securityContext:
                               allowPrivilegeEscalation: false
                               readOnlyRootFilesystem: true
@@ -1015,7 +1015,7 @@ spec:
                         securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
                         containers:
                           - name: drain-check
-                            image: temporalio/admin-tools:1.32.2
+                            image: temporalio/admin-tools:1.32.3
                             securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
                             env:
                               - { name: DEPLOYMENT_NAME, value: {{ $deploymentName | quote }} }
@@ -1171,7 +1171,7 @@ spec:
                         securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
                         containers:
                           - name: drain-check
-                            image: temporalio/admin-tools:1.32.2
+                            image: temporalio/admin-tools:1.32.3
                             securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
                             env:
                               - { name: NS, value: {{ $ns | quote }} }

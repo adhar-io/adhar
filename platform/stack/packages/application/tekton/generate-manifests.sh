@@ -4,9 +4,23 @@ set -e
 # Tekton ships release manifests (no official Helm chart). Pinned versions.
 #
 # The three move TOGETHER: each Dashboard release names the Pipelines and
-# Triggers lines it supports (v0.74.0 LTS: Pipelines v1.18.x LTS, Triggers
-# v0.37.x), so Triggers stays on v0.37.x until a Dashboard release lists a
-# newer line.
+# Triggers lines it supports (v0.75.0: Pipelines v1.18.x LTS and v1.19.x,
+# Triggers v0.38.x LTS), so Triggers stays on v0.38.x until a Dashboard release
+# lists a newer line.
+#
+# v1.18.0/v0.37.3/v0.74.0 -> v1.19.0/v0.38.1/v0.75.0 (2026-12-17), read from
+# the release notes and an object-by-object diff of this output:
+#   * Triggers v0.38.0: the EventListener sink refuses a body over
+#     `-el-max-body-size` (default 3 MiB, now in the controller's args) with
+#     413. A Gitea push payload is far below it; nothing here overrides it.
+#   * Triggers v0.38.0: tekton-triggers-aggregate-edit no longer grants
+#     ClusterInterceptors/ClusterTriggerBindings. app-ci's EventListener reads
+#     them through tekton-triggers-eventlistener-clusterroles, not edit.
+#   * Triggers v0.38.0 adds the ScheduledTemplate CRD (schemaless, like every
+#     triggers.tekton.dev CRD still is).
+#   * Pipelines v1.19.0: pathless OTLP http/protobuf endpoints now target "/".
+#     Metrics here stay on `metrics-protocol: prometheus` and tracing is off,
+#     so nothing changes; no metric was renamed. feature-flags is unchanged.
 #
 # After any bump run the guards that read this output:
 #   go test ./platform/controllers/adharplatform/ -run 'Tekton|AffinityRelocator|IgnoreDifferences'
@@ -14,9 +28,9 @@ set -e
 # since Pipelines v0.70.0 the CRDs carry structural schemas, the apiserver
 # validates and prunes against them, and Argo CD's server-side apply REJECTS a
 # manifest carrying a field the schema does not declare.
-PIPELINE_VERSION="v1.18.0"
-TRIGGERS_VERSION="v0.37.3"
-DASHBOARD_VERSION="v0.74.0"
+PIPELINE_VERSION="v1.19.0"
+TRIGGERS_VERSION="v0.38.1"
+DASHBOARD_VERSION="v0.75.0"
 
 # Releases moved off storage.googleapis.com/tekton-releases (which stops at
 # Pipelines v1.4 / Triggers v0.33) to infra.tekton.dev, which serves every
@@ -193,7 +207,7 @@ PYEOF
 # handshake through an informer), and a replica that loses the race to fill an
 # empty Secret gets a conflict on its resourceVersion-guarded Update instead of
 # writing a second CA (triggers v0.37.3 pkg/interceptors/server/server.go
-# createCerts). PREFERRED, not required: on single-node Kind a required rule
+# createCerts; byte-identical in v0.38.1). PREFERRED, not required: on single-node Kind a required rule
 # would leave a second pod Pending. The step stops if the Deployment is not
 # there to patch.
 python3 - ${INSTALL_YAML} <<'PYEOF'

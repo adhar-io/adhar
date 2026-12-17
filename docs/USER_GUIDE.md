@@ -1018,7 +1018,7 @@ With no config file `adhar up` creates a **local Kind** platform and runs the co
 | `--recreate` | **Destructive.** Delete the existing Kind cluster first |
 | `--port <n>` | HTTPS host port (default `8443`); HTTP derives as `n − 363` |
 | `--host <name>` | Platform host name (default `adhar.localtest.me`) |
-| `--kube-version <v>` | Kubernetes version for **any** provider (default `v1.37.0`) |
+| `--kube-version <v>` | Kubernetes version for **any** provider (default `v1.38.0`) |
 | `--ha` | Render foundation components in HA mode (replicas, PDBs, HA redis, CNPG for Gitea) |
 | `--in-cluster` | Also install the `adhar-controller-manager` Deployment (always done in production mode) |
 | `-d, --dry-run` | Preview without applying |
@@ -1030,7 +1030,7 @@ With no config file `adhar up` creates a **local Kind** platform and runs the co
 | `-p, --package <path>` | Custom package locations; a platform stack directory here replaces the stack built into `adhar` |
 | `-w, --watch` | Keep running and continuously sync directories (default on) |
 
-**Kubernetes version precedence**, highest first: an explicitly typed `--kube-version` → the environment's `kubeVersion` / `version` in `clusterConfig` → the platform default `v1.37.0`. A worker added later by `adhar cluster scale` or the autoscaler takes its version from the **running control plane**, so a scaled cluster cannot skew.
+**Kubernetes version precedence**, highest first: an explicitly typed `--kube-version` → the environment's `kubeVersion` / `version` in `clusterConfig` → the platform default `v1.38.0`. When a provider cannot run the requested version yet, `adhar up` refuses before it builds anything and names the version that does work: Kind when `kindest/node:<version>` is not published (pass `--kube-version` with the newest published image, e.g. `v1.37.0`), and a managed service (EKS, AKS, GKE, DOKS) when it does not offer that minor (pin `kubeVersion` to the newest minor it offers, or use `clusterMode: compute`, which installs any released minor with kubeadm). A worker added later by `adhar cluster scale` or the autoscaler takes its version from the **running control plane**, so a scaled cluster cannot skew.
 
 ### What a healthy bootstrap looks like
 

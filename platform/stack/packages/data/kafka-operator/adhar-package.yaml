@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: kafka-operator
 category: data
-version: "1.2.0"
+version: "1.4.0"
 description: Strimzi Kafka operator — the platform's KRaft Kafka clusters, topics and users declared as custom resources.
 maintainer:
   name: Adhar Platform Team

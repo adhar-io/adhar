@@ -45,8 +45,8 @@ data:
   N8N_EDITOR_BASE_URL: "https://n8n.adhar.localtest.me:8443/"
   N8N_HOST: "n8n.adhar.localtest.me"
   N8N_PATH: "/"
-  N8N_PROTOCOL: "https"
   N8N_PORT: "5678"
+  N8N_PROTOCOL: "https"
   WEBHOOK_URL: "https://n8n.adhar.localtest.me:8443/"
 ---
 # Source: n8n/templates/service.yaml
@@ -97,7 +97,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: d2807b924a751894d374a4432006917597a7dc29875b8bd092f441247bba989c
+        checksum/config: c3afe16ceda9a14b4e3a9726c954368b1d7634f1681178644cd92dc34cc5b3ea
       labels:
         app.kubernetes.io/name: n8n
         app.kubernetes.io/instance: n8n
@@ -113,7 +113,7 @@ spec:
         - name: n8n
           securityContext:
             {}
-          image: "n8nio/n8n:2.36.8"
+          image: "n8nio/n8n:2.50.14"
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:

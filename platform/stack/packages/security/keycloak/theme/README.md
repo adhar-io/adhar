@@ -292,7 +292,7 @@ Workflow:
 - The base login theme in Keycloak 24–26 is **keycloak.v2** (PatternFly v5). We
   inherit it via `parent=keycloak.v2` and its `styles=css/styles.css` bundle. If a
   future patch renames that bundle, update the first entry in `theme.properties`.
-- `install.yaml.tmpl` pins **Keycloak 26.8.2** (an earlier revision of this note
+- `install.yaml.tmpl` pins **Keycloak 26.8.3** (an earlier revision of this note
   claimed 22.0.3, which stopped being true). That is PatternFly v5, so the
   `.pf-v5-c-*` selectors are the live ones; a few `.pf-c-*` (v4) selectors remain
   for graceful degradation only.

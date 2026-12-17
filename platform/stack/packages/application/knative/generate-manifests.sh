@@ -36,7 +36,7 @@ set -e
 #      *_PORT-shaped variables such as WEBHOOK_PORT from the environment.
 
 INSTALL_YAML="manifests/operator.yaml"
-OPERATOR_VERSION="v1.23.1"
+OPERATOR_VERSION="v1.24.2"
 
 echo "# KNATIVE OPERATOR INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/application/knative/generate-manifests.sh'" >>${INSTALL_YAML}

@@ -5,7 +5,7 @@ set -e
 # https://karmada-io.github.io/charts returns 404. The chart tarball ships with
 # every release, so the version here is the Karmada version.
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="1.19.0"
+CHART_VERSION="1.19.2"
 CHART_URL="https://github.com/karmada-io/karmada/releases/download/v${CHART_VERSION}/karmada-chart-v${CHART_VERSION}.tgz"
 
 echo "# KARMADA (multi-cluster control plane) INSTALL RESOURCES" >${INSTALL_YAML}

@@ -24,7 +24,7 @@ import (
 
 const (
 	langfuseDir       = "observability/langfuse/"
-	langfuseAppImage  = "4.88.0"
+	langfuseAppImage  = "4.98.0"
 	clickhouseImage   = "docker.io/clickhouse/clickhouse-server:26.8.36.3"
 	modelDashboard    = "observability/kube-prometheus/manifests/dashboard-ai-models.yaml"
 	modelFleetAlerts  = "observability/kube-prometheus/manifests/model-serving-alerts.yaml"

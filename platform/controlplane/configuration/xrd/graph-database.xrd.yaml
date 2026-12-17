@@ -64,7 +64,7 @@ spec:
                         second engine needs no second API.
                     version:
                       type: string
-                      default: "5.26.4"
+                      default: "5.26.35"
                       description: >-
                         Neo4j version, pinned to the 5.x LTS by default. A graph store is the last
                         thing that should follow a floating tag across a major version — an upgrade

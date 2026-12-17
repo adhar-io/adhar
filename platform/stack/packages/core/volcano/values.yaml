@@ -12,7 +12,7 @@ basic:
   # The chart's own default tag moved to a real version in 1.16, but pin it here
   # so a chart bump is a decision and never an accident. Every image in the
   # package is this one tag.
-  image_tag_version: "v1.16.0"
+  image_tag_version: "v1.16.1"
   # "Always" re-resolves the tag on every restart, against a registry the node may
   # not reach; the platform pins by tag and mirrors through the registry cache.
   image_pull_policy: "IfNotPresent"

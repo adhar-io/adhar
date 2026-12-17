@@ -57,7 +57,7 @@ spec:
       serviceAccountName: adhar-ai-bot-provision
       containers:
         - name: provision
-          image: docker.io/alpine/k8s:1.31.0
+          image: docker.io/alpine/k8s:1.37.4
           env:
             - name: GITEA_ADMIN_USER
               valueFrom:

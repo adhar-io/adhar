@@ -32,7 +32,7 @@ INSTALL_YAML="manifests/install.yaml"
 CLUSTER_YAML="manifests/cluster.yaml"
 
 OPERATOR_VERSION="3.0.14"   # app 3.0.0 — the first stable OpenSearch 3.x operator
-CLUSTER_VERSION="3.3.5"     # chart appVersion 3.4.0; values-cluster.yaml pins 3.8.0
+CLUSTER_VERSION="3.3.5"     # chart appVersion 3.4.0; values-cluster.yaml pins 3.10.1
 
 helm repo add opensearch-operator https://opensearch-project.github.io/opensearch-k8s-operator/ --force-update
 helm repo update opensearch-operator

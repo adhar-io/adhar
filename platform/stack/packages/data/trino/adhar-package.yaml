@@ -7,7 +7,7 @@ apiVersion: marketplace.adhar.io/v1alpha1
 kind: AdharPackage
 name: trino
 category: data
-version: "1.42.2"
+version: "1.45.0"
 description: Trino distributed SQL query engine over the lakehouse and the platform's databases.
 maintainer:
   name: Adhar Platform Team

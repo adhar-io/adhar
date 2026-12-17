@@ -1,7 +1,7 @@
 # Nexus Repository (Community Edition)
 
 The platform's repository for language packages (Maven, npm, PyPI). Harbor
-stays OCI-only. Image `sonatype/nexus3:3.79.1`, one replica, data on the
+stays OCI-only. Image `sonatype/nexus3:3.86.5`, one replica, data on the
 `nexus-data` PVC (`adhar-block`; see the comment in `manifests/install.yaml`
 for why it is not node-local). Routed at `https://nexus.<host>`.
 
@@ -65,7 +65,7 @@ working, the next run generates a new one, writes the Secret and restarts
 neither `admin` nor `adhar-automation` opens Nexus any more. To fix it:
 
 1. Reset `admin` to `admin123` with Sonatype's admin-password reset procedure
-   for the embedded H2 database. Nexus 3.79 uses H2, not OrientDB.
+   for the embedded H2 database. Nexus 3.86 uses H2, not OrientDB.
 2. Wait for the next CronJob run, or trigger one with
    `kubectl -n adhar-system create job --from=cronjob/nexus-reconcile nexus-reconcile-now`.
 

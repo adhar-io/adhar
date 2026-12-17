@@ -86,6 +86,9 @@
             },
             "type": "object"
           },
+          "aiToolchainOperatorEnabled": {
+            "type": "boolean"
+          },
           "apiServerAccessProfile": {
             "properties": {
               "authorizedIpRanges": {
@@ -94,6 +97,83 @@
                 },
                 "type": "array",
                 "x-kubernetes-list-type": "set"
+              },
+              "subnetId": {
+                "type": "string"
+              },
+              "subnetIdRef": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "subnetIdSelector": {
+                "properties": {
+                  "matchControllerRef": {
+                    "type": "boolean"
+                  },
+                  "matchLabels": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "virtualNetworkIntegrationEnabled": {
+                "type": "boolean"
               }
             },
             "type": "object"
@@ -186,6 +266,17 @@
           "azurePolicyEnabled": {
             "type": "boolean"
           },
+          "bootstrapProfile": {
+            "properties": {
+              "artifactSource": {
+                "type": "string"
+              },
+              "containerRegistryId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
           "confidentialComputing": {
             "properties": {
               "sgxQuoteHelperEnabled": {
@@ -197,6 +288,12 @@
           "costAnalysisEnabled": {
             "type": "boolean"
           },
+          "customCaTrustCertificatesBase64": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "defaultNodePool": {
             "properties": {
               "autoScalingEnabled": {
@@ -207,6 +304,9 @@
               },
               "fipsEnabled": {
                 "type": "boolean"
+              },
+              "gpuDriver": {
+                "type": "string"
               },
               "gpuInstance": {
                 "type": "string"
@@ -225,6 +325,9 @@
                     },
                     "type": "array",
                     "x-kubernetes-list-type": "set"
+                  },
+                  "containerLogMaxFiles": {
+                    "type": "number"
                   },
                   "containerLogMaxLine": {
                     "type": "number"
@@ -355,6 +458,9 @@
                       }
                     },
                     "type": "object"
+                  },
+                  "transparentHugePage": {
+                    "type": "string"
                   },
                   "transparentHugePageDefrag": {
                     "type": "string"
@@ -552,6 +658,9 @@
                   },
                   "nodeSoakDurationInMinutes": {
                     "type": "number"
+                  },
+                  "undrainableNodeBehavior": {
+                    "type": "string"
                   }
                 },
                 "type": "object"
@@ -1088,6 +1197,17 @@
           },
           "networkProfile": {
             "properties": {
+              "advancedNetworking": {
+                "properties": {
+                  "observabilityEnabled": {
+                    "type": "boolean"
+                  },
+                  "securityEnabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
               "dnsServiceIp": {
                 "type": "string"
               },
@@ -1186,6 +1306,17 @@
           },
           "nodeOsUpgradeChannel": {
             "type": "string"
+          },
+          "nodeProvisioningProfile": {
+            "properties": {
+              "defaultNodePools": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string"
+              }
+            },
+            "type": "object"
           },
           "nodeResourceGroup": {
             "type": "string"
@@ -1473,6 +1604,9 @@
           },
           "webAppRouting": {
             "properties": {
+              "defaultNginxController": {
+                "type": "string"
+              },
               "dnsZoneIds": {
                 "items": {
                   "type": "string"
@@ -1617,6 +1751,9 @@
             },
             "type": "object"
           },
+          "aiToolchainOperatorEnabled": {
+            "type": "boolean"
+          },
           "apiServerAccessProfile": {
             "properties": {
               "authorizedIpRanges": {
@@ -1625,6 +1762,83 @@
                 },
                 "type": "array",
                 "x-kubernetes-list-type": "set"
+              },
+              "subnetId": {
+                "type": "string"
+              },
+              "subnetIdRef": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "subnetIdSelector": {
+                "properties": {
+                  "matchControllerRef": {
+                    "type": "boolean"
+                  },
+                  "matchLabels": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "properties": {
+                      "resolution": {
+                        "default": "Required",
+                        "enum": [
+                          "Required",
+                          "Optional"
+                        ],
+                        "type": "string"
+                      },
+                      "resolve": {
+                        "enum": [
+                          "Always",
+                          "IfNotPresent"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "virtualNetworkIntegrationEnabled": {
+                "type": "boolean"
               }
             },
             "type": "object"
@@ -1717,6 +1931,17 @@
           "azurePolicyEnabled": {
             "type": "boolean"
           },
+          "bootstrapProfile": {
+            "properties": {
+              "artifactSource": {
+                "type": "string"
+              },
+              "containerRegistryId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
           "confidentialComputing": {
             "properties": {
               "sgxQuoteHelperEnabled": {
@@ -1728,6 +1953,12 @@
           "costAnalysisEnabled": {
             "type": "boolean"
           },
+          "customCaTrustCertificatesBase64": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "defaultNodePool": {
             "properties": {
               "autoScalingEnabled": {
@@ -1738,6 +1969,9 @@
               },
               "fipsEnabled": {
                 "type": "boolean"
+              },
+              "gpuDriver": {
+                "type": "string"
               },
               "gpuInstance": {
                 "type": "string"
@@ -1756,6 +1990,9 @@
                     },
                     "type": "array",
                     "x-kubernetes-list-type": "set"
+                  },
+                  "containerLogMaxFiles": {
+                    "type": "number"
                   },
                   "containerLogMaxLine": {
                     "type": "number"
@@ -1886,6 +2123,9 @@
                       }
                     },
                     "type": "object"
+                  },
+                  "transparentHugePage": {
+                    "type": "string"
                   },
                   "transparentHugePageDefrag": {
                     "type": "string"
@@ -2083,6 +2323,9 @@
                   },
                   "nodeSoakDurationInMinutes": {
                     "type": "number"
+                  },
+                  "undrainableNodeBehavior": {
+                    "type": "string"
                   }
                 },
                 "type": "object"
@@ -2619,6 +2862,17 @@
           },
           "networkProfile": {
             "properties": {
+              "advancedNetworking": {
+                "properties": {
+                  "observabilityEnabled": {
+                    "type": "boolean"
+                  },
+                  "securityEnabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
               "dnsServiceIp": {
                 "type": "string"
               },
@@ -2717,6 +2971,17 @@
           },
           "nodeOsUpgradeChannel": {
             "type": "string"
+          },
+          "nodeProvisioningProfile": {
+            "properties": {
+              "defaultNodePools": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string"
+              }
+            },
+            "type": "object"
           },
           "nodeResourceGroup": {
             "type": "string"
@@ -2933,6 +3198,9 @@
           },
           "webAppRouting": {
             "properties": {
+              "defaultNginxController": {
+                "type": "string"
+              },
               "dnsZoneIds": {
                 "items": {
                   "type": "string"

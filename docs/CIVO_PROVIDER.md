@@ -403,7 +403,7 @@ connector builder on :31089. Members reach each other on every port and ICMP
 (Cilium's node health checks ping).
 
 TLS is unaffected: the certificate comes from the Civo DNS-01 webhook solver, so
-`*.<host>` is a real Let's Encrypt wildcard in both modes. external-dns v0.15.1's
+`*.<host>` is a real Let's Encrypt wildcard in both modes. external-dns's (observed on v0.15.1; the provider is unchanged in v0.20.0)
 Civo provider rewrites every multi-address A record each cycle (~120 writes every
 3 minutes); the records stay correct, and Civo accepts the `*` in a wildcard
 route's ownership record (`a-*.coder`), so it needs none of DigitalOcean's

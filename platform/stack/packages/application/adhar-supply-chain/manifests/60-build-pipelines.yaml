@@ -779,7 +779,7 @@ spec:
       volumeMounts:
         - {name: strip-tools, mountPath: /tools}
     - name: strip
-      image: alpine/k8s:1.31.1
+      image: alpine/k8s:1.37.4
       computeResources:
         requests: {cpu: 100m, memory: 128Mi}
       env:

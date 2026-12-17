@@ -50,7 +50,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           containers:
             - name: prune
-              image: docker.io/alpine/k8s:1.31.0
+              image: docker.io/alpine/k8s:1.37.4
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities: {drop: ["ALL"]}
