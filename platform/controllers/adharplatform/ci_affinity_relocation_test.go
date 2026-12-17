@@ -890,7 +890,7 @@ func TestAffinityRelocatorIsDeployedWithTheLeastItNeeds(t *testing.T) {
 	}
 	c := sgDig(pod, "containers", 0).(map[string]any)
 	if img := c["image"]; img != "docker.io/alpine/k8s:1.37.4" {
-		t.Errorf("image %v: use the tekton-pruner's image, which already runs here", img)
+		t.Errorf("image %v: use the tekton-pipelinerun-pruner's image, which already runs here", img)
 	}
 	if cmd := fmt.Sprint(c["command"]); cmd != "[python3 -I /scripts/relocate.py]" {
 		t.Errorf("command %s does not run the mounted script", cmd)

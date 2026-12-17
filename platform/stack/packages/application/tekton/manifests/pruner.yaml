@@ -22,15 +22,26 @@
 #   * it is finished (Succeeded=True or Succeeded=False). Running and pending
 #     runs are NEVER touched;
 #   * it is older than KEEP_DAYS (7) — nothing from the last week is pruned;
-#   * it is not among the newest KEEP_PER_PIPELINE (20) runs of its pipeline,
-#     counting successes and failures alike;
+#   * it is not among the newest KEEP_PER_PIPELINE (20) runs of its pipeline
+#     and application, counting successes and failures alike;
 #   * it is not among the newest KEEP_FAILED_PER_PIPELINE (10) FAILED runs of
-#     its pipeline. Failed runs are the whole point of keeping history, so they
+#     its pipeline and application. Failed runs are the whole point of keeping history, so they
 #     survive even when a burst of green runs would otherwise push them out of
 #     the 20-run window.
-# Runs are grouped by the `tekton.dev/pipeline` label, falling back to
-# `spec.pipelineRef.name`, so each pipeline gets its own independent budget and
-# a noisy pipeline cannot evict a quiet one's history.
+# Runs are grouped by the `tekton.dev/pipeline` label (falling back to
+# `spec.pipelineRef.name`) AND the application they built (`adhar.io/app`,
+# stamped by the app-ci TriggerTemplate), so each application gets its own
+# budget: every service builds through the ONE `app-ci` pipeline, and grouping
+# by pipeline alone let a busy service evict a quiet one's history.
+#
+# This is the ONLY PipelineRun retention on the platform (2026-12-17). A second
+# CronJob, `tekton-pruner`, kept just 3 finished runs per pipeline every 30
+# minutes, to stop retained failures holding Argo CD Applications Degraded;
+# Argo CD has excluded tekton.dev runs since 2026-10-09, so it only erased
+# history. On the DigitalOcean cluster it deleted the runs of reactapp,
+# batch-job and transaction-service within the hour, because three other
+# services had built after them, and those services looked as if CI had never
+# been triggered (TestOnlyOnePrunerDeletesPipelineRuns).
 #
 # Deleting a PipelineRun cascades to its TaskRuns, their pods and the PVCs
 # created from its `volumeClaimTemplate` workspaces (owner references), which
@@ -110,8 +121,8 @@ spec:
               args:
                 - |
                   set -euo pipefail
-                  echo "pruning PipelineRuns in $NAMESPACE: keep newest $KEEP_PER_PIPELINE per pipeline," \
-                       "newest $KEEP_FAILED_PER_PIPELINE failed per pipeline, and everything < ${KEEP_DAYS}d old"
+                  echo "pruning PipelineRuns in $NAMESPACE: keep newest $KEEP_PER_PIPELINE per pipeline and application," \
+                       "newest $KEEP_FAILED_PER_PIPELINE failed per pipeline and application, and everything < ${KEEP_DAYS}d old"
 
                   kubectl get pipelineruns -n "$NAMESPACE" -o json \
                     | jq -r --argjson keep "$KEEP_PER_PIPELINE" \
@@ -122,9 +133,10 @@ spec:
                       def failed: (cond | .status? // "Unknown") == "False";
                       def ts: (.status.completionTime // .metadata.creationTimestamp | fromdateiso8601);
                       def pipeline:
-                        .metadata.labels["tekton.dev/pipeline"]
-                        // .spec.pipelineRef.name
-                        // "unlabelled";
+                        (.metadata.labels["tekton.dev/pipeline"]
+                          // .spec.pipelineRef.name
+                          // "unlabelled")
+                        + "/" + (.metadata.labels["adhar.io/app"] // "");
 
                       (now - ($days * 86400)) as $cutoff
                       | [ .items[] | select(finished) ]

@@ -86,7 +86,7 @@
 # where there is room); in adhar-system only, patch StatefulSets and delete
 # pods (only Tekton's assistants are touched: the script checks the
 # affinity-assistant component label and the PipelineRun owner) and create
-# Events. Same image as the tekton-pruner.
+# Events. Same image as the tekton-pipelinerun-pruner.
 ---
 apiVersion: v1
 kind: ServiceAccount

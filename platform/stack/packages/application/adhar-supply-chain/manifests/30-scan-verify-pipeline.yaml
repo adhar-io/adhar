@@ -54,6 +54,8 @@
 # Trivy 0.58.1 on workflow, qua-service (Java) and node-func (Node): 14, 14 and
 # 8 HIGH → 0; a copy of the ca-certificates helper placed at
 # /workspace/bin/app still failed on all six (positive control).
+# The nginx buildpack's exec.d/0-configure (React SPA images) carries the same
+# six from its Go version alone; reactapp went 6 HIGH → 0 with its entries.
 #
 # GHSA-8r27-mm5g-38ww (github.com/blakesmith/ar, published 2026-12-01): a
 # negative member size in an `ar` archive header makes Reader.Read panic. It is
@@ -239,6 +241,87 @@ data:
           JVM options, makes no HTTP request (govulncheck, source mode: not
           called). Fixed in Go 1.27.5 (2026-12-08); no published Paketo release
           carries a helper built with it yet.
+        expired_at: 2027-01-07
+      # nginx 1.4.1 (web-servers 4.20.0, what builder-jammy-base:latest ships on
+      # 2026-12-17): its exec.d/0-configure is built with go1.27.4. Re-measured
+      # 2026-12-17 on reactapp (React SPA): 6 HIGH, all here.
+      - id: CVE-2026-97044
+        paths: ["layers/paketo-buildpacks_nginx/nginx/exec.d/0-configure"]
+        statement: >-
+          GO-2026-7051, IDNA CPU in the net/http and x/net HTTP client. The
+          nginx exec.d helper 0-configure, which at container start only renders
+          nginx.conf from $PORT and environment values with text/template, does
+          not contain the vulnerable package at all: net/http, mime/multipart,
+          encoding/json and x/net/idna are not compiled into it (go list -deps
+          at v1.4.1; the stripped binary carries none of their names), so the
+          finding comes from its Go version alone. Fixed in the nginx buildpack
+          1.5.0 (go1.27.5, 2026-12-16), which builder-jammy-base:latest does not
+          carry yet (it ships nginx 1.4.1).
+        expired_at: 2027-01-07
+      - id: CVE-2026-97047
+        paths: ["layers/paketo-buildpacks_nginx/nginx/exec.d/0-configure"]
+        statement: >-
+          GO-2026-7052, trailer CPU in an HTTP/2 server and ReverseProxy. The
+          nginx exec.d helper 0-configure, which at container start only renders
+          nginx.conf from $PORT and environment values with text/template, does
+          not contain the vulnerable package at all: net/http, mime/multipart,
+          encoding/json and x/net/idna are not compiled into it (go list -deps
+          at v1.4.1; the stripped binary carries none of their names), so the
+          finding comes from its Go version alone. Fixed in the nginx buildpack
+          1.5.0 (go1.27.5, 2026-12-16), which builder-jammy-base:latest does not
+          carry yet (it ships nginx 1.4.1).
+        expired_at: 2027-01-07
+      - id: CVE-2026-97048
+        paths: ["layers/paketo-buildpacks_nginx/nginx/exec.d/0-configure"]
+        statement: >-
+          GO-2026-7037, media-type parsing in net/http forms and mime/multipart.
+          The nginx exec.d helper 0-configure, which at container start only
+          renders nginx.conf from $PORT and environment values with
+          text/template, does not contain the vulnerable package at all:
+          net/http, mime/multipart, encoding/json and x/net/idna are not
+          compiled into it (go list -deps at v1.4.1; the stripped binary carries
+          none of their names), so the finding comes from its Go version alone.
+          Fixed in the nginx buildpack 1.5.0 (go1.27.5, 2026-12-16), which
+          builder-jammy-base:latest does not carry yet (it ships nginx 1.4.1).
+        expired_at: 2027-01-07
+      - id: CVE-2026-97049
+        paths: ["layers/paketo-buildpacks_nginx/nginx/exec.d/0-configure"]
+        statement: >-
+          GO-2026-7039, Content-Disposition retention in mime/multipart. The
+          nginx exec.d helper 0-configure, which at container start only renders
+          nginx.conf from $PORT and environment values with text/template, does
+          not contain the vulnerable package at all: net/http, mime/multipart,
+          encoding/json and x/net/idna are not compiled into it (go list -deps
+          at v1.4.1; the stripped binary carries none of their names), so the
+          finding comes from its Go version alone. Fixed in the nginx buildpack
+          1.5.0 (go1.27.5, 2026-12-16), which builder-jammy-base:latest does not
+          carry yet (it ships nginx 1.4.1).
+        expired_at: 2027-01-07
+      - id: CVE-2026-97050
+        paths: ["layers/paketo-buildpacks_nginx/nginx/exec.d/0-configure"]
+        statement: >-
+          GO-2026-7038, memory from unused errors when decoding JSON. The nginx
+          exec.d helper 0-configure, which at container start only renders
+          nginx.conf from $PORT and environment values with text/template, does
+          not contain the vulnerable package at all: net/http, mime/multipart,
+          encoding/json and x/net/idna are not compiled into it (go list -deps
+          at v1.4.1; the stripped binary carries none of their names), so the
+          finding comes from its Go version alone. Fixed in the nginx buildpack
+          1.5.0 (go1.27.5, 2026-12-16), which builder-jammy-base:latest does not
+          carry yet (it ships nginx 1.4.1).
+        expired_at: 2027-01-07
+      - id: CVE-2026-97053
+        paths: ["layers/paketo-buildpacks_nginx/nginx/exec.d/0-configure"]
+        statement: >-
+          GO-2026-7049, HTTP/2 connection pooling through an HTTPS proxy in the
+          net/http client. The nginx exec.d helper 0-configure, which at
+          container start only renders nginx.conf from $PORT and environment
+          values with text/template, does not contain the vulnerable package at
+          all: net/http, mime/multipart, encoding/json and x/net/idna are not
+          compiled into it (go list -deps at v1.4.1; the stripped binary carries
+          none of their names), so the finding comes from its Go version alone.
+          Fixed in the nginx buildpack 1.5.0 (go1.27.5, 2026-12-16), which
+          builder-jammy-base:latest does not carry yet (it ships nginx 1.4.1).
         expired_at: 2027-01-07
       - id: CVE-2026-97044
         paths: ["layers/paketo-buildpacks_npm-install/launch-modules/exec.d/0-setup-symlinks"]

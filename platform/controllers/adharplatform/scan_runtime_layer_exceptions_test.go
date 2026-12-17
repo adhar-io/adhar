@@ -67,6 +67,9 @@ var runtimeLayerExceptionIDs = map[string][]string{
 		"CVE-2026-97049 " + caCertificatesHelper, "CVE-2026-97049 " + libericaHelper,
 		"CVE-2026-97050 " + caCertificatesHelper, "CVE-2026-97050 " + libericaHelper,
 		"CVE-2026-97053 " + caCertificatesHelper, "CVE-2026-97053 " + libericaHelper,
+		// nginx 1.4.1's 0-configure: none of the vulnerable packages is compiled in.
+		"CVE-2026-97044 " + nginxConfigure, "CVE-2026-97047 " + nginxConfigure, "CVE-2026-97048 " + nginxConfigure,
+		"CVE-2026-97049 " + nginxConfigure, "CVE-2026-97050 " + nginxConfigure, "CVE-2026-97053 " + nginxConfigure,
 	},
 	"sbom-only packages (class 3, runtime-layers.yaml)": {},
 }
@@ -75,6 +78,7 @@ const (
 	npmSetupSymlinks     = "layers/paketo-buildpacks_npm-install/launch-modules/exec.d/0-setup-symlinks"
 	caCertificatesHelper = "layers/paketo-buildpacks_ca-certificates/helper/helper"
 	libericaHelper       = "layers/paketo-buildpacks_bellsoft-liberica/helper/helper"
+	nginxConfigure       = "layers/paketo-buildpacks_nginx/nginx/exec.d/0-configure"
 )
 
 type npmRuntimeException struct {

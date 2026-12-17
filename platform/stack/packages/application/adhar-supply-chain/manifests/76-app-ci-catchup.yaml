@@ -55,9 +55,9 @@
 # state — a main build for a push, a preview build (adhar.io/preview=true) for a
 # pull request, never one for the other. A FAILED run counts: a failure is rebuilt by a new
 # push, never by this job. The param, not a new label: every app-ci run already
-# carries it (including those created before this job), and the pruner keeps
-# three finished app-ci runs, so one list per tick is cheap. Because the pruner
-# deletes runs long before the window closes, what was seen is remembered in
+# carries it (including those created before this job), and the pruner keeps a
+# week of app-ci runs per application, so one list per tick stays cheap. Because
+# the pruner may delete a run before the window closes, what was seen is remembered in
 # ConfigMap app-ci-catchup-ledger, which this job creates (Argo CD does not track
 # it) and keeps for twice the window.
 #
@@ -90,7 +90,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: app-ci-catchup-ef770604
+  name: app-ci-catchup-821afc69
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: app-ci-catchup
@@ -294,8 +294,8 @@ data:
         """(repo, revision, preview) of every app-ci PipelineRun, in any state.
 
         Read from the run's `revision` param, which every app-ci run carries (also
-        the ones created before this job existed), in ONE list: the tekton-pruner
-        keeps three finished app-ci runs, so the list stays short. A preview build
+        the ones created before this job existed), in ONE list: tekton-pipelinerun-pruner
+        keeps a week of app-ci runs per application, so the list stays short. A preview build
         (adhar.io/preview=true) is a PR's run, never main's, and the other way round."""
         p = kubectl("get", "pipelineruns", "-l", "tekton.dev/pipeline=app-ci", "-o", "json")
         if p.returncode != 0:
@@ -471,7 +471,7 @@ data:
             if (c["repo"], c["sha"], c["kind"] == "pull_request") in runs:
                 # Had a run, whatever came of it (a FAILED run counts: a failure is
                 # rebuilt by a push, never by this job). Remembered, because the
-                # pruner will delete the run long before the window closes.
+                # pruner may delete the run before the window closes.
                 if not entry or entry.get("state") != "run":
                     ledger.entries[key] = {"state": "run", "first": (entry or {}).get("first", iso(NOW)),
                                            "last": iso(NOW), "attempts": (entry or {}).get("attempts", 0)}
@@ -605,7 +605,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           volumes:
             - name: script
-              configMap: {name: app-ci-catchup-ef770604}
+              configMap: {name: app-ci-catchup-821afc69}
             - name: tmp
               emptyDir: {}
           containers:
