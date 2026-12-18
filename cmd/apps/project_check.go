@@ -123,3 +123,27 @@ func checkPavedRoadProject(ctx context.Context, dc dynamic.Interface, project st
 	return fmt.Errorf("project %q does not exist in %s, so its application would never deploy; create it, or pass --project with an existing one (kubectl get projects.platform.adhar.io -n %s)",
 		project, globals.AdharSystemNamespace, globals.AdharSystemNamespace)
 }
+
+// scaffoldOrganisation is the Gitea organisation a template scaffold goes to:
+// the one that owns its project. The project's AppProject admits that
+// organisation's repositories only, and app-ci builds a repository for the
+// organisation it is in, so a repository in `adhar` for a project of another
+// organisation was built into the platform's registry and never deployed.
+//
+// Unlike checkPavedRoadProject this does not step aside: a project whose owner
+// cannot be read would be scaffolded into a guess, and the repository is the
+// one thing a re-run cannot undo.
+func scaffoldOrganisation(ctx context.Context, dc dynamic.Interface, project string) (string, error) {
+	if project == globals.GiteaPlatformOrg {
+		return globals.GiteaPlatformOrg, nil
+	}
+	obj, err := dc.Resource(projectGVR).Namespace(globals.AdharSystemNamespace).Get(ctx, project, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("reading which organisation owns project %q: %w", project, err)
+	}
+	org, _, _ := unstructured.NestedString(obj.Object, "spec", "parameters", "organisation")
+	if org == "" {
+		return "", fmt.Errorf("project %q names no organisation, so there is nowhere to create its repository", project)
+	}
+	return org, nil
+}

@@ -372,7 +372,7 @@ spec:
 		"https://gitea.platform.adhar.io:443":   "gitea.platform.adhar.io",
 		"https://gitea.adhar.localtest.me:8443": "gitea.adhar.localtest.me:8443",
 	} {
-		ctxVals, err := scaffoldContext(&tpl, spec, base, "reactapp", "dev", nil)
+		ctxVals, err := scaffoldContext(&tpl, spec, base, globals.GiteaPlatformOrg, "reactapp", "dev", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

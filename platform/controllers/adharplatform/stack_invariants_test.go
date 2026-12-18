@@ -93,6 +93,10 @@ func metaLabels(doc map[string]any) map[string]any {
 // and in between plain pods (a Tekton clone step, a `kubectl run`) are refused
 // with `violates PodSecurity "restricted:latest"`. Tekton shipped exactly that
 // and it took a day to trace; kpack and Kubeflow generators already drop theirs.
+//
+// adhar-ci-sandbox is the one exception: a namespace the platform writes itself,
+// never vendored or moved, where test suites of every organisation create pods.
+// It enforces `baseline`, which refuses a privileged or hostPath pod.
 func TestNoPackageShipsAPodSecurityEnforcingNamespace(t *testing.T) {
 	for _, f := range stackPackageManifests(t) {
 		for _, doc := range yamlDocs(t, f) {
@@ -100,6 +104,9 @@ func TestNoPackageShipsAPodSecurityEnforcingNamespace(t *testing.T) {
 				continue
 			}
 			for k := range metaLabels(doc) {
+				if k == "pod-security.kubernetes.io/enforce" && metaName(doc) == "adhar-ci-sandbox" && metaLabels(doc)[k] == "baseline" {
+					continue
+				}
 				if strings.HasPrefix(k, "pod-security.kubernetes.io/") {
 					t.Errorf("%s: Namespace %v carries %s — drop the Namespace document in the package generator (packages/CONFLICTS.md)", rel(t, f), metaName(doc), k)
 				}

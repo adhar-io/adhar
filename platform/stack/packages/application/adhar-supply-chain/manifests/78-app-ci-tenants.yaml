@@ -1,0 +1,153 @@
+# app-ci for tenant organisations: <org>/<repo> becomes the image <org>/<repo>.
+#
+# A push to a repository of an organisation the platform composed is built by
+# the same `app-ci` Pipeline as the platform's own (70-app-ci.yaml), with the
+# owner and the Harbor project set to that organisation. What differs is who
+# the repository's code is, and so what may stand beside it.
+#
+# WHO MAY BUILD. Each Organisation composes one Trigger in adhar-system
+# (compositions/organisation/local.yaml, label adhar.io/app-ci=tenant) that
+# takes pushes of exactly that organisation and hands the Pipeline the
+# organisation's name from the platform's object, never from the payload. The
+# EventListener reads them by that label. Nobody but the platform can write a
+# Trigger here, so a personal repository with a webhook to el-app-ci, or a Gitea
+# organisation with no Organisation object, matches no trigger and starts
+# nothing. Deleting the Organisation ends its builds.
+#
+# WHAT ITS CODE MAY REACH. build, test and e2e run scripts the repository
+# brings. For the platform's repositories they run as adhar-pipeline, which may
+# read the platform's signing key, with Harbor's and Nexus's accounts mounted.
+# For a tenant:
+#   - the run's identity is app-ci-tenant, which can do nothing but run test
+#     containers in adhar-ci-sandbox. Only the tasks that hold no repository
+#     code and need the key (scan-attest, sign, attest, verify) run as
+#     adhar-pipeline, and the review tasks as adhar-scan-gate;
+#   - the build pushes with robot `ci-<org>`, which may push to the Harbor
+#     project <org> only (Secret app-ci-<org>-registry, minted by the
+#     Organisation's setup Job);
+#   - Nexus is read anonymously. Where anonymous access is switched off, create
+#     Secret app-ci-tenant-nexus (keys username, password) with a READ-ONLY
+#     Nexus account; never the platform's own, which may publish;
+#   - the pods of those three tasks reach DNS, Harbor, Nexus, the test sandbox,
+#     the API server and the public internet, nothing else of the platform or
+#     of another tenant.
+#
+# NOT COVERED. Pull-request previews stay the platform organisation's: their
+# ApplicationSet lists only its repositories. Tolgee synchronisation is skipped
+# (see `localise`). All organisations share one test sandbox, whose containers
+# are visible to every suite running at the time: tests must use throwaway data.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: app-ci-tenant
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "4"}
+---
+# kubedock runs as the TaskRun's identity. Its Role exists in the sandbox only
+# (74-testcontainers-sandbox.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubedock-app-ci-tenant
+  namespace: adhar-ci-sandbox
+  annotations: {argocd.argoproj.io/sync-wave: "4"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: kubedock}
+subjects: [{kind: ServiceAccount, name: app-ci-tenant, namespace: adhar-system}]
+---
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerTemplate
+metadata:
+  name: run-app-ci-tenant
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "4"}
+spec:
+  params:
+    - {name: repo-name}
+    - {name: revision}
+    # A literal in the organisation's own Trigger, not read from the payload.
+    - {name: organisation}
+  resourcetemplates:
+    - apiVersion: tekton.dev/v1
+      kind: PipelineRun
+      metadata:
+        generateName: app-ci-$(tt.params.organisation)-$(tt.params.repo-name)-
+        namespace: adhar-system
+        labels:
+          adhar.io/app: $(tt.params.repo-name)
+          adhar.io/organisation: $(tt.params.organisation)
+          adhar.io/app-ci: tenant
+          tekton.dev/pipeline: app-ci
+      spec:
+        pipelineRef: {name: app-ci}
+        # The least privileged identity by default: a task added to the
+        # Pipeline later gets nothing unless it is named here.
+        taskRunTemplate: {serviceAccountName: app-ci-tenant}
+        taskRunSpecs:
+          - {pipelineTaskName: scan-policy, serviceAccountName: adhar-scan-gate}
+          - {pipelineTaskName: scan-gate, serviceAccountName: adhar-scan-gate}
+          - {pipelineTaskName: scan-report, serviceAccountName: adhar-scan-gate}
+          - {pipelineTaskName: scan-attest, serviceAccountName: adhar-pipeline}
+          - {pipelineTaskName: sign, serviceAccountName: adhar-pipeline}
+          - {pipelineTaskName: attest, serviceAccountName: adhar-pipeline}
+          - {pipelineTaskName: verify, serviceAccountName: adhar-pipeline}
+        # Above scan-gate's 23h30m so a run can wait for a reviewer.
+        timeouts: {pipeline: "24h"}
+        params:
+          - {name: repo-name, value: $(tt.params.repo-name)}
+          - {name: revision, value: $(tt.params.revision)}
+          - {name: organisation, value: $(tt.params.organisation)}
+          # An organisation's Harbor project carries its name.
+          - {name: image-project, value: $(tt.params.organisation)}
+          - {name: registry-secret, value: app-ci-$(tt.params.organisation)-registry}
+          - {name: nexus-account-secret, value: app-ci-tenant-nexus}
+        workspaces:
+          - name: shared
+            volumeClaimTemplate:
+              spec:
+                storageClassName: adhar-ci
+                accessModes: [ReadWriteOnce]
+                resources: {requests: {storage: 2Gi}}
+---
+# What a tenant's build and tests may connect to. adhar-system is the platform's
+# plane, and every tenant namespace admits it (its default-deny names it), so
+# without this a build script could call any platform service without a gateway,
+# and any other tenant's pods.
+#
+# Tekton copies the PipelineRun's labels to its pods and adds the task's name.
+# Private address ranges and the cloud's metadata address are left out of "the
+# internet": the node's own cloud credentials are served there.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: app-ci-tenant-code
+  namespace: adhar-system
+  labels: {app.kubernetes.io/part-of: adhar-supply-chain}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels: {adhar.io/app-ci: tenant}
+    matchExpressions:
+      - {key: tekton.dev/pipelineTask, operator: In, values: [build, test, e2e]}
+  egress:
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app: harbor, component: core}
+      toPorts:
+        - ports: [{port: "8443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: nexus}
+      toPorts:
+        - ports: [{port: "8081", protocol: TCP}]
+    # kubedock: creates the test containers and proxies their ports.
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-ci-sandbox}
+    - toEntities: [kube-apiserver]
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]

@@ -28,6 +28,16 @@
 #
 # Tasks for the new stages live in 72-app-ci-stages.yaml.
 #
+# WHOSE REPOSITORIES. The platform organisation's (`adhar`), built from
+# adhar/<repo> into Harbor's `library/<repo>`, and those of every Organisation
+# the platform composed, built from <org>/<repo> into `<org>/<repo>`. The second
+# half is in 78-app-ci-tenants.yaml: an organisation's pushes are taken by a
+# Trigger that its Organisation composes, never by a filter that trusts the
+# payload's owner, so a user's own repository, or an organisation the platform
+# does not know, starts nothing. The owner and the Harbor project travel
+# through the Pipeline as `organisation` and `image-project`; the defaults are
+# the platform's, so an `adhar` run is what it always was.
+#
 # The writeback stamps the built commit SHA into the app's Deployment annotation
 # and pushes it back with "[skip ci]" (so it does NOT retrigger a build); ArgoCD
 # then reconciles the change and rolls the workload to the freshly-built, signed
@@ -84,12 +94,16 @@ spec:
   params:
     - {name: repo-name, type: string}
     - {name: revision, type: string}
+    - {name: organisation, type: string, default: adhar}
+    - {name: image-project, type: string, default: library}
   stepTemplate:
     # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
     # substitutes $(params.x) into a script's text before the shell parses
     # it, so a value carrying shell syntax would run. An env value is not
     # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
     env:
+      - {name: PARAM_IMAGE_PROJECT, value: "$(params.image-project)"}
+      - {name: PARAM_ORGANISATION, value: "$(params.organisation)"}
       - {name: PARAM_REPO_NAME, value: "$(params.repo-name)"}
       - {name: PARAM_REVISION, value: "$(params.revision)"}
   steps:
@@ -107,8 +121,8 @@ spec:
         # any byte, and alpine/git has nothing to URL-encode it with.
         AUTH=$(printf '%s:%s' "$GIT_USER" "$GIT_PASS" | base64 | tr -d '\n')
         git config --global http.extraHeader "Authorization: Basic ${AUTH}"
-        URL="http://gitea-http.adhar-system.svc.cluster.local:3000/adhar/${REPO}.git"
-        REGISTRY="harbor-core.adhar-system.svc.cluster.local/library"
+        URL="http://gitea-http.adhar-system.svc.cluster.local:3000/${PARAM_ORGANISATION}/${REPO}.git"
+        REGISTRY="harbor-core.adhar-system.svc.cluster.local/${PARAM_IMAGE_PROJECT}"
         cd /tmp
         rm -rf work && git clone --depth 1 "$URL" work
         cd work
@@ -151,7 +165,7 @@ spec:
         git config user.email "adhar-ci@adhar.localtest.me"
         git commit -aqm "ci: deploy ${REV} [skip ci]"
         git push -q origin HEAD:main
-        echo "wrote back revision ${REV} to adhar/${REPO} → ArgoCD will roll the deployment"
+        echo "wrote back revision ${REV} to ${PARAM_ORGANISATION}/${REPO} → ArgoCD will roll the deployment"
 ---
 # Give a signed, verified build the names things deploy. app-ci's build pushes
 # only <image>:ci-<revision>; this tags that exact digest <revision> and, for a
@@ -231,6 +245,17 @@ metadata:
 spec:
   params:
     - {name: repo-name, type: string}
+    # The Gitea organisation that owns the repository, and the Harbor project
+    # its image goes to. Set by the trigger from the platform's own objects
+    # (the platform's: these defaults; a tenant's: its Organisation).
+    - {name: organisation, type: string, default: adhar}
+    - {name: image-project, type: string, default: library}
+    # What the BUILD step authenticates with: that step runs the repository's own
+    # build scripts. The platform's repositories use the platform's logins; a
+    # tenant build gets a robot that may push to its own project only, and no
+    # Nexus account (78-app-ci-tenants.yaml).
+    - {name: registry-secret, type: string, default: harbor-dockercfg}
+    - {name: nexus-account-secret, type: string, default: nexus-credentials}
     # The commit being built. Also the image tag, so every build is addressable
     # by its commit — which is what per-PR previews deploy (ADR-0017). That tag
     # is PUBLISHED only once the image is signed and verified (task publish):
@@ -264,7 +289,7 @@ spec:
       retries: 2
       taskRef: {name: git-clone}
       params:
-        - {name: url, value: "http://gitea-http.adhar-system.svc.cluster.local:3000/adhar/$(params.repo-name)"}
+        - {name: url, value: "http://gitea-http.adhar-system.svc.cluster.local:3000/$(params.organisation)/$(params.repo-name)"}
         - {name: revision, value: "$(params.git-ref)"}
       workspaces: [{name: output, workspace: shared}]
 
@@ -287,6 +312,10 @@ spec:
       when:
         - {input: "$(tasks.toolchain.results.tolgee)", operator: in, values: ["true"]}
         - {input: "$(params.git-ref)", operator: in, values: ["main"]}
+        # Secret <app>-tolgee-ci is found by the repository's NAME, so another
+        # organisation's repository of that name would push keys into this
+        # application's translations. Tenant builds use what is committed.
+        - {input: "$(params.organisation)", operator: in, values: ["adhar"]}
       taskRef: {name: tolgee-sync}
       params:
         - {name: app, value: "$(params.repo-name)"}
@@ -300,13 +329,15 @@ spec:
       runAfter: [toolchain, localise]
       taskRef: {name: buildpacks-build}
       params:
-        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name)"}
+        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/$(params.image-project)/$(params.repo-name)"}
         # Pushes <image>:ci-<revision> ONLY — a name no Warehouse, preview or
         # environment resolves. :<revision> and :latest follow from task
         # publish, after verify. Layers are reused from :latest.
         - {name: extra-tag, value: "ci-$(params.revision)"}
         - {name: tag-latest, value: "false"}
         - {name: previous-image, value: latest}
+        - {name: registry-secret, value: "$(params.registry-secret)"}
+        - {name: nexus-account-secret, value: "$(params.nexus-account-secret)"}
         - {name: jdkVersion, value: "$(tasks.toolchain.results.jdk)"}
         - {name: mavenVersion, value: "$(tasks.toolchain.results.maven)"}
         - {name: nodeVersion, value: "$(tasks.toolchain.results.node)"}
@@ -361,7 +392,9 @@ spec:
       retries: 2
       runAfter: [build]
       taskRef: {name: scan-policy}
-      params: [{name: repo-name, value: "$(params.repo-name)"}]
+      params:
+        - {name: repo-name, value: "$(params.repo-name)"}
+        - {name: organisation, value: "$(params.organisation)"}
       workspaces: [{name: source, workspace: shared}]
     # The two scanners MEASURE (blocking=false); scan-gate below judges.
     - name: source-scan
@@ -379,7 +412,7 @@ spec:
       runAfter: [scan-policy]
       taskRef: {name: trivy-scan}
       params:
-        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
+        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/$(params.image-project)/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
         - {name: blocking, value: "false"}
         - {name: severity, value: "$(tasks.scan-policy.results.failOnSeverity)"}
         - {name: scanners, value: "$(tasks.scan-policy.results.imageScanners)"}
@@ -394,7 +427,7 @@ spec:
       runAfter: [scan]
       taskRef: {name: scan-attest}
       params:
-        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
+        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/$(params.image-project)/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
         - {name: app, value: "$(params.repo-name)"}
         - {name: pipelinerun, value: "$(context.pipelineRun.name)"}
       workspaces: [{name: source, workspace: shared}]
@@ -417,7 +450,7 @@ spec:
       retries: 2
       runAfter: [build]
       taskRef: {name: syft-sbom}
-      params: [{name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}]
+      params: [{name: image, value: "harbor-core.adhar-system.svc.cluster.local/$(params.image-project)/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}]
       workspaces: [{name: source, workspace: shared}]
 
     # ── every gate green → sign, attest, prove, deploy ──────────────────────
@@ -432,14 +465,14 @@ spec:
       runAfter: [test, e2e, secrets, scan-gate, scan-attest, sbom]
       taskRef: {name: cosign-sign}
       params:
-        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name)"}
+        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/$(params.image-project)/$(params.repo-name)"}
         - {name: tag, value: "ci-$(params.revision)@$(tasks.build.results.digest)"}
     - name: attest
       retries: 2
       runAfter: [sign]
       taskRef: {name: cosign-attest-sbom}
       params:
-        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
+        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/$(params.image-project)/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
         - {name: sbom, value: "sbom.cdx.json"}
         - {name: type, value: cyclonedx}
       workspaces: [{name: source, workspace: shared}]
@@ -450,7 +483,7 @@ spec:
       runAfter: [attest]
       taskRef: {name: cosign-verify-attested}
       params:
-        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
+        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/$(params.image-project)/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
         - {name: type, value: cyclonedx}
     # Only now does the build get the names things deploy: :<revision> (what a
     # Warehouse and a preview resolve) and, for main, :latest.
@@ -459,7 +492,7 @@ spec:
       runAfter: [verify]
       taskRef: {name: image-publish}
       params:
-        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name)"}
+        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/$(params.image-project)/$(params.repo-name)"}
         - {name: digest, value: "$(tasks.build.results.digest)"}
         - {name: tag, value: "$(params.revision)"}
         - {name: tag-latest, value: "$(params.tag-latest)"}
@@ -472,11 +505,13 @@ spec:
       params:
         - {name: repo-name, value: "$(params.repo-name)"}
         - {name: revision, value: "$(params.revision)"}
+        - {name: organisation, value: "$(params.organisation)"}
+        - {name: image-project, value: "$(params.image-project)"}
   finally:
     - name: summary
       taskRef: {name: ci-summary}
       params:
-        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name)"}
+        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/$(params.image-project)/$(params.repo-name)"}
         - {name: revision, value: "$(params.revision)"}
         - {name: stages, value: "clone=$(tasks.clone.status) test=$(tasks.test.status) secrets=$(tasks.secrets.status) scan-policy=$(tasks.scan-policy.status) source-scan=$(tasks.source-scan.status) build=$(tasks.build.status) scan=$(tasks.scan.status) scan-attest=$(tasks.scan-attest.status) scan-gate=$(tasks.scan-gate.status) sbom=$(tasks.sbom.status) sign=$(tasks.sign.status) attest=$(tasks.attest.status) verify=$(tasks.verify.status) publish=$(tasks.publish.status) deploy=$(tasks.deploy.status)"}
     # The compact scan summary on the PipelineRun (adhar.io/scan-summary),
@@ -505,6 +540,7 @@ spec:
         namespace: adhar-system
         labels:
           adhar.io/app: $(tt.params.repo-name)
+          adhar.io/organisation: adhar
           tekton.dev/pipeline: app-ci
       spec:
         pipelineRef: {name: app-ci}
@@ -591,6 +627,7 @@ spec:
         namespace: adhar-system
         labels:
           adhar.io/app: $(tt.params.repo-name)
+          adhar.io/organisation: adhar
           adhar.io/preview: "true"
           tekton.dev/pipeline: app-ci
       spec:
@@ -681,6 +718,11 @@ spec:
                       topologyKey: kubernetes.io/hostname
                       labelSelector:
                         matchLabels: {eventlistener: app-ci}
+  # Tenant organisations: every Trigger in this namespace with this label, one
+  # per Organisation, composed by it (78-app-ci-tenants.yaml). They are read in
+  # addition to the platform's two below.
+  labelSelector:
+    matchLabels: {adhar.io/app-ci: tenant}
   triggers:
     - name: app-push
       interceptors:
@@ -690,10 +732,10 @@ spec:
             # before anything is built: the commit is 40 (SHA-1) or 64 (SHA-256
             # object format) lowercase hex, the name is Gitea's repository
             # alphabet without `..` and not led by `-` or `.` (it becomes a path
-            # and an argument), and the owner is the platform organisation —
-            # app-ci clones adhar/<repo> and pushes library/<repo>, so a tenant
-            # organisation's push would build and write back the PLATFORM
-            # repository of the same name. The listener takes posts from any pod
+            # and an argument), and the owner is the platform organisation:
+            # this trigger clones adhar/<repo> and pushes library/<repo>, so it
+            # must not take another organisation's push (each has a Trigger of
+            # its own, see labelSelector). The listener takes posts from any pod
             # it admits; it must not take a param it would hand to a shell.
             # app-ci-catchup (76-app-ci-catchup.yaml) mirrors this filter;
             # TestAppCICatchupMirrorsTheListenerFilters evaluates both on the

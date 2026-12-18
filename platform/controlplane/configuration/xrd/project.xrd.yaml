@@ -154,9 +154,11 @@ spec:
                       own Gitea repositories.
                   imageRegistry:
                     type: string
-                    default: harbor-core.adhar-system.svc.cluster.local/library
                     description: Registry path the project's application images are published under; Kargo watches
-                      `<imageRegistry>/<application>`.
+                      `<imageRegistry>/<application>`. Defaults to where the platform's CI publishes, the Harbor project
+                      of the organisation (`harbor-core.adhar-system.svc.cluster.local/<organisation>`), which for the
+                      platform organisation `adhar` is `library`. `library` on another organisation's project is read as
+                      unset.
                 required:
                 - organisation
                 - team

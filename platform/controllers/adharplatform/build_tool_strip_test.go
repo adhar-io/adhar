@@ -641,7 +641,7 @@ func TestEveryLaterStageJudgesTheStrippedDigest(t *testing.T) {
 
 	pipeline := findDoc(t, docsOf(t, supplyChain+"70-app-ci.yaml"), "Pipeline", "app-ci")
 	tasks := pipelineTasks(t, pipeline, "tasks")
-	pinned := regexp.MustCompile(`^harbor-core\.adhar-system\.svc\.cluster\.local/library/\$\(params\.repo-name\):ci-\$\(params\.revision\)@\$\(tasks\.build\.results\.digest\)$`)
+	pinned := regexp.MustCompile(`^harbor-core\.adhar-system\.svc\.cluster\.local/\$\(params\.image-project\)/\$\(params\.repo-name\):ci-\$\(params\.revision\)@\$\(tasks\.build\.results\.digest\)$`)
 	for name, param := range map[string]string{
 		"scan": "image", "scan-attest": "image-ref", "sbom": "image", "attest": "image-ref", "verify": "image-ref",
 	} {
@@ -651,14 +651,14 @@ func TestEveryLaterStageJudgesTheStrippedDigest(t *testing.T) {
 		}
 	}
 	sp := taskParams(tasks["sign"])
-	if sp["image"] != "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name)" ||
+	if sp["image"] != "harbor-core.adhar-system.svc.cluster.local/$(params.image-project)/$(params.repo-name)" ||
 		sp["tag"] != "ci-$(params.revision)@$(tasks.build.results.digest)" {
 		t.Errorf("sign signs %s:%s; it must sign the build's digest", sp["image"], sp["tag"])
 	}
 	// No other reference to the image by a bare tag after the build.
 	raw := readStackFile(t, supplyChain+"70-app-ci.yaml")
-	if strings.Contains(raw, `library/$(params.repo-name):$(params.revision)"`) ||
-		strings.Contains(raw, `library/$(params.repo-name):ci-$(params.revision)"`) {
+	if strings.Contains(raw, `/$(params.repo-name):$(params.revision)"`) ||
+		strings.Contains(raw, `/$(params.repo-name):ci-$(params.revision)"`) {
 		t.Error("app-ci still names the image by its tag alone somewhere")
 	}
 }

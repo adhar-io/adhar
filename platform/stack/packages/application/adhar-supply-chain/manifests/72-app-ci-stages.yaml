@@ -36,7 +36,10 @@ spec:
     - {name: goVersion, type: string, default: "1.24"}
     - {name: pythonVersion, type: string, default: "3.12"}
   workspaces:
-    - {name: source}
+    # Read-only: the suite runs on a private copy (below), in parallel with the
+    # scans, whose results travel through this volume. A test could otherwise
+    # rewrite the findings scan-gate judges.
+    - {name: source, readOnly: true}
   results:
     - {name: runner, description: "Which test runner ran (maven, gradle, npm, go, pytest, none)"}
   # Testcontainers needs a Docker API; kubedock provides one that runs each
@@ -629,7 +632,8 @@ spec:
   params:
     - {name: subdirectory, type: string, default: ""}
   workspaces:
-    - {name: source}
+    # Read-only, for the reason test-auto gives.
+    - {name: source, readOnly: true}
   results:
     - {name: ran, description: "true when an e2e suite exists and ran"}
   stepTemplate:

@@ -457,6 +457,8 @@ The platform-native path: your app manifest is pushed into Gitea, so the cluster
 
 A repo carrying `.adhar/app.yaml` is adopted by the `adhar-services` ApplicationSet. A push then fires the `adhar-supply-chain` package's Tekton `app-ci` EventListener through a Gitea webhook: clone → build with buildpacks and push to Harbor as **both `:latest` and `:<commit sha>`** → in parallel: tests, gitleaks, Trivy source and image scans (judged by the scan gate under the project's scan policy) and a Syft SBOM → Cosign sign (only once every gate passed) → SBOM attestation → verify → GitOps writeback (the built SHA, pushed with `[skip ci]`) → a summary reported back to the commit. A `pull_request` trigger builds the head of any PR labelled `preview`, with no writeback to `main`.
 
+The image is `library/<repo>` for repositories of the platform organisation `adhar`, and `<org>/<repo>` for every other [Organisation](ONBOARDING.md#3-what-an-organisation-gives-you), in its own private Harbor project. Use that name in your manifests. A push to a personal repository, or to a Gitea organisation the platform did not create, builds nothing. PR previews are for the platform organisation's repositories only.
+
 ## 5. Preview a pull request
 
 Every pull request can get its own running copy of your application at its own URL: created when the PR is labelled, updated on every push, destroyed when it closes. It is shipped by the `application/adhar-preview-environments` package — enabled in the production and gitops profiles, **off in the curated local profile** (turn it on locally with `adhar stack enable adhar-preview-environments`, then `adhar upgrade`). It is entirely declarative: nothing in CI creates or deletes an environment.

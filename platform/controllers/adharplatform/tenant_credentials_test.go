@@ -176,8 +176,8 @@ func TestTheOrganisationSetupJobIsScopedAndReadyOnlyOnSuccess(t *testing.T) {
 		m := r.(map[string]any)
 		verbs := strings.Join(toStrings(m["verbs"]), ",")
 		names := strings.Join(toStrings(m["resourceNames"]), ",")
-		if verbs != "create" && names != "tenant-acme-delivery" {
-			t.Errorf("the setup Job may %s secrets %q; beyond create it may touch only tenant-acme-delivery", verbs, names)
+		if verbs != "create" && names != "tenant-acme-delivery,app-ci-acme-registry" {
+			t.Errorf("the setup Job may %s secrets %q; beyond create it may touch only the delivery credentials and the build robot's", verbs, names)
 		}
 		if strings.Contains(verbs, "list") || strings.Contains(verbs, "delete") {
 			t.Errorf("the setup Job may %s secrets", verbs)
@@ -209,7 +209,14 @@ func TestTheOrganisationCredentialsReachOnlyTheOrganisation(t *testing.T) {
 			t.Errorf("the setup script grants %s", bad)
 		}
 	}
-	// The Harbor robot only pulls and lists, in its own project and the public library.
+	// The delivery robot only pulls and lists, in its own project and the public
+	// library. The build robot is the one that pushes, and CI alone holds it:
+	// TestAnOrganisationsBuildRobotPushesToItsOwnProjectOnly runs that part.
+	i, j := strings.Index(script, "# ── Harbor: the robot this organisation's builds push with"), strings.Index(script, "# ── RabbitMQ: the organisation's virtual host")
+	if i < 0 || j < i {
+		t.Fatal("cannot find the build robot's part of the setup script; update this guard")
+	}
+	script = script[:i] + script[j:]
 	if !strings.Contains(script, `PULL='[{"resource":"repository","action":"pull"},{"resource":"repository","action":"list"},{"resource":"artifact","action":"read"},{"resource":"artifact","action":"list"},{"resource":"tag","action":"list"}]'`) {
 		t.Error("the Harbor robot's permission set is not the pull/list-only set")
 	}

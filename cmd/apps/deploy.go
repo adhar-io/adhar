@@ -240,12 +240,16 @@ func scaffoldTemplateApplication(ctx context.Context, dc dynamic.Interface, gc *
 	if err := checkPavedRoadProject(ctx, dc, project); err != nil {
 		return "", "", "", err
 	}
+	org, err := scaffoldOrganisation(ctx, dc, project)
+	if err != nil {
+		return "", "", "", err
+	}
 	if owner, ok := templateOwnerDefault(t, overrides); ok {
 		fmt.Println(helpers.CreateMuted(fmt.Sprintf("   owner %s, the template's own; --param owner=group:<team> names another.", owner)))
 	}
 
-	logger.Info(fmt.Sprintf("▸ Rendering template %s into %s/%s", template, globals.GiteaPlatformOrg, appName))
-	rendered, err := renderScaffold(ctx, gc, t, giteaURL, template, appName, deployEnv(), overrides)
+	logger.Info(fmt.Sprintf("▸ Rendering template %s into %s/%s", template, org, appName))
+	rendered, err := renderScaffold(ctx, gc, t, giteaURL, org, template, appName, deployEnv(), overrides)
 	if err != nil {
 		return "", "", "", err
 	}

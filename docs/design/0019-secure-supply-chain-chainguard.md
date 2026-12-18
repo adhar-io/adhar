@@ -237,6 +237,7 @@ ADR-0019's "runtime closes the loop" — a *legitimately signed* image doing ill
 | `disallow-latest-tag` | ✅ same | ✅ same package |
 | `restrict-image-registries` | ✅ same | ✅ same package — the allowlist was **not** tightened first (§4.3) |
 | `verify-supply-chain-images` (narrow, `adhar-supply-chain-kyverno`) | — | ✅ **always Deny**, every profile, for Harbor `library/*` outside `adhar-system` (§2.3) |
+| `verify-tenant-images` (`adhar-supply-chain-kyverno`) | ✅ **Audit only**, every profile, for `<org>/*` in an organisation's own namespaces | — |
 | `verify-scan-attestation` (`adhar-supply-chain-kyverno`) | ✅ every profile | — |
 | baseline PSS `restricted`, `policy-packs` CIS/SOC2, `namespace-governance` | ✅ Audit (production) | not in scope here |
 

@@ -558,6 +558,9 @@ spec:
   description: Resolve the project's scan policy and approved waivers into the workspace.
   params:
     - {name: repo-name, type: string}
+    # The organisation that owns the repository. An application of the same name
+    # in another organisation is a different application.
+    - {name: organisation, type: string, default: adhar}
   workspaces:
     - {name: source}
   results:
@@ -582,6 +585,7 @@ spec:
     # it, so a value carrying shell syntax would run. An env value is not
     # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
     env:
+      - {name: PARAM_ORGANISATION, value: "$(params.organisation)"}
       - {name: PARAM_REPO_NAME, value: "$(params.repo-name)"}
   steps:
     - name: resolve
@@ -602,12 +606,27 @@ spec:
         get() { kubectl get "$@" 2>/tmp/err || { grep -q NotFound /tmp/err || echo "note: $(cat /tmp/err)" >&2; return 1; }; }
 
         PROJECT=$(get applications.platform.adhar.io "$APP" -n adhar-system -o jsonpath='{.spec.parameters.project}' || true)
-        [ -n "$PROJECT" ] || PROJECT=adhar   # unregistered apps belong to the default project
-        NS=$(get projects.platform.adhar.io "$PROJECT" -n adhar-system -o jsonpath='{.status.namespace}' || true)
-        [ -n "$NS" ] || NS="$PROJECT"
-        echo "application ${APP} → project ${PROJECT} (namespace ${NS})"
+        ORG="${PARAM_ORGANISATION:-adhar}"
+        if [ "$ORG" = adhar ]; then
+          [ -n "$PROJECT" ] || PROJECT=adhar   # unregistered apps belong to the default project
+        elif [ -n "$PROJECT" ]; then
+          # Application names are one list for the whole platform. Another
+          # organisation's policy and waivers must not judge this repository.
+          OWNER=$(get projects.platform.adhar.io "$PROJECT" -n adhar-system -o jsonpath='{.spec.parameters.organisation}' || true)
+          if [ "$OWNER" != "$ORG" ]; then
+            echo "application ${APP} belongs to organisation ${OWNER:-unknown}, not ${ORG}: its project's policy does not apply here"
+            PROJECT=""
+          fi
+        fi
+        NS=""
+        if [ -n "$PROJECT" ]; then
+          NS=$(get projects.platform.adhar.io "$PROJECT" -n adhar-system -o jsonpath='{.status.namespace}' || true)
+          [ -n "$NS" ] || NS="$PROJECT"
+        fi
+        echo "application ${ORG}/${APP} → project ${PROJECT:-none, platform policy only} (namespace ${NS:-none})"
 
-        cm() { get configmap "$2" -n "$1" -o json || echo '{}'; }
+        # No project, no namespace: empty documents, so the platform's apply.
+        cm() { [ -n "$1" ] || { echo '{}'; return 0; }; get configmap "$2" -n "$1" -o json || echo '{}'; }
         GP=$(cm adhar-system scan-policy-global); PP=$(cm "$NS" scan-policy)
         GW=$(cm adhar-system scan-waivers-global); PW=$(cm "$NS" scan-waivers)
 

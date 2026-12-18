@@ -196,6 +196,14 @@ spec:
     # Whether the repository ships a Playwright suite, likewise passed through
     # so the e2e stage is gated on the build, not on detect-toolchain.
     - {name: e2e, type: string, default: "false"}
+    # The credentials this task mounts. The build step runs the repository's own
+    # Maven, npm or Go build beside them, so they are what that code can take:
+    # for a repository the platform does not own, a push robot scoped to its
+    # organisation's Harbor project, and no Nexus account
+    # (78-app-ci-tenants.yaml). Only Nexus's URLs always come from
+    # nexus-credentials; without an account it is read anonymously.
+    - {name: registry-secret, type: string, default: harbor-dockercfg}
+    - {name: nexus-account-secret, type: string, default: nexus-credentials}
   # The toolchain, passed THROUGH. detect-toolchain decides the versions and the
   # build is the one stage that must take them from it directly; every later
   # stage (test) reads them from the build instead, so the pipeline graph stays
@@ -268,8 +276,8 @@ spec:
       env:
         - {name: NEXUS_NPM, valueFrom: {secretKeyRef: {name: nexus-credentials, key: npm-hosted, optional: true}}}
         - {name: NEXUS_MAVEN_PUBLIC, valueFrom: {secretKeyRef: {name: nexus-credentials, key: maven-public, optional: true}}}
-        - {name: NEXUS_USER, valueFrom: {secretKeyRef: {name: nexus-credentials, key: username, optional: true}}}
-        - {name: NEXUS_PASS, valueFrom: {secretKeyRef: {name: nexus-credentials, key: password, optional: true}}}
+        - {name: NEXUS_USER, valueFrom: {secretKeyRef: {name: $(params.nexus-account-secret), key: username, optional: true}}}
+        - {name: NEXUS_PASS, valueFrom: {secretKeyRef: {name: $(params.nexus-account-secret), key: password, optional: true}}}
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
@@ -430,10 +438,14 @@ spec:
           MVN_PASS_X=$(xml_escape "${NEXUS_PASS:-}")
           {
             printf '%s\n' '<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">'
-            printf '%s\n' '  <servers>'
-            printf '    <server><id>nexus-public</id><username>%s</username><password>%s</password></server>\n' \
-              "$MVN_USER_X" "$MVN_PASS_X"
-            printf '%s\n' '  </servers>'
+            # No account (a tenant build): no <server>, so Maven reads
+            # anonymously instead of sending an empty login.
+            if [ -n "$MVN_USER_X" ]; then
+              printf '%s\n' '  <servers>'
+              printf '    <server><id>nexus-public</id><username>%s</username><password>%s</password></server>\n' \
+                "$MVN_USER_X" "$MVN_PASS_X"
+              printf '%s\n' '  </servers>'
+            fi
             printf '%s\n' '  <mirrors>'
             # Redeclaring this id neutralises Maven 3.8+'s default HTTP blocker;
             # mirrorOf "dummy" matches no repository, so it only displaces the
@@ -950,7 +962,7 @@ spec:
         name: adhar-build-tool-strip
     - name: harbor-dockercfg
       secret:
-        secretName: harbor-dockercfg
+        secretName: $(params.registry-secret)
         items: [{key: .dockerconfigjson, path: config.json}]
     # Harbor's adhar-controlplane registry serves HTTPS with its OWN internal CA
     # (`harbor-core-internal-tls`, O=adhar.io, CA:TRUE) — NOT the public

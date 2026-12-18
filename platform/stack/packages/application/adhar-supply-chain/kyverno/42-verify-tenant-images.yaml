@@ -1,0 +1,94 @@
+# Admission REPORT on tenant images: Audit, never blocks.
+#
+# app-ci signs the images it builds for a tenant organisation exactly as it signs
+# the platform's, but publishes them to the organisation's own Harbor project
+# (manifests/78-app-ci-tenants.yaml), which verify-supply-chain-images
+# (40-verify-images.yaml) does not look at: it enforces on `library` alone. This
+# policy reports a tenant workload whose Harbor image carries no platform signature.
+#
+# Audit and not Deny, for two reasons to settle first: the members of an
+# organisation may push to its project themselves, and their running workloads would
+# stop starting; and Kyverno has to read signatures from a PRIVATE project here,
+# which no policy did before. When the PolicyReports of a live cluster show `pass`
+# for images app-ci built, set validationActions to [Deny] with mutateDigest and
+# verifyDigest true, as 40-verify-images.yaml has them.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-tenant-images
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    policies.kyverno.io/title: Verify Tenant Image Signatures
+    policies.kyverno.io/category: Software Supply Chain Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Reports workloads of a tenant organisation whose image, from the platform's
+      Harbor, is not signed with the platform key. Audit only.
+spec:
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: false
+  webhookConfiguration:
+    timeoutSeconds: 30
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        # The subresource too: `kubectl debug` adds an ephemeral container
+        # through it, and the legacy Pod rule saw that (Kyverno registered it
+        # beside every pods rule). A CEL policy matches only what it lists.
+        resources: ["pods", "pods/ephemeralcontainers"]
+    # Namespaces of every organisation but the platform's own.
+    namespaceSelector:
+      matchExpressions:
+        - {key: adhar.io/organisation, operator: Exists}
+        - {key: adhar.io/organisation, operator: NotIn, values: [adhar]}
+  # An UPDATE that leaves every image as it was is not verified again — the
+  # legacy verifyImages rule skipped an unchanged image it had already verified
+  # (the kyverno.io/verify-images annotation), so labelling, scaling or
+  # restarting a workload never depended on the registry being reachable.
+  # (Any changed image re-verifies them all; the legacy rule re-verified only
+  # the changed one.)
+  matchConditions:
+    - name: images-changed-or-created
+      expression: >-
+        request.operation != "UPDATE" ||
+        object.spec.containers.map(c, c.image) != oldObject.spec.containers.map(c, c.image) ||
+        object.spec.?initContainers.orValue([]).map(c, c.image) !=
+          oldObject.spec.?initContainers.orValue([]).map(c, c.image) ||
+        object.spec.?ephemeralContainers.orValue([]).map(c, c.image) !=
+          oldObject.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+  # Any project of the platform's Harbor, by the name the pipeline pushes to and
+  # by the edge name workloads may pull by. A glob `*` crosses `/`.
+  matchImageReferences:
+    - glob: "harbor-core.adhar-system.svc.cluster.local/*"
+    - glob: "harbor.*/*"
+  # An organisation's project is private, and Harbor serves it under the
+  # cluster's own CA. Secret names are read in Kyverno's namespace, adhar-system.
+  credentials:
+    allowInsecureRegistry: true
+    secrets: [harbor-dockercfg]
+  attestors:
+    - name: platformKey
+      cosign:
+        key:
+          expression: >-
+            string(base64.decode(resource.Get("v1", "secrets", "adhar-system", "cosign-key").data["cosign.pub"]))
+        ctlog:
+          insecureIgnoreTlog: true
+  # Report only: never rewrite the image.
+  validationConfigurations:
+    mutateDigest: false
+    verifyDigest: false
+    required: false
+  validations:
+    - expression: >-
+        images.all(category, images[category].all(image,
+          verifyImageSignatures(image, [attestors.platformKey]) > 0))
+      message: >-
+        the image is not signed with the platform key (Secret
+        adhar-system/cosign-key): it was not built by the platform's pipeline, or
+        its signature could not be read

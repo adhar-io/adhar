@@ -133,7 +133,7 @@ func TestATemplatesTreeLongerThanOnePageIsReadToTheEnd(t *testing.T) {
 	} {
 		files, skeleton := treeAcrossPages(5)
 		gc := mode.g.serve(t, files)
-		r, err := renderScaffold(context.Background(), gc, testTemplate(t), "https://gitea.example.io:443", "go-web-service", "billing", "dev", nil)
+		r, err := renderScaffold(context.Background(), gc, testTemplate(t), "https://gitea.example.io:443", globals.GiteaPlatformOrg, "go-web-service", "billing", "dev", nil)
 		if err != nil {
 			t.Fatalf("%s: %v", mode.name, err)
 		}
@@ -162,7 +162,7 @@ func TestATemplatesTreeThatEndsShortIsRefused(t *testing.T) {
 	files, _ := treeAcrossPages(5)
 	g := &pagedTemplatesGitea{perPage: 5, claimed: len(files) + 7}
 	gc := g.serve(t, files)
-	_, err := renderScaffold(context.Background(), gc, testTemplate(t), "https://gitea.example.io:443", "go-web-service", "billing", "dev", nil)
+	_, err := renderScaffold(context.Background(), gc, testTemplate(t), "https://gitea.example.io:443", globals.GiteaPlatformOrg, "go-web-service", "billing", "dev", nil)
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("lists %d entries but only %d were returned", len(files)+7, len(files))) {
 		t.Fatalf("render error = %v, want the short listing refused", err)
 	}
@@ -182,7 +182,7 @@ func TestATemplatesTreeListingThatRepeatsItselfIsRefused(t *testing.T) {
 		files, _ := treeAcrossPages(5)
 		g := &pagedTemplatesGitea{perPage: 5, ignorePage: true, claimed: tc.claimed}
 		gc := g.serve(t, files)
-		_, err := renderScaffold(context.Background(), gc, testTemplate(t), "https://gitea.example.io:443", "go-web-service", "billing", "dev", nil)
+		_, err := renderScaffold(context.Background(), gc, testTemplate(t), "https://gitea.example.io:443", globals.GiteaPlatformOrg, "go-web-service", "billing", "dev", nil)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: render error = %v, want %q", tc.name, err, tc.want)
 		}

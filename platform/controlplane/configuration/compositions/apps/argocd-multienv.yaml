@@ -1717,8 +1717,10 @@ spec:
 
                    Source outside the platform's Gitea → no git half (git.enabled:
                    false); an image outside the platform's Harbor → no container half;
-                   neither → no Repository. The Harbor project is created PUBLIC with no
-                   quota because nodes pull platform images anonymously and a project is
+                   neither → no Repository. A tenant organisation's own project is
+                   created PRIVATE: its environments pull with a robot that may read
+                   exactly that project. Any other (`library` first) is created PUBLIC,
+                   because nothing holds a login for it. None has a quota: a project is
                    shared by every application in it.
 
                    The Repository does not hold the Application's readiness (a Harbor
@@ -1781,7 +1783,7 @@ spec:
                   {{- if $harborProject }}
                   project: {{ quote $harborProject }}
                   image: {{ quote $imageName }}
-                  public: true
+                  public: {{ or (eq $org "adhar") (ne $harborProject $org) }}
                   quotaGB: -1
                   {{- end }}
                 packages: {enabled: false}

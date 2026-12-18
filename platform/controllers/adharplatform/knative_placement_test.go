@@ -183,7 +183,7 @@ func TestKnativeSkipsTagResolutionForTheInClusterHarbor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`dig "imageRegistry" "([^"/]+)/`).FindSubmatch(comp)
+	m := regexp.MustCompile(`\$harborHost := "([^"/]+)"`).FindSubmatch(comp)
 	if m == nil {
 		t.Fatal("cannot find the Project composition's default imageRegistry; update this guard")
 	}

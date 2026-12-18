@@ -1,0 +1,24 @@
+# `.invalid` never resolves (RFC 6761), so every verdict is decided offline.
+apiVersion: v1
+kind: Pod
+metadata: { name: tenant-own-project, namespace: shop-dev }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.invalid/acme/shop@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: tenant-public-image, namespace: shop-dev }
+spec:
+  containers: [{ name: app, image: "docker.io/library/nginx:1.27" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: platform-workload, namespace: dev }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.invalid/team/app@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: unowned-namespace, namespace: loose }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.invalid/acme/shop@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]

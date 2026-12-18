@@ -96,7 +96,7 @@ func TestARenderFailureCreatesNoRepository(t *testing.T) {
 		"README.md":   "# ${{ values.name }}\n",
 		"compose.yml": "{%- if values.withDatabase in values.engines %}\nservices: {}\n{%- endif %}\n",
 	})
-	_, err := renderScaffold(context.Background(), gc, testTemplate(t), "https://gitea.example.io:443", "go-web-service", "billing", "dev", nil)
+	_, err := renderScaffold(context.Background(), gc, testTemplate(t), "https://gitea.example.io:443", globals.GiteaPlatformOrg, "go-web-service", "billing", "dev", nil)
 	if err == nil || !strings.Contains(err.Error(), "compose.yml") {
 		t.Fatalf("render error = %v, want one naming compose.yml", err)
 	}
@@ -111,7 +111,7 @@ func TestARenderedSkeletonIsCommittedOnceToANewRepository(t *testing.T) {
 		"deploy/base/kustomization.yaml": "resources: []\n",
 		"public/logo.png":                "\x89PNG ${{ values.name }}",
 	})
-	r, err := renderScaffold(context.Background(), gc, testTemplate(t), "https://gitea.example.io:443", "go-web-service", "billing", "dev", nil)
+	r, err := renderScaffold(context.Background(), gc, testTemplate(t), "https://gitea.example.io:443", globals.GiteaPlatformOrg, "go-web-service", "billing", "dev", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

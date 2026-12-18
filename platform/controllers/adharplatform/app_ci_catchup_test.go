@@ -181,6 +181,8 @@ type catchupWorld struct {
 	hooks map[string][]catchupHook
 	repos []catchupRepo
 	runs  []obj
+	// The organisations with a tenant app-ci Trigger on the cluster.
+	tenants []string
 }
 
 func appHook() catchupHook {
@@ -455,6 +457,8 @@ if args[:2] == ["get", "pipelineruns"]:
     items = json.load(open(os.path.join(d, "runs.json")))
     items = [r for r in items if selected(r["metadata"].get("labels") or {}, sel)]
     sys.stdout.write(json.dumps({"kind": "List", "items": items}))
+elif args == ["get", "triggers.triggers.tekton.dev", "-l", "adhar.io/app-ci=tenant", "-o", "json"]:
+    sys.stdout.write(open(os.path.join(d, "triggers.json")).read())
 elif args[:3] == ["get", "configmap", "app-ci-catchup-ledger"]:
     if not os.path.exists(cm_path):
         sys.stderr.write('Error from server (NotFound): configmaps "app-ci-catchup-ledger" not found\n')
@@ -529,6 +533,15 @@ func (e *catchupEnv) run(later time.Duration, env ...string) catchupRun {
 	if err := os.WriteFile(filepath.Join(e.dir, "runs.json"), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	triggers := []obj{}
+	for _, o := range e.world.tenants {
+		triggers = append(triggers, obj{"metadata": obj{"name": "app-push-" + o,
+			"labels": obj{"adhar.io/app-ci": "tenant", "adhar.io/organisation": o}}})
+	}
+	b, _ = json.Marshal(obj{"kind": "List", "items": triggers})
+	if err := os.WriteFile(filepath.Join(e.dir, "triggers.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	_ = os.Remove(filepath.Join(e.dir, "calls.jsonl"))
 	listener := e.listener.srv.URL
 	gitea := catchupFakeGitea(t, e.world, catchupNowT, listener)
@@ -561,7 +574,11 @@ func (e *catchupEnv) run(later time.Duration, env ...string) catchupRun {
 			t.Errorf("a re-fire carries X-Gitea-Event %q; app-ci builds push and pull_request", ev)
 			continue
 		}
-		if !celAccepts(t, f, p.payload(t)) {
+		accepted := celAccepts(t, f, p.payload(t))
+		for _, o := range e.world.tenants {
+			accepted = accepted || ev == "push" && celAccepts(t, tenantPushFilter(t, o), p.payload(t))
+		}
+		if !accepted {
 			t.Errorf("the listener's %s filter REFUSES this re-fire:\n%s", ev, p.Body)
 		}
 	}
@@ -755,6 +772,7 @@ func TestAppCICatchupIsACronJobWithLeastPrivilege(t *testing.T) {
 		fmt.Sprint(rule{"", "configmaps", "create", ""}),
 		fmt.Sprint(rule{"", "configmaps", "get,update", catchupLedger}),
 		fmt.Sprint(rule{"tekton.dev", "pipelineruns", "list", ""}),
+		fmt.Sprint(rule{"triggers.tekton.dev", "triggers", "list", ""}),
 	}
 	sort.Strings(want)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -1334,8 +1352,8 @@ func TestAppCICatchupCoversExactlyWhatGiteaDeliversAndTheListenerTakes(t *testin
 		})
 	}
 
-	// Organisations paged two at a time; a tenant organisation with the hook is
-	// left alone.
+	// Organisations paged two at a time; one the listener holds no Trigger for is
+	// left alone, hook or not.
 	tenant := lost("acme-svc", 20*time.Minute)
 	tenant.org = "acme"
 	w := &catchupWorld{

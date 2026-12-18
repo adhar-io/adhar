@@ -27,6 +27,11 @@ metadata:
     adhar.io/component: supply-chain
     adhar.io/plane: ci
     app.kubernetes.io/part-of: adhar
+    # The CI identities may create pods here, and a test suite holds that
+    # identity's token. Without this a suite could ask for a privileged or
+    # hostPath pod and own the node; kubedock itself asks for neither
+    # (--disable-dind).
+    pod-security.kubernetes.io/enforce: baseline
   annotations: {argocd.argoproj.io/sync-wave: "3"}
 ---
 apiVersion: v1

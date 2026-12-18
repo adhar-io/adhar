@@ -44,12 +44,14 @@
 # answer those in milliseconds.
 #
 # WHICH REPOSITORIES: the ones Gitea itself delivers to app-ci and the listener
-# accepts — the platform organisation, while it holds an active org hook to
-# el-app-ci (register-app-ci-webhook adds it), for the events and branches that
-# hook delivers. Tenant organisations get the hook too (a Repository's setup
-# Job) but the listener refuses their events: app-ci builds adhar/<repo> into
-# library/<repo>. Platform repositories and empty ones are skipped, and so is a
-# HEAD that is Gitea's own auto_init commit, which no webhook ever announced.
+# accepts — those of the platform organisation, and of each tenant organisation
+# the listener holds a Trigger for (78-app-ci-tenants.yaml; pushes only), while
+# the organisation holds an active org hook to el-app-ci (register-app-ci-webhook
+# adds the platform's, a Repository's setup Job a tenant's), for the events and
+# branches that hook delivers. The Triggers are read from the cluster on every
+# run, so this job knows an organisation exactly when the listener does.
+# Platform repositories and empty ones are skipped, and so is a HEAD that is
+# Gitea's own auto_init commit, which no webhook ever announced.
 #
 # "HAS A RUN": an app-ci PipelineRun whose `revision` param is the HEAD, in ANY
 # state — a main build for a push, a preview build (adhar.io/preview=true) for a
@@ -90,7 +92,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: app-ci-catchup-821afc69
+  name: app-ci-catchup-1a141551
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: app-ci-catchup
@@ -138,7 +140,10 @@ data:
     # catch-up from re-firing, tick after tick, what the listener will always drop
     # (after a successful flat-repo build HEAD is app-ci's own "[skip ci]"
     # writeback). TestAppCICatchupMirrorsTheListenerFilters evaluates the CEL and
-    # these predicates on the same payloads and requires the same answer.
+    # these predicates on the same payloads and requires the same answer. A tenant
+    # organisation is one the listener holds a Trigger for (tenant_organisations);
+    # its Trigger carries the push filter with its own name as the owner and no
+    # excluded repositories, which are the platform's.
     BRANCH = "main"
     OWNER = "adhar"
     SHA_PATTERN = r"^([0-9a-f]{40}|[0-9a-f]{64})$"
@@ -157,17 +162,18 @@ data:
         return isinstance(value, str) and re.fullmatch(pattern, value) is not None
 
 
-    def _repo_ok(repo):
-        name = repo["name"]
+    def _repo_ok(repo, tenants=frozenset()):
+        name, owner = repo["name"], repo["owner"]["login"]
         return (_shaped(REPO_NAME_PATTERN, name) and ".." not in name
-                and repo["owner"]["login"] == OWNER and name not in EXCLUDED_REPOS)
+                and (name not in EXCLUDED_REPOS if owner == OWNER else owner in tenants))
 
 
-    def push_accepted(body):
-        """app-push's filter: a field missing is a CEL error, which refuses too."""
+    def push_accepted(body, tenants=frozenset()):
+        """app-push's filter and, for tenants, their own Triggers'. A field missing
+        is a CEL error, which refuses too."""
         try:
             return bool(body["ref"] == "refs/heads/" + BRANCH and _shaped(SHA_PATTERN, body["after"])
-                        and _repo_ok(body["repository"])
+                        and _repo_ok(body["repository"], tenants)
                         and ("head_commit" not in body or SKIP_MARKER not in body["head_commit"]["message"]))
         except (KeyError, TypeError):
             return False
@@ -291,7 +297,9 @@ data:
 
 
     def recorded_runs():
-        """(repo, revision, preview) of every app-ci PipelineRun, in any state.
+        """(organisation, repo, revision, preview) of every app-ci PipelineRun, in any
+        state. A run without the organisation label is the platform's: every run was
+        before tenants had builds.
 
         Read from the run's `revision` param, which every app-ci run carries (also
         the ones created before this job existed), in ONE list: tekton-pipelinerun-pruner
@@ -306,8 +314,20 @@ data:
             params = {x.get("name"): x.get("value") for x in (r.get("spec") or {}).get("params") or []}
             repo, rev = labels.get("adhar.io/app") or params.get("repo-name"), params.get("revision")
             if repo and rev:
-                seen.add((repo, rev, labels.get("adhar.io/preview") == "true"))
+                seen.add((labels.get("adhar.io/organisation") or OWNER, repo, rev, labels.get("adhar.io/preview") == "true"))
         return seen
+
+
+    def tenant_organisations():
+        """The organisations the listener builds besides the platform's: those with
+        a Trigger carrying the label el-app-ci selects. Unreadable means unknown, and
+        nothing is fired on a guess."""
+        p = kubectl("get", "triggers.triggers.tekton.dev", "-l", "adhar.io/app-ci=tenant", "-o", "json")
+        if p.returncode != 0:
+            raise RuntimeError("listing the tenant app-ci Triggers failed: " + p.stderr.strip())
+        orgs = {((t.get("metadata") or {}).get("labels") or {}).get("adhar.io/organisation")
+                for t in json.loads(p.stdout).get("items", [])}
+        return frozenset(o for o in orgs if o and o != OWNER)
 
 
     class Ledger:
@@ -342,13 +362,13 @@ data:
             self.saved = json.dumps(self.entries, sort_keys=True)
 
 
-    def candidates():
+    def candidates(tenants):
         """Every build Gitea should have started, newest event inside the window."""
         out = []
         for org in pages("/admin/orgs"):
             oname = org["username"]
-            if oname != OWNER:
-                continue  # the listener refuses any other owner (see the filter)
+            if oname != OWNER and oname not in tenants:
+                continue  # the listener has no trigger for any other owner
             hook = delivering_hook(pages("/orgs/%s/hooks" % q(oname)))
             if not hook:
                 continue
@@ -360,14 +380,14 @@ data:
                 base = {"name": name, "owner": {"login": oname}}
                 updated = parse_time(repo["updated_at"])
                 if "push" in events and branch_matches(branch_filter, BRANCH):
-                    out += push_candidate(oname, base, updated)
-                if "pull_request" in events and repo.get("open_pr_counter", 0) > 0:
+                    out += push_candidate(oname, base, updated, tenants)
+                if oname == OWNER and "pull_request" in events and repo.get("open_pr_counter", 0) > 0:
                     out += pr_candidates(oname, base, branch_filter)
         out.sort(key=lambda c: (c["at"], c["key"]))
         return out
 
 
-    def push_candidate(oname, base, updated):
+    def push_candidate(oname, base, updated, tenants):
         # updated_at moves on every push (Gitea services/repository/push.go), so a
         # repository untouched for the whole window has no push to lose.
         if NOW - updated > MAX_AGE:
@@ -387,7 +407,7 @@ data:
         # app-ci-push binding (TestAppCICatchupSendsWhatTheTriggersRead).
         payload = {"ref": "refs/heads/" + BRANCH, "after": commit["id"], "repository": base,
                    "head_commit": {"message": commit.get("message") or ""}}
-        if not push_accepted(payload):
+        if not push_accepted(payload, tenants):
             return []
         return [{"kind": "push", "key": "%s/%s@%s" % (oname, base["name"], commit["id"]), "at": committed,
                  "repo": base["name"], "sha": commit["id"], "org": oname, "payload": payload}]
@@ -462,13 +482,13 @@ data:
         # Nothing is fired unless the runs could be read: firing blind is how a
         # failure would be rebuilt in a loop.
         runs = recorded_runs()
-        found = candidates()
+        found = candidates(tenant_organisations())
 
         fired, deferred, failed = 0, 0, False
         for c in found:
             key = c["key"]
             entry = ledger.entries.get(key)
-            if (c["repo"], c["sha"], c["kind"] == "pull_request") in runs:
+            if (c["org"], c["repo"], c["sha"], c["kind"] == "pull_request") in runs:
                 # Had a run, whatever came of it (a FAILED run counts: a failure is
                 # rebuilt by a push, never by this job). Remembered, because the
                 # pruner may delete the run before the window closes.
@@ -546,6 +566,10 @@ rules:
   - apiGroups: ["tekton.dev"]
     resources: ["pipelineruns"]
     verbs: ["list"]
+  # Which tenant organisations the listener builds.
+  - apiGroups: ["triggers.tekton.dev"]
+    resources: ["triggers"]
+    verbs: ["list"]
   - apiGroups: [""]
     resources: ["configmaps"]
     resourceNames: ["app-ci-catchup-ledger"]
@@ -605,7 +629,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           volumes:
             - name: script
-              configMap: {name: app-ci-catchup-821afc69}
+              configMap: {name: app-ci-catchup-1a141551}
             - name: tmp
               emptyDir: {}
           containers:

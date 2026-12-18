@@ -8,6 +8,8 @@ curated core turns Kyverno off). Requires the `kyverno` package:
   adhar-controlplane Harbor CA. Without it, builds cannot push to Harbor over TLS.
 - `40-verify-images.yaml` — the enforce policy that admits only images signed
   by the platform's cosign key. Without it, unsigned images are admitted.
+- `42-verify-tenant-images.yaml` — AUDIT only: reports a tenant organisation's
+  workloads whose Harbor image is not signed with the platform key.
 - `45-verify-scan-attestation.yaml` — AUDIT only: reports workloads whose image
   has no signed Trivy `vuln` attestation, one older than 7 days, or unwaived
   CRITICAL findings in it. Never blocks; the signature policy decides admission.

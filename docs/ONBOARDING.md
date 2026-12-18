@@ -66,14 +66,29 @@ their next sign-in: Keycloak sends them a verification mail.
   `admin`, `org-<org>` → `view`;
 * one setup Job, which creates the Gitea organisation, its `delivery` team and
   bot, its `members` team (no repositories), the private Harbor project `<org>`
-  (org groups as members) with a pull-only robot, the RustFS user `org-<org>`
+  (org groups as members) with a pull-only robot and the push robot its builds
+  use (`ci-<org>`, Secret `app-ci-<org>-registry`), the RustFS user `org-<org>`
   (buckets `<org>.*`), the RabbitMQ vhost `<org>`, and Secret
   `tenant-<org>-delivery`;
 * the KafkaUser `org-<org>` on the shared `adhar-kafka` (SCRAM-SHA-512; ACLs on
   topics `<org>.*` and its environments' Dapr prefixes) and the organisation's own
   Dapr state store `dapr-state-<org>`;
 * the ClusterSecretStore `tenant-<org>`, which serves that Secret to the
-  organisation's namespaces only.
+  organisation's namespaces only;
+* the CI Trigger `app-push-<org>`, which has the paved-road CI build pushes to
+  `main` of the organisation's repositories (not for `adhar`, which has its own;
+  only where Tekton Triggers is installed).
+
+**Builds.** `<org>/<repo>` is published as the image `<org>/<repo>` in the
+organisation's private Harbor project, and a Project's `imageRegistry` defaults to
+that. A Project created before 2026-12-18 carries the old default, `library`, which
+is read as unset, so it needs no edit; manifests already in its repositories do: name
+`harbor-core.adhar-system.svc.cluster.local/<org>/<repo>` there. `adhar application
+deploy --template` and the Console write that name for new applications. The repository's own scripts
+run without the platform's credentials: see
+`application/adhar-supply-chain/manifests/78-app-ci-tenants.yaml` for what they can
+reach. Where Nexus refuses anonymous reads, create Secret `app-ci-tenant-nexus`
+(`username`, `password`) in adhar-system with a read-only Nexus account.
 
 **Readiness the Console waits on:** the composite's `Ready`, plus
 `CredentialsReady` — `Provisioning`, `Retrying` (with the failure count: read the
@@ -93,7 +108,10 @@ Observability is per organisation too: one Mimir / Loki / Tempo tenant and one
 Grafana org each ([design 0030](design/0030-observability-tenancy.md); built, not
 yet live-verified).
 
-What an organisation does NOT get yet: a Plane workspace of its own (Plane members
+What an organisation does NOT get yet: pull-request previews and translation sync
+in CI, a test sandbox of its own (all organisations' Testcontainers share
+`adhar-ci-sandbox`, so tests must use throwaway data), enforced signatures on its
+images (they are signed, and `verify-tenant-images` reports), a Plane workspace of its own (Plane members
 are pre-created for the platform organisation only), Coder access beyond platform
 groups, Nexus permissions, an aggregate quota across its projects.
 
@@ -105,9 +123,10 @@ project and images, the RustFS user and buckets, the RabbitMQ vhost, and Secret
 `tenant-<org>-delivery`. A NEW Organisation with the same name refuses to adopt
 them (its setup Job stops with `CredentialsReady=False`), because they hold the
 previous tenant's code and data. To free the name, a platform admin removes them
-— Gitea org `<org>`, Harbor project `<org>` and robot `kargo-<org>`, RustFS user
-and policy `org-<org>` (and buckets `<org>.*`), RabbitMQ vhost and user, then the
-Secret — and deletes the stuck Job so it runs again.
+— Gitea org `<org>`, Harbor project `<org>` and robots `kargo-<org>` and
+`ci-<org>`, RustFS user and policy `org-<org>` (and buckets `<org>.*`), RabbitMQ
+vhost and user, then Secrets `app-ci-<org>-registry` and `tenant-<org>-delivery`
+— and deletes the stuck Job so it runs again.
 
 A name can also be held by a Gitea **account**: users and organisations share
 one name space there, and a person's username is the part of their email before

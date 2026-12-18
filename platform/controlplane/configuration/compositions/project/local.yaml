@@ -65,7 +65,16 @@ spec:
             {{- $mem := dig "memoryQuota" "32Gi" $p -}}
             {{- $pods := dig "podQuota" 100 $p -}}
             {{- $repo := dig "createRepository" true $p -}}
-            {{- $registry := dig "imageRegistry" "harbor-core.adhar-system.svc.cluster.local/library" $p -}}
+            {{- /* Where app-ci publishes: a tenant's images go to its organisation's Harbor
+                   project, the platform's to `library` (70- and 78-app-ci-tenants.yaml).
+                   `library` on a tenant's project is read as unset: until 2026-12-18 it
+                   was the XRD's default, so the API server stored it in every Project
+                   created before then, and nothing ever publishes a tenant's image there. */ -}}
+            {{- $harborHost := "harbor-core.adhar-system.svc.cluster.local" -}}
+            {{- $registry := dig "imageRegistry" "" $p -}}
+            {{- if or (not $registry) (and (ne $org "adhar") (eq (trimSuffix "/" $registry) (printf "%s/library" $harborHost))) -}}
+            {{-   $registry = printf "%s/%s" $harborHost (ternary "library" $org (eq $org "adhar")) -}}
+            {{- end -}}
             {{- $extraRepos := dig "allowedSourceRepos" (list) $p -}}
             {{- $giteaHost := "gitea-http.adhar-system.svc.cluster.local:3000" -}}
             {{- $prom := "http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090" -}}

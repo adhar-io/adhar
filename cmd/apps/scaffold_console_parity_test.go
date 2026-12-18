@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"adhar-io/adhar/globals"
+
 	"gopkg.in/yaml.v3"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -96,7 +98,7 @@ func TestTheRepoUrlParameterIsTheOneTheConsoleSynthesises(t *testing.T) {
 		"https://gitea.platform.adhar.io:443":   "https://gitea.platform.adhar.io?owner=adhar&repo=billing",
 		"https://gitea.adhar.localtest.me:8443": "https://gitea.adhar.localtest.me:8443?owner=adhar&repo=billing",
 	} {
-		ctxVals, err := scaffoldContext(tpl, spec, base, "billing", "dev", nil)
+		ctxVals, err := scaffoldContext(tpl, spec, base, globals.GiteaPlatformOrg, "billing", "dev", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -290,7 +292,7 @@ spec:
 			"apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: site-d\n  annotations:\n    adhar.io/git-repo: https://gitea.adhar.localtest.me:8443/adhar/site-d\n    argocd/app-name: site-d\n  tags: [\"website\", \"docs\"]\nspec:\n  type: website\n  lifecycle: experimental\n  owner: group:platform\n"},
 	} {
 		gc, _ := newFakeTemplatesGitea(t, tc.id, map[string]string{"README.md": "# ${{ values.name }}\n"})
-		r, err := renderScaffold(t.Context(), gc, tc.tpl, tc.giteaURL, tc.id, tc.app, "dev", tc.overrides)
+		r, err := renderScaffold(t.Context(), gc, tc.tpl, tc.giteaURL, globals.GiteaPlatformOrg, tc.id, tc.app, "dev", tc.overrides)
 		if err != nil {
 			t.Fatal(err)
 		}

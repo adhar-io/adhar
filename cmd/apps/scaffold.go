@@ -858,6 +858,9 @@ type scaffoldedRepo struct {
 // renderedScaffold is a template's skeleton rendered in memory: nothing has
 // been written anywhere yet.
 type renderedScaffold struct {
+	// org is the Gitea organisation the repository is created in; the content
+	// names it (links, image), so the two are decided together.
+	org        string
 	template   *backstageTemplate
 	templateID string
 	files      []*gitea.ChangeFileOperation
@@ -888,14 +891,14 @@ func scaffoldGiteaBase(giteaURL string) string {
 // scaffolder pins — the same ones the Console's scaffolder pins
 // (apps/console/app/server/scaffolder.ts), so both produce one repository
 // from one template. It touches nothing, so that parity can be tested.
-func scaffoldContext(t *backstageTemplate, valueSpec map[string]yaml.Node, giteaURL, appName, env string, overrides map[string]string) (map[string]any, error) {
+func scaffoldContext(t *backstageTemplate, valueSpec map[string]yaml.Node, giteaURL, org, appName, env string, overrides map[string]string) (map[string]any, error) {
 	host, giteaBase := "gitea", scaffoldGiteaBase(giteaURL)
 	if u, uerr := url.Parse(giteaBase); uerr == nil && u.Host != "" {
 		host = u.Host
 	} else {
 		giteaBase = host
 	}
-	params, err := resolveParameters(t, appName, globals.GiteaPlatformOrg, appName, giteaBase, overrides)
+	params, err := resolveParameters(t, appName, org, appName, giteaBase, overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -911,7 +914,7 @@ func scaffoldContext(t *backstageTemplate, valueSpec map[string]yaml.Node, gitea
 	}
 	// The repository identity is the repository the scaffold creates, not
 	// whatever a template derives from the picker value.
-	values["gitOwner"] = globals.GiteaPlatformOrg
+	values["gitOwner"] = org
 	values["repoName"] = appName
 	// Pin the public hostname to THIS platform's domain.
 	//
@@ -973,12 +976,12 @@ func scaffoldContext(t *backstageTemplate, valueSpec map[string]yaml.Node, gitea
 // renderer cannot render used to leave an empty repository behind (the
 // repository was created first), which the next attempt then adopted only to
 // fail the same way.
-func renderScaffold(ctx context.Context, gc *gitea.Client, t *backstageTemplate, giteaURL, templateID, appName, env string, overrides map[string]string) (*renderedScaffold, error) {
+func renderScaffold(ctx context.Context, gc *gitea.Client, t *backstageTemplate, giteaURL, org, templateID, appName, env string, overrides map[string]string) (*renderedScaffold, error) {
 	skeleton, valueSpec, ok := t.fetchTemplateStep()
 	if !ok {
 		return nil, fmt.Errorf("template %q has no fetch:template step, so there is no skeleton to render", templateID)
 	}
-	ctxVals, err := scaffoldContext(t, valueSpec, giteaURL, appName, env, overrides)
+	ctxVals, err := scaffoldContext(t, valueSpec, giteaURL, org, appName, env, overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -1001,7 +1004,7 @@ func renderScaffold(ctx context.Context, gc *gitea.Client, t *backstageTemplate,
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	params, _ := ctxVals["parameters"].(map[string]any)
 	description, _ := params["description"].(string)
-	r := &renderedScaffold{template: t, templateID: templateID, description: description}
+	r := &renderedScaffold{template: t, org: org, templateID: templateID, description: description}
 	for _, e := range entries {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -1014,9 +1017,12 @@ func renderScaffold(ctx context.Context, gc *gitea.Client, t *backstageTemplate,
 		if rerr != nil {
 			return nil, fmt.Errorf("rendering %s: %w", e.Path, rerr)
 		}
+		if isTextTemplate(rel) {
+			content = []byte(tenantImage(string(content), org, appName))
+		}
 		r.add(rel, content)
 	}
-	repoURL := fmt.Sprintf("%s/%s/%s", scaffoldGiteaBase(giteaURL), globals.GiteaPlatformOrg, appName)
+	repoURL := fmt.Sprintf("%s/%s/%s", scaffoldGiteaBase(giteaURL), org, appName)
 	for _, f := range consoleFallbacks(t, r.paths, appName, repoURL, params) {
 		r.add(f.path, []byte(f.content))
 	}
@@ -1275,11 +1281,28 @@ func renderSkeletonFile(rel string, raw []byte, ctxVals map[string]any) (string,
 	return out, []byte(rendered), nil
 }
 
-// commitScaffold creates the application's repository in the platform org and
-// commits the rendered skeleton to it, so the generated service is editable in
+// tenantImage names the image app-ci publishes for an application of another
+// organisation than the platform's. The skeletons spell it
+// harbor-core.adhar-system.svc.cluster.local/library/<name>, which is where the
+// platform organisation's builds go; a tenant's go to its own Harbor project
+// (adhar-supply-chain, 78-app-ci-tenants.yaml), so left alone the scaffolded
+// service would wait for ever on an image nothing pushes. Only this
+// application's own image is renamed, never another in `library`. The
+// Console's scaffolder does the same (tenantImage in scaffold-image.ts).
+func tenantImage(content, org, appName string) string {
+	if org == globals.GiteaPlatformOrg {
+		return content
+	}
+	const host = "harbor-core.adhar-system.svc.cluster.local/"
+	image := regexp.MustCompile(regexp.QuoteMeta(host+"library/"+appName) + `([^A-Za-z0-9_-]|$)`)
+	return image.ReplaceAllString(content, host+org+"/"+appName+"${1}")
+}
+
+// commitScaffold creates the application's repository in the organisation the
+// skeleton was rendered for and commits the rendered skeleton to it, so the generated service is editable in
 // git from its first commit — the point of a golden path.
 func commitScaffold(gc *gitea.Client, giteaURL, appName string, r *renderedScaffold) (*scaffoldedRepo, error) {
-	repo, err := ensureScaffoldRepo(gc, appName, r.description)
+	repo, err := ensureScaffoldRepo(gc, r.org, appName, r.description)
 	if err != nil {
 		return nil, err
 	}
@@ -1287,16 +1310,16 @@ func commitScaffold(gc *gitea.Client, giteaURL, appName string, r *renderedScaff
 	// 14-file template 14 commits, and the repository's push webhook started
 	// the app-ci pipeline 14 times in parallel — for a repository that was not
 	// even complete until the last one. A scaffold is one change.
-	if _, _, cerr := gc.ChangeFiles(globals.GiteaPlatformOrg, repo, gitea.ChangeFilesOptions{
+	if _, _, cerr := gc.ChangeFiles(r.org, repo, gitea.ChangeFilesOptions{
 		Files:   r.files,
 		Message: fmt.Sprintf("scaffold %s from %s", appName, r.templateID),
 		Branch:  "main",
 	}); cerr != nil {
-		return nil, fmt.Errorf("committing %d files to %s/%s: %w", len(r.files), globals.GiteaPlatformOrg, repo, cerr)
+		return nil, fmt.Errorf("committing %d files to %s/%s: %w", len(r.files), r.org, repo, cerr)
 	}
 
 	return &scaffoldedRepo{
-		CloneURL:       fmt.Sprintf("%s/%s/%s.git", scaffoldGiteaBase(giteaURL), globals.GiteaPlatformOrg, repo),
+		CloneURL:       fmt.Sprintf("%s/%s/%s.git", scaffoldGiteaBase(giteaURL), r.org, repo),
 		ManifestPath:   r.template.manifestPathFor(r.paths),
 		Files:          len(r.files),
 		TemplateName:   r.template.Metadata.Name,
@@ -1323,16 +1346,16 @@ func isTextTemplate(p string) bool {
 // ensureScaffoldRepo creates the application's repository, refusing to scaffold
 // over one that already has content — a half-overwritten repo is worse than a
 // clear error.
-func ensureScaffoldRepo(gc *gitea.Client, name, description string) (string, error) {
-	existing, _, err := gc.GetRepo(globals.GiteaPlatformOrg, name)
+func ensureScaffoldRepo(gc *gitea.Client, org, name, description string) (string, error) {
+	existing, _, err := gc.GetRepo(org, name)
 	if err == nil && existing != nil {
 		if !existing.Empty {
 			return "", fmt.Errorf("repository %s/%s already exists and is not empty; delete it or choose another application name",
-				globals.GiteaPlatformOrg, name)
+				org, name)
 		}
 		return name, nil
 	}
-	repo, _, err := gc.CreateOrgRepo(globals.GiteaPlatformOrg, gitea.CreateRepoOption{
+	repo, _, err := gc.CreateOrgRepo(org, gitea.CreateRepoOption{
 		Name:          name,
 		Description:   description,
 		Private:       false,
@@ -1342,7 +1365,7 @@ func ensureScaffoldRepo(gc *gitea.Client, name, description string) (string, err
 		AutoInit: false,
 	})
 	if err != nil {
-		return "", fmt.Errorf("creating repository %s/%s: %w", globals.GiteaPlatformOrg, name, err)
+		return "", fmt.Errorf("creating repository %s/%s: %w", org, name, err)
 	}
 	return repo.Name, nil
 }

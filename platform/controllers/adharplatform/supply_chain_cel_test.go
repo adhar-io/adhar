@@ -200,7 +200,7 @@ func TestImagePoliciesSeeContainersAddedByKubectlDebug(t *testing.T) {
 		"verify-image-signatures":         renderedSignaturePolicy(t, "audit"),
 		"verify-image-signatures-enforce": renderedSignaturePolicy(t, "enforce"),
 	}
-	for _, f := range []string{"40-verify-images.yaml", "45-verify-scan-attestation.yaml"} {
+	for _, f := range []string{"40-verify-images.yaml", "42-verify-tenant-images.yaml", "45-verify-scan-attestation.yaml"} {
 		d := docsOf(t, "application/adhar-supply-chain/kyverno/"+f)
 		if len(d) != 1 || d[0]["kind"] != "ImageValidatingPolicy" {
 			t.Fatalf("%s: one ImageValidatingPolicy expected", f)

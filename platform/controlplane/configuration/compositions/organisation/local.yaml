@@ -82,9 +82,11 @@ spec:
               Kind's provisioner and `adhar-environments` the platform's Kargo
               project. An organisation called `dev` would have relabelled the
               platform's dev environment as its own and deleted it with itself.
-              Any `kube-` name is Kubernetes'.
+              Any `kube-` name is Kubernetes'. `library` is the platform's Harbor
+              project: an organisation of that name would get a robot that may push
+              the platform's images.
             */ -}}
-            {{- $reserved := list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "kube-root-ca.crt" "dev" "test" "prod" "local-path-storage" "adhar-environments" -}}
+            {{- $reserved := list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "kube-root-ca.crt" "dev" "test" "prod" "local-path-storage" "adhar-environments" "library" -}}
             {{- if or (has $name $reserved) (hasPrefix "kube-" $name) -}}
             {{- fail (printf "organisation %q is a reserved namespace name; an organisation composes and OWNS its home namespace, so naming one after a system namespace would adopt it and delete it with the organisation" $name) -}}
             {{- end -}}
@@ -117,6 +119,10 @@ spec:
             */ -}}
             {{- $kafkaOn := gt (len (default (list) (getExtraResources . "kafkaBootstrap"))) 0 -}}
             {{- $daprOn := gt (len (default (list) (getExtraResources . "daprComponentsCRD"))) 0 -}}
+            {{- /* The paved-road CI (Tekton Triggers). The platform organisation's pushes
+                   have their own trigger on the listener (70-app-ci.yaml). */ -}}
+            {{- $ciOn := and $gitea (ne $name "adhar") (gt (len (default (list) (getExtraResources . "tektonTriggersCRD"))) 0) -}}
+            {{- $ciListener := "http://el-app-ci.adhar-system.svc.cluster.local:8080" -}}
             {{- /*
               ── The organisation's Kafka identity (2026-12-02) ───────────────────
               KafkaUser `org-<org>` on the shared adhar-kafka (SCRAM-SHA-512; the
@@ -177,6 +183,10 @@ spec:
                 apiVersion: apiextensions.k8s.io/v1
                 kind: CustomResourceDefinition
                 matchName: components.dapr.io
+              tektonTriggersCRD:
+                apiVersion: apiextensions.k8s.io/v1
+                kind: CustomResourceDefinition
+                matchName: triggers.triggers.tekton.dev
               workloadNamespaces:
                 apiVersion: v1
                 kind: Namespace
@@ -365,6 +375,11 @@ spec:
                   and a robot `kargo-<org>` that may only PULL and LIST there and
                   in the public `library` project.
 
+                • Harbor robot `ci-<org>`, which may push to project `<org>` and
+                  nothing else. Not in the tenant's Secret: it goes to Secret
+                  `app-ci-<org>-registry` in adhar-system, which only the
+                  organisation's own app-ci builds mount (78-app-ci-tenants.yaml).
+
                 • RustFS user `org-<org>` whose policy names only buckets
                   `<org>.*` (a dot, because organisation names are namespace
                   names and can never contain one — `<org>-*` would also match
@@ -396,9 +411,11 @@ spec:
             {{- $delivery := printf "tenant-%s-delivery" $name -}}
             {{- $bot := printf "delivery-%s" $name | trunc 40 | trimSuffix "-" -}}
             {{- $robot := printf "kargo-%s" $name -}}
+            {{- $ciRobot := printf "ci-%s" $name -}}
+            {{- $ciSecret := printf "app-ci-%s-registry" $name -}}
             {{- $credSA := printf "tenant-credentials-%s" $name | trunc 63 | trimSuffix "-" -}}
             {{- $storeSA := printf "eso-tenant-%s" $name | trunc 63 | trimSuffix "-" -}}
-            {{- $decl := dict "name" $name "gitea" $gitea "bot" $bot "robot" $robot "secret" $delivery "displayName" (dig "displayName" "" $p) "description" (dig "description" "" $p) "v" 8 -}}
+            {{- $decl := dict "name" $name "gitea" $gitea "bot" $bot "robot" $robot "secret" $delivery "displayName" (dig "displayName" "" $p) "description" (dig "description" "" $p) "ciRobot" $ciRobot "ci" $ciOn "v" 9 -}}
             {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
             {{- $job := printf "%s-%s" (printf "org-%s-setup" $name | trunc 53 | trimSuffix "-") $hash -}}
             {{- $res := printf "setup-job-%s" $hash -}}
@@ -450,7 +467,7 @@ spec:
                   rules:
                     # `create` cannot be narrowed by name in Kubernetes RBAC.
                     - { apiGroups: [""], resources: [secrets], verbs: [create] }
-                    - { apiGroups: [""], resources: [secrets], resourceNames: [{{ $delivery | quote }}], verbs: [get, update, patch] }
+                    - { apiGroups: [""], resources: [secrets], resourceNames: [{{ $delivery | quote }}, {{ $ciSecret | quote }}], verbs: [get, update, patch] }
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -617,12 +634,18 @@ spec:
                               - { name: ORG_UID, value: {{ quote (toString (dig "metadata" "uid" "" $xr)) }} }
                               - { name: BOT, value: {{ quote $bot }} }
                               - { name: ROBOT, value: {{ quote $robot }} }
+                              - { name: CI_ROBOT, value: {{ quote $ciRobot }} }
+                              - { name: CI_SECRET, value: {{ quote $ciSecret }} }
                               - { name: SECRET, value: {{ quote $delivery }} }
                               - { name: S3_USER, value: {{ quote $s3User }} }
                               - { name: KAFKA_USER, value: {{ quote $kafkaUser }} }
                               - { name: ADMIN_GROUP, value: {{ quote $adminGroup }} }
                               - { name: MEMBER_GROUP, value: {{ quote $memberGroup }} }
                               - { name: GITEA_ON, value: {{ ternary "true" "false" $gitea | quote }} }
+                              - { name: CI_ON, value: {{ ternary "true" "false" $ciOn | quote }} }
+                              - { name: CI_LISTENER, value: {{ quote $ciListener }} }
+                              - name: HOOK_PAYLOAD
+                                value: {{ dict "type" "gitea" "active" true "events" (list "push" "pull_request") "config" (dict "url" $ciListener "content_type" "json") | toJson | quote }}
                               - name: ORG_PAYLOAD
                                 value: {{ dict "username" $name "full_name" (default $name (dig "displayName" "" $p)) "description" (dig "description" "" $p) "visibility" "private" | toJson | quote }}
                             command: ["/bin/sh", "-c"]
@@ -729,6 +752,23 @@ spec:
                                   fi
                                   code=$(gadmin -X PUT "$API/teams/$TEAM_ID/members/$BOT")
                                   case "$code" in 204|200) echo "$BOT is in $ORG/delivery" ;; *) cat /tmp/out; echo; echo "gitea team member -> $code"; exit 1 ;; esac
+
+                                  # ── the webhook that starts app-ci on a push ──
+                                  # Organisation-wide, and registered here so that every
+                                  # repository of the organisation builds from its first push.
+                                  # Only a Repository registered it before, so a project's own
+                                  # repository, or one created in Gitea, pushed into silence
+                                  # until the organisation had an Application. The platform
+                                  # organisation's comes from register-app-ci-webhook.
+                                  if [ "$CI_ON" = true ]; then
+                                    code=$(gadmin "$API/orgs/$ORG/hooks?limit=50")
+                                    [ "$code" = 200 ] || { cat /tmp/out; echo; echo "gitea hooks lookup -> $code"; exit 1; }
+                                    if grep -q "$CI_LISTENER" /tmp/out; then echo "app-ci webhook on $ORG exists"
+                                    else
+                                      code=$(gadmin -X POST "$API/orgs/$ORG/hooks" -d "$HOOK_PAYLOAD")
+                                      case "$code" in 201) echo "app-ci webhook on $ORG created" ;; *) cat /tmp/out; echo; echo "gitea hook create -> $code"; exit 1 ;; esac
+                                    fi
+                                  fi
                                 fi
 
                                 # ── Harbor: the organisation's project and its pull-only robot ──
@@ -763,6 +803,42 @@ spec:
                                     IMG_PASS="$(rnd)"
                                     code=$(hadmin -X PATCH "$HARBOR/robots/$RID" -d "$(jq -nc --arg s "$IMG_PASS" '{secret:$s}')")
                                     case "$code" in 200) echo "harbor robot $IMG_USER secret refreshed" ;; *) cat /tmp/out; echo; echo "harbor robot refresh -> $code"; exit 1 ;; esac
+                                  fi
+                                fi
+
+                                # ── Harbor: the robot this organisation's builds push with ──
+                                # Push to this project and no other, because the build step
+                                # that holds it runs the repository's own scripts. The
+                                # platform organisation builds with the platform's login.
+                                if [ "$ORG" != adhar ]; then
+                                  REG=harbor-core.adhar-system.svc.cluster.local
+                                  kubectl -n adhar-system get secret "$CI_SECRET" -o 'jsonpath={.data.\.dockerconfigjson}' 2>/dev/null | base64 -d > /tmp/ci.json 2>/dev/null || true
+                                  CI_USER=$(jq -r --arg r "$REG" '.auths[$r].username // empty' /tmp/ci.json 2>/dev/null || true)
+                                  CI_PASS=$(jq -r --arg r "$REG" '.auths[$r].password // empty' /tmp/ci.json 2>/dev/null || true)
+                                  rm -f /tmp/ci.json
+                                  if [ -n "$CI_PASS" ] && [ "$(status --cacert "$CA" -u "$CI_USER:$CI_PASS" "$HARBOR/projects/$ORG/repositories?page_size=1")" = 200 ]; then
+                                    echo "harbor build robot for $ORG still valid"
+                                  else
+                                    PUSH='[{"resource":"repository","action":"pull"},{"resource":"repository","action":"push"},{"resource":"repository","action":"list"}]'
+                                    hadmin "$HARBOR/robots?q=name%3D~$CI_ROBOT&page_size=50" >/dev/null
+                                    RID=$(jq -r --arg n "$CI_ROBOT" '.[]? | select(.name == $n or (.name | endswith("$" + $n))) | .id' /tmp/out | head -n1)
+                                    if [ -z "$RID" ]; then
+                                      BODY=$(jq -nc --arg n "$CI_ROBOT" --arg o "$ORG" --argjson a "$PUSH" '{name:$n, description:"app-ci builds: push to this project only", level:"system", duration:-1, disable:false, permissions:[{kind:"project", namespace:$o, access:$a}]}')
+                                      code=$(hadmin -X POST "$HARBOR/robots" -d "$BODY")
+                                      case "$code" in 201) : ;; *) cat /tmp/out; echo; echo "harbor build robot create -> $code"; exit 1 ;; esac
+                                      CI_USER=$(jq -r '.name' /tmp/out); CI_PASS=$(jq -r '.secret' /tmp/out)
+                                    else
+                                      hadmin "$HARBOR/robots/$RID" >/dev/null; CI_USER=$(jq -r '.name' /tmp/out)
+                                      CI_PASS="$(rnd)"
+                                      code=$(hadmin -X PATCH "$HARBOR/robots/$RID" -d "$(jq -nc --arg s "$CI_PASS" '{secret:$s}')")
+                                      case "$code" in 200) : ;; *) cat /tmp/out; echo; echo "harbor build robot refresh -> $code"; exit 1 ;; esac
+                                    fi
+                                    jq -nc --arg s "$CI_SECRET" --arg o "$ORG" --arg r "$REG" --arg u "$CI_USER" --arg p "$CI_PASS" \
+                                      '{apiVersion:"v1", kind:"Secret", type:"kubernetes.io/dockerconfigjson",
+                                        metadata:{name:$s, namespace:"adhar-system", labels:{"adhar.io/organisation":$o, "app.kubernetes.io/managed-by":"adhar-organisation"}},
+                                        stringData:{".dockerconfigjson": ({auths:{($r):{username:$u, password:$p, auth:(($u + ":" + $p) | @base64)}}} | tojson)}}' \
+                                      | kubectl apply -f - >/dev/null
+                                    echo "harbor build robot $CI_USER ready"
                                   fi
                                 fi
 
@@ -846,6 +922,51 @@ spec:
                             resources:
                               requests: { cpu: 10m, memory: 48Mi }
                               limits: { memory: 128Mi }
+            {{- if $ciOn }}
+            {{- /* The run's label triggers.tekton.dev/trigger carries this name, so it is
+                   held to 63 characters, with a hash where it had to be cut. */ -}}
+            {{- $ciTrigger := printf "app-push-%s" $name -}}
+            {{- if gt (len $ciTrigger) 63 }}{{ $ciTrigger = printf "%s-%s" (trunc 54 $ciTrigger | trimSuffix "-") (trunc 8 (sha256sum $name)) }}{{ end }}
+            ---
+            # The organisation's pushes build: el-app-ci selects this Trigger by its
+            # label. It is app-push (70-app-ci.yaml) with this organisation as the
+            # owner; the platform repositories app-push leaves out are not its own.
+            # `organisation` is written here, from this object, so no payload can
+            # name another. TestATenantTriggerTakesOnlyItsOwnPushes.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: app-ci-trigger
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: triggers.tekton.dev/v1beta1
+                  kind: Trigger
+                  metadata:
+                    name: {{ quote $ciTrigger }}
+                    namespace: adhar-system
+                    labels:
+                      adhar.io/app-ci: tenant
+                      adhar.io/organisation: {{ quote $name }}
+                  spec:
+                    interceptors:
+                      - ref: { name: cel, kind: ClusterInterceptor }
+                        params:
+                          - name: filter
+                            value: >-
+                              body.ref == 'refs/heads/main' &&
+                              body.after.matches('^([0-9a-f]{40}|[0-9a-f]{64})$') &&
+                              body.repository.name.matches('^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$') &&
+                              !body.repository.name.contains('..') &&
+                              body.repository.owner.login == '{{ $name }}' &&
+                              (!has(body.head_commit) || !body.head_commit.message.contains('[skip ci]'))
+                    bindings:
+                      - { ref: app-ci-push, kind: TriggerBinding }
+                      - { name: organisation, value: {{ quote $name }} }
+                    template: { ref: run-app-ci-tenant }
+            {{- end }}
             ---
             # The organisation's own store. Its identity may read ONE Secret, and it
             # serves only namespaces the platform labelled with this organisation
