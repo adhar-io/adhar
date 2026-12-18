@@ -70,9 +70,47 @@ func keyPaths(t *testing.T, path string) map[string]bool {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("parsing %s: %v", path, err)
 	}
+	applyTemplatesToShape(doc)
 	out := map[string]bool{}
 	walk(doc, "", out)
 	return out
+}
+
+// applyTemplatesToShape gives every environment the keys its template supplies,
+// as Config.effectiveEnvironment does, so that an environment stating a value
+// itself and one inheriting it from its template have the same shape: the
+// operator's dev starting larger than the example's is a value, not a key.
+func applyTemplatesToShape(doc interface{}) {
+	root, _ := doc.(map[string]interface{})
+	templates, _ := root["environmentTemplates"].(map[string]interface{})
+	envs, _ := root["environments"].(map[string]interface{})
+	for _, e := range envs {
+		env, _ := e.(map[string]interface{})
+		name, _ := env["template"].(string)
+		tmpl, _ := templates[name].(map[string]interface{})
+		for k, v := range tmpl {
+			if k == "clusterConfig" {
+				own, _ := env[k].([]interface{})
+				stated := map[interface{}]bool{}
+				for _, item := range own {
+					if m, ok := item.(map[string]interface{}); ok {
+						stated[m["key"]] = true
+					}
+				}
+				tl, _ := v.([]interface{})
+				for _, item := range tl {
+					if m, ok := item.(map[string]interface{}); ok && !stated[m["key"]] {
+						own = append(own, item)
+					}
+				}
+				env[k] = own
+				continue
+			}
+			if _, ok := env[k]; !ok {
+				env[k] = v
+			}
+		}
+	}
 }
 
 func walk(node interface{}, prefix string, out map[string]bool) {

@@ -715,14 +715,6 @@ func showDryRunInfo(envConfig *config.ResolvedEnvironmentConfig) error {
 		}
 	}
 
-	if envConfig.ResolvedCoreServices != nil {
-		helpers.Printf("\nCore Services:\n")
-		fmt.Printf("  ArgoCD:    %v\n", envConfig.ResolvedCoreServices.ArgoCD != nil)
-		fmt.Printf("  Gitea:     %v\n", envConfig.ResolvedCoreServices.Gitea != nil)
-		fmt.Printf("  Gateway:   %v\n", envConfig.ResolvedCoreServices.Gateway != nil)
-		fmt.Printf("  Cilium:    %v\n", envConfig.ResolvedCoreServices.Cilium != nil)
-	}
-
 	if len(envConfig.ResolvedAddons) > 0 {
 		helpers.Printf("\nAddons:\n")
 		for _, addon := range envConfig.ResolvedAddons {

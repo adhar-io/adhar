@@ -128,16 +128,34 @@ providers:
       # imagePublisher: Canonical          # default Ubuntu 22.04: imageOffer 0001-com-ubuntu-server-jammy, imageSku 22_04-lts-gen2
 
 # ─── 3. Environment templates ───────────────────────────────────────────────
-# Defaults every environment inherits (its own entries win). coreServices is
-# required by validation but inert at install: the foundation is embedded.
+# What every production and every non-production environment shares. An
+# environment names one in `template:` and states only what is its own, and its
+# own entries win: a clusterConfig key replaces the template's, an autoscaling
+# block replaces the template's whole block.
 environmentTemplates:
-  defaults:
-    coreServices:
-      cilium:
-        chart:
-          repoURL: "https://helm.cilium.io/"
-          name: cilium
-          version: 1.15.7
+  non-production:
+    type: non-production
+    provider: azure
+    isolation: namespace
+    clusterConfig:
+      - key: nodeCount
+        value: '2'
+    autoscaling:
+      enabled: true
+      minWorkers: 2
+      maxWorkers: 4
+
+  production:
+    type: production
+    provider: azure
+    isolation: namespace
+    clusterConfig:
+      - key: nodeCount
+        value: '3'
+    autoscaling:
+      enabled: true
+      minWorkers: 2
+      maxWorkers: 4
 
 # ─── 4. Environments ────────────────────────────────────────────────────────
 # dev, test and prod, the same three on every provider. `isolation: namespace`
@@ -147,46 +165,19 @@ environmentTemplates:
 # minWorkers and maxWorkers (maxWorkers is the spend ceiling the quota must hold).
 environments:
   dev:
-    isolation: namespace
-    type: non-production
-    provider: azure
-    template: defaults
+    template: non-production
     clusterConfig:
       - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-dev
-      - key: nodeCount
-        value: '2'
-    autoscaling:
-      enabled: true
-      minWorkers: 2
-      maxWorkers: 4
 
   test:
-    isolation: namespace
-    type: non-production
-    provider: azure
-    template: defaults
+    template: non-production
     clusterConfig:
       - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-test
-      - key: nodeCount
-        value: '2'
-    autoscaling:
-      enabled: true
-      minWorkers: 2
-      maxWorkers: 4
 
   prod:
-    isolation: namespace
-    type: production
-    provider: azure
-    template: defaults
+    template: production
     clusterConfig:
       - key: name                       # Cilium cluster-mesh name of this cluster
         value: adhar-prod
-      - key: nodeCount
-        value: '3'
-    autoscaling:
-      enabled: true
-      minWorkers: 2
-      maxWorkers: 4

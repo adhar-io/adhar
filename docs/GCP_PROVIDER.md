@@ -332,20 +332,17 @@ providers:
       # to the internet and logs a warning at provisioning time.
       # admin_source_ranges: ["203.0.113.4/32"]
 
+# What every non-production environment shares; add a `production` template
+# the same way. An environment names one in `template:` and its own settings win.
 environmentTemplates:
-  nonprod-defaults:
-    coreServices:
-      cilium:
-        chart:
-          repoURL: https://helm.cilium.io/
-          name: cilium
-          version: 1.15.7
+  non-production:
+    type: non-production
+    provider: gcp
+    isolation: namespace
 
 environments:
   dev:
-    type: non-production
-    provider: gcp
-    template: nonprod-defaults
+    template: non-production
     clusterConfig:
       - key: name                       # the Cilium cluster-mesh name
         value: adhar-mgmt

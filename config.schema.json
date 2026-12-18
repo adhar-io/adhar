@@ -188,7 +188,7 @@
     },
     "environmentTemplates": {
       "type": "object",
-      "description": "Reusable configuration templates for environments",
+      "description": "Optional reusable settings (clusterConfig, autoscaling, nodeGroups, batchPool) an environment inherits by naming one in `template`",
       "additionalProperties": {
         "$ref": "#/definitions/environmentTemplate"
       }
@@ -358,26 +358,6 @@
       ],
       "additionalProperties": false
     },
-    "helmChartConfig": {
-      "type": "object",
-      "description": "Configuration for deploying a Helm chart",
-      "properties": {
-        "chart": {
-          "$ref": "#/definitions/chartSpec"
-        },
-        "values": {
-          "type": "array",
-          "description": "Helm values as key/value pairs",
-          "items": {
-            "$ref": "#/definitions/keyValue"
-          }
-        }
-      },
-      "required": [
-        "chart"
-      ],
-      "additionalProperties": false
-    },
     "addonConfig": {
       "type": "object",
       "description": "Configuration for a single addon",
@@ -409,37 +389,38 @@
       ],
       "additionalProperties": false
     },
-    "coreServicesSpec": {
-      "type": "object",
-      "description": "Core platform services configuration",
-      "properties": {
-        "cilium": {
-          "$ref": "#/definitions/helmChartConfig"
-        },
-        "nginx": {
-          "$ref": "#/definitions/helmChartConfig"
-        },
-        "gitea": {
-          "$ref": "#/definitions/helmChartConfig"
-        },
-        "argocd": {
-          "$ref": "#/definitions/helmChartConfig"
-        }
-      },
-      "additionalProperties": false
-    },
     "environmentTemplate": {
       "type": "object",
-      "description": "Reusable environment template",
+      "description": "What several environments share (typically `production` and `non-production`). An environment names one in `template` and its own settings win: scalar fields fill only an empty field, clusterConfig entries apply unless the environment states the same setting, addons unless it declares one of the same name, and autoscaling/nodeGroups/batchPool are replaced whole.",
       "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "production",
+            "non-production"
+          ]
+        },
+        "provider": {
+          "type": "string",
+          "description": "Name of the providers.<name> block the environments using this template run on"
+        },
+        "region": {
+          "type": "string",
+          "description": "Region override for the environments using this template"
+        },
+        "isolation": {
+          "type": "string",
+          "enum": [
+            "namespace",
+            "cluster"
+          ],
+          "description": "namespace (a namespace on the shared platform cluster) or cluster (a dedicated cluster)"
+        },
         "clusterConfig": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/keyValue"
           }
-        },
-        "coreServices": {
-          "$ref": "#/definitions/coreServicesSpec"
         },
         "addons": {
           "type": "array",
@@ -482,9 +463,6 @@
           "items": {
             "$ref": "#/definitions/keyValue"
           }
-        },
-        "coreServices": {
-          "$ref": "#/definitions/coreServicesSpec"
         },
         "addons": {
           "type": "array",

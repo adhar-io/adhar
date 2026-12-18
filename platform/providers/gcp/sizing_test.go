@@ -149,7 +149,14 @@ func TestGCPShippedConfigsBuildTheSameMachines(t *testing.T) {
 						workers = 4
 					}
 				}
-				want := []interface{}{cpSize, workerSize, workers, int32(100), int32(50), disk, "asia-southeast1-a", "10.20.0.0/16", "ubuntu-2404-lts-amd64"}
+				// The operator's file moved its zone to asia-southeast1-b on
+				// 2026-12-18, when -a ran out of capacity for the control plane
+				// (ZONE_RESOURCE_POOL_EXHAUSTED, zone_stockout.go).
+				zone := "asia-southeast1-a"
+				if file == "config.gcp.yaml" {
+					zone = "asia-southeast1-b"
+				}
+				want := []interface{}{cpSize, workerSize, workers, int32(100), int32(50), disk, zone, "10.20.0.0/16", "ubuntu-2404-lts-amd64"}
 				for i := range want {
 					if got[i] != want[i] {
 						t.Errorf("resolved %v, built %v before", got, want)

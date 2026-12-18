@@ -151,12 +151,6 @@ environmentTemplates:
     clusterConfig:
       - key: autoScale
         value: "false"
-    coreServices:
-      cilium:
-        chart:
-          repoURL: https://helm.cilium.io/
-          name: cilium
-          version: 1.15.7
 environments:
   dev:
     isolation: cluster

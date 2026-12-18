@@ -521,8 +521,10 @@ func TestScanReportsAreSignedAttestations(t *testing.T) {
 }
 
 // The Console treats CI as enforcing waivers once scan-policy-global exists;
-// it is seeded with the original gate, only when absent, and is never an
-// Argo-managed object a sync would revert.
+// it is seeded only when absent, and is never an Argo-managed object a sync
+// would revert. The seed turns manual review ON: a failed scan waits for a
+// security reviewer rather than failing the run, while the gate's own fallback
+// (no policy at all) stays "false", i.e. blocking.
 func TestScanPolicyGlobalIsSeededWithTheDefaults(t *testing.T) {
 	docs := docsOf(t, supplyChain+"74-scan-governance.yaml")
 	for _, d := range docs {
@@ -535,7 +537,7 @@ func TestScanPolicyGlobalIsSeededWithTheDefaults(t *testing.T) {
 	for _, want := range []string{
 		"if kubectl get configmap scan-policy-global -n adhar-system",
 		"failOnSeverity: CRITICAL,HIGH", `ignoreUnfixed: "false"`, "scanners: vuln,misconfig",
-		"mode: enforce", `manualApproval: "false"`,
+		"mode: enforce", `manualApproval: "true"`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the scan-policy-global seed lacks %q", want)

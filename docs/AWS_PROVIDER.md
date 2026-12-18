@@ -419,20 +419,17 @@ providers:
       controlPlaneMachineType: r6i.xlarge   # 4 vCPU / 32 GiB (the default)
       diskSizeGb: 256                       # root disk; platform volumes live on it
 
+# What every non-production environment shares; add a `production` template
+# the same way. An environment names one in `template:` and its own settings win.
 environmentTemplates:
-  nonprod-defaults:
-    coreServices:
-      cilium:
-        chart:
-          repoURL: https://helm.cilium.io/
-          name: cilium
-          version: 1.15.7
+  non-production:
+    type: non-production
+    provider: aws
+    isolation: namespace
 
 environments:
   dev:
-    type: non-production
-    provider: aws
-    template: nonprod-defaults
+    template: non-production
     clusterConfig:
       - key: name
         value: adhar-mgmt

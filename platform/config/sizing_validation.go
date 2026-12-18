@@ -274,11 +274,11 @@ func (v *SchemaValidator) validateSizing(config *Config) {
 			}
 		}
 		v.validateRegion(base+".region", providerType, env.Region)
+		// The environment arrives with its template applied (templates.go), so
+		// a pool it inherited IS its template's block: name where to fix it.
 		pool, field := env.BatchPool, base+".batchPool"
-		if pool == nil && env.Template != "" {
-			if tmpl, ok := config.EnvironmentTemplates[env.Template]; ok && tmpl.BatchPool != nil {
-				pool, field = tmpl.BatchPool, fmt.Sprintf("environmentTemplates.%s.batchPool (inherited by %s)", env.Template, base)
-			}
+		if tmpl, ok := config.EnvironmentTemplates[env.Template]; ok && pool != nil && pool == tmpl.BatchPool {
+			field = fmt.Sprintf("environmentTemplates.%s.batchPool (inherited by %s)", env.Template, base)
 		}
 		v.validateBatchPoolPlacement(field, providerType, clusterMode, pool)
 	}

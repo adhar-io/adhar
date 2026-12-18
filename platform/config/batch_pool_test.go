@@ -109,7 +109,6 @@ providers:
 environmentTemplates:
   t:
     clusterConfig: [{key: autoScale, value: "true"}]
-    coreServices: {argocd: {chart: {name: argo-cd}}}
 environments:
   prod:
     type: production

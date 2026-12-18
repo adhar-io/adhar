@@ -133,20 +133,17 @@ providers:
       # firewall_rules:                # compute: extra rules on the cluster firewall
       #   - { protocol: tcp, start_port: "5432", cidr: "198.51.100.0/24" }
 
+# What every non-production environment shares; add a `production` template
+# the same way. An environment names one in `template:` and its own settings win.
 environmentTemplates:
-  nonprod-defaults:
-    coreServices:
-      cilium:
-        chart:
-          repoURL: https://helm.cilium.io/
-          name: cilium
-          version: 1.15.7
+  non-production:
+    type: non-production
+    provider: civo
+    isolation: namespace
 
 environments:
   dev:
-    type: non-production
-    provider: civo
-    template: nonprod-defaults
+    template: non-production
     clusterConfig:
       - key: name                     # the Cilium cluster-mesh name
         value: adhar-mgmt

@@ -171,13 +171,12 @@ type ConfigProviderConfig struct {
 
 // EnvironmentConfig holds environment-specific configuration
 type EnvironmentConfig struct {
-	Type          string                   `mapstructure:"type" json:"type"`
-	Provider      string                   `mapstructure:"provider" json:"provider,omitempty"`
-	Region        string                   `mapstructure:"region" json:"region,omitempty"`
-	Template      string                   `mapstructure:"template" json:"template"`
-	ClusterConfig []KeyValueConfig         `mapstructure:"clusterConfig" json:"clusterConfig"`
-	CoreServices  map[string]ServiceConfig `mapstructure:"coreServices" json:"coreServices,omitempty"`
-	Addons        []AddonConfig            `mapstructure:"addons" json:"addons,omitempty"`
+	Type          string           `mapstructure:"type" json:"type"`
+	Provider      string           `mapstructure:"provider" json:"provider,omitempty"`
+	Region        string           `mapstructure:"region" json:"region,omitempty"`
+	Template      string           `mapstructure:"template" json:"template"`
+	ClusterConfig []KeyValueConfig `mapstructure:"clusterConfig" json:"clusterConfig"`
+	Addons        []AddonConfig    `mapstructure:"addons" json:"addons,omitempty"`
 	// Autoscaling turns the environment's worker count into a range instead of
 	// a fixed `nodeCount`: the cluster is created with nodeCount workers and
 	// the adhar-controlplane node autoscaler grows/shrinks it between min and max.
@@ -216,11 +215,22 @@ const (
 	EnvironmentIsolationCluster = "cluster"
 )
 
-// EnvironmentTemplateConfig holds environment template configuration
+// EnvironmentTemplateConfig is what several environments share — typically one
+// `production` and one `non-production` template. An environment names one in
+// `template:` and states only what is its own; everything it leaves unset comes
+// from the template (Config.effectiveEnvironment).
 type EnvironmentTemplateConfig struct {
-	ClusterConfig []KeyValueConfig         `mapstructure:"clusterConfig" json:"clusterConfig"`
-	CoreServices  map[string]ServiceConfig `mapstructure:"coreServices" json:"coreServices"`
-	Addons        []AddonConfig            `mapstructure:"addons" json:"addons,omitempty"`
+	// Type, Provider, Region and Isolation fill the environment's own fields
+	// when it leaves them empty.
+	Type      string `mapstructure:"type" json:"type,omitempty"`
+	Provider  string `mapstructure:"provider" json:"provider,omitempty"`
+	Region    string `mapstructure:"region" json:"region,omitempty"`
+	Isolation string `mapstructure:"isolation" json:"isolation,omitempty"`
+	// ClusterConfig entries apply unless the environment states the same
+	// setting (aliases included, e.g. machineType and nodeSize are one).
+	ClusterConfig []KeyValueConfig `mapstructure:"clusterConfig" json:"clusterConfig,omitempty"`
+	// Addons apply unless the environment declares one of the same name.
+	Addons []AddonConfig `mapstructure:"addons" json:"addons,omitempty"`
 	// Autoscaling is the default for every environment using this template;
 	// an environment's own block wins.
 	Autoscaling *AutoscalingConfig `mapstructure:"autoscaling" json:"autoscaling,omitempty"`
@@ -339,12 +349,6 @@ type KeyValueConfig struct {
 	Value string `mapstructure:"value" json:"value"`
 }
 
-// ServiceConfig holds service configuration
-type ServiceConfig struct {
-	Chart  ChartConfig      `mapstructure:"chart" json:"chart"`
-	Values []KeyValueConfig `mapstructure:"values" json:"values,omitempty"`
-}
-
 // ChartConfig holds Helm chart configuration
 type ChartConfig struct {
 	RepoURL string `mapstructure:"repoURL" json:"repoURL"`
@@ -363,14 +367,13 @@ type AddonConfig struct {
 
 // ResolvedEnvironmentConfig holds a resolved environment configuration
 type ResolvedEnvironmentConfig struct {
-	Name                  string                `json:"name"`
-	ResolvedProvider      string                `json:"resolvedProvider"`
-	ResolvedRegion        string                `json:"resolvedRegion"`
-	ResolvedType          string                `json:"resolvedType"`
-	ResolvedClusterConfig []KeyValueConfig      `json:"resolvedClusterConfig"`
-	ResolvedCoreServices  *ResolvedCoreServices `json:"resolvedCoreServices,omitempty"`
-	ResolvedAddons        []AddonConfig         `json:"resolvedAddons,omitempty"`
-	GlobalSettings        *GlobalSettings       `json:"globalSettings,omitempty"`
+	Name                  string           `json:"name"`
+	ResolvedProvider      string           `json:"resolvedProvider"`
+	ResolvedRegion        string           `json:"resolvedRegion"`
+	ResolvedType          string           `json:"resolvedType"`
+	ResolvedClusterConfig []KeyValueConfig `json:"resolvedClusterConfig"`
+	ResolvedAddons        []AddonConfig    `json:"resolvedAddons,omitempty"`
+	GlobalSettings        *GlobalSettings  `json:"globalSettings,omitempty"`
 	// Autoscaling is the environment's node autoscaler configuration, resolved
 	// from the environment block with the template as fallback.
 	Autoscaling *AutoscalingConfig `json:"autoscaling,omitempty"`
@@ -387,14 +390,6 @@ type ResolvedEnvironmentConfig struct {
 	// cluster-config key/values, silently dropping credentials (token) and the
 	// provider's nested `config:` section.
 	ProviderConfig *ConfigProviderConfig `json:"providerConfig,omitempty"`
-}
-
-// ResolvedCoreServices holds resolved core service configurations
-type ResolvedCoreServices struct {
-	ArgoCD  *ServiceConfig `json:"argocd,omitempty"`
-	Gitea   *ServiceConfig `json:"gitea,omitempty"`
-	Gateway *ServiceConfig `json:"gateway,omitempty"`
-	Cilium  *ServiceConfig `json:"cilium,omitempty"`
 }
 
 // GlobalSettings holds global platform settings
@@ -648,7 +643,8 @@ func validateProviderConfig(config *Config) error {
 
 // ValidateConfig validates the configuration (legacy function for compatibility)
 func ValidateConfig(config *Config) error {
-	// Use the new schema validator
+	// Use the new schema validator (it judges each environment with its
+	// template applied — templates.go)
 	validator := NewSchemaValidator()
 	if err := validator.ValidateConfig(config); err != nil {
 		return err
@@ -738,20 +734,9 @@ func getDefaultKindConfig() Config {
 				},
 			},
 		},
-		EnvironmentTemplates: map[string]EnvironmentTemplateConfig{
-			"development-defaults": {
-				ClusterConfig: []KeyValueConfig{
-					{Key: "autoScale", Value: "true"},
-					{Key: "minNodes", Value: "1"},
-					{Key: "maxNodes", Value: "3"},
-				},
-				CoreServices: map[string]ServiceConfig{},
-			},
-		},
 		Environments: map[string]EnvironmentConfig{
 			"dev": {
-				Type:     "non-production",
-				Template: "development-defaults",
+				Type: "non-production",
 				ClusterConfig: []KeyValueConfig{
 					{Key: "name", Value: "adhar-dev"},
 					{Key: "nodeCount", Value: "1"},
@@ -840,6 +825,8 @@ func (c *Config) ResolveEnvironments() error {
 
 // resolveEnvironment resolves a single environment configuration
 func (c *Config) resolveEnvironment(envName string, envConfig EnvironmentConfig) (*ResolvedEnvironmentConfig, error) {
+	// The template's settings, under the environment's own (templates.go).
+	envConfig = c.effectiveEnvironment(envConfig)
 	resolved := &ResolvedEnvironmentConfig{
 		Name: envName,
 	}
@@ -900,98 +887,15 @@ func (c *Config) resolveEnvironment(envName string, envConfig EnvironmentConfig)
 		resolved.ResolvedType = EnvironmentTypeNonProduction
 	}
 
-	// Resolve cluster config by merging template and environment-specific config
+	// Template entries are already merged in (effectiveEnvironment).
 	resolved.ResolvedClusterConfig = append([]KeyValueConfig{}, envConfig.ClusterConfig...)
 
-	// Apply template if specified
-	if envConfig.Template != "" {
-		if template, exists := c.EnvironmentTemplates[envConfig.Template]; exists {
-			// Prepend template cluster config (environment-specific config takes precedence)
-			templateConfig := make([]KeyValueConfig, len(template.ClusterConfig))
-			copy(templateConfig, template.ClusterConfig)
-			resolved.ResolvedClusterConfig = append(templateConfig, resolved.ResolvedClusterConfig...)
-		}
-	}
-
-	// Resolve core services
-	resolved.ResolvedCoreServices = &ResolvedCoreServices{}
-	if envConfig.CoreServices != nil {
-		if argocd, exists := envConfig.CoreServices["argocd"]; exists {
-			resolved.ResolvedCoreServices.ArgoCD = &argocd
-		}
-		if gitea, exists := envConfig.CoreServices["gitea"]; exists {
-			resolved.ResolvedCoreServices.Gitea = &gitea
-		}
-		if gateway, exists := envConfig.CoreServices["gateway"]; exists {
-			resolved.ResolvedCoreServices.Gateway = &gateway
-		}
-		if cilium, exists := envConfig.CoreServices["cilium"]; exists {
-			resolved.ResolvedCoreServices.Cilium = &cilium
-		}
-	}
-
-	// Apply template core services if specified
-	if envConfig.Template != "" {
-		if template, exists := c.EnvironmentTemplates[envConfig.Template]; exists {
-			// Apply template core services if not already specified in environment
-			if resolved.ResolvedCoreServices.ArgoCD == nil {
-				if argocd, exists := template.CoreServices["argocd"]; exists {
-					resolved.ResolvedCoreServices.ArgoCD = &argocd
-				}
-			}
-			if resolved.ResolvedCoreServices.Gitea == nil {
-				if gitea, exists := template.CoreServices["gitea"]; exists {
-					resolved.ResolvedCoreServices.Gitea = &gitea
-				}
-			}
-			if resolved.ResolvedCoreServices.Gateway == nil {
-				if gateway, exists := template.CoreServices["gateway"]; exists {
-					resolved.ResolvedCoreServices.Gateway = &gateway
-				}
-			}
-			if resolved.ResolvedCoreServices.Cilium == nil {
-				if cilium, exists := template.CoreServices["cilium"]; exists {
-					resolved.ResolvedCoreServices.Cilium = &cilium
-				}
-			}
-		}
-	}
-
-	// Resolve addons
+	// Addons, autoscaling, node groups and the batch pool: the environment's
+	// own, else its template's (already applied by effectiveEnvironment).
 	resolved.ResolvedAddons = append([]AddonConfig{}, envConfig.Addons...)
-
-	// Apply template addons if specified
-	if envConfig.Template != "" {
-		if template, exists := c.EnvironmentTemplates[envConfig.Template]; exists {
-			// Prepend template addons (environment-specific addons take precedence)
-			templateAddons := make([]AddonConfig, len(template.Addons))
-			copy(templateAddons, template.Addons)
-			resolved.ResolvedAddons = append(templateAddons, resolved.ResolvedAddons...)
-		}
-	}
-
-	// Resolve autoscaling: environment first, template as the default.
 	resolved.Autoscaling = envConfig.Autoscaling
-	if resolved.Autoscaling == nil && envConfig.Template != "" {
-		if template, exists := c.EnvironmentTemplates[envConfig.Template]; exists {
-			resolved.Autoscaling = template.Autoscaling
-		}
-	}
-
-	// Resolve additional node groups the same way: the environment's list
-	// replaces the template's (a list cannot be merged meaningfully).
 	resolved.NodeGroups = envConfig.NodeGroups
-	if len(resolved.NodeGroups) == 0 && envConfig.Template != "" {
-		if template, exists := c.EnvironmentTemplates[envConfig.Template]; exists {
-			resolved.NodeGroups = template.NodeGroups
-		}
-	}
 	resolved.BatchPool = envConfig.BatchPool
-	if resolved.BatchPool == nil && envConfig.Template != "" {
-		if template, exists := c.EnvironmentTemplates[envConfig.Template]; exists {
-			resolved.BatchPool = template.BatchPool
-		}
-	}
 
 	// Set global settings
 	resolved.GlobalSettings = &GlobalSettings{

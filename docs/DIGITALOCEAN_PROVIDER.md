@@ -193,24 +193,17 @@ providers:
       image: ubuntu-24-04-x64           # default ubuntu-22-04-x64
       tags: [adhar, adhar-mgmt]         # applied to every droplet, on top of the per-cluster tag
 
-# Config validation requires at least one template with a non-empty
-# `coreServices`, and the chart coordinates install nothing on this path: the
-# foundation ships as embedded manifests, so they are recorded, printed by
-# --dry-run, and otherwise inert. A template's clusterConfig may be empty.
+# What every non-production environment shares; add a `production` template
+# the same way. An environment names one in `template:` and its own settings win.
 environmentTemplates:
-  nonprod-defaults:
-    coreServices:
-      cilium:
-        chart:
-          repoURL: https://helm.cilium.io/
-          name: cilium
-          version: 1.15.7
+  non-production:
+    type: non-production
+    provider: digitalocean
+    isolation: namespace
 
 environments:
   dev:
-    type: non-production
-    provider: digitalocean
-    template: nonprod-defaults
+    template: non-production
     clusterConfig:                                # required, and must not be empty
       - { key: name,      value: adhar-mgmt }     # Cilium cluster-mesh name only; the cluster is `adhar` unless --name
       - { key: nodeSize,  value: s-8vcpu-16gb }   # overrides workerMachineType for this env

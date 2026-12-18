@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 )
 
@@ -43,6 +44,8 @@ func NewSchemaValidator() *SchemaValidator {
 // ValidateConfig validates the entire configuration
 func (v *SchemaValidator) ValidateConfig(config *Config) error {
 	v.errors = make(ValidationErrors, 0)
+	// Judge each environment with its template applied (templates.go).
+	config = config.withTemplatesApplied()
 
 	// Validate global settings
 	v.validateGlobalSettings(&config.GlobalSettings)
@@ -50,11 +53,9 @@ func (v *SchemaValidator) ValidateConfig(config *Config) error {
 	// Validate providers
 	v.validateProviders(config.Providers)
 
-	// Validate environment templates
+	// Validate environment templates, then the environments that name them
 	v.validateEnvironmentTemplates(config.EnvironmentTemplates)
-
-	// Validate environments
-	v.validateEnvironments(config.Environments)
+	v.validateEnvironments(config.Environments, config.EnvironmentTemplates)
 
 	// Regions, counts, autoscaling ranges, disk sizes and node groups.
 	v.validateSizing(config)
@@ -314,25 +315,31 @@ func (v *SchemaValidator) validateKindConfig(providerName string, config map[str
 	}
 }
 
-// validateEnvironmentTemplates validates environment templates
+// validateEnvironmentTemplates checks what a template states itself, so a
+// typo in a template is reported even while no environment uses it.
 func (v *SchemaValidator) validateEnvironmentTemplates(templates map[string]EnvironmentTemplateConfig) {
-	if len(templates) == 0 {
-		v.addError("environmentTemplates", templates, "at least one environment template must be defined")
-		return
+	names := make([]string, 0, len(templates))
+	for n := range templates {
+		names = append(names, n)
 	}
-
-	for name, template := range templates {
-		// A template's clusterConfig may be empty. Requiring an entry made every
-		// shipped config carry `autoScale: "true"`, a key nothing reads — the
-		// autoscaling block is what turns the autoscaler on.
-		if len(template.CoreServices) == 0 {
-			v.addError(fmt.Sprintf("environmentTemplates.%s.coreServices", name), template.CoreServices, "core services cannot be empty")
+	sort.Strings(names)
+	for _, name := range names {
+		t := templates[name]
+		if t.Type != "" && !v.isValidString(t.Type, []string{EnvironmentTypeProduction, EnvironmentTypeNonProduction}) {
+			v.addError(fmt.Sprintf("environmentTemplates.%s.type", name), t.Type,
+				fmt.Sprintf("invalid type, must be one of: %s, %s", EnvironmentTypeProduction, EnvironmentTypeNonProduction))
+		}
+		switch t.Isolation {
+		case "", EnvironmentIsolationNamespace, EnvironmentIsolationCluster:
+		default:
+			v.addError(fmt.Sprintf("environmentTemplates.%s.isolation", name), t.Isolation,
+				fmt.Sprintf("must be %q or %q", EnvironmentIsolationNamespace, EnvironmentIsolationCluster))
 		}
 	}
 }
 
 // validateEnvironments validates environment configurations
-func (v *SchemaValidator) validateEnvironments(environments map[string]EnvironmentConfig) {
+func (v *SchemaValidator) validateEnvironments(environments map[string]EnvironmentConfig, templates map[string]EnvironmentTemplateConfig) {
 	validTypes := []string{"production", "non-production"}
 
 	for name, env := range environments {
@@ -342,9 +349,14 @@ func (v *SchemaValidator) validateEnvironments(environments map[string]Environme
 				fmt.Sprintf("invalid type, must be one of: %s", strings.Join(validTypes, ", ")))
 		}
 
-		// Validate template reference
-		if env.Template == "" {
-			v.addError(fmt.Sprintf("environments.%s.template", name), env.Template, "template reference is required")
+		// A template is optional. One that is named must exist: a misspelt
+		// name used to be ignored, so the environment silently lost every
+		// setting it was meant to inherit.
+		if env.Template != "" {
+			if _, ok := templates[env.Template]; !ok {
+				v.addError(fmt.Sprintf("environments.%s.template", name), env.Template,
+					fmt.Sprintf("names template %q, which environmentTemplates does not define", env.Template))
+			}
 		}
 
 		// Validate cluster config

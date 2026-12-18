@@ -212,7 +212,7 @@ providers:
 #   worker count   clusterConfig nodeCount → autoscaling.minWorkers (if higher)
 #                  → default 2 (every cloud)
 #   autoscaling    environments.<env>.autoscaling {enabled, minWorkers, maxWorkers,
-#                  nodeGroup} (template block as fallback). minWorkers <= maxWorkers.
+#                  nodeGroup}, else its template's. minWorkers <= maxWorkers.
 #   OS disk        AWS/GCP: clusterConfig diskSizeGb/diskType, else provider config;
 #                  Azure: providers.azure.config diskSizeGb/diskType ONLY;
 #                  DigitalOcean/Civo: implied by the size.
@@ -284,43 +284,40 @@ providers:
 # builds no node groups.
 
 # ─── 3. Environment templates ───────────────────────────────────────────────
-# Defaults every environment inherits (its own entries win). coreServices is
-# required by validation but inert at install: the foundation is embedded.
+# What every production and every non-production environment shares. An
+# environment names one in `template:` and states only what is its own, and its
+# own entries win: a clusterConfig key replaces the template's, an autoscaling
+# block replaces the template's whole block.
 environmentTemplates:
-  defaults:
-    coreServices:
-      cilium:
-        chart:
-          repoURL: "https://helm.cilium.io/"
-          name: "cilium"
-          version: "1.15.7"
+  non-production:
+    type: non-production
+    isolation: namespace
+
+  production:
+    type: production
+    isolation: namespace
 
 # ─── 4. Environments ────────────────────────────────────────────────────────
 # dev, test and prod, the same three on every provider. `isolation: namespace`
 # (the default) makes each a namespace on ONE shared cluster, sized from the
 # production-type environment; `isolation: cluster` gives one its own cluster.
-# nodeCount and autoscaling are per environment (see Machine sizing above).
+# nodeCount and autoscaling come from the environment, else its template (see
+# Machine sizing above).
 environments:
   dev:
-    isolation: namespace
-    type: non-production
-    template: defaults
+    template: non-production
     clusterConfig:
       - key: name                       # Cilium cluster-mesh name of this cluster
         value: "adhar-dev"
 
   test:
-    isolation: namespace
-    type: non-production
-    template: defaults
+    template: non-production
     clusterConfig:
       - key: name
         value: "adhar-test"
 
   prod:
-    isolation: namespace
-    type: production
-    template: defaults
+    template: production
     clusterConfig:
       - key: name
         value: "adhar-prod"

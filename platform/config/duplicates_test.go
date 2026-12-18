@@ -152,8 +152,7 @@ func TestValidatorRefusesASettingStatedTwiceWithDifferentValues(t *testing.T) {
 		return &Config{
 			GlobalSettings: GlobalSettingsConfig{AdharContext: "a", DefaultHost: "h", DefaultHttpPort: 80, DefaultHttpsPort: 443, Email: "e@x.y"},
 			EnvironmentTemplates: map[string]EnvironmentTemplateConfig{"t": {
-				ClusterConfig: []KeyValueConfig{{Key: "nodeCount", Value: "3"}},
-				CoreServices:  map[string]ServiceConfig{"cilium": {}}}},
+				ClusterConfig: []KeyValueConfig{{Key: "nodeCount", Value: "3"}}}},
 		}
 	}
 	env := func(provider, region string, kvs ...KeyValueConfig) map[string]EnvironmentConfig {

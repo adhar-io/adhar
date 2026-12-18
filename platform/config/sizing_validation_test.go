@@ -13,7 +13,7 @@ func validCloudConfig(providerType, region string) *Config {
 		GlobalSettings: GlobalSettingsConfig{AdharContext: "c", DefaultHost: "h", DefaultHttpPort: 80, DefaultHttpsPort: 443, Email: "e@x"},
 		Providers:      map[string]ConfigProviderConfig{providerType: {Type: providerType, Region: region, Primary: true}},
 		EnvironmentTemplates: map[string]EnvironmentTemplateConfig{
-			"t": {ClusterConfig: []KeyValueConfig{{Key: "autoScale", Value: "true"}}, CoreServices: map[string]ServiceConfig{"argocd": {}}},
+			"t": {ClusterConfig: []KeyValueConfig{{Key: "autoScale", Value: "true"}}},
 		},
 		Environments: map[string]EnvironmentConfig{
 			"dev": {Type: EnvironmentTypeNonProduction, Provider: providerType, Template: "t",
@@ -152,7 +152,7 @@ providers:
     primary: true
     vpcConfig: {cidr: 10.9.0.0/16, subnetCidrs: [10.9.1.0/24, 10.9.2.0/24]}
 environmentTemplates:
-  t: {clusterConfig: [{key: autoScale, value: "true"}], coreServices: {argocd: {chart: {name: argo-cd}}}}
+  t: {clusterConfig: [{key: autoScale, value: "true"}]}
 environments:
   dev:
     type: non-production

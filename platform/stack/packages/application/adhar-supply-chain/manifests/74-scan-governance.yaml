@@ -25,7 +25,7 @@
 #   licenseDeny             ""                       SPDX ids that fail the gate
 #   licenseWarn             ""                       SPDX ids reported, never fail
 #   mode                    enforce                  enforce | warn (warn never blocks)
-#   manualApproval          "false"                  a failed gate waits for a reviewer
+#   manualApproval          "false" (seeded "true")  a failed gate waits for a reviewer
 #   approvalTimeoutMinutes  "720"                    1..1380; then the run fails (expired)
 #   maxWaiverDays           (Console only; CI ignores it)
 # An unparseable value falls back to the default, never to something looser.
@@ -460,10 +460,13 @@ rules:
     resources: ["projects", "applications"]
     verbs: ["get", "list", "watch"]
 ---
-# scan-policy-global, seeded ONCE with exactly the defaults above (= the gate
-# app-ci always had), so the Console sees a platform that enforces waivers and
-# has a document to edit. Created only when absent and never declared to
-# Argo CD, so a reviewer's later edits are not reverted by a sync.
+# scan-policy-global, seeded ONCE with the defaults above EXCEPT
+# manualApproval: "true" (2026-12-18), so a failed scan waits for a security
+# reviewer (Console: approve this run, and waive the findings for later runs)
+# instead of failing outright, while an unreadable or missing policy still
+# falls back to blocking. Gives the Console a document to edit. Created only
+# when absent and never declared to Argo CD, so a reviewer's later edits are
+# not reverted by a sync; an existing platform keeps its own value.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -539,7 +542,7 @@ spec:
                 licenseDeny: ""
                 licenseWarn: ""
                 mode: enforce
-                manualApproval: "false"
+                manualApproval: "true"
                 approvalTimeoutMinutes: "720"
               YAML
               echo "seeded scan-policy-global with the platform defaults"

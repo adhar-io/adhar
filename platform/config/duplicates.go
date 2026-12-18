@@ -221,14 +221,10 @@ func (v *SchemaValidator) validateClusterConfigOnce(field string, kvs []KeyValue
 	}
 }
 
-// resolvedClusterConfig is the environment's template entries followed by its
-// own, as resolveEnvironment builds them.
+// resolvedClusterConfig is the environment's clusterConfig with its template
+// applied, as resolveEnvironment builds it.
 func resolvedClusterConfig(config *Config, env EnvironmentConfig) []KeyValueConfig {
-	var out []KeyValueConfig
-	if t, ok := config.EnvironmentTemplates[env.Template]; ok {
-		out = append(out, t.ClusterConfig...)
-	}
-	return append(out, env.ClusterConfig...)
+	return config.effectiveEnvironment(env).ClusterConfig
 }
 
 func disagree(ss []setting) bool {

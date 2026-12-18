@@ -77,20 +77,17 @@ providers:
       # balancer): what DNS should carry. Default: masterIPs + workerIPs.
       # edgeAddresses: [203.0.113.10, 203.0.113.11]
 
+# What every non-production environment shares; add a `production` template
+# the same way. An environment names one in `template:` and its own settings win.
 environmentTemplates:
-  nonprod-defaults:
-    coreServices:
-      cilium:
-        chart:
-          repoURL: https://helm.cilium.io/
-          name: cilium
-          version: 1.15.7
+  non-production:
+    type: non-production
+    provider: custom
+    isolation: namespace
 
 environments:
   dev:
-    type: non-production
-    provider: custom
-    template: nonprod-defaults
+    template: non-production
     clusterConfig:
       - key: name                       # the Cilium cluster-mesh name
         value: adhar-mgmt

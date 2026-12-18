@@ -146,7 +146,7 @@ adhar/
 ├── api/v1alpha1/                  # CRD type definitions (Go structs)
 ├── globals/                       # Global constants (project name, providers, namespaces, TLS)
 ├── hack/                          # Helm values and generation scripts for core components
-├── tests/                         # E2E tests + provider-specific test configs
+├── tests/                         # E2E tests
 ├── examples/                      # ONE example per platform object (45 XRs + 4 CRDs), indexed in examples/README.md and pinned by TestEveryPlatformObjectHasAnExample / TestExamplesMatchTheirSchema
 │   ├── config.yaml                # the annotated master config template
 │   ├── {aws,azure,gcp,digitalocean,civo}-config.yaml   # `adhar up -f`, one per cloud
@@ -217,7 +217,7 @@ Located at `platform/providers/kind/resources/kind.yaml.tmpl`. Disables default 
 `./config.yaml` in the working directory; pass any of them with `-f`. Four layers:
 1. **globalSettings** - Context, default host, ports (8443 HTTPS), HA mode, email
 2. **providers** - Per-cloud credentials and infrastructure config (Kind, AWS, Azure, GCP, DO, Civo, Custom)
-3. **environmentTemplates** - Reusable templates (prod-defaults, nonprod-defaults)
+3. **environmentTemplates** - `production` and `non-production`: type, provider, region, isolation, clusterConfig, autoscaling, nodeGroups, batchPool and addons shared by the environments that name them; the environment's own settings win (`platform/config/templates.go`, applied before validation and resolution). Optional. `coreServices` is gone: it configured nothing, the foundation is embedded
 4. **environments** - Named instances (dev, test, staging, production) inheriting from templates
 
 Validated against `config.schema.json` (JSON Schema draft-07).

@@ -226,11 +226,11 @@ Root `config.yaml` (validated by `config.schema.json`, JSON Schema draft-07) has
 ```text
 globalSettings          # context, default host, ports (8443), HA mode, email
   └─ providers          # per-cloud credentials & infrastructure (kind, aws, azure, gcp, do, civo, custom)
-      └─ environmentTemplates   # reusable defaults (prod-defaults, nonprod-defaults)
+      └─ environmentTemplates   # what environments share (production, non-production)
           └─ environments       # named instances (dev, test, prod) inheriting a template
 ```
 
-Put organization-wide policy in `globalSettings` and templates; keep each environment block to the minimal delta (`template: nonprod-defaults` plus overrides). **Never put secrets in `config.yaml`** — reference them through External Secrets ([User Guide §11](USER_GUIDE.md#11-secrets-and-policy)).
+Put organization-wide policy in `globalSettings` and templates; keep each environment block to the minimal delta (`template: non-production` plus overrides; the environment's own settings win). **Never put secrets in `config.yaml`** — reference them through External Secrets ([User Guide §11](USER_GUIDE.md#11-secrets-and-policy)).
 
 Select one environment at bootstrap with `adhar up -f config.yaml --env prod`. `adhar config create` writes an annotated starting file; `examples/config.yaml` and `examples/<provider>-config.yaml` are the references.
 

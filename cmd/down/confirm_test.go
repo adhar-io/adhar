@@ -79,13 +79,13 @@ func TestConfirmationNoSharedWarningForClusterIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Give prod its own cluster (the second `isolation: namespace` after `prod:`).
+	// Give prod its own cluster: its own `isolation` overrides the
+	// `isolation: namespace` of the production template it names.
 	s := string(raw)
-	i := strings.Index(s, "\n  prod:\n")
-	if i < 0 {
+	if !strings.Contains(s, "\n  prod:\n") {
 		t.Fatal("example config has no prod environment")
 	}
-	s = s[:i] + strings.Replace(s[i:], "isolation: namespace", "isolation: cluster", 1)
+	s = strings.Replace(s, "\n  prod:\n", "\n  prod:\n    isolation: cluster\n", 1)
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
 		t.Fatal(err)

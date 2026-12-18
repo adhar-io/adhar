@@ -321,7 +321,6 @@ on an environment template, which every environment using it inherits):
 environments:
   prod:
     type: production              # production | non-production
-    template: defaults            # an environmentTemplates entry (required)
     provider: digitalocean        # cluster name comes from --name (default: adhar);
     region: nyc3                  # an environment has no `name` field
     clusterConfig:
@@ -701,8 +700,9 @@ to the Gateway NodePorts.
 
 No configuration file is needed — `adhar up` alone builds Kind. In a file next
 to cloud providers it is an ordinary environment (every environment needs a
-`type` of `production` or `non-production`, a `template`, and a non-empty
-`clusterConfig`; there is no `name` field):
+`type` of `production` or `non-production` and a non-empty `clusterConfig`,
+stated itself or inherited from the `environmentTemplates` entry it names in
+`template:`; there is no `name` field):
 
 ```yaml
 providers:
@@ -713,7 +713,6 @@ environments:
   local:
     type: non-production
     provider: kind
-    template: defaults
     clusterConfig:
       - { key: kubeVersion, value: v1.37.0 }
 ```
@@ -735,7 +734,6 @@ globalSettings:
 environments:
   prod:
     type: production
-    template: defaults
     provider: digitalocean
     # no `name` here: an environment has no name field; the cluster name
     # comes from --name (default: adhar)
@@ -811,7 +809,6 @@ providers:
 environments:
   prod:
     type: production
-    template: defaults
     provider: aws
     clusterConfig:
       - { key: nodeCount, value: "3" }
@@ -847,7 +844,6 @@ providers:
 environments:
   prod:
     type: production
-    template: defaults
     provider: azure
     clusterConfig:
       - { key: nodeCount, value: "3" }
@@ -881,7 +877,6 @@ providers:
 environments:
   prod:
     type: production
-    template: defaults
     provider: gcp
     clusterConfig:
       - { key: nodeCount, value: "3" }
@@ -911,7 +906,6 @@ providers:
 environments:
   dev:
     type: non-production
-    template: defaults
     provider: civo
     clusterConfig:
       - { key: nodeCount, value: "3" }

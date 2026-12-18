@@ -118,16 +118,17 @@ providers:
     # edgeAddresses: [203.0.113.10, 203.0.113.11]
 
 # ─── 3. Environment templates ───────────────────────────────────────────────
-# Defaults every environment inherits (its own entries win). coreServices is
-# required by validation but inert at install: the foundation is embedded.
+# What every production and every non-production environment shares. An
+# environment names one in `template:` and states only what is its own, and its
+# own entries win: a clusterConfig key replaces the template's, an autoscaling
+# block replaces the template's whole block.
 environmentTemplates:
-  defaults:
-    coreServices:
-      cilium:
-        chart:
-          repoURL: "https://helm.cilium.io/"
-          name: cilium
-          version: 1.15.7
+  non-production:
+    type: non-production
+    provider: custom
+    isolation: namespace
+    autoscaling:
+      enabled: false
 
 # ─── 4. Environments ────────────────────────────────────────────────────────
 # One namespace environment: a provided cluster is the only cluster there is.
@@ -135,12 +136,7 @@ environmentTemplates:
 # autoscaler refuses a cluster whose nodes the platform did not create.
 environments:
   dev:
-    isolation: namespace
-    type: non-production
-    provider: custom
-    template: defaults
+    template: non-production
     clusterConfig:
       - key: name                       # Cilium cluster-mesh name; does NOT rename your cluster
         value: adhar-dev
-    autoscaling:
-      enabled: false

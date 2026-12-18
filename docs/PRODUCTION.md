@@ -190,7 +190,6 @@ environment's `nodeCount`; autoscaling turns that into a range.
 environments:
   prod:
     type: production
-    template: defaults
     provider: digitalocean
     autoscaling:
       enabled: true

@@ -53,8 +53,17 @@ func runListTemplates(cmd *cobra.Command, args []string) error {
 	for _, name := range names {
 		tpl := cfg.EnvironmentTemplates[name]
 		helpers.Printf("• %s\n", name)
-		fmt.Printf("    cluster settings: %d  •  core services: %d  •  addons: %d\n",
-			len(tpl.ClusterConfig), len(tpl.CoreServices), len(tpl.Addons))
+		var states []string
+		for _, f := range [][2]string{{"type", tpl.Type}, {"provider", tpl.Provider}, {"region", tpl.Region}, {"isolation", tpl.Isolation}} {
+			if f[1] != "" {
+				states = append(states, f[0]+"="+f[1])
+			}
+		}
+		if len(states) > 0 {
+			fmt.Printf("    %s\n", strings.Join(states, "  •  "))
+		}
+		fmt.Printf("    cluster settings: %d  •  addons: %d  •  autoscaling: %t  •  node groups: %d  •  batch pool: %t\n",
+			len(tpl.ClusterConfig), len(tpl.Addons), tpl.Autoscaling != nil, len(tpl.NodeGroups), tpl.BatchPool != nil)
 		if envs := usedBy[name]; len(envs) > 0 {
 			sort.Strings(envs)
 			fmt.Printf("    used by: %s\n", strings.Join(envs, ", "))
