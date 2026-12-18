@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -637,9 +638,10 @@ func TestAPullRequestBuildLeavesLatestAlone(t *testing.T) {
 	if got := taskParams(sgDig(pipeline, "spec").(map[string]any))["tag-latest"]; got != "true" {
 		t.Errorf("app-ci's tag-latest defaults to %q, want \"true\" for builds of main", got)
 	}
-	build := pipelineTasks(t, pipeline, "tasks")["build"]
-	if sgDig(build, "taskRef", "name") != "buildpacks-build" || taskParams(build)["tag-latest"] != "$(params.tag-latest)" {
-		t.Errorf("app-ci's build does not hand tag-latest to buildpacks-build: %v", build["params"])
+	// app-ci's build moves nothing; publish, after verify, moves :latest.
+	publish := pipelineTasks(t, pipeline, "tasks")["publish"]
+	if sgDig(publish, "taskRef", "name") != "image-publish" || taskParams(publish)["tag-latest"] != "$(params.tag-latest)" {
+		t.Errorf("app-ci's publish does not hand tag-latest to image-publish: %v", publish["params"])
 	}
 	previews := 0
 	for _, d := range ci {
@@ -659,6 +661,129 @@ func TestAPullRequestBuildLeavesLatestAlone(t *testing.T) {
 	}
 	if previews == 0 {
 		t.Error("no TriggerTemplate in 70-app-ci.yaml runs labelled adhar.io/preview; update this guard")
+	}
+}
+
+// A Kargo Warehouse turns every <40-hex> tag of an app's repository into
+// Freight and auto-promotes it to dev. app-ci's build pushed :<revision>
+// BEFORE its gates, so a build a scan reviewer had not yet decided became
+// Freight, reached dev unsigned, was refused by verify-supply-chain-images,
+// and held the shared dev Stage unverified — so no Freight of ANY app in the
+// project could be promoted to test (transaction-service and reactapp,
+// 2026-12-18). The build now pushes only ci-<revision>; image-publish gives
+// the verified digest :<revision> (and :latest) after verify. Both scripts are
+// RUN, with the lifecycle and crane stood in for.
+func TestOnlyAVerifiedBuildGetsTheNamesThingsDeploy(t *testing.T) {
+	const image, sha = "harbor-core.adhar-system.svc.cluster.local/library/app", "0123456789abcdef0123456789abcdef01234567"
+	const digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	sh, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash on PATH")
+	}
+
+	// The Warehouse's tag filter must not see the candidate tag.
+	warehouse := regexp.MustCompile(`allowTagsRegexes: \["([^"]+)"\]`).FindStringSubmatch(
+		readRepoFile(t, "platform/controlplane/configuration/compositions/apps/argocd-multienv.yaml"))
+	if warehouse == nil {
+		t.Fatal("argocd-multienv.yaml's Warehouse names no allowTagsRegexes; update this guard")
+	}
+	filter := regexp.MustCompile(warehouse[1])
+	if !filter.MatchString(sha) {
+		t.Fatalf("the Warehouse filter %s does not match a commit sha; update this guard", warehouse[1])
+	}
+
+	pipeline := findDoc(t, docsOf(t, supplyChain+"70-app-ci.yaml"), "Pipeline", "app-ci")
+	tasks := pipelineTasks(t, pipeline, "tasks")
+	bp := taskParams(tasks["build"])
+	candidate := strings.ReplaceAll(bp["extra-tag"], "$(params.revision)", sha)
+	if !strings.Contains(bp["extra-tag"], "$(params.revision)") || filter.MatchString(candidate) || candidate == "latest" {
+		t.Errorf("app-ci builds under %q, a name the Warehouse (%s) or an unpinned environment resolves before the build is verified", bp["extra-tag"], warehouse[1])
+	}
+	if bp["tag-latest"] != "false" || bp["previous-image"] != "latest" {
+		t.Errorf("app-ci's build: tag-latest=%q previous-image=%q, want false / latest (no name moved, layer cache kept)", bp["tag-latest"], bp["previous-image"])
+	}
+	runAfter := func(name string) []string {
+		var out []string
+		for _, r := range sgDig(tasks[name], "runAfter").([]any) {
+			out = append(out, fmt.Sprint(r))
+		}
+		return out
+	}
+	if got := runAfter("publish"); !sgHas(got, "verify") {
+		t.Errorf("publish runs after %v; it must wait for verify", got)
+	}
+	if got := runAfter("deploy"); !sgHas(got, "publish") {
+		t.Errorf("deploy runs after %v; it writes back :<revision>, which exists only once publish ran", got)
+	}
+	pp := taskParams(tasks["publish"])
+	if pp["tag"] != "$(params.revision)" || pp["digest"] != "$(tasks.build.results.digest)" {
+		t.Errorf("publish tags %q onto %q; want $(params.revision) onto the build's digest", pp["tag"], pp["digest"])
+	}
+
+	// The build step exports the candidate alone, reading layers from :latest.
+	task := findDoc(t, docsOf(t, supplyChain+"60-build-pipelines.yaml"), "Task", "buildpacks-build")
+	var build string
+	for _, raw := range sgDig(task, "spec", "steps").([]any) {
+		if s := raw.(map[string]any); s["name"] == "build" {
+			build = fmt.Sprint(sgDig(s, "args", 0))
+		}
+	}
+	bin := t.TempDir()
+	writeFiles(t, bin, map[string]string{
+		"creator": "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done\n",
+		"crane":   "#!/bin/sh\ncase \"$1\" in tag) echo \"tag $2 $3\" >> \"$LOG\" ;; digest) echo \"$DIGEST\" ;; esac\n",
+	})
+	for _, f := range []string{"creator", "crane"} {
+		if err := os.Chmod(filepath.Join(bin, f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(sh, "-c", strings.NewReplacer("/cnb/lifecycle/creator", filepath.Join(bin, "creator")).Replace(build))
+	cmd.Env = append(os.Environ(), "PARAM_IMAGE="+image, "PARAM_EXTRA_TAG="+candidate, "PARAM_TAG_LATEST=false",
+		"PARAM_PREVIOUS_IMAGE=latest", "PARAM_SUBDIRECTORY=")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the build step failed: %v\n%s", err, out)
+	}
+	args := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if args[len(args)-1] != image+":"+candidate || !sgHas(args, "-previous-image="+image+":latest") ||
+		strings.Contains(strings.Join(args, " "), "-tag=") {
+		t.Errorf("the build exports %v; want %s:%s alone, reading layers from :latest", args, image, candidate)
+	}
+
+	// image-publish tags exactly the verified digest, :latest only for main.
+	pub := findDoc(t, docsOf(t, supplyChain+"70-app-ci.yaml"), "Task", "image-publish")
+	var script string
+	for _, raw := range sgDig(pub, "spec", "steps").([]any) {
+		if s := raw.(map[string]any); s["name"] == "publish" {
+			script = fmt.Sprint(s["script"])
+		}
+	}
+	publish := func(tagLatest, dig, resolves string) ([]string, error) {
+		log := filepath.Join(t.TempDir(), "log")
+		cmd := exec.Command(sh, "-c", script)
+		cmd.Env = append(os.Environ(), "CRANE="+filepath.Join(bin, "crane"), "LOG="+log, "DIGEST="+resolves,
+			"PARAM_IMAGE="+image, "PARAM_DIGEST="+dig, "PARAM_TAG="+sha, "PARAM_TAG_LATEST="+tagLatest)
+		out, err := cmd.CombinedOutput()
+		b, _ := os.ReadFile(log)
+		if err != nil {
+			return nil, fmt.Errorf("%v: %s", err, out)
+		}
+		return strings.Split(strings.TrimSpace(string(b)), "\n"), nil
+	}
+	if got, err := publish("true", digest, digest); err != nil || strings.Join(got, "|") != "tag "+image+"@"+digest+" "+sha+"|tag "+image+"@"+digest+" latest" {
+		t.Errorf("a build of main publishes %v (%v); want :%s then :latest on %s", got, err, sha, digest)
+	}
+	if got, err := publish("false", digest, digest); err != nil || strings.Join(got, "|") != "tag "+image+"@"+digest+" "+sha {
+		t.Errorf("a pull request's build publishes %v (%v); want :%s alone", got, err, sha)
+	}
+	if _, err := publish("true", digest, "sha256:2222222222222222222222222222222222222222222222222222222222222222"); err == nil {
+		t.Error("image-publish accepted a tag that then resolves to a different digest")
+	}
+	// A tag in place of the digest is refused before anything is tagged, even
+	// when the registry would resolve it back to itself.
+	if _, err := publish("true", "latest", "latest"); err == nil {
+		t.Error("image-publish accepted a tag in place of a digest")
 	}
 }
 

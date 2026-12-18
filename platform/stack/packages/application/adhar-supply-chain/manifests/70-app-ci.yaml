@@ -153,6 +153,74 @@ spec:
         git push -q origin HEAD:main
         echo "wrote back revision ${REV} to adhar/${REPO} → ArgoCD will roll the deployment"
 ---
+# Give a signed, verified build the names things deploy. app-ci's build pushes
+# only <image>:ci-<revision>; this tags that exact digest <revision> and, for a
+# build of main, latest — after sign, attest and verify, so no Warehouse, no
+# preview and no unpinned environment can ever resolve an image admission
+# would refuse.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: image-publish
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "4"}
+spec:
+  params:
+    - {name: image, type: string}
+    - {name: digest, type: string}
+    - {name: tag, type: string}
+    - {name: tag-latest, type: string, default: "false"}
+  stepTemplate:
+    # Params reach the script as ENVIRONMENT, never pasted into it
+    # (TestNoTektonStepScriptSubstitutesIntoTheShell).
+    env:
+      - {name: PARAM_DIGEST, value: "$(params.digest)"}
+      - {name: PARAM_IMAGE, value: "$(params.image)"}
+      - {name: PARAM_TAG, value: "$(params.tag)"}
+      - {name: PARAM_TAG_LATEST, value: "$(params.tag-latest)"}
+  steps:
+    - name: tools
+      image: docker.io/alpine/crane:0.21.9@sha256:43cc041ab2a496e07f1d08a78b0573ae62cd537ea6867b2d37c0bcd77d5d0178
+      command: ["/bin/cp", "/usr/bin/crane", "/tools/crane"]
+      volumeMounts:
+        - {name: tools, mountPath: /tools}
+    - name: publish
+      image: alpine/k8s:1.37.4
+      computeResources:
+        requests: {cpu: 50m, memory: 64Mi}
+      env:
+        - {name: DOCKER_CONFIG, value: /harbor-creds}
+        - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/harbor-ca"}
+      volumeMounts:
+        - {name: tools, mountPath: /tools, readOnly: true}
+        - {name: harbor-dockercfg, mountPath: /harbor-creds}
+        - {name: harbor-ca, mountPath: /etc/harbor-ca, readOnly: true}
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+        CRANE="${CRANE:-/tools/crane}"
+        case "${PARAM_DIGEST}" in sha256:*) ;; *) echo "not a digest: ${PARAM_DIGEST}" >&2; exit 1 ;; esac
+        case "${PARAM_TAG}" in ''|*[!A-Za-z0-9._-]*) echo "not a tag: ${PARAM_TAG}" >&2; exit 1 ;; esac
+        tags="${PARAM_TAG}"
+        if [ "${PARAM_TAG_LATEST}" = "true" ] && [ "${PARAM_TAG}" != latest ]; then tags="$tags latest"; fi
+        for t in $tags; do
+          "$CRANE" tag "${PARAM_IMAGE}@${PARAM_DIGEST}" "$t"
+          got=$("$CRANE" digest "${PARAM_IMAGE}:${t}")
+          [ "$got" = "${PARAM_DIGEST}" ] || { echo ":${t} resolves to ${got}, not ${PARAM_DIGEST}" >&2; exit 1; }
+          echo "published ${PARAM_IMAGE}:${t} → ${PARAM_DIGEST}"
+        done
+  volumes:
+    - name: tools
+      emptyDir: {}
+    - name: harbor-dockercfg
+      secret:
+        secretName: harbor-dockercfg
+        items: [{key: .dockerconfigjson, path: config.json}]
+    - name: harbor-ca
+      secret:
+        secretName: harbor-core-internal-tls
+        items: [{key: ca.crt, path: harbor-ca.crt}]
+---
 # The CI pipeline: source → signed image in Harbor → GitOps rollout.
 apiVersion: tekton.dev/v1
 kind: Pipeline
@@ -164,7 +232,13 @@ spec:
   params:
     - {name: repo-name, type: string}
     # The commit being built. Also the image tag, so every build is addressable
-    # by its commit — which is what per-PR previews deploy (ADR-0017).
+    # by its commit — which is what per-PR previews deploy (ADR-0017). That tag
+    # is PUBLISHED only once the image is signed and verified (task publish):
+    # until then the build exists only as ci-<revision>. A Kargo Warehouse
+    # turns every <40-hex> tag it sees into Freight and auto-promotes it, so a
+    # build tagged before its gates reached dev unsigned and held the whole
+    # Stage unverified while its run waited for a scan reviewer
+    # (transaction-service, 2026-12-18).
     - {name: revision, type: string, default: main}
     # The git ref to check out. For a push this is main (the pushed commit is
     # already its tip); for a pull request it is the PR's head BRANCH, because
@@ -227,10 +301,12 @@ spec:
       taskRef: {name: buildpacks-build}
       params:
         - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name)"}
-        # Pushes <image>:<revision>, and <image>:latest unless tag-latest is
-        # "false" (a pull request's build).
-        - {name: extra-tag, value: "$(params.revision)"}
-        - {name: tag-latest, value: "$(params.tag-latest)"}
+        # Pushes <image>:ci-<revision> ONLY — a name no Warehouse, preview or
+        # environment resolves. :<revision> and :latest follow from task
+        # publish, after verify. Layers are reused from :latest.
+        - {name: extra-tag, value: "ci-$(params.revision)"}
+        - {name: tag-latest, value: "false"}
+        - {name: previous-image, value: latest}
         - {name: jdkVersion, value: "$(tasks.toolchain.results.jdk)"}
         - {name: mavenVersion, value: "$(tasks.toolchain.results.maven)"}
         - {name: nodeVersion, value: "$(tasks.toolchain.results.node)"}
@@ -303,7 +379,7 @@ spec:
       runAfter: [scan-policy]
       taskRef: {name: trivy-scan}
       params:
-        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)@$(tasks.build.results.digest)"}
+        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
         - {name: blocking, value: "false"}
         - {name: severity, value: "$(tasks.scan-policy.results.failOnSeverity)"}
         - {name: scanners, value: "$(tasks.scan-policy.results.imageScanners)"}
@@ -318,7 +394,7 @@ spec:
       runAfter: [scan]
       taskRef: {name: scan-attest}
       params:
-        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)@$(tasks.build.results.digest)"}
+        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
         - {name: app, value: "$(params.repo-name)"}
         - {name: pipelinerun, value: "$(context.pipelineRun.name)"}
       workspaces: [{name: source, workspace: shared}]
@@ -341,7 +417,7 @@ spec:
       retries: 2
       runAfter: [build]
       taskRef: {name: syft-sbom}
-      params: [{name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)@$(tasks.build.results.digest)"}]
+      params: [{name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}]
       workspaces: [{name: source, workspace: shared}]
 
     # ── every gate green → sign, attest, prove, deploy ──────────────────────
@@ -357,13 +433,13 @@ spec:
       taskRef: {name: cosign-sign}
       params:
         - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name)"}
-        - {name: tag, value: "$(params.revision)@$(tasks.build.results.digest)"}
+        - {name: tag, value: "ci-$(params.revision)@$(tasks.build.results.digest)"}
     - name: attest
       retries: 2
       runAfter: [sign]
       taskRef: {name: cosign-attest-sbom}
       params:
-        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)@$(tasks.build.results.digest)"}
+        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
         - {name: sbom, value: "sbom.cdx.json"}
         - {name: type, value: cyclonedx}
       workspaces: [{name: source, workspace: shared}]
@@ -374,11 +450,22 @@ spec:
       runAfter: [attest]
       taskRef: {name: cosign-verify-attested}
       params:
-        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):$(params.revision)@$(tasks.build.results.digest)"}
+        - {name: image-ref, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name):ci-$(params.revision)@$(tasks.build.results.digest)"}
         - {name: type, value: cyclonedx}
-    - name: deploy
+    # Only now does the build get the names things deploy: :<revision> (what a
+    # Warehouse and a preview resolve) and, for main, :latest.
+    - name: publish
       retries: 2
       runAfter: [verify]
+      taskRef: {name: image-publish}
+      params:
+        - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name)"}
+        - {name: digest, value: "$(tasks.build.results.digest)"}
+        - {name: tag, value: "$(params.revision)"}
+        - {name: tag-latest, value: "$(params.tag-latest)"}
+    - name: deploy
+      retries: 2
+      runAfter: [publish]
       when:
         - {input: "$(params.writeback)", operator: in, values: ["true"]}
       taskRef: {name: gitops-writeback}
@@ -391,7 +478,7 @@ spec:
       params:
         - {name: image, value: "harbor-core.adhar-system.svc.cluster.local/library/$(params.repo-name)"}
         - {name: revision, value: "$(params.revision)"}
-        - {name: stages, value: "clone=$(tasks.clone.status) test=$(tasks.test.status) secrets=$(tasks.secrets.status) scan-policy=$(tasks.scan-policy.status) source-scan=$(tasks.source-scan.status) build=$(tasks.build.status) scan=$(tasks.scan.status) scan-attest=$(tasks.scan-attest.status) scan-gate=$(tasks.scan-gate.status) sbom=$(tasks.sbom.status) sign=$(tasks.sign.status) attest=$(tasks.attest.status) verify=$(tasks.verify.status) deploy=$(tasks.deploy.status)"}
+        - {name: stages, value: "clone=$(tasks.clone.status) test=$(tasks.test.status) secrets=$(tasks.secrets.status) scan-policy=$(tasks.scan-policy.status) source-scan=$(tasks.source-scan.status) build=$(tasks.build.status) scan=$(tasks.scan.status) scan-attest=$(tasks.scan-attest.status) scan-gate=$(tasks.scan-gate.status) sbom=$(tasks.sbom.status) sign=$(tasks.sign.status) attest=$(tasks.attest.status) verify=$(tasks.verify.status) publish=$(tasks.publish.status) deploy=$(tasks.deploy.status)"}
     # The compact scan summary on the PipelineRun (adhar.io/scan-summary),
     # whatever happened; closes a review left pending by a cancelled run.
     - name: scan-report

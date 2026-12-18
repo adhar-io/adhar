@@ -168,6 +168,12 @@ spec:
     # build once signed would reach it through any scale-up or eviction. Any
     # value but "true" leaves :latest where it is.
     - {name: tag-latest, type: string, default: "true"}
+    # The tag of the image to reuse layers from when tag-latest is not "true"
+    # (the export is then extra-tag alone, which no earlier build carries).
+    # app-ci builds under a candidate tag and names "latest" here, so a build
+    # keeps its layer cache without exporting a name anything deploys. Empty:
+    # no previous image, as before.
+    - {name: previous-image, type: string, default: ""}
     # npm scopes that resolve from the PLATFORM's registry rather than npmjs.
     # Space-separated. See the .npmrc injection in the prepare step below.
     - {name: platformNpmScopes, type: string, default: "@adhar-ui @adhar-kit"}
@@ -228,6 +234,7 @@ spec:
       - {name: PARAM_MAVEN_VERSION, value: "$(params.mavenVersion)"}
       - {name: PARAM_NODE_VERSION, value: "$(params.nodeVersion)"}
       - {name: PARAM_PLATFORM_NPM_SCOPES, value: "$(params.platformNpmScopes)"}
+      - {name: PARAM_PREVIOUS_IMAGE, value: "$(params.previous-image)"}
       - {name: PARAM_PYTHON_VERSION, value: "$(params.pythonVersion)"}
       - {name: PARAM_SUBDIRECTORY, value: "$(params.subdirectory)"}
       - {name: PARAM_TAG_LATEST, value: "$(params.tag-latest)"}
@@ -709,7 +716,8 @@ spec:
       # reads as the previous build to reuse layers from; -tag adds a name.
       # With tag-latest the export stays :latest exactly as before. Without it
       # extra-tag is the only name, so the build starts with no previous image,
-      # as every application's first build does.
+      # as every application's first build does — unless previous-image names
+      # one to read layers from (-previous-image), which is never written.
       #
       # -report puts report.toml where the strip step can read the EXACT
       # digest the lifecycle pushed, rather than re-resolving a tag.
@@ -718,6 +726,8 @@ spec:
         - >-
           if [ "${PARAM_TAG_LATEST}" = "true" ];
           then set -- "-tag=${PARAM_IMAGE}:${PARAM_EXTRA_TAG}" "${PARAM_IMAGE}:latest";
+          elif [ -n "${PARAM_PREVIOUS_IMAGE}" ];
+          then set -- "-previous-image=${PARAM_IMAGE}:${PARAM_PREVIOUS_IMAGE}" "${PARAM_IMAGE}:${PARAM_EXTRA_TAG}";
           else set -- "${PARAM_IMAGE}:${PARAM_EXTRA_TAG}"; fi;
           SOURCE_DATE_EPOCH="$(date +%s)" exec /cnb/lifecycle/creator
           "-app=/workspace/source/${PARAM_SUBDIRECTORY}"
