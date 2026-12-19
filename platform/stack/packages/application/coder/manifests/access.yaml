@@ -1,0 +1,403 @@
+# Who gets a cloud environment, and what it can reach (2026-12-19).
+#
+# WHAT WAS WRONG
+# --------------
+# Anybody may register in Keycloak, and Coder made an account for anybody who
+# signed in (CODER_OIDC_ALLOW_SIGNUPS). An environment is a shell in a pod of
+# adhar-system: from it a stranger reached every platform service by its
+# in-cluster address, past the sign-in proxies, and — because an environment's
+# namespace admits adhar-system — every organisation's databases and apps. And
+# nothing said an organisation's member SHOULD have one.
+#
+# WHAT THIS DOES
+# --------------
+# 1. Accounts follow the Keycloak groups. Coder no longer makes accounts itself;
+#    CronJob coder-access does, every five minutes, from the directory Keycloak
+#    publishes (ConfigMap keycloak-directory): for members of a ready organisation
+#    (org-<org>, org-<org>-admin, ws-team-<org>.<team>) and for the platform's own
+#    groups. The console makes one at once for a member who opens an environment
+#    (adhar-console coder-ide.ts), by the same rule. Somebody in neither — left the
+#    organisation, left Keycloak, or never had one — is SUSPENDED and their running
+#    environments stopped; they keep their files and are restored when they are a
+#    member again. Only accounts suspended HERE are ever restored (ConfigMap
+#    coder-access-suspended): a suspension by hand is a person's decision.
+# 2. An environment reaches what a developer's tools call, and its owner's
+#    organisations' namespaces. CiliumNetworkPolicy coder-workspaces (below) is the
+#    fence for all of them; the Job writes one policy per organisation
+#    (coder-workspaces-<org>), selecting the environments of its members by the
+#    owner's id that Coder stamps on the pod, and coder-staff-workspaces for
+#    platform-admin and platform-engineer, whose work is the platform itself.
+#    Production stays closed: changes reach it through a release, and `kubectl`
+#    (with the person's own rights) is there to look.
+#
+# Cilium holds an environment to the same list when it goes through the Gateway: a
+# URL of the platform answers 403 unless the service behind it is listed (proven on
+# Cilium 1.20.5, 2026-12-19).
+#
+# The Job changes nothing it cannot judge: unreadable organisations, or a directory
+# naming no platform-admin (a publish that went wrong), end the run.
+#
+# Guards: coder_access_test.go.
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: coder-workspaces
+  namespace: adhar-system
+  labels: {app.kubernetes.io/part-of: coder}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: coder-workspace}
+  # Coder's relay is the one way in (the agent dials out to it). Another
+  # environment, or any other pod, has no business with a dev server here.
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: coder}
+  egress:
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: coder}
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: gitea}
+      toPorts:
+        - ports: [{port: "3000", protocol: TCP}, {port: "2222", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: nexus}
+      toPorts:
+        - ports: [{port: "8081", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app: harbor, component: core}
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app: harbor, component: nginx}
+      toPorts:
+        - ports: [{port: "8443", protocol: TCP}, {port: "8080", protocol: TCP}]
+    # An app under development signs in against the realm.
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app: keycloak}
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+    # The shared services an organisation has credentials of its own for, each
+    # limited to them by the service itself: the object store, Kafka's
+    # authenticated listener (never 9092, which asks nobody), RabbitMQ, the models.
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: rustfs}
+      toPorts:
+        - ports: [{port: "9000", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, strimzi.io/cluster: adhar-kafka, app.kubernetes.io/name: kafka}
+      toPorts:
+        - ports: [{port: "9094", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: rabbitmq, app.kubernetes.io/instance: rabbitmq}
+      toPorts:
+        - ports: [{port: "5672", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, gateway.networking.k8s.io/gateway-name: adhar-ai-gateway}
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+    # kubectl, with the person's own kubeconfig.
+    - toEntities: [kube-apiserver]
+    # The internet, less private ranges and the cloud's metadata address: the
+    # node's own cloud credentials are served there.
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: coder-access
+  namespace: adhar-system
+  labels: {app.kubernetes.io/part-of: coder}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: coder-access
+  namespace: adhar-system
+  labels: {app.kubernetes.io/part-of: coder}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [keycloak-directory], verbs: [get]}
+  - {apiGroups: [platform.adhar.io], resources: [organisations], verbs: [list]}
+  # The per-organisation policies, and the record of who this Job suspended.
+  - {apiGroups: [cilium.io], resources: [ciliumnetworkpolicies], verbs: [get, list, create, patch, delete]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [coder-access-suspended], verbs: [get, patch]}
+  # `create` cannot be limited to a name.
+  - {apiGroups: [""], resources: [configmaps], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: coder-access
+  namespace: adhar-system
+  labels: {app.kubernetes.io/part-of: coder}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: coder-access}
+subjects: [{kind: ServiceAccount, name: coder-access, namespace: adhar-system}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coder-access
+  namespace: adhar-system
+  labels: {app.kubernetes.io/part-of: coder}
+data:
+  # The rules, as functions over JSON. $orgs: the organisations a person may belong to.
+  access.jq: |
+    def bare: ltrimstr("/");
+    # {orgs, staff, member, keep} of one directory entry. An organisation that is
+    # not ready (yet, or while its setup runs again) opens nothing new, but its
+    # people keep what they have: $known is every organisation there is.
+    def standing($orgs; $known):
+      def has($o): any(.[]; . == "org-" + $o or . == "org-" + $o + "-admin" or startswith("ws-team-\($o)."));
+      [(.groups // [])[] | bare] as $g
+      | ([$orgs[] as $o | select($g | has($o)) | $o]
+         # The platform's developers work in the platform organisation's namespaces.
+         + (if any($g[]; . == "platform-developer" or . == "application-admin" or . == "application-developer") then ["adhar"] else [] end) | unique) as $mine
+      | { orgs: $mine,
+          staff: any($g[]; . == "platform-admin" or . == "platform-engineer"),
+          member: (($mine | length) > 0 or any($g[]; test("^(platform|application|security)-") or . == "admin")) }
+      | .keep = (.member or any($known[]; . as $o | $g | has($o)));
+
+    # The policy of one selector: pods of these owners (by the owner's id, or by
+    # the workspace's where an older template did not stamp the owner).
+    def pods($users; $workspaces):
+      [ {key: "com.coder.user.id", values: $users}, {key: "com.coder.workspace.id", values: $workspaces} ]
+      | map(select(.values | length > 0)
+        | {matchLabels: {"app.kubernetes.io/name": "coder-workspace"}, matchExpressions: [. + {operator: "In"}]});
+
+    def policy($name; $selectors; $egress):
+      {apiVersion: "cilium.io/v2", kind: "CiliumNetworkPolicy",
+       metadata: {name: $name, labels: {"app.kubernetes.io/part-of": "coder", "adhar.io/managed-by": "coder-access"}},
+       specs: [$selectors[] | {endpointSelector: ., egress: $egress}]};
+
+    # Every policy wanted now: one line each.
+    def policies($people; $workspaces):
+      def owned($ids): [$workspaces[] | select(.owner_id as $o | $ids | index($o)) | .id];
+      ([$people[].orgs[]] | unique)[] as $o
+      | [$people[] | select(.orgs | index($o)) | .id] | sort as $ids
+      | policy("coder-workspaces-" + $o; pods($ids; owned($ids) | sort);
+          [{toEndpoints: [{
+            matchLabels: {"k8s:io.cilium.k8s.namespace.labels.adhar.io/organisation": $o, "k8s:io.cilium.k8s.namespace.labels.adhar.io/plane": "workload"},
+            matchExpressions: [
+              {key: "k8s:io.cilium.k8s.namespace.labels.adhar.io/tier", operator: "NotIn", values: ["prod"]},
+              {key: "k8s:io.cilium.k8s.namespace.labels.adhar.io/environment", operator: "NotIn", values: ["prod"]}]}]}]);
+    def staff_policy($people; $workspaces):
+      [$people[] | select(.staff) | .id] | sort as $ids
+      | select($ids | length > 0)
+      | policy("coder-staff-workspaces"; pods($ids; [$workspaces[] | select(.owner_id as $o | $ids | index($o)) | .id] | sort); [{toEntities: ["cluster"]}]);
+  run.sh: |
+    #!/bin/bash
+    # No xtrace: the owner's session token passes through this script.
+    set -euo pipefail
+    umask 077
+    J="-L ${SCRIPTS:-/var/script}"
+
+    api() { # api METHOD PATH [JSON] -> HTTP code; body in /tmp/api.out
+      local hdr="header = \"Coder-Session-Token: ${TOKEN}\""
+      if [ -n "${3:-}" ]; then
+        curl -sS -m 30 -K- -o /tmp/api.out -w '%{http_code}' -X "$1" -H 'Content-Type: application/json' \
+          --data "$3" "${CODER_URL}$2" <<<"${hdr}" || true
+      else
+        curl -sS -m 30 -K- -o /tmp/api.out -w '%{http_code}' -X "$1" "${CODER_URL}$2" <<<"${hdr}" || true
+      fi
+    }
+    page() { # page <path> <array-key> <jq-filter> <out>: every page of a Coder list
+      local offset=0 n code
+      : > "$4"
+      while :; do
+        code=$(api GET "$1?limit=100&offset=${offset}")
+        [ "${code}" = 200 ] || { echo "ERROR: GET $1 answered ${code}"; return 1; }
+        jq -c ".$2[]? | $3" /tmp/api.out >> "$4"
+        n=$(jq ".$2 | length" /tmp/api.out)
+        [ "${n}" -lt 100 ] && return 0
+        offset=$((offset + 100))
+      done
+    }
+    k() { kubectl -n "${NAMESPACE:-adhar-system}" "$@"; }
+
+    closing=1
+    # 1. The people, and the organisations that exist. `adhar` always does; another
+    #    counts once CredentialsReady, the gate a name's second owner does not pass.
+    k get configmap keycloak-directory -o 'jsonpath={.data.users\.json}' > /tmp/directory.json 2>/dev/null || true
+    if ! jq -e 'any(.[]; [(.groups // [])[] | ltrimstr("/")] | index("platform-admin"))' /tmp/directory.json >/dev/null 2>&1; then
+      echo "keycloak-directory is not published yet, or names no platform-admin; changing nothing"; exit 0
+    fi
+    if k get organisations.platform.adhar.io -o json > /tmp/orgs.raw 2>/tmp/orgs.err; then
+      jq -c '[.items[] | select(.metadata.deletionTimestamp == null) | {name: (.spec.parameters.name // .metadata.name), ready: any(.status.conditions[]?; .type == "CredentialsReady" and .status == "True")}]
+        | [["adhar"] + map(select(.ready) | .name), ["adhar"] + map(.name)] | map(unique)' /tmp/orgs.raw > /tmp/orgs.json
+    elif grep -q "have a resource type" /tmp/orgs.err; then
+      # No control plane here — or discovery missed the kind this once, which reads
+      # the same: serve the platform's own people and close nobody.
+      closing=0; echo '[["adhar"],["adhar"]]' > /tmp/orgs.json
+    else
+      echo "ERROR: could not list the Organisations; changing nothing: $(head -c 200 /tmp/orgs.err)"; exit 1
+    fi
+
+    # 2. Coder, as its bootstrap owner.
+    if [ -z "${ADMIN_EMAIL:-}" ] || [ -z "${ADMIN_PASSWORD:-}" ]; then
+      echo "no Coder owner credential mounted; nothing to do"; exit 0
+    fi
+    code=$(jq -cn '{email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD}' \
+      | curl -sS -m 30 -o /tmp/login.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+          --data @- "${CODER_URL}/api/v2/users/login" || true)
+    TOKEN=$(jq -r '.session_token // ""' /tmp/login.json 2>/dev/null || true); rm -f /tmp/login.json
+    if [ -z "${TOKEN}" ]; then echo "could not sign in to Coder (${code}); trying again next run"; exit 0; fi
+    trap 'api POST /api/v2/users/logout >/dev/null; rm -f /tmp/api.out' EXIT
+    users() { page /api/v2/users users '{id, username, email: (.email | ascii_downcase), status, login_type, owner: any(.roles[]?; .name == "owner")}' /tmp/users.jsonl; }
+    users
+    page /api/v2/workspaces workspaces '{id, owner_id, name, running: (.latest_build.transition == "start")}' /tmp/workspaces.jsonl
+
+    # Everybody in Keycloak, with what they are.
+    jq -c $J --slurpfile o /tmp/orgs.json 'include "access"; .[] | select((.email // "") != "") | {email: (.email | ascii_downcase), name: ([.firstName, .lastName] | map(select(. != null and . != "")) | join(" "))} + standing($o[0][0]; $o[0][1])' \
+      /tmp/directory.json > /tmp/people.jsonl
+
+    # 3. An account for every member without one.
+    failed=0 made=0
+    jq -r -n --slurpfile p /tmp/people.jsonl --slurpfile u /tmp/users.jsonl \
+      '[$u[].email] as $have | $p[] | select(.member) | select(.email as $e | $have | index($e) | not) | @base64' > /tmp/create.txt
+    if [ -s /tmp/create.txt ]; then
+      [ "$(api GET /api/v2/users/me)" = 200 ] || { echo "ERROR: Coder did not say who its owner is"; exit 1; }
+      coder_orgs=$(jq -c '.organization_ids' /tmp/api.out)
+      while read -r row; do
+        person=$(base64 -d <<<"${row}"); email=$(jq -r .email <<<"${person}")
+        # Letters, digits and single dashes, as the console names them.
+        name=$(sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//' <<<"${email%%@*}" | cut -c1-32 | sed 's/-$//')
+        # Two people called user1@…: the second gets a suffix of their own.
+        for try in "${name:-user}" "$(cut -c1-25 <<<"${name:-user}" | sed 's/-$//')-$(printf '%s' "${email}" | sha256sum | cut -c1-6)"; do
+          code=$(api POST /api/v2/users "$(jq -c --arg u "${try}" --argjson o "${coder_orgs}" \
+            '{email, username: $u, name: (if .name == "" then null else .name[0:128] end), login_type: "oidc", user_status: "active", organization_ids: $o}' <<<"${person}")")
+          [ "${code}" = 409 ] || break
+        done
+        if [ "${code}" = 201 ]; then made=$((made + 1)); echo "account ${try} created"
+        else failed=$((failed + 1)); echo "ERROR: creating an account for a member answered ${code}: $(jq -r '.message // ""' /tmp/api.out 2>/dev/null)"; fi
+      done < /tmp/create.txt
+      users
+    fi
+
+    # 4. Suspend who is no member, restore who is one again. Keycloak accounts only:
+    #    the bootstrap owner signs in with a password, and an owner is somebody's
+    #    deliberate grant.
+    #    A read that failed must not pass for an empty record (set -e ends the run).
+    k get configmap coder-access-suspended --ignore-not-found -o 'jsonpath={.data.ids}' > /tmp/ledger
+    # An account somebody has restored by hand since is off the record.
+    jq -r -n --slurpfile u /tmp/users.jsonl --rawfile l /tmp/ledger \
+      '($l | split("\n")) as $ours | $u[] | select(.status == "suspended") | .id | select(. as $i | $ours | index($i))' > /tmp/ledger.new
+    jq -r -n --slurpfile p /tmp/people.jsonl --slurpfile u /tmp/users.jsonl --rawfile l /tmp/ledger --argjson closing "${closing}" '
+      ([$p[] | select(.keep) | .email]) as $keep | ($l | split("\n")) as $ours
+      | $u[] | select(.login_type == "oidc") | (.email as $e | $keep | index($e) != null) as $in
+      | if $in and .status == "suspended" and (.id as $i | $ours | index($i)) then "activate \(.id) \(.username)"
+        elif $in or .status == "suspended" or $closing == 0 then empty
+        elif .owner then "owner \(.id) \(.username)"
+        else "suspend \(.id) \(.username)" end' > /tmp/plan.txt
+    : > /tmp/suspend.txt
+    while read -r what id name; do
+      case "${what}" in
+        owner) echo "WARNING: ${name} is an owner of Coder and in no organisation or platform group; left alone" ;;
+        activate)
+          if [ "$(api PUT "/api/v2/users/${id}/status/activate")" = 200 ]; then
+            grep -vx "${id}" /tmp/ledger.new > /tmp/l || true; mv /tmp/l /tmp/ledger.new; echo "${name}: a member again, restored"
+          else failed=$((failed + 1)); echo "ERROR: restoring ${name} failed"; fi ;;
+        suspend)
+          # Recorded first: a suspension nobody recorded is never undone.
+          echo "${id}" >> /tmp/ledger.new
+          for ws in $(jq -r --arg o "${id}" 'select(.owner_id == $o and .running) | .id' /tmp/workspaces.jsonl); do
+            code=$(api POST "/api/v2/workspaces/${ws}/builds" '{"transition":"stop"}')
+            case "${code}" in 201|409) ;; *) failed=$((failed + 1)); echo "ERROR: stopping an environment of ${name} answered ${code}" ;; esac
+          done
+          echo "${id} ${name}" >> /tmp/suspend.txt ;;
+      esac
+    done < /tmp/plan.txt
+    if [ "$(sort -u /tmp/ledger | grep . || true)" != "$(sort -u /tmp/ledger.new)" ]; then
+      k create configmap coder-access-suspended --from-file=ids=/tmp/ledger.new --dry-run=client -o json | k apply --server-side --force-conflicts --field-manager=coder-access -f - >/dev/null
+    fi
+    while read -r id name; do
+      if [ "$(api PUT "/api/v2/users/${id}/status/suspend")" = 200 ]; then echo "${name}: in no organisation or platform group, suspended"
+      else failed=$((failed + 1)); echo "ERROR: suspending ${name} failed"; fi
+    done < /tmp/suspend.txt
+
+    # 5. What each organisation's members reach.
+    jq -c -n --slurpfile p /tmp/people.jsonl --slurpfile u /tmp/users.jsonl \
+      '$u[] | . as $a | $p[] | select(.member and .email == $a.email) | {id: $a.id, orgs, staff}' > /tmp/accounts.jsonl
+    jq -c -n $J --slurpfile a /tmp/accounts.jsonl --slurpfile w /tmp/workspaces.jsonl \
+      'include "access"; policies($a; $w), staff_policy($a; $w)' > /tmp/policies.jsonl
+    if k get ciliumnetworkpolicies.cilium.io -l adhar.io/managed-by=coder-access -o name > /tmp/have 2>/tmp/have.err; then
+      if [ -s /tmp/policies.jsonl ]; then
+        jq -s '{apiVersion: "v1", kind: "List", items: .}' /tmp/policies.jsonl > /tmp/policies.json
+        k apply --server-side --force-conflicts --field-manager=coder-access -f /tmp/policies.json > /tmp/applied || { failed=$((failed + 1)); echo "ERROR: writing the network policies failed"; }
+      fi
+      jq -r .metadata.name /tmp/policies.jsonl > /tmp/want
+      [ "${closing}" = 1 ] || : > /tmp/have
+      while read -r policy; do
+        grep -qx "${policy##*/}" /tmp/want || { k delete "${policy}" >/dev/null && echo "${policy##*/}: removed, nobody needs it"; }
+      done < /tmp/have
+    else
+      failed=$((failed + 1)); echo "ERROR: could not list the network policies: $(head -c 200 /tmp/have.err)"
+    fi
+    echo "coder access: $(wc -l < /tmp/accounts.jsonl | tr -d ' ') members with an account, ${made} created, $(wc -l < /tmp/policies.jsonl | tr -d ' ') policies, ${failed} failed"
+    [ "${failed}" = 0 ]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: coder-access
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: coder-access
+    app.kubernetes.io/part-of: coder
+spec:
+  # A minute after Keycloak publishes the directory.
+  schedule: "1-59/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  startingDeadlineSeconds: 120
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 240
+      ttlSecondsAfterFinished: 900
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: coder-access}
+        spec:
+          serviceAccountName: coder-access
+          restartPolicy: Never
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          volumes:
+            - name: script
+              configMap: {name: coder-access}
+            - name: tmp
+              emptyDir: {medium: Memory, sizeLimit: 32Mi}
+          containers:
+            - name: access
+              image: docker.io/alpine/k8s:1.37.4
+              command: [/bin/bash, /var/script/run.sh]
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: NAMESPACE, value: adhar-system}
+                - {name: CODER_URL, value: "http://coder.adhar-system.svc.cluster.local:80"}
+                - name: ADMIN_EMAIL
+                  valueFrom: {secretKeyRef: {name: coder-admin-credentials, key: username, optional: true}}
+                - name: ADMIN_PASSWORD
+                  valueFrom: {secretKeyRef: {name: coder-admin-credentials, key: password, optional: true}}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: script, mountPath: /var/script, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {memory: 128Mi}

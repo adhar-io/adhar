@@ -121,7 +121,7 @@ spec:
             {{- if $wanted }}{{ range $projEnvNames }}{{ if not (has . $wanted) }}{{ $notListed = append $notListed . }}{{ end }}{{ end }}{{ end -}}
             {{- $ex := "${{" -}}
             {{- $ready := 0 -}}
-            {{- /* Later environments still on the seed's empty branch: nothing promoted yet. */ -}}
+            {{- /* Environments still on the seed's empty branch: nothing promoted yet. */ -}}
             {{- $awaiting := 0 -}}
             {{- /* Environments that are not Healthy+Synced+deploying, and why (status message),
                    and those that deploy nothing at all (the Overlays condition). */ -}}
@@ -1017,9 +1017,19 @@ spec:
             # new pod (HPA scale-up, eviction, a chaos pod-delete) took whatever
             # :latest was at that moment (reactapp on Azure, 2026-10-28). A later
             # environment's overlay is still BUILT, so a broken one fails here
-            # rather than at its first promotion. A branch that exists is never
-            # touched: promotions own it from then on. Idempotent, so the Job
-            # re-running after its TTL is harmless.
+            # rather than at its first promotion.
+            #
+            # The first environment waits for its first promotion as well when its
+            # overlay still has a Rollout on :latest, the placeholder every template
+            # ships. disallow-latest-tag-enforce refuses that pod, yet Argo Rollouts
+            # records the placeholder as the stable version, and the first real build
+            # then stays on canary step 1 for ever: the step needs an available
+            # stable pod, which can never exist (question-bank, 2026-12-19). Created
+            # by the promotion instead, the Rollout's first version is the signed
+            # build. An overlay that names a real version deploys at once.
+            #
+            # A branch that exists is never touched: promotions own it from then
+            # on. Idempotent, so the Job re-running after its TTL is harmless.
             #
             # A MISSING overlay (exit 3) or one that does not BUILD (exit 4) is a
             # fact about the repository, not an outage: no retry creates a file.
@@ -1031,7 +1041,7 @@ spec:
             # with a flat deploy/ and no envs/). Git and network faults still
             # retry (backoffLimit).
             #
-            # Named stage-init (it was stage-branches, then stage-seed): a Job's
+            # Named stage-start (it was stage-branches, stage-seed, stage-init): a Job's
             # pod template and failure policy are immutable, so changing them
             # under the old name would fail Crossplane's apply on every XR whose
             # previous Job still exists (each lives an hour after it finishes,
@@ -1041,10 +1051,10 @@ spec:
             apiVersion: batch/v1
             kind: Job
             metadata:
-              name: {{ printf "%s-stage-init" $name | trunc 63 | trimSuffix "-" }}
+              name: {{ printf "%s-stage-start" $name | trunc 63 | trimSuffix "-" }}
               namespace: {{ $xrns }}
               annotations:
-                gotemplating.fn.crossplane.io/composition-resource-name: stage-init
+                gotemplating.fn.crossplane.io/composition-resource-name: stage-start
                 # A Job reports completion, not Ready; it must not hold the XR.
                 gotemplating.fn.crossplane.io/ready: "True"
               labels:
@@ -1095,6 +1105,20 @@ spec:
                           # environment is the only one with direct freight.
                           set -- $ENVS
                           first="$1"
+                          # A rendered Rollout on :latest, or on no tag at all: the
+                          # placeholder, not a build. One object at a time, because a
+                          # sidecar Deployment's image says nothing about the Rollout.
+                          placeholder() {
+                            awk '
+                              function object() { if (rollout && latest) found = 1; rollout = latest = 0 }
+                              /^---/ { object() }
+                              /^kind: Rollout$/ { rollout = 1 }
+                              /^ +(- )?image: / {
+                                image = $NF; gsub(/["\047]/, "", image); sub(/^.*\//, "", image)
+                                if (image ~ /:latest$/ || image !~ /[:@]/) latest = 1
+                              }
+                              END { object(); exit !found }' "$1"
+                          }
                           missing=""; broken=""
                           for env in $ENVS; do
                             b="stage/$env"
@@ -1114,11 +1138,11 @@ spec:
                               broken="$broken $env"
                               continue
                             fi
-                            if [ "$env" = "$first" ]; then
+                            if [ "$env" = "$first" ] && ! placeholder out/manifests.yaml; then
                               msg="seed $b from $REVISION [skip ci]"; note="from $OVERLAYS/envs/$env"
                             else
-                              # Built above only to prove it builds: this environment
-                              # runs what a promotion into it renders, nothing sooner.
+                              # Built above to prove it builds: this environment runs
+                              # what a promotion into it renders, nothing sooner.
                               printf '# %s: nothing has been promoted into %s yet.\n# The first promotion replaces this file with the rendered overlay.\n' "$b" "$env" > out/manifests.yaml
                               msg="seed $b: awaiting first promotion [skip ci]"; note="with no workload until its first promotion"
                             fi
@@ -1143,13 +1167,16 @@ spec:
                    environments healthy" with nothing deployed anywhere (2026-10-26).
                    An environment counts only when it is Synced, Healthy and deploys
                    something; the rest are named in the status message.
-                   A LATER environment of a promoted application that deploys nothing
-                   and has never synced is still on the seed's empty branch (stage-init
+                   An environment of a promoted application that deploys nothing
+                   and has never synced is still on the seed's empty branch (stage-start
                    above): it awaits its first promotion. That is the chain working, not
                    a fault, so it does not keep the application from Healthy; prod may
                    wait for a Release indefinitely. A promotion always syncs (Argo CD
                    records it in status.history), so a promoted environment that renders
-                   nothing still reads "deploys nothing". */ -}}
+                   nothing still reads "deploys nothing". So does the FIRST environment
+                   when the seed Job failed: it is empty because of that, not waiting. */ -}}
+            {{- $seedFailed := false -}}
+            {{- range (dig "stage-start" "resource" "status" "conditions" (list) $observed) }}{{ if and (eq (toString .type) "Failed") (eq (toString .status) "True") }}{{ $seedFailed = true }}{{ end }}{{ end -}}
             {{- range $i, $env := $envs }}
             {{- $envName := $env.name -}}
             {{- $ns := $env.namespace -}}
@@ -1168,7 +1195,7 @@ spec:
             {{- else if $obsCompare -}}
             {{-   $envIssues = append $envIssues (printf "%s cannot be compared (%s)" $envName (trunc 160 $obsCompare)) -}}
             {{-   $undeployed = append $undeployed $envName -}}
-            {{- else if and $promote (gt $i 0) (eq $obsSync "Synced") (eq $obsResources 0) (eq $obsSyncs 0) -}}
+            {{- else if and $promote (or (gt $i 0) (not $seedFailed)) (eq $obsSync "Synced") (eq $obsResources 0) (eq $obsSyncs 0) -}}
             {{-   $awaiting = add1 $awaiting -}}
             {{-   $envIssues = append $envIssues (printf "%s awaits its first promotion%s" $envName (ternary " (by a Release)" "" (eq (toString (get $env "autoPromote")) "false"))) -}}
             {{- else if and (eq $obsSync "Synced") (eq $obsResources 0) -}}
@@ -1257,18 +1284,18 @@ spec:
                         managedFieldsManagers: [kube-controller-manager]
             {{- end }}
             {{- end }}
-            {{- /* Overlays: what the seed Job (stage-init) found in the repository. An
+            {{- /* Overlays: what the seed Job (stage-start) found in the repository. An
                    overlay that is missing or does not build fails it on purpose
                    (podFailurePolicy, rule 0 = missing, rule 1 = broken), so the XR can
                    say WHICH, instead of a Job failing every hour behind a Ready XR. */ -}}
             {{- $overlays := dict -}}
             {{- if and $envs $promote -}}
-            {{-   $seedName := printf "%s-stage-init" $name | trunc 63 | trimSuffix "-" -}}
+            {{-   $seedName := printf "%s-stage-start" $name | trunc 63 | trimSuffix "-" -}}
             {{-   $seedEnv := (index $envs 0).name -}}
-            {{-   $overlays = dict "status" "Unknown" "reason" "Seeding" "message" (printf "seeding stage/<env> on %s: %s from %s/envs/%s, every later environment empty until its first promotion (Job %s/%s)" $revision $seedEnv $path $seedEnv $xrns $seedName) -}}
-            {{-   range (dig "stage-init" "resource" "status" "conditions" (list) $observed) -}}
+            {{-   $overlays = dict "status" "Unknown" "reason" "Seeding" "message" (printf "seeding stage/<env> on %s: %s from %s/envs/%s once that names a real version, every later environment empty until its first promotion (Job %s/%s)" $revision $seedEnv $path $seedEnv $xrns $seedName) -}}
+            {{-   range (dig "stage-start" "resource" "status" "conditions" (list) $observed) -}}
             {{-     if and (eq (toString .type) "Complete") (eq (toString .status) "True") -}}
-            {{-       $overlays = dict "status" "True" "reason" "Seeded" "message" (printf "every environment has its rendered branch stage/<env>; a new one carries %s/envs/%s for %s, and nothing for a later environment until its first promotion" $path $seedEnv $seedEnv) -}}
+            {{-       $overlays = dict "status" "True" "reason" "Seeded" "message" (printf "every environment has its rendered branch stage/<env>; a new one carries %s/envs/%s for %s, and nothing until the first promotion for a later environment or while the Rollout is still on :latest" $path $seedEnv $seedEnv) -}}
             {{-     else if and (eq (toString .type) "Failed") (eq (toString .status) "True") -}}
             {{-       $why := toString .message -}}
             {{-       if and (eq (toString .reason) "PodFailurePolicy") (regexMatch "exit code 3( |$)" $why) -}}

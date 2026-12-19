@@ -35,6 +35,9 @@ spec:
     - {name: nodeVersion, type: string, default: "22"}
     - {name: goVersion, type: string, default: "1.24"}
     - {name: pythonVersion, type: string, default: "3.12"}
+    # The organisation's Nexus client files; the default names no Secret, so the
+    # platform's own login is never mounted beside a test suite.
+    - {name: nexus-client-secret, type: string, default: app-ci-no-nexus-client}
   workspaces:
     # Read-only: the suite runs on a private copy (below), in parallel with the
     # scans, whose results travel through this volume. A test could otherwise
@@ -84,6 +87,15 @@ spec:
     # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
     env:
       - {name: PARAM_SUBDIRECTORY, value: "$(params.subdirectory)"}
+      # Both tools ignore a file that is not there.
+      - {name: NPM_CONFIG_USERCONFIG, value: /nexus-client/npmrc}
+      - {name: PIP_CONFIG_FILE, value: /nexus-client/pip.conf}
+    volumeMounts: [{name: nexus-client, mountPath: /nexus-client, readOnly: true}]
+  volumes:
+    # An organisation's Nexus client files (npmrc, settings.xml, pip.conf), empty
+    # for a repository of the platform's. See 78-app-ci-tenants.yaml.
+    - name: nexus-client
+      secret: {secretName: $(params.nexus-client-secret), optional: true}
   steps:
     # Tests run on a private COPY of the checkout: `npm ci` / `mvn test` write
     # node_modules and target/ next to the source, and the shared workspace is
@@ -129,6 +141,8 @@ spec:
         set -euo pipefail
         [ "$(cat $(results.runner.path))" = maven ] || { echo "skip (not a Maven project)"; exit 0; }
         S=""; [ -f settings.xml ] && S="-s settings.xml"
+        # Over the repository's own, as the build does (60-build-pipelines.yaml).
+        [ ! -f /nexus-client/settings.xml ] || S="-s /nexus-client/settings.xml"
         # The wrapper, when the project ships one, is the project's exact Maven.
         MVN=mvn; [ -x ./mvnw ] && MVN=./mvnw
         # `verify`, not `test`: integration tests (*IT, maven-failsafe) run in
@@ -631,6 +645,8 @@ spec:
   description: Run the repository's Playwright end-to-end suite against its own production build.
   params:
     - {name: subdirectory, type: string, default: ""}
+    # As in test-auto.
+    - {name: nexus-client-secret, type: string, default: app-ci-no-nexus-client}
   workspaces:
     # Read-only, for the reason test-auto gives.
     - {name: source, readOnly: true}
@@ -643,6 +659,13 @@ spec:
     # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
     env:
       - {name: PARAM_SUBDIRECTORY, value: "$(params.subdirectory)"}
+      - {name: NPM_CONFIG_USERCONFIG, value: /nexus-client/npmrc}
+    volumeMounts: [{name: nexus-client, mountPath: /nexus-client, readOnly: true}]
+  volumes:
+    # An organisation's Nexus client files (npmrc, settings.xml, pip.conf), empty
+    # for a repository of the platform's. See 78-app-ci-tenants.yaml.
+    - name: nexus-client
+      secret: {secretName: $(params.nexus-client-secret), optional: true}
   steps:
     - name: e2e
       image: mcr.microsoft.com/playwright:v1.64.1-noble

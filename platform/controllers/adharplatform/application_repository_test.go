@@ -249,7 +249,7 @@ func TestTheRepositoryProvisionsOnlyWhatIsMissing(t *testing.T) {
 		{`status $GAUTH "$API/repos/$ORG/$REPO")`, `-X POST "$API/orgs/$ORG/repos"`},
 		{`"$API/orgs/$ORG/hooks?limit=50")`, `-X POST "$API/orgs/$ORG/hooks"`},
 		{`-I "https://harbor-core.adhar-system.svc.cluster.local/api/v2.0/projects?project_name=$HARBOR_PROJECT"`, `-X POST "https://harbor-core.adhar-system.svc.cluster.local/api/v2.0/projects"`},
-		{`/service/rest/v1/repositories/$REPO-npm")`, `/service/rest/v1/repositories/npm/hosted"`},
+		{`/service/rest/v1/repositories/$PACKAGES-npm")`, `/service/rest/v1/repositories/npm/hosted"`},
 	} {
 		look, create := strings.Index(script, pair[0]), strings.Index(script, pair[1])
 		if look < 0 || create < 0 || look > create {

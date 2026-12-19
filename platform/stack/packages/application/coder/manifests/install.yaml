@@ -183,7 +183,7 @@ spec:
         - name: CODER_OIDC_SIGN_IN_TEXT
           value: Sign in with Keycloak
         - name: CODER_OIDC_ALLOW_SIGNUPS
-          value: "true"
+          value: "false"
         - name: CODER_OIDC_SCOPES
           value: openid,profile,email,groups,offline_access
         - name: CODER_OIDC_GROUP_FIELD

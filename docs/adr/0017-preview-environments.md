@@ -66,3 +66,7 @@ Where the shipped package differs from the sketch above, and why:
 ## Status note (2026-12-08)
 
 The package directory is now `application/adhar-preview-environments`, with its Kyverno guardrails split into a sibling element `adhar-preview-environments-kyverno`. Both are enabled in production and off locally. The CI that builds preview images is the Tekton `app-ci` pipeline of `application/adhar-supply-chain`, as the implementation notes above already say. Preview hostnames are policed too: `adhar-tenant-route-hostnames` (2026-12-01) admits `<repo>-pr-<n>.<domain>` only from a `preview-<repo>-<n>` namespace labelled `adhar.io/plane: preview`.
+
+## Status note (2026-12-19)
+
+Previews are no longer the platform organisation's alone. Each `Organisation` composes its own namespace and application ApplicationSets, its AppProject `<org>.previews` and its build Trigger (`compositions/organisation/local.yaml`), where this package is installed. Names carry the organisation: namespace `preview-<org>--<repo>-<n>`, URL `https://<org>--<repo>-pr-<n>.<domain>`. The namespace and its guardrails come from the platform (`application/adhar-preview-environments/organisation-namespace`), never from the pull request, whose project may create nothing cluster-scoped. The templates ship the `preview/` overlay, except agent services, functions and batch jobs. Proven with `crossplane render`, `argocd appset generate` and the Kyverno CLI; not yet run live.

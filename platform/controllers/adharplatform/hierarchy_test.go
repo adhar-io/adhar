@@ -154,6 +154,10 @@ func TestHierarchyLabelsAreUniform(t *testing.T) {
 			if next, _, _ := strings.Cut(block, "\n"); strings.Contains(next, "matchName:") || strings.Contains(next, "matchLabels:") {
 				continue
 			}
+			// Nor does a kustomize patch that takes one out of a pull request's overlay.
+			if strings.HasSuffix(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s[:idx[0]]), "apiVersion: v1")), "$patch: delete") {
+				continue
+			}
 			// Either spelled out, or stamped from the file's shared $labels dict.
 			viaDict := strings.Contains(block, "range $k, $v := $labels") && strings.Contains(s, `"adhar.io/organisation" $org`)
 			if !strings.Contains(block, "adhar.io/organisation") && !viaDict {

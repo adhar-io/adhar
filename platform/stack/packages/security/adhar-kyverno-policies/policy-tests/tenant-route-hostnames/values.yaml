@@ -25,6 +25,11 @@ namespaceSelector:
   labels:
     adhar.io/plane: preview
     adhar.io/preview: "true"
+- name: preview-ac-me--web-7
+  labels:
+    adhar.io/plane: preview
+    adhar.io/preview: "true"
+    adhar.io/organisation: ac-me
 - name: preview-fake-1
   labels:
     adhar.io/plane: workload

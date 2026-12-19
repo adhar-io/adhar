@@ -1,0 +1,46 @@
+# The NAME of the HTTP header Nexus takes a signed-in user from, generated once per
+# cluster (2026-12-19).
+#
+# Nexus Community Edition has no OIDC. Its Rut Auth realm believes a username it
+# finds in a header, whoever sends it and with no password. The header used to be
+# oauth2-proxy's own X-Forwarded-Preferred-Username, and Nexus's port is open to
+# every pod that resolves packages, tenants' builds included: one request carrying
+# `X-Forwarded-Preferred-Username: admin` was an administrator (proven on 3.86.5).
+# Now the header has an unguessable name. Only two things know it: the proxy in
+# front of Nexus (dashboard-sso.yaml), which puts the Keycloak username into it,
+# and bootstrap.sh, which tells Nexus. Treat it as a password.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: nexus-sso-header
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  length: 40
+  digits: 10
+  symbols: 0
+  noUpper: false
+  allowRepeat: true
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: nexus-sso-header
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  # Once. To rotate it: delete the Secret, then restart nexus-oauth2-proxy and run
+  # the nexus-reconcile CronJob (both read it, and they must agree).
+  refreshPolicy: CreatedOnce
+  target:
+    name: nexus-sso-header
+    template:
+      engineVersion: v2
+      data:
+        header: "X-Adhar-Sso-{{ .password }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: nexus-sso-header

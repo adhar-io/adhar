@@ -56,6 +56,12 @@ rules:
   - apiGroups: ["argoproj.io"]
     resources: ["applications", "appprojects"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The Organisation composition reads ApplicationSet preview-environments to
+  # learn whether the platform runs pull-request previews (it writes its own
+  # through provider-kubernetes).
+  - apiGroups: ["argoproj.io"]
+    resources: ["applicationsets"]
+    verbs: ["get", "list", "watch"]
   # Game days (design 0026 §5.6, G1): the GameDay composition emits the plan's
   # WorkflowTemplate and, for an unattended schedule, its CronWorkflow directly in
   # the XR's namespace (W4 trigger bindings ride the same grant). Kyverno #9

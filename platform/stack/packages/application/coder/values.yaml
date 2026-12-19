@@ -64,10 +64,11 @@ coder:
           optional: true
     - name: CODER_OIDC_SIGN_IN_TEXT
       value: "Sign in with Keycloak"
-    # Anyone who can authenticate against the platform realm gets a Coder
-    # account on first login (the realm itself is the gate).
+    # Anybody may register in the realm, so signing in makes no account: members
+    # of an organisation and the platform's people get theirs from CronJob
+    # coder-access (manifests/access.yaml) or, at once, from the console.
     - name: CODER_OIDC_ALLOW_SIGNUPS
-      value: "true"
+      value: "false"
     # `offline_access` is what makes a Coder session survive the day.
     #
     # Without it Keycloak binds the refresh token to the SSO SESSION, so when

@@ -84,10 +84,12 @@ spec:
               platform's dev environment as its own and deleted it with itself.
               Any `kube-` name is Kubernetes'. `library` is the platform's Harbor
               project: an organisation of that name would get a robot that may push
-              the platform's images.
+              the platform's images. `preview-…--…` is a pull request's preview
+              namespace (below): a preview deploys unreviewed code into it and
+              deletes it when the pull request closes.
             */ -}}
             {{- $reserved := list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "kube-root-ca.crt" "dev" "test" "prod" "local-path-storage" "adhar-environments" "library" -}}
-            {{- if or (has $name $reserved) (hasPrefix "kube-" $name) -}}
+            {{- if or (has $name $reserved) (hasPrefix "kube-" $name) (regexMatch "^preview-.*--" $name) -}}
             {{- fail (printf "organisation %q is a reserved namespace name; an organisation composes and OWNS its home namespace, so naming one after a system namespace would adopt it and delete it with the organisation" $name) -}}
             {{- end -}}
             {{- /*
@@ -123,6 +125,33 @@ spec:
                    have their own trigger on the listener (70-app-ci.yaml). */ -}}
             {{- $ciOn := and $gitea (ne $name "adhar") (gt (len (default (list) (getExtraResources . "tektonTriggersCRD"))) 0) -}}
             {{- $ciListener := "http://el-app-ci.adhar-system.svc.cluster.local:8080" -}}
+            {{- /*
+              ── Pull-request previews (ADR-0017; 2026-12-19) ─────────────────────
+              The preview-environments package lists the platform organisation's
+              repositories only. Every other organisation gets its own pair of
+              ApplicationSets and its own build Trigger here, where that package and
+              the CI run. Names: `preview-<org>--<repo>-<n>` for the namespace and
+              both Applications, `<org>--<repo>-pr-<n>.<domain>` for the URL. Neither
+              an organisation that has previews nor a repository part holds `--`, so the
+              first one in a name always ends the organisation and no two
+              organisations can share a name. A repository name that is too long, or
+              not already a DNS label, is cut and carries a hash of itself.
+            */ -}}
+            {{- $platformURL := "" -}}
+            {{- range (default (list) (getExtraResources . "platformURL")) }}{{ $platformURL = dig "resource" "data" "url" "" . }}{{ end -}}
+            {{- $argoHost := regexReplaceAll "[:/].*$" (regexReplaceAll "^[a-zA-Z][a-zA-Z0-9+.-]*://" $platformURL "") "" -}}
+            {{- $domain := "" -}}
+            {{- if hasPrefix "argocd." $argoHost }}{{ $domain = trimPrefix "argocd." $argoHost }}{{ end -}}
+            {{- $publicPort := trimPrefix $argoHost (regexReplaceAll "/.*$" (regexReplaceAll "^[a-zA-Z][a-zA-Z0-9+.-]*://" $platformURL "") "") -}}
+            {{- $previewsOn := and $ciOn (ne $domain "") (not (contains "--" $name)) (gt (len (default (list) (getExtraResources . "previewEnvironments"))) 0) -}}
+            {{- $repoMax := sub 46 (len $name) -}}
+            {{- $repoPart := "{{ trunc 6 (sha256sum .repository) }}" -}}
+            {{- if ge $repoMax 10 -}}
+            {{-   $repoPart = printf `{{ $r := regexReplaceAll "[^a-z0-9]+" (lower .repository) "-" | trimAll "-" }}{{ if and (eq $r .repository) (le (len $r) %d) }}{{ $r }}{{ else }}{{ trunc %d $r | trimSuffix "-" }}-{{ trunc 6 (sha256sum .repository) }}{{ end }}` $repoMax (sub $repoMax 7) -}}
+            {{- end -}}
+            {{- $previewName := printf "preview-%s--%s-{{ .number }}" $name $repoPart -}}
+            {{- $previewHost := printf "%s--%s-pr-{{ .number }}.%s" $name $repoPart $domain -}}
+            {{- $previewProject := printf "%s.previews" $name -}}
             {{- /*
               ── The organisation's Kafka identity (2026-12-02) ───────────────────
               KafkaUser `org-<org>` on the shared adhar-kafka (SCRAM-SHA-512; the
@@ -187,6 +216,16 @@ spec:
                 apiVersion: apiextensions.k8s.io/v1
                 kind: CustomResourceDefinition
                 matchName: triggers.triggers.tekton.dev
+              previewEnvironments:
+                apiVersion: argoproj.io/v1alpha1
+                kind: ApplicationSet
+                matchName: preview-environments
+                namespace: adhar-system
+              platformURL:
+                apiVersion: v1
+                kind: ConfigMap
+                matchName: argocd-cm
+                namespace: adhar-system
               workloadNamespaces:
                 apiVersion: v1
                 kind: Namespace
@@ -967,6 +1006,289 @@ spec:
                       - { name: organisation, value: {{ quote $name }} }
                     template: { ref: run-app-ci-tenant }
             {{- end }}
+            {{- if $previewsOn }}
+            {{- $prTrigger := printf "app-pr-%s" $name -}}
+            {{- if gt (len $prTrigger) 63 }}{{ $prTrigger = printf "%s-%s" (trunc 54 $prTrigger | trimSuffix "-") (trunc 8 (sha256sum $name)) }}{{ end }}
+            ---
+            # The build half of a preview: a pull request of this organisation
+            # labelled `preview` is built at its head commit. pr-preview-build
+            # (70-app-ci.yaml) with this organisation as the owner; like app-push-<org>
+            # above, the organisation is written here and never read from a payload.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: app-ci-pr-trigger
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: triggers.tekton.dev/v1beta1
+                  kind: Trigger
+                  metadata:
+                    name: {{ quote $prTrigger }}
+                    namespace: adhar-system
+                    labels:
+                      adhar.io/app-ci: tenant
+                      # app-ci-catchup re-fires a lost preview build only for an
+                      # organisation that has this Trigger.
+                      adhar.io/app-ci-previews: "true"
+                      adhar.io/organisation: {{ quote $name }}
+                  spec:
+                    interceptors:
+                      - ref: { name: cel, kind: ClusterInterceptor }
+                        params:
+                          - name: filter
+                            value: >-
+                              has(body.pull_request) &&
+                              body.action in ['opened','synchronized','reopened','label_updated'] &&
+                              body.pull_request.head.sha.matches('^([0-9a-f]{40}|[0-9a-f]{64})$') &&
+                              body.pull_request.head.ref.matches('^[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}$') &&
+                              !body.pull_request.head.ref.contains('..') &&
+                              body.repository.name.matches('^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$') &&
+                              !body.repository.name.contains('..') &&
+                              body.repository.owner.login == '{{ $name }}' &&
+                              body.pull_request.labels.exists(l, l.name == 'preview')
+                    bindings:
+                      - { ref: gitea-pull-request, kind: TriggerBinding }
+                      - { name: organisation, value: {{ quote $name }} }
+                    template: { ref: run-app-pr-ci-tenant }
+            ---
+            # What a pull request may deploy, and where. Its content is unreviewed code
+            # of the organisation, so this project, not the ApplicationSet's template,
+            # is the boundary: a repository can override its own kustomize settings
+            # with a `.argocd-source.yaml`, but never its Application's project. Only this
+            # organisation's preview namespaces, no cluster-scoped object at all (a
+            # Namespace of its own making could carry another organisation's label, and
+            # with it that organisation's credential store), and nothing that acts with
+            # the platform's authority (the same list as the Project's AppProject).
+            # The name has a dot, which no Project's has.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: previews-appproject
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: argoproj.io/v1alpha1
+                  kind: AppProject
+                  metadata:
+                    name: {{ $previewProject }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                    # Argo CD keeps the project until the last preview is gone; an
+                    # Application whose project vanished can no longer be cleaned up.
+                    finalizers: [resources-finalizer.argocd.argoproj.io]
+                  spec:
+                    description: {{ printf "%s / pull-request previews" $name | quote }}
+                    sourceRepos:
+                      - {{ printf "http://%s/%s/*" $giteaHost $name | quote }}
+                    destinations:
+                      - server: https://kubernetes.default.svc
+                        namespace: {{ printf "preview-%s--*" $name | quote }}
+                    clusterResourceWhitelist: []
+                    namespaceResourceWhitelist:
+                      - { group: "*", kind: "*" }
+                    namespaceResourceBlacklist:
+                      - { group: "*.crossplane.io", kind: "*" }
+                      - { group: "*.upbound.io", kind: "*" }
+                      - { group: "*.crossplane-contrib.io", kind: "*" }
+                      - { group: platform.adhar.io, kind: Organisation }
+                      - { group: platform.adhar.io, kind: Team }
+                      - { group: platform.adhar.io, kind: GitOps }
+                      - { group: platform.adhar.io, kind: AuthStack }
+                      - { group: platform.adhar.io, kind: BackupPolicy }
+                      - { group: platform.adhar.io, kind: CompliancePolicy }
+                      - { group: platform.adhar.io, kind: CostTracker }
+                      - { group: platform.adhar.io, kind: Logging }
+                      - { group: platform.adhar.io, kind: Network }
+                    roles:
+                      - name: org-admin
+                        description: {{ printf "Administrators of %s: view, sync and act on its previews" $name | quote }}
+                        groups: [{{ $adminGroup | quote }}]
+                        policies:
+                          - {{ printf "p, proj:%s:org-admin, applications, get, %s/*, allow" $previewProject $previewProject | quote }}
+                          - {{ printf "p, proj:%s:org-admin, applications, sync, %s/*, allow" $previewProject $previewProject | quote }}
+                          - {{ printf "p, proj:%s:org-admin, applications, action/*, %s/*, allow" $previewProject $previewProject | quote }}
+                          - {{ printf "p, proj:%s:org-admin, logs, get, %s/*, allow" $previewProject $previewProject | quote }}
+                      - name: member
+                        description: {{ printf "Members of %s: view its previews and their logs" $name | quote }}
+                        groups: [{{ $memberGroup | quote }}]
+                        policies:
+                          - {{ printf "p, proj:%s:member, applications, get, %s/*, allow" $previewProject $previewProject | quote }}
+                          - {{ printf "p, proj:%s:member, logs, get, %s/*, allow" $previewProject $previewProject | quote }}
+            ---
+            # One namespace per open preview pull request, made from the PLATFORM's files
+            # (packages: application/adhar-preview-environments/organisation-namespace):
+            # its labels, pull secret, network policy and access are the platform's to
+            # write. A pull request that closes leaves the generator, and the namespace
+            # goes with everything in it.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: preview-namespaces
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: argoproj.io/v1alpha1
+                  kind: ApplicationSet
+                  metadata:
+                    name: {{ printf "preview-namespaces-%s" $name }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }}, app.kubernetes.io/part-of: adhar-platform }
+                  spec:
+                    goTemplate: true
+                    goTemplateOptions: ["missingkey=error"]
+                    syncPolicy: { preserveResourcesOnDeletion: false }
+                    generators:
+                      - matrix:
+                          generators:
+                            - scmProvider:
+                                gitea:
+                                  owner: {{ quote $name }}
+                                  api: {{ printf "http://%s" $giteaHost }}
+                                  allBranches: false
+                                  tokenRef: { secretName: gitea-credential, key: token }
+                                filters:
+                                  - pathsExist: ["preview/kustomization.yaml"]
+                            - pullRequest:
+                                requeueAfterSeconds: 60
+                                gitea:
+                                  owner: {{ quote $name }}
+                                  repo: {{ `{{ .repository }}` | quote }}
+                                  api: {{ printf "http://%s" $giteaHost }}
+                                  tokenRef: { secretName: gitea-credential, key: token }
+                                  labels: [preview]
+                    template:
+                      metadata:
+                        name: {{ printf "%s-ns" $previewName | quote }}
+                        labels:
+                          adhar.io/organisation: {{ $name | quote }}
+                        finalizers: [resources-finalizer.argocd.argoproj.io]
+                      spec:
+                        project: default
+                        source:
+                          repoURL: {{ printf "http://%s/adhar/packages" $giteaHost }}
+                          targetRevision: main
+                          path: application/adhar-preview-environments/organisation-namespace
+                          kustomize:
+                            namespace: {{ quote $previewName }}
+                            labelWithoutSelector: true
+                            commonLabels: { adhar.io/organisation: {{ quote $name }} }
+                            commonAnnotations:
+                              adhar.io/preview-repo: {{ printf "%s/{{ .repository }}" $name | quote }}
+                              adhar.io/preview-pull-request: {{ `{{ .number }}` | quote }}
+                        destination:
+                          server: https://kubernetes.default.svc
+                          namespace: {{ quote $previewName }}
+                        syncPolicy:
+                          automated: { prune: true, selfHeal: true }
+                          syncOptions: [ServerSideApply=true, SkipDryRunOnMissingResource=true]
+                          retry:
+                            limit: -1
+                            backoff: { duration: 10s, factor: 2, maxDuration: 3m }
+            ---
+            # The application itself: `preview/` of the pull request's head, in the
+            # organisation's own project. It never creates the namespace (CreateNamespace
+            # would make one without the platform's labels); until the platform's
+            # Application has, and until app-ci has built and signed the image, its sync
+            # is refused and retried without limit (preview_appset_retry_test.go).
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: previews
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: argoproj.io/v1alpha1
+                  kind: ApplicationSet
+                  metadata:
+                    name: {{ printf "previews-%s" $name }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }}, app.kubernetes.io/part-of: adhar-platform }
+                  spec:
+                    goTemplate: true
+                    goTemplateOptions: ["missingkey=error"]
+                    syncPolicy: { preserveResourcesOnDeletion: false }
+                    generators:
+                      - matrix:
+                          generators:
+                            - scmProvider:
+                                gitea:
+                                  owner: {{ quote $name }}
+                                  api: {{ printf "http://%s" $giteaHost }}
+                                  allBranches: false
+                                  tokenRef: { secretName: gitea-credential, key: token }
+                                filters:
+                                  - pathsExist: ["preview/kustomization.yaml"]
+                            - pullRequest:
+                                requeueAfterSeconds: 60
+                                gitea:
+                                  owner: {{ quote $name }}
+                                  repo: {{ `{{ .repository }}` | quote }}
+                                  api: {{ printf "http://%s" $giteaHost }}
+                                  tokenRef: { secretName: gitea-credential, key: token }
+                                  labels: [preview]
+                    template:
+                      metadata:
+                        name: {{ quote $previewName }}
+                        labels:
+                          adhar.io/preview: "true"
+                          adhar.io/organisation: {{ $name | quote }}
+                          adhar.io/preview-pr: {{ `{{ .number }}` | quote }}
+                        annotations:
+                          adhar.io/preview-repo: {{ printf "%s/{{ .repository }}" $name | quote }}
+                          adhar.io/preview-url: {{ printf "https://%s%s" $previewHost $publicPort | quote }}
+                          adhar.io/preview-head-sha: {{ `{{ .head_sha }}` | quote }}
+                        finalizers: [resources-finalizer.argocd.argoproj.io]
+                      spec:
+                        project: {{ $previewProject }}
+                        source:
+                          repoURL: {{ printf "http://%s/%s/{{ .repository }}" $giteaHost $name | quote }}
+                          targetRevision: {{ `{{ .head_sha }}` | quote }}
+                          path: preview
+                          kustomize:
+                            namespace: {{ quote $previewName }}
+                            # What app-ci pushed for this commit, whichever project the
+                            # overlay names: the organisation's, or a skeleton's `library`.
+                            images:
+                              - {{ printf "harbor-core.adhar-system.svc.cluster.local/%s/{{ .repository }}:{{ .head_sha }}" $name | quote }}
+                              - {{ printf "harbor-core.adhar-system.svc.cluster.local/library/{{ .repository }}=harbor-core.adhar-system.svc.cluster.local/%s/{{ .repository }}:{{ .head_sha }}" $name | quote }}
+                            patches:
+                              - target: { group: gateway.networking.k8s.io, kind: HTTPRoute }
+                                patch: |-
+                                  - op: replace
+                                    path: /spec/hostnames
+                                    value:
+                                      {{- /* Single quotes: inside this block scalar `quote` would escape
+                                           the template's own quotes, and Argo CD would parse the backslashes. */}}
+                                      - '{{ $previewHost }}'
+                              # The namespace is the platform's (above); an overlay that
+                              # declares one, as the golden paths do, would be refused
+                              # with everything beside it.
+                              - target: { kind: Namespace }
+                                patch: |-
+                                  $patch: delete
+                                  apiVersion: v1
+                                  kind: Namespace
+                                  metadata:
+                                    name: any
+                        destination:
+                          server: https://kubernetes.default.svc
+                          namespace: {{ quote $previewName }}
+                        syncPolicy:
+                          automated: { prune: true, selfHeal: true }
+                          syncOptions: [ServerSideApply=true, SkipDryRunOnMissingResource=true]
+                          retry:
+                            limit: -1
+                            backoff: { duration: 10s, factor: 2, maxDuration: 3m }
+            {{- end }}
             ---
             # The organisation's own store. Its identity may read ONE Secret, and it
             # serves only namespaces the platform labelled with this organisation
@@ -1004,7 +1326,10 @@ spec:
                     namespace: adhar-system
                     labels: { adhar.io/organisation: {{ $name | quote }} }
                   rules:
-                    - { apiGroups: [""], resources: [secrets], resourceNames: [{{ $delivery | quote }}], verbs: [get] }
+                    # tenant-<org>-packages: Nexus account publish-<org>, written by the nexus
+                    # package's bootstrap, which may publish to the organisation's own
+                    # repositories only.
+                    - { apiGroups: [""], resources: [secrets], resourceNames: [{{ $delivery | quote }}, {{ printf "tenant-%s-packages" $name | quote }}], verbs: [get] }
                     # ESO validates a kubernetes-provider store with a
                     # SelfSubjectRulesReview; a resourceNames rule satisfies it.
                     - { apiGroups: [authorization.k8s.io], resources: [selfsubjectrulesreviews], verbs: [create] }
@@ -1047,7 +1372,9 @@ spec:
                       - namespaceSelector:
                           matchExpressions:
                             - { key: adhar.io/organisation, operator: In, values: [{{ $name | quote }}] }
-                            - { key: adhar.io/plane, operator: In, values: [workload] }
+                            # `preview`: a pull request's namespace pulls the
+                            # organisation's images like its environments do.
+                            - { key: adhar.io/plane, operator: In, values: [workload, preview] }
                     provider:
                       kubernetes:
                         remoteNamespace: adhar-system

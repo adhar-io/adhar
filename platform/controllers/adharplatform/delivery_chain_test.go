@@ -427,7 +427,9 @@ func TestEachEnvironmentSyncsItsOwnRenderedBranch(t *testing.T) {
 // stage/<env> starts with no objects and waits for its first promotion: seeded
 // from overlays that ask for :latest, test and prod ran builds nobody had
 // promoted, and prod went live on one nobody had released (reactapp on Azure,
-// 2026-10-28). The script is RUN as rendered, with git and kustomize stood in
+// 2026-10-28). The first one waits too while its Rollout is on :latest: the pod
+// is refused, but Argo Rollouts keeps that version as stable and the first real
+// build never leaves canary step 1 (question-bank, 2026-12-19). The script is RUN as rendered, with git and kustomize stood in
 // for, and every branch it pushes is read the way Argo CD reads it.
 func TestOnlyTheFirstEnvironmentIsSeededWithAWorkload(t *testing.T) {
 	docs := renderGoTemplate(t, fdApplicationRequest(t, "observed-deployed.yaml"), "compositions", "apps", "argocd-multienv.yaml")
@@ -442,6 +444,16 @@ func TestOnlyTheFirstEnvironmentIsSeededWithAWorkload(t *testing.T) {
 		}
 		return files
 	}
+	dev := func(manifests string) map[string]string {
+		files := overlays("dev", "test")
+		files["deploy/envs/dev/rendered.yaml"] = manifests
+		return files
+	}
+	const image = "harbor-core.adhar-system.svc.cluster.local/library/app"
+	rollout := func(image string) string {
+		return "apiVersion: argoproj.io/v1alpha1\nkind: Rollout\nmetadata:\n  name: app\nspec:\n  template:\n    spec:\n      containers:\n      - image: " + image + "\n        name: app\n"
+	}
+	cache := "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: cache\nspec:\n  template:\n    spec:\n      containers:\n      - image: valkey/valkey:latest\n        name: cache\n"
 	brokenTest := overlays("dev", "prod")
 	brokenTest["deploy/envs/test/kustomization.yaml"] = "BROKEN"
 	for _, c := range []struct {
@@ -454,6 +466,11 @@ func TestOnlyTheFirstEnvironmentIsSeededWithAWorkload(t *testing.T) {
 		{"a later overlay is still built, and a broken one fails the Job", "dev test prod", "", brokenTest, 4, []string{"dev"}, []string{"prod"}},
 		{"the first environment's branch already exists", "dev test prod", "stage/dev", overlays("dev", "test", "prod"), 0, nil, []string{"test", "prod"}},
 		{"the first environment is the project's first, whatever its name", "staging prod", "", overlays("staging", "prod"), 0, []string{"staging"}, []string{"prod"}},
+		{"a first Rollout on the :latest placeholder", "dev test", "", dev(rollout(image + ":latest")), 0, nil, []string{"dev", "test"}},
+		{"a quoted :latest", "dev test", "", dev(rollout(`"` + image + `:latest"`)), 0, nil, []string{"dev", "test"}},
+		{"a first Rollout with no tag, behind a registry port", "dev test", "", dev(rollout("registry.example:5000/library/app")), 0, nil, []string{"dev", "test"}},
+		{"a first Rollout pinned by digest", "dev test", "", dev(rollout(image + "@sha256:312ced5e")), 0, []string{"dev"}, []string{"test"}},
+		{"another object's :latest says nothing about the Rollout", "dev test", "", dev(rollout(image+":1.0.0") + cache), 0, []string{"dev"}, []string{"test"}},
 		{"existing branches belong to the promotions", "dev test prod", "stage/dev stage/test stage/prod", overlays("dev", "test", "prod"), 0, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -500,13 +517,13 @@ func TestOnlyTheFirstEnvironmentIsSeededWithAWorkload(t *testing.T) {
 	}
 }
 
-// A later environment still on its seed branch awaits its first promotion. It
-// is named, not counted, and does not keep the application from Healthy: prod
+// An environment still on its empty seed branch awaits its first promotion, the
+// first one included: the seed leaves it empty while its Rollout is on :latest.
+// It is named, not counted, and does not keep the application from Healthy: prod
 // may wait for a Release indefinitely. A promotion always syncs (Argo CD keeps
 // it in status.history), so a promoted environment that renders nothing still
-// reads "deploys nothing", as does an empty FIRST environment, which the seed
-// fills from its overlay.
-func TestALaterEnvironmentAwaitsItsFirstPromotion(t *testing.T) {
+// reads "deploys nothing".
+func TestAnEnvironmentAwaitsItsFirstPromotion(t *testing.T) {
 	for _, c := range []struct {
 		name         string
 		empty        map[string]bool // environment -> it has synced before
@@ -516,10 +533,10 @@ func TestALaterEnvironmentAwaitsItsFirstPromotion(t *testing.T) {
 			"1/3 environments healthy; test awaits its first promotion; prod awaits its first promotion (by a Release)"},
 		{"a promoted environment that renders nothing", map[string]bool{"test": true, "prod": false}, "Progressing",
 			"1/3 environments healthy; test deploys nothing (stage/test renders no manifests); prod awaits its first promotion (by a Release)"},
-		{"an empty first environment", map[string]bool{"dev": false}, "Progressing",
+		{"a promoted first environment that renders nothing", map[string]bool{"dev": true}, "Progressing",
 			"2/3 environments healthy; dev deploys nothing (stage/dev renders no manifests)"},
-		{"nothing deployed anywhere", map[string]bool{"dev": false, "test": false, "prod": false}, "Pending",
-			"0/3 environments healthy; dev deploys nothing (stage/dev renders no manifests); test awaits its first promotion; prod awaits its first promotion (by a Release)"},
+		{"before the first build", map[string]bool{"dev": false, "test": false, "prod": false}, "Pending",
+			"0/3 environments healthy; dev awaits its first promotion; test awaits its first promotion; prod awaits its first promotion (by a Release)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			observed := observedWithEmptyEnvironments(t, c.empty)
@@ -830,7 +847,8 @@ exit 0
 `,
 		"kustomize": `#!/bin/sh
 grep -q BROKEN "$2/kustomization.yaml" && { echo "Error: accumulating resources" >&2; exit 1; }
-printf 'apiVersion: argoproj.io/v1alpha1\nkind: Rollout\nmetadata:\n  name: app\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          image: harbor-core.adhar-system.svc.cluster.local/library/app:latest\n'
+[ -f "$2/rendered.yaml" ] && exec cat "$2/rendered.yaml"
+printf 'apiVersion: argoproj.io/v1alpha1\nkind: Rollout\nmetadata:\n  name: app\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          image: harbor-core.adhar-system.svc.cluster.local/library/app:1.0.0\n'
 `,
 	})
 	for _, f := range []string{"git", "kustomize"} {

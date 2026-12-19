@@ -242,6 +242,39 @@ data:
           called). Fixed in Go 1.27.5 (2026-12-08); no published Paketo release
           carries a helper built with it yet.
         expired_at: 2027-01-07
+      # jvm-vendors 1.3.0 (builder-jammy-base:latest on 2026-12-19) puts the same
+      # Java helper under its own name, so the bellsoft-liberica entries above no
+      # longer match it. It is built with go1.27.5, which leaves the two x/net
+      # findings. Measured 2026-12-19 on question-bank and transaction-service:
+      # 2 HIGH each, both here.
+      - id: CVE-2026-97044
+        paths: ["layers/paketo-buildpacks_jvm-vendors/helper/helper"]
+        statement: >-
+          GO-2026-7051, IDNA CPU in the net/http and x/net HTTP client. The jvm-vendors exec.d
+          helper, which at container start reads /etc/resolv.conf and cgroup
+          limits and writes JVM options, does not contain the vulnerable package
+          at all: of x/net 0.63.0 only ipv4, ipv6, bpf and their internals are
+          compiled in (through miekg/dns), never idna (go list -deps for
+          linux/amd64 at v1.3.0; the names in the stripped binary agree;
+          govulncheck, source mode: not called), and its Go is 1.27.5, so the
+          finding comes from the module version alone. Fixed in x/net 0.64.0
+          (2026-12-08); jvm-vendors 1.3.0 (2026-12-15) is the newest release
+          and still requires 0.63.0.
+        expired_at: 2027-01-07
+      - id: CVE-2026-97047
+        paths: ["layers/paketo-buildpacks_jvm-vendors/helper/helper"]
+        statement: >-
+          GO-2026-7052, trailer CPU in an HTTP/2 server and ReverseProxy. The jvm-vendors exec.d
+          helper, which at container start reads /etc/resolv.conf and cgroup
+          limits and writes JVM options, does not contain the vulnerable package
+          at all: of x/net 0.63.0 only ipv4, ipv6, bpf and their internals are
+          compiled in (through miekg/dns), never http2 (go list -deps for
+          linux/amd64 at v1.3.0; the names in the stripped binary agree;
+          govulncheck, source mode: not called), and its Go is 1.27.5, so the
+          finding comes from the module version alone. Fixed in x/net 0.64.0
+          (2026-12-08); jvm-vendors 1.3.0 (2026-12-15) is the newest release
+          and still requires 0.63.0.
+        expired_at: 2027-01-07
       # nginx 1.4.1 (web-servers 4.20.0, what builder-jammy-base:latest ships on
       # 2026-12-17): its exec.d/0-configure is built with go1.27.4. Re-measured
       # 2026-12-17 on reactapp (React SPA): 6 HIGH, all here.

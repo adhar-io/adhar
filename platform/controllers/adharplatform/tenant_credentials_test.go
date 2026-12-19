@@ -104,8 +104,9 @@ func TestEachOrganisationHasAStoreThatServesOnlyItself(t *testing.T) {
 	if strings.Join(exprs["adhar.io/organisation"], ",") != "acme" {
 		t.Errorf("the store serves organisations %v; it must serve only acme", exprs["adhar.io/organisation"])
 	}
-	if strings.Join(exprs["adhar.io/plane"], ",") != "workload" {
-		t.Errorf("the store serves planes %v; want workload only", exprs["adhar.io/plane"])
+	// `preview`: a pull request's namespace of the same organisation pulls its image.
+	if strings.Join(exprs["adhar.io/plane"], ",") != "workload,preview" {
+		t.Errorf("the store serves planes %v; want workload and preview", exprs["adhar.io/plane"])
 	}
 	sa := toString(dig(store, "spec", "provider", "kubernetes", "auth", "serviceAccount", "name"))
 	role := composedManifest(docs, "Role", sa)
@@ -117,8 +118,8 @@ func TestEachOrganisationHasAStoreThatServesOnlyItself(t *testing.T) {
 		if strings.Join(toStrings(m["resources"]), ",") != "secrets" {
 			continue
 		}
-		if names := strings.Join(toStrings(m["resourceNames"]), ","); names != "tenant-acme-delivery" {
-			t.Errorf("the store's identity may read secrets %q; it must be exactly tenant-acme-delivery", names)
+		if names := strings.Join(toStrings(m["resourceNames"]), ","); names != "tenant-acme-delivery,tenant-acme-packages" {
+			t.Errorf("the store's identity may read secrets %q; it must be exactly tenant-acme-delivery and tenant-acme-packages", names)
 		}
 		if v := strings.Join(toStrings(m["verbs"]), ","); v != "get" {
 			t.Errorf("the store's identity has %q on secrets; want get only", v)

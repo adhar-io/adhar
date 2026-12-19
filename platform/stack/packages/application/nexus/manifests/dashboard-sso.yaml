@@ -41,6 +41,41 @@ spec:
         key: adhar-sso-cookie
         property: COOKIE_SECRET
 ---
+# Between oauth2-proxy and Nexus, in the same pod: hands the Keycloak username over
+# in the header whose name only this pod and Nexus know (sso-header.yaml).
+# oauth2-proxy cannot rename the header it sends.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nexus-sso-identity
+  namespace: adhar-system
+  annotations: {argocd.argoproj.io/sync-wave: "5"}
+data:
+  # The image's entrypoint substitutes ${NEXUS_SSO_HEADER} (an environment
+  # variable) and leaves nginx's own $variables alone.
+  default.conf.template: |
+    map $http_upgrade $connection_upgrade { default upgrade; "" close; }
+    server {
+      # Loopback ONLY: whoever reaches this port is believed to be whom they say.
+      listen 127.0.0.1:8082;
+      client_max_body_size 0;
+      location = /healthz { access_log off; return 200 "ok"; }
+      location / {
+        # nexus's cluster name is resolved at start-up; its ClusterIP is stable.
+        proxy_pass http://nexus.adhar-system.svc.cluster.local:8081;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 900s;
+        proxy_send_timeout 900s;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header X-Forwarded-Preferred-Username "";
+        proxy_set_header ${NEXUS_SSO_HEADER} $http_x_forwarded_preferred_username;
+      }
+    }
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -75,7 +110,8 @@ spec:
             - --ssl-insecure-skip-verify=true
             - --client-id=nexus
             - --redirect-url=https://nexus.adhar.localtest.me:8443/oauth2/callback
-            - --upstream=http://nexus.adhar-system.svc.cluster.local:8081
+            # The identity container below, never Nexus itself.
+            - --upstream=http://127.0.0.1:8082
             - --email-domain=*
             - --scope=openid profile email groups
             - --cookie-secure=true
@@ -94,9 +130,9 @@ spec:
             - --skip-provider-button=true
             - --reverse-proxy=true
             # Forward the authenticated identity to Nexus so its Rut Auth realm
-            # can log the user in (Nexus OSS has no native OIDC). X-Forwarded-User
-            # carries the username; prefer the preferred_username claim over email
-            # so it matches Nexus usernames rather than "<user>@<domain>".
+            # can log the user in (Nexus OSS has no native OIDC): the identity
+            # container takes X-Forwarded-Preferred-Username, which is what
+            # bootstrap.sh names the accounts after.
             - --pass-user-headers=true
             - --set-xauthrequest=true
             - --prefer-email-to-user=false
@@ -113,6 +149,27 @@ spec:
             initialDelaySeconds: 5
             timeoutSeconds: 10
             failureThreshold: 5
+        - name: identity
+          image: docker.io/nginxinc/nginx-unprivileged:1.30-alpine
+          env:
+            - name: NEXUS_SSO_HEADER
+              valueFrom: {secretKeyRef: {name: nexus-sso-header, key: header}}
+          # An exec probe: the port is on loopback, where the kubelet cannot go.
+          readinessProbe:
+            exec: {command: [wget, -q, -O, /dev/null, "http://127.0.0.1:8082/healthz"]}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: identity, mountPath: /etc/nginx/templates, readOnly: true}
+      volumes:
+        - name: identity
+          configMap: {name: nexus-sso-identity}
 ---
 apiVersion: v1
 kind: Service

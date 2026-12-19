@@ -10,18 +10,17 @@ for why it is not node-local). Routed at `https://nexus.<host>`.
 | `manifests/install.yaml` | PVC, Deployment, Service |
 | `manifests/secrets-key.yaml` | Generates the secrets encryption key once (Sync hook, wave 0) |
 | `manifests/local-budget-gate.yaml` | Local profile only: holds the Deployment (Sync hook, wave 0) until `adhar-local-nexus-memory` is ready, so Nexus is admitted at the local size; exits at once in every other profile |
-| `manifests/config-job.yaml` | `bootstrap.sh`: admin password, service account, EULA, repositories, realms, SSO header capability, re-encryption, Keycloak users. Runs as a PostSync hook and every 10 minutes from the `nexus-reconcile` CronJob |
-| `manifests/dashboard-sso.yaml` | Keycloak oauth2-proxy in front of the UI |
+| `manifests/config-job.yaml` | `bootstrap.sh`: admin password, service account, EULA, repositories, realms, SSO header capability, re-encryption, organisations, Keycloak users. Runs as a PostSync hook and every 10 minutes from the `nexus-reconcile` CronJob |
+| `manifests/dashboard-sso.yaml` | Keycloak oauth2-proxy in front of the UI, and the sidecar that tells Nexus who you are |
+| `manifests/sso-header.yaml` | The secret name of the header that sidecar uses |
 | `manifests/httproute.yaml` | Gateway route to the proxy |
 | `manifests/servicemonitor.yaml` | Prometheus scrape, authenticated with `nexus-credentials` |
 
 ## How you log in
 
-- **Browser:** Keycloak SSO. The oauth2-proxy authenticates you and passes
-  `X-Forwarded-Preferred-Username`, which Nexus's Rut Auth realm trusts.
-  `bootstrap.sh` creates a Nexus account for every Keycloak user. Members of
-  `platform-admin` get `nx-admin`, viewers get `adhar-viewer`, and everyone
-  else gets `adhar-developer`.
+- **Browser:** Keycloak SSO. The oauth2-proxy authenticates you and a sidecar
+  (`identity`) hands your name to Nexus's Rut Auth realm. `bootstrap.sh` creates a
+  Nexus account for every Keycloak user; see [Who may do what](#who-may-do-what).
 - **Break-glass `admin`:** uses the **platform admin password**, which is the
   same password as Keycloak's bootstrap admin:
 
@@ -35,6 +34,40 @@ for why it is not node-local). Routed at `https://nexus.<host>`.
   account (`nx-admin`, random password) plus the repository URLs. The console,
   Tekton builds (`.npmrc` / Maven `settings.xml`), the repository composition
   and the ServiceMonitor all read it.
+
+## Who may do what
+
+Applied on every run, from the Keycloak groups and the `Organisation` objects.
+
+| Groups | Shared repositories | `<org>.*` |
+| --- | --- | --- |
+| `platform-admin` | everything (`nx-admin`) | everything |
+| `platform-developer`, `platform-engineer`, members of `adhar` | read, publish | |
+| `org-<org>` | read | read |
+| `ws-team-<org>.<team>` | read | read, publish |
+| `org-<org>-admin` | read | read, publish, delete |
+| everybody else, and `anonymous` | read | |
+
+An organisation's name holds no dot, so `<org>.` is its prefix and nobody else's. Each
+one that is ready gets `<org>.{maven,npm,pypi}-hosted`, a group
+`<org>.{maven,npm,pypi}-public` (its own first, then the shared and proxied ones) and:
+
+| Secret | Account | Used by |
+| --- | --- | --- |
+| `app-ci-<org>-nexus` | `ci-<org>`, read only | its builds, whose scripts are the organisation's own code |
+| `tenant-<org>-packages` | `publish-<org>`, read and publish | its namespaces, through the store `tenant-<org>` |
+| `nexus-login-<hash of the email>` | the person's own | that person's Coder environments |
+
+Each also holds a ready `npmrc`, `settings.xml` and `pip.conf`. A deleted organisation's
+accounts are disabled and its packages kept. If the organisations or the directory cannot
+be read, the run changes nobody's access.
+
+**The SSO header is a secret.** Rut Auth believes whoever sends its header, and every
+build and workspace can reach Nexus's port. Until 2026-12-19 the header was
+`X-Forwarded-Preferred-Username`, so any pod could send `admin` and be the administrator.
+Its name is now random per cluster (Secret `nexus-sso-header`, `manifests/sso-header.yaml`),
+known to the sidecar and to Nexus only; without the Secret, `bootstrap.sh` removes the
+capability and the browser gets Nexus's own sign-in form.
 
 ## Admin password
 

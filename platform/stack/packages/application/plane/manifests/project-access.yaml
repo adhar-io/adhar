@@ -10,10 +10,9 @@
 # platform admin, had one member). The people in Keycloak's platform-admin
 # group were in the same position for each other's projects.
 #
-# So this CronJob makes every active workspace admin of the platform workspace
-# (the fork maps Keycloak's platform-admin group to workspace admin on every
-# sign-in, and plane-instance-setup makes the console's key user one) an ADMIN
-# member of every project in it, private ones included, every five minutes. It
+# So this CronJob makes every active workspace admin (Keycloak's platform-admin
+# group and the organisation's admins, see below; the console's key user is one
+# everywhere) an ADMIN member of every project in the workspace, private ones included, every five minutes. It
 # adds memberships the way Plane's own add-member endpoint does — ProjectMember
 # plus its ProjectUserProperty, bulk-created with ignore_conflicts, which skips
 # ProjectMember.save(): that save inserts a second property row and violates its
@@ -25,29 +24,76 @@
 # rate-limited and shared by every console user, so unchanged projects are not
 # re-read) and exits non-zero if the key still gets anything but 200.
 #
-# Before that, the same run makes the workspace's MEMBERSHIP follow Keycloak
-# (2026-12-03). Until then a person reached Plane only by signing in once — the
-# fork's KEYCLOAK_AUTO_JOIN_WORKSPACE adds them then — so someone who had never
-# opened Plane did not exist there, nobody could assign them anything, and the
-# console's "assigned to me" widgets were empty for them ("No Plane member has
-# your console email"). Now every person the keycloak package publishes in
-# ConfigMap/keycloak-directory who belongs to the platform organisation —
-# platform-* / admin / super-admin, org-adhar, org-adhar-admin, ws-team-adhar.* —
-# is a Plane account (pre-created by email, no usable password, so their first
-# "Continue with Keycloak" signs into it; exactly what plane-instance-setup does
-# for the platform admin) and an active workspace member, with the role their
-# groups give them: the SAME KEYCLOAK_ADMIN_GROUPS / KEYCLOAK_GUEST_GROUPS the
-# fork applies at sign-in (plane_keycloak_members_test.go pins them equal), so
-# the two never pull a role in opposite directions. A lowered workspace role
-# caps that person's project roles. A Keycloak identity that is no longer in the
-# realm (deleted or disabled) leaves the workspace and its projects; only
-# accounts that came from Keycloak, never the owner or the console key's user,
-# and only from a directory that lists at least one admin, so a broken publish
-# cannot empty the workspace. Tenant users who signed in through auto-join are
-# left alone. An account deactivated inside Plane stays deactivated.
+# It does that in EVERY organisation's workspace, and creates the workspace
+# (2026-12-19). The console opens Plane's workspace `<organisation slug>` for
+# whoever works in that organisation, and only `adhar` existed: every call for
+# another organisation got Plane's 403 ("You do not have permission…", the same
+# status as a bad key), so the Define phase read "Plane rejected the console's
+# API key" for every tenant while the key was fine. Each Organisation whose
+# CredentialsReady condition is True now gets a workspace with its slug. The
+# condition is the gate because the Organisation's setup Job refuses a slug a
+# DELETED organisation used: without it a new organisation would be handed the
+# old one's work items. A workspace is never deleted here.
+#
+# Before the projects, the same run makes each workspace's MEMBERSHIP follow
+# Keycloak (2026-12-03). Until then a person reached Plane only by signing in
+# once, so someone who had never opened Plane did not exist there, nobody could
+# assign them anything, and the console's "assigned to me" widgets were empty for
+# them ("No Plane member has your console email"). Now every person the keycloak
+# package publishes in ConfigMap/keycloak-directory is a Plane account when some
+# organisation is theirs — pre-created by email, no usable password, so their
+# first "Continue with Keycloak" signs into it; exactly what plane-instance-setup
+# does for the platform admin — and an active member of that workspace:
+#   * `adhar`: platform-* / admin / super-admin, org-adhar, org-adhar-admin and
+#     ws-team-adhar.*, at the role KEYCLOAK_ADMIN_GROUPS / KEYCLOAK_GUEST_GROUPS
+#     give (the values plane-instance-setup writes for the fork;
+#     plane_keycloak_members_test.go pins them equal);
+#   * any other organisation: org-<slug>-admin is an admin, org-<slug> and
+#     ws-team-<slug>.* are members, and the platform admins are admins of every
+#     one, as in the console and in Gitea.
+# A lowered workspace role caps that person's project roles. Somebody who is in
+# the realm but not in the organisation, or a Keycloak identity no longer in the
+# realm, leaves the workspace and its projects. Until 2026-12-19 the first kind
+# was kept in `adhar`, where the fork's auto-join put every tenant user at
+# sign-in, so a tenant could read the platform's work items; auto-join is off now
+# (instance-setup.yaml). Never removed: the owner, the console key's user, and in
+# `adhar` a local account the realm does not know (break-glass). Nobody is removed
+# on a directory that lists no admin, so a broken publish cannot empty a
+# workspace. An account deactivated inside Plane stays deactivated.
 #
 # The script lives in a ConfigMap Argo CD tracks: a change to it shows up as a
 # diff and reaches the next run, which a script inlined in a hook never did.
+---
+# Its own identity, for one read: which organisations exist.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: plane-project-access
+  namespace: adhar-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: plane-project-access
+  namespace: adhar-system
+rules:
+  - apiGroups: ["platform.adhar.io"]
+    resources: ["organisations"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: plane-project-access
+  namespace: adhar-system
+subjects:
+  - kind: ServiceAccount
+    name: plane-project-access
+    namespace: adhar-system
+roleRef:
+  kind: Role
+  name: plane-project-access
+  apiGroup: rbac.authorization.k8s.io
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -56,7 +102,7 @@ metadata:
   namespace: adhar-system
 data:
   reconcile.py: |
-    import json, os, sys, urllib.error, urllib.request, uuid
+    import json, os, ssl, sys, urllib.error, urllib.request, uuid
     from django.contrib.auth.hashers import make_password
     from django.db import transaction
     from django.db.models import Min
@@ -67,32 +113,40 @@ data:
 
     ADMIN, MEMBER, GUEST = 20, 15, 5
     ROLE_NAME = {ADMIN: "admin", MEMBER: "member", GUEST: "guest"}
-    slug = os.environ["WORKSPACE_SLUG"]
-    ws = Workspace.objects.filter(slug=slug).first()
-    if ws is None:
+    slug = os.environ["WORKSPACE_SLUG"]  # the platform organisation's workspace
+    platform_ws = Workspace.objects.filter(slug=slug).first()
+    if platform_ws is None:
         print(f"workspace {slug} does not exist yet (plane-instance-setup creates it); nothing to do", flush=True)
         sys.exit(0)
 
     key = (APIToken.objects.filter(label=os.environ["CONSOLE_KEY_LABEL"], is_active=True, workspace__isnull=True)
            .order_by("created_at").first())
+    if key is None:
+        print(f"WARNING: no active '{os.environ['CONSOLE_KEY_LABEL']}' API key yet (plane-instance-setup mints it)", flush=True)
 
-    # ── Workspace membership follows Keycloak ──────────────────────────────
+    failures = []
+    verify = []  # (what, path): read back through the console's own key at the end
+
+    # ── Who belongs to an organisation ─────────────────────────────────────
     def group_set(name):
         return {g.strip() for g in os.environ.get(name, "").split(",") if g.strip()}
 
     ADMIN_GROUPS = group_set("KEYCLOAK_ADMIN_GROUPS")        # == plane-instance-setup's
     GUEST_GROUPS = group_set("KEYCLOAK_GUEST_GROUPS")        # == plane-instance-setup's
     MEMBER_GROUPS = group_set("PLATFORM_MEMBER_GROUPS")
-    ORG = os.environ.get("PLATFORM_ORGANISATION", "adhar")
-    MEMBER_GROUPS |= {f"org-{ORG}", f"org-{ORG}-admin"}
+    PLATFORM_ORG = os.environ.get("PLATFORM_ORGANISATION", "adhar")
 
-    def role_of(groups):
-        """The workspace role a platform-organisation person holds, or None for anyone else."""
+    def role_of(groups, org):
+        """The role a person with these groups holds in the workspace of `org`, or None when it is not theirs."""
         if groups & ADMIN_GROUPS:
             return ADMIN
-        if groups & MEMBER_GROUPS or any(g.startswith(f"ws-team-{ORG}.") for g in groups):
+        if org != PLATFORM_ORG and f"org-{org}-admin" in groups:
+            return ADMIN
+        if groups & {f"org-{org}", f"org-{org}-admin"} or any(g.startswith(f"ws-team-{org}.") for g in groups):
             return MEMBER
-        if groups & GUEST_GROUPS:
+        if org == PLATFORM_ORG and groups & MEMBER_GROUPS:
+            return MEMBER
+        if org == PLATFORM_ORG and groups & GUEST_GROUPS:
             return GUEST
         return None
 
@@ -113,16 +167,65 @@ data:
                 out[mail] = (groups, str(u.get("firstName") or ""), str(u.get("lastName") or ""))
         return out
 
-    people = directory()
-    members_changed = False
-    if people is None:
-        print("keycloak-directory not published yet; workspace membership left as is", flush=True)
-    else:
+    def organisations():
+        """[(slug, display name)] of the tenants' Organisations whose setup finished."""
+        sa = "/var/run/secrets/kubernetes.io/serviceaccount"
+        base = os.environ.get("KUBE_API_URL") or (
+            f"https://{os.environ['KUBERNETES_SERVICE_HOST']}:{os.environ.get('KUBERNETES_SERVICE_PORT', '443')}")
+        req = urllib.request.Request(
+            f"{base}/apis/platform.adhar.io/v1alpha1/namespaces/{os.environ['NAMESPACE']}/organisations",
+            headers={"Authorization": "Bearer " + open(f"{sa}/token").read().strip(), "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, context=ssl.create_default_context(cafile=f"{sa}/ca.crt")
+                                        if base.startswith("https") else None, timeout=20) as r:
+                items = json.loads(r.read().decode()).get("items") or []
+        except urllib.error.HTTPError as err:
+            if err.code == 404:
+                return []  # no Organisation kind on this cluster (yet)
+            raise
+        out = []
+        for o in items:
+            params = (o.get("spec") or {}).get("parameters") or {}
+            org = str(params.get("name") or o["metadata"]["name"])
+            if org == PLATFORM_ORG:
+                continue
+            conditions = {c.get("type"): c.get("status") for c in (o.get("status") or {}).get("conditions") or []}
+            if conditions.get("CredentialsReady") != "True" or o["metadata"].get("deletionTimestamp"):
+                print(f"workspace {org}: its Organisation is not ready (CredentialsReady is not True); left alone this run", flush=True)
+                continue
+            out.append((org, str(params.get("displayName") or org)[:80]))
+        return sorted(out)
+
+    # ── The workspace of an organisation ───────────────────────────────────
+    def ensure_workspace(org, name):
+        ws = Workspace.objects.filter(slug=org).select_related("owner").first()
+        if ws is not None:
+            return ws
+        if key is None:
+            print(f"workspace {org}: not created yet, there is no console key to own it", flush=True)
+            return None
+        # Owned by the console key's user (the platform admin), like `adhar`.
+        ws = Workspace.objects.create(slug=org, name=name, owner=key.user)
+        print(f"workspace {org}: created for organisation {name}", flush=True)
+        verify.append((f"workspace {org}", f"/api/v1/workspaces/{org}/projects/?per_page=1"))
+        return ws
+
+    # ── Workspace membership follows Keycloak ──────────────────────────────
+    def sync_members(ws, org, people):
         wanted = {}
         for mail, (groups, first, last) in people.items():
-            role = role_of(groups)
+            role = role_of(groups, org)
             if role is not None:
                 wanted[mail] = (role, first, last)
+        # A directory that names no admin is a publish that went wrong: remove nobody.
+        complete = any(r == ADMIN for r, _, _ in wanted.values())
+        # A tenant's workspace somebody else made before the platform did (Plane let
+        # anyone create one) is the organisation's: take it over, or its owner stays.
+        if org != PLATFORM_ORG and key is not None and complete and ws.owner.email.lower() not in wanted and ws.owner_id != key.user_id:
+            print(f"workspace {org}: ownership moved from {ws.owner.email}, who is not in the organisation", flush=True)
+            Workspace.objects.filter(pk=ws.pk).update(owner=key.user)
+            ws.refresh_from_db()
+
         # Matched case-insensitively: an account Plane stored as Jane@x must not get a second jane@x.
         users = {u.email.lower(): u for u in User.objects.annotate(lower_email=Lower("email")).filter(lower_email__in=list(wanted))}
         for mail, (role, first, last) in wanted.items():
@@ -158,17 +261,28 @@ data:
                 update.append(wm)
                 capped.append((u.id, role))
 
-        # Keycloak identities no longer in the realm leave. Never on a directory
-        # that names no admin (a publish that went wrong), never the owner or the
-        # console key's user, never an account Keycloak did not create.
+        # People of the realm who are not in this organisation, and Keycloak
+        # identities no longer in the realm, leave. Never the owner or the console
+        # key's user. A local account the realm does not know may stay in the
+        # platform's workspace (break-glass), not in a tenant's.
         gone = []
-        if any(r == ADMIN for r, _, _ in wanted.values()):
+        if complete:
             keep = [i for i in (ws.owner_id, key.user_id if key else None) if i]
-            gone = list(WorkspaceMember.objects.filter(workspace=ws, is_active=True, member__last_login_medium="keycloak")
-                        .exclude(member__email__in=list(people)).exclude(member_id__in=keep).select_related("member"))
-            for wm in gone:
-                notes.append(f"{wm.member.email}: no longer in Keycloak, removed")
+            for wm in (WorkspaceMember.objects.filter(workspace=ws, is_active=True)
+                       .exclude(member_id__in=keep).select_related("member")):
+                mail = wm.member.email.lower()
+                if mail in wanted:
+                    continue
+                if mail in people:
+                    notes.append(f"{mail}: not in organisation {org}, removed")
+                elif wm.member.last_login_medium == "keycloak":
+                    notes.append(f"{mail}: no longer in Keycloak, removed")
+                elif org != PLATFORM_ORG and not wm.member.is_bot:
+                    notes.append(f"{mail}: a local account, removed from organisation {org}")
+                else:
+                    continue  # the break-glass account, Plane's own bots
                 wm.is_active = False
+                gone.append(wm)
         with transaction.atomic():
             WorkspaceMember.objects.bulk_create(add, batch_size=50, ignore_conflicts=True)
             WorkspaceMember.objects.bulk_update(update + gone, ["is_active", "role"], batch_size=100)
@@ -176,89 +290,130 @@ data:
                 ProjectMember.objects.filter(workspace=ws, member_id=uid, role__gt=role).update(role=role)
             if gone:
                 ProjectMember.objects.filter(workspace=ws, member_id__in=[wm.member_id for wm in gone], is_active=True).update(is_active=False)
-        members_changed = bool(add or update or gone)
         for n in notes:
-            print(f"workspace {slug}: {n}", flush=True)
-        if members_changed:
-            invalidate_cache_directly(path=f"/api/workspaces/{slug}/members/", url_params=False, user=False, multiple=True)
-        print(f"workspace {slug}: {len(wanted)} platform-organisation people in Keycloak, "
+            print(f"workspace {org}: {n}", flush=True)
+        print(f"workspace {org}: {len(wanted)} people in Keycloak, "
               f"{len(add)} added, {len(update)} changed, {len(gone)} removed", flush=True)
+        return bool(add or update or gone)
 
-    # Who must reach every project: each active workspace admin, plus the
-    # console key's user at whatever role it holds in the workspace.
-    targets = {}
-    for wm in WorkspaceMember.objects.filter(workspace=ws, is_active=True).select_related("member"):
-        if not wm.member.is_active:
-            continue
-        if wm.role == ADMIN or (key is not None and wm.member_id == key.user_id and wm.role >= MEMBER):
-            targets[wm.member_id] = (wm.role, wm.member.email)
-    if key is None:
-        print(f"WARNING: no active '{os.environ['CONSOLE_KEY_LABEL']}' API key yet (plane-instance-setup mints it)", flush=True)
-    elif key.user_id not in targets:
-        print(f"WARNING: the console key's user is not an active member of workspace {slug}", flush=True)
+    def ensure_key_member(ws):
+        """The console's key reads and writes every workspace; without its user in one, all of it is 403."""
+        if key is None:
+            return False
+        wm = WorkspaceMember.objects.filter(workspace=ws, member_id=key.user_id).first()
+        if wm is None:
+            WorkspaceMember.objects.bulk_create([WorkspaceMember(workspace=ws, member_id=key.user_id, role=ADMIN, is_active=True)],
+                                                ignore_conflicts=True)
+        elif not wm.is_active or wm.role < ADMIN:
+            WorkspaceMember.objects.filter(pk=wm.pk).update(is_active=True, role=ADMIN)
+        else:
+            return False
+        print(f"workspace {ws.slug}: the console key's user made an admin", flush=True)
+        return True
 
-    sort_floor = {uid: v for uid, v in ProjectUserProperty.objects.filter(workspace=ws, user_id__in=targets)
-                  .values("user_id").annotate(v=Min("sort_order")).values_list("user_id", "v")}
-    changed = []
-    projects = list(Project.objects.filter(workspace=ws))
-    for project in projects:
-        current = {pm.member_id: pm for pm in ProjectMember.objects.filter(project=project, member_id__in=targets)}
-        have_props = set(ProjectUserProperty.objects.filter(project=project, user_id__in=targets)
-                         .values_list("user_id", flat=True))
-        create, update, props, notes = [], [], [], []
-        for uid, (role, email) in targets.items():
-            pm = current.get(uid)
-            if pm is None:
-                create.append(ProjectMember(member_id=uid, role=role, project_id=project.id, workspace_id=ws.id))
-                notes.append(f"added {email}")
-            elif not pm.is_active or pm.role < role:
-                notes.append(f"{'re-activated' if not pm.is_active else 'raised'} {email} (role {pm.role} -> {max(pm.role, role)})")
-                pm.is_active, pm.role = True, max(pm.role, role)
-                update.append(pm)
-            if uid not in have_props:
-                floor = sort_floor.get(uid)
-                sort_floor[uid] = floor - 10000 if floor is not None else 65535
-                props.append(ProjectUserProperty(user_id=uid, project_id=project.id, workspace_id=ws.id,
-                                                 sort_order=sort_floor[uid]))
-        if create or update or props:
-            with transaction.atomic():
-                ProjectMember.objects.bulk_update(update, ["is_active", "role"], batch_size=100)
-                ProjectMember.objects.bulk_create(create, batch_size=50, ignore_conflicts=True)
-                ProjectUserProperty.objects.bulk_create(props, batch_size=50, ignore_conflicts=True)
-            if create or update:
-                changed.append(project)
-            print(f"{project.identifier}: " + ("; ".join(notes) or "added missing user properties"), flush=True)
+    # ── Every admin, and the console key, in every project ─────────────────
+    def sync_projects(ws):
+        # Who must reach every project: each active workspace admin, plus the
+        # console key's user at whatever role it holds in the workspace.
+        targets = {}
+        for wm in WorkspaceMember.objects.filter(workspace=ws, is_active=True).select_related("member"):
+            if not wm.member.is_active:
+                continue
+            if wm.role == ADMIN or (key is not None and wm.member_id == key.user_id and wm.role >= MEMBER):
+                targets[wm.member_id] = (wm.role, wm.member.email)
+        if key is not None and key.user_id not in targets:
+            print(f"WARNING: the console key's user is not an active member of workspace {ws.slug}", flush=True)
 
-    # Prove it in the database for every project, and through the console's own
-    # key for the ones this run changed.
-    failures = []
-    for project in projects:
-        active = dict(ProjectMember.objects.filter(project=project, member_id__in=targets, is_active=True)
-                      .values_list("member_id", "role"))
-        for uid, (role, email) in targets.items():
-            if active.get(uid, 0) < role:
-                failures.append(f"{project.identifier}: {email} is not an active member at role >= {role}")
+        sort_floor = {uid: v for uid, v in ProjectUserProperty.objects.filter(workspace=ws, user_id__in=targets)
+                      .values("user_id").annotate(v=Min("sort_order")).values_list("user_id", "v")}
+        changed = []
+        projects = list(Project.objects.filter(workspace=ws))
+        for project in projects:
+            current = {pm.member_id: pm for pm in ProjectMember.objects.filter(project=project, member_id__in=targets)}
+            have_props = set(ProjectUserProperty.objects.filter(project=project, user_id__in=targets)
+                             .values_list("user_id", flat=True))
+            create, update, props, notes = [], [], [], []
+            for uid, (role, email) in targets.items():
+                pm = current.get(uid)
+                if pm is None:
+                    create.append(ProjectMember(member_id=uid, role=role, project_id=project.id, workspace_id=ws.id))
+                    notes.append(f"added {email}")
+                elif not pm.is_active or pm.role < role:
+                    notes.append(f"{'re-activated' if not pm.is_active else 'raised'} {email} (role {pm.role} -> {max(pm.role, role)})")
+                    pm.is_active, pm.role = True, max(pm.role, role)
+                    update.append(pm)
+                if uid not in have_props:
+                    floor = sort_floor.get(uid)
+                    sort_floor[uid] = floor - 10000 if floor is not None else 65535
+                    props.append(ProjectUserProperty(user_id=uid, project_id=project.id, workspace_id=ws.id,
+                                                     sort_order=sort_floor[uid]))
+            if create or update or props:
+                with transaction.atomic():
+                    ProjectMember.objects.bulk_update(update, ["is_active", "role"], batch_size=100)
+                    ProjectMember.objects.bulk_create(create, batch_size=50, ignore_conflicts=True)
+                    ProjectUserProperty.objects.bulk_create(props, batch_size=50, ignore_conflicts=True)
+                if create or update:
+                    changed.append(project)
+                    verify.append((f"{ws.slug}/{project.identifier}",
+                                   f"/api/v1/workspaces/{ws.slug}/projects/{project.id}/work-items/?per_page=1"))
+                print(f"{ws.slug}/{project.identifier}: " + ("; ".join(notes) or "added missing user properties"), flush=True)
+
+        # Prove it in the database for every project.
+        for project in projects:
+            active = dict(ProjectMember.objects.filter(project=project, member_id__in=targets, is_active=True)
+                          .values_list("member_id", "role"))
+            for uid, (role, email) in targets.items():
+                if active.get(uid, 0) < role:
+                    failures.append(f"{ws.slug}/{project.identifier}: {email} is not an active member at role >= {role}")
+        print(json.dumps({"workspace": ws.slug, "projects": len(projects), "changed": [p.identifier for p in changed],
+                          "admins": sorted(email for _, email in targets.values())}), flush=True)
+
+    # ── Run: the platform's workspace, then each organisation's ────────────
+    people = directory()
+    if people is None:
+        print("keycloak-directory not published yet; workspace membership left as is", flush=True)
+
+    def reconcile(ws, org):
+        changed = sync_members(ws, org, people) if people is not None else False
+        if org != PLATFORM_ORG:  # plane-instance-setup decides who holds `adhar`
+            changed = ensure_key_member(ws) or changed
+        if changed:
+            invalidate_cache_directly(path=f"/api/workspaces/{ws.slug}/members/", url_params=False, user=False, multiple=True)
+        sync_projects(ws)
+
+    reconcile(platform_ws, PLATFORM_ORG)
+    try:
+        tenants = organisations()
+    except Exception as exc:  # noqa: BLE001 — the platform's own workspace is done either way
+        tenants = []
+        failures.append(f"could not list the organisations ({type(exc).__name__}: {exc}); their workspaces were not reconciled")
+    for org, name in tenants:
+        try:  # one organisation's trouble must not keep the others out of Plane
+            ws = ensure_workspace(org, name)
+            if ws is not None:
+                reconcile(ws, org)
+        except Exception as exc:  # noqa: BLE001
+            failures.append(f"workspace {org}: {type(exc).__name__}: {exc}")
+
+    # Prove what this run created or changed through the console's own key.
     if key is not None:
         api = os.environ["PLANE_API_URL"].rstrip("/")
-        for project in changed[:10]:
-            url = f"{api}/api/v1/workspaces/{slug}/projects/{project.id}/work-items/?per_page=1"
+        for what, path in verify[:10]:
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers={"X-API-Key": key.token}), timeout=20) as r:
+                with urllib.request.urlopen(urllib.request.Request(api + path, headers={"X-API-Key": key.token}), timeout=20) as r:
                     status = r.status
             except urllib.error.HTTPError as err:
                 status = err.code
             except Exception as exc:  # noqa: BLE001 — plane-api down is a failed run, not a traceback
                 status = f"unreachable ({exc})"
-            print(f"verify {project.identifier}: the console's key reads its work items -> {status}", flush=True)
+            print(f"verify {what}: the console's key reads it -> {status}", flush=True)
             if status != 200:
-                failures.append(f"{project.identifier}: the console's key still gets {status}")
-        if len(changed) > 10:
-            print(f"verify: {len(changed) - 10} more changed project(s) checked in the database only "
+                failures.append(f"{what}: the console's key still gets {status}")
+        if len(verify) > 10:
+            print(f"verify: {len(verify) - 10} more change(s) checked in the database only "
                   "(the shared key is rate-limited)", flush=True)
     if failures:
         raise SystemExit("FATAL: " + "; ".join(failures))
-    print(json.dumps({"workspace": slug, "projects": len(projects), "changed": [p.identifier for p in changed],
-                      "admins": sorted(email for _, email in targets.values())}), flush=True)
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -283,8 +438,8 @@ spec:
         spec:
           restartPolicy: Never
           enableServiceLinks: false
-          # Talks to Postgres and plane-api only; no kube API.
-          automountServiceAccountToken: false
+          # Postgres, plane-api, and one list of the Organisations.
+          serviceAccountName: plane-project-access
           containers:
             - name: reconcile
               image: ghcr.io/adhar-io/plane-backend:1.4.2-4
@@ -312,13 +467,15 @@ spec:
                   value: platform-engineer,super-admin,admin,platform-developer
                 - name: PLATFORM_ORGANISATION
                   value: adhar
+                - name: NAMESPACE
+                  valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
                 - name: KEYCLOAK_DIRECTORY_FILE
                   value: /opt/keycloak-directory/users.json
               command: [sh, -c, 'cd /code && python manage.py shell < /opt/adhar/reconcile.py']
               volumeMounts:
                 - {name: script, mountPath: /opt/adhar, readOnly: true}
-                # Mounted, not read through the API: the pod keeps no
-                # ServiceAccount token, and the kubelet refreshes the file.
+                # Mounted, not read through the API: the identity needs no
+                # ConfigMap grant, and the kubelet refreshes the file.
                 - {name: keycloak-directory, mountPath: /opt/keycloak-directory, readOnly: true}
               resources:
                 requests: {cpu: 50m, memory: 256Mi}

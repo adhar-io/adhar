@@ -67,6 +67,9 @@ var runtimeLayerExceptionIDs = map[string][]string{
 		"CVE-2026-97049 " + caCertificatesHelper, "CVE-2026-97049 " + libericaHelper,
 		"CVE-2026-97050 " + caCertificatesHelper, "CVE-2026-97050 " + libericaHelper,
 		"CVE-2026-97053 " + caCertificatesHelper, "CVE-2026-97053 " + libericaHelper,
+		// jvm-vendors 1.3.0 (2026-12-19): the Java helper under its new buildpack name, built with
+		// go1.27.5; only x/net 0.63.0 is left, and neither vulnerable package is compiled in.
+		"CVE-2026-97044 " + jvmVendorsHelper, "CVE-2026-97047 " + jvmVendorsHelper,
 		// nginx 1.4.1's 0-configure: none of the vulnerable packages is compiled in.
 		"CVE-2026-97044 " + nginxConfigure, "CVE-2026-97047 " + nginxConfigure, "CVE-2026-97048 " + nginxConfigure,
 		"CVE-2026-97049 " + nginxConfigure, "CVE-2026-97050 " + nginxConfigure, "CVE-2026-97053 " + nginxConfigure,
@@ -78,6 +81,7 @@ const (
 	npmSetupSymlinks     = "layers/paketo-buildpacks_npm-install/launch-modules/exec.d/0-setup-symlinks"
 	caCertificatesHelper = "layers/paketo-buildpacks_ca-certificates/helper/helper"
 	libericaHelper       = "layers/paketo-buildpacks_bellsoft-liberica/helper/helper"
+	jvmVendorsHelper     = "layers/paketo-buildpacks_jvm-vendors/helper/helper"
 	nginxConfigure       = "layers/paketo-buildpacks_nginx/nginx/exec.d/0-configure"
 )
 

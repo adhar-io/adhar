@@ -256,6 +256,8 @@ data:
       # OWNER'S email, which a person cannot change in Coder — never from a
       # parameter they could set.
       gitea_credential_secret = "coder-git-${substr(sha256(lower(data.coder_workspace_owner.me.email)), 0, 20)}"
+      # The owner's Nexus login, named the same way (nexus package, bootstrap.sh).
+      nexus_login_secret = "nexus-login-${substr(sha256(lower(data.coder_workspace_owner.me.email)), 0, 20)}"
 
       # Runs as root in the init container, PVC mounted at /home/coder. Values
       # arrive as environment variables so this heredoc has no interpolation.
@@ -410,6 +412,9 @@ data:
         # maven-default-http-blocker that refused the in-cluster http Nexus.
         # A repository's own settings.xml (~/.m2 links to it) still applies on top.
         MAVEN_ARGS         = "-gs /home/coder/.m2/adhar-global-settings.xml"
+        # npm's lowest-precedence file: the owner's organisations' scopes and login
+        # (nexus package). Absent for somebody in none, and npm ignores it then.
+        NPM_CONFIG_GLOBALCONFIG = "/opt/adhar/nexus/npmrc"
         # Dev servers open on their own origin, <port>--main--<ws>--<owner>.coder.<host>
         # (CODER_WILDCARD_ACCESS_URL), and Vite 6+ refuses any Host it was not
         # told about ("Blocked request. This host is not allowed"). Vite adds
@@ -516,6 +521,20 @@ data:
             '    <mirror><id>nexus-public</id><mirrorOf>*</mirrorOf><name>Adhar platform Maven</name><url>http://nexus.adhar-system.svc.cluster.local:8081/repository/maven-public/</url></mirror>' \
             '  </mirrors>' \
             '</settings>' > "$MS"
+        fi
+
+        # The person's own Nexus login (nexus package, bootstrap.sh step 5), when they
+        # belong to an organisation with packages of its own: the same two Maven files
+        # and pip's, with their organisations' repositories beside the shared ones.
+        # npm reads its file where it is mounted (NPM_CONFIG_GLOBALCONFIG).
+        NX=/opt/adhar/nexus
+        if [ -s "$NX/settings.xml" ]; then
+          install -m 600 "$NX/settings.xml" "$HOME/.m2/adhar-global-settings.xml"
+          if [ ! -f "$MS" ] || grep -q 'adhar-platform-managed' "$MS"; then install -m 600 "$NX/settings.xml" "$MS"; fi
+        fi
+        PC="$HOME/.config/pip/pip.conf"
+        if [ -s "$NX/pip.conf" ] && { [ ! -f "$PC" ] || grep -q 'adhar-platform-managed' "$PC"; }; then
+          mkdir -p "$HOME/.config/pip"; install -m 600 "$NX/pip.conf" "$PC"
         fi
 
         # ── 2. code-server, on the volume, pinned ──
@@ -759,6 +778,8 @@ data:
               "app.kubernetes.io/instance" = local.deployment_name
               "app.kubernetes.io/part-of"  = "coder"
               "com.coder.workspace.id"     = data.coder_workspace.me.id
+              # What the owner may reach is decided by this (access.yaml).
+              "com.coder.user.id"          = data.coder_workspace_owner.me.id
             }
           }
           spec {
@@ -925,6 +946,11 @@ data:
               # under /opt/adhar, which ENVBUILDER_IGNORE_PATHS names, so the
               # build leaves them in place and the agent sees both.
               volume_mount {
+                mount_path = "/opt/adhar/nexus"
+                name       = "adhar-nexus-login"
+                read_only  = true
+              }
+              volume_mount {
                 mount_path = "/opt/adhar/gitea"
                 name       = "adhar-gitea-credential"
                 read_only  = true
@@ -961,6 +987,14 @@ data:
             # platform issued the credential still starts, and the file fills
             # in without a restart. 0444/0555: the agent runs as whatever user
             # the devcontainer names, and this pod is one person's.
+            volume {
+              name = "adhar-nexus-login"
+              secret {
+                secret_name  = local.nexus_login_secret
+                optional     = true
+                default_mode = "0444"
+              }
+            }
             volume {
               name = "adhar-gitea-credential"
               secret {
@@ -1140,8 +1174,9 @@ spec:
             # carries this marker (step 3 of run.sh). v2: platform-issued Gitea
             # credentials, no coder_external_auth, no ServiceAccount token
             # (2026-12-05).
+            # v3: the owner's Nexus login, and their id on the pod (access.yaml).
             - name: TEMPLATE_REVISION
-              value: adhar-devcontainer-v2
+              value: adhar-devcontainer-v3
           # Both scripts live in tracked ConfigMaps: Argo CD leaves PostSync
           # hooks out of sync status, so a change made only inside this Job
           # never re-runs it (templates-seed.yaml, 2026-10-27).

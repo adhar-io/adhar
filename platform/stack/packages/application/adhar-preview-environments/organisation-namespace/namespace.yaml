@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: preview
+  labels:
+    adhar.io/plane: preview
+    # Quota and limits: ../kyverno/10-preview-guardrails.yaml.
+    adhar.io/preview: "true"
+    adhar.io/organisation: organisation

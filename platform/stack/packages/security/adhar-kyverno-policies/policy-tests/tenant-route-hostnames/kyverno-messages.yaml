@@ -17,4 +17,5 @@ adhar-tenant-route-hostnames:
   unlabelled-namespace-hijack: Hostname(s) grafana.adhar.localtest.me belong to the platform
   preview-other-pr: Hostname(s) shop-pr-13.adhar.localtest.me belong to the platform
   preview-hijack-keycloak: Hostname(s) keycloak.adhar.localtest.me belong to the platform
+  organisation-preview-hijack: Hostname(s) web-pr-7.adhar.localtest.me belong to the platform
   not-a-preview-namespace: Hostname(s) fake-pr-1.adhar.localtest.me belong to the platform

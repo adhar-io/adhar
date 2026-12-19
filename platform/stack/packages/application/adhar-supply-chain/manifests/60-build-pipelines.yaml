@@ -199,11 +199,14 @@ spec:
     # The credentials this task mounts. The build step runs the repository's own
     # Maven, npm or Go build beside them, so they are what that code can take:
     # for a repository the platform does not own, a push robot scoped to its
-    # organisation's Harbor project, and no Nexus account
-    # (78-app-ci-tenants.yaml). Only Nexus's URLs always come from
-    # nexus-credentials; without an account it is read anonymously.
+    # organisation's Harbor project and a Nexus account that may only read
+    # (78-app-ci-tenants.yaml). The shared repositories' URLs always come from
+    # nexus-credentials; without an account they are read anonymously.
     - {name: registry-secret, type: string, default: harbor-dockercfg}
     - {name: nexus-account-secret, type: string, default: nexus-credentials}
+    # Ready-made client files that put the organisation's OWN repositories in front
+    # of the shared ones. The default names no Secret.
+    - {name: nexus-client-secret, type: string, default: app-ci-no-nexus-client}
   # The toolchain, passed THROUGH. detect-toolchain decides the versions and the
   # build is the one stage that must take them from it directly; every later
   # stage (test) reads them from the build instead, so the pipeline graph stays
@@ -381,6 +384,26 @@ spec:
         fi
         # ─────────────────────────────────────────────────────────────────────
 
+        # ── The organisation's own packages ─────────────────────────────────
+        # npm's and pip's user-level configuration: `@<organisation>/…` and every
+        # pip install go to the organisation's group repository, which also holds
+        # the shared packages. Outside the checkout, so no login reaches a layer.
+        CLIENT=/nexus-client
+        if [ -f "$CLIENT/npmrc" ]; then
+          # `cat >>`: the block above may have written the shared registry's login.
+          cat "$CLIENT/npmrc" >> /platform/npmrc
+          chown 1001:1000 /platform/npmrc
+          printf '%s' /platform/npmrc > /platform/env/NPM_CONFIG_USERCONFIG
+          echo "npm: the organisation's scope resolves from its own repositories"
+        fi
+        if [ -f "$CLIENT/pip.conf" ]; then
+          cp "$CLIENT/pip.conf" /platform/pip.conf
+          chown 1001:1000 /platform/pip.conf
+          printf '%s' /platform/pip.conf > /platform/env/PIP_CONFIG_FILE
+          echo "pip: resolving through the organisation's repositories"
+        fi
+        # ─────────────────────────────────────────────────────────────────────
+
         # ── Platform Maven registry ──────────────────────────────────────────
         # The same bug as the npm block above, in the other toolchain, and it
         # fails twice over.
@@ -456,6 +479,12 @@ spec:
             printf '%s\n' '  </mirrors>'
             printf '%s\n' '</settings>'
           } > "$SETTINGS"
+          # An organisation's: the same file with its own group repository as the
+          # mirror, which holds maven-public too.
+          if [ -f "$CLIENT/settings.xml" ]; then
+            cp "$CLIENT/settings.xml" "$SETTINGS"
+            NEXUS_MAVEN_PUBLIC="the organisation's repositories"
+          fi
           chown 1001:1000 "$SETTINGS"
           if [ -f "${APPDIR_MVN}/settings.xml" ]; then
             echo "  NOTE: the repository ships its own settings.xml; the platform's ${PLATFORM_SETTINGS} takes precedence"
@@ -614,6 +643,7 @@ spec:
         # The lifecycle runs as 1001:1000 and only reads these files.
         chown -R 1001:1000 /platform
       volumeMounts:
+        - {name: nexus-client, mountPath: /nexus-client, readOnly: true}
         # Must be mounted HERE too, not only on the build step: Tekton scopes
         # volumeMounts per step, so without this the files were written to this
         # container's own filesystem, the build step saw an empty emptyDir, and
@@ -954,6 +984,10 @@ spec:
     # The lifecycle's report.toml (the digest it pushed), for the strip step.
     - name: build-report
       emptyDir: {}
+    # An organisation's Nexus client files (npmrc, settings.xml, pip.conf), empty
+    # for a repository of the platform's. See 78-app-ci-tenants.yaml.
+    - name: nexus-client
+      secret: {secretName: $(params.nexus-client-secret), optional: true}
     # crane, copied out of its own image by strip-tools.
     - name: strip-tools
       emptyDir: {}

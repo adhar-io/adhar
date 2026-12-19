@@ -1,0 +1,24 @@
+# As in an environment: its own pods and the platform plane may connect, no other
+# namespace. The Gateway's Envoy arrives with Cilium's `ingress` identity, which
+# only a CiliumNetworkPolicy can name (compositions/env/local.yaml, netpol-gateway).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: adhar-system}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-gateway
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEntities: [ingress]

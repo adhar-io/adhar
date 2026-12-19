@@ -1,0 +1,28 @@
+# The namespace of ONE pull-request preview of an organisation other than the
+# platform's. Each Organisation composes an ApplicationSet
+# (`preview-namespaces-<org>`, compositions/organisation/local.yaml) that points
+# here once per open pull request labelled `preview`, sets `namespace:` to
+# `preview-<org>--<repo>-<n>` and adds the label `adhar.io/organisation: <org>`.
+# Everything else that names the organisation is copied from that label by the
+# replacements below, so `organisation` in these files is a placeholder and
+# nothing here is deployed as it stands.
+#
+# Why this is the platform's and not the repository's: the namespace's labels
+# decide whose credential store it may read (ClusterSecretStore `tenant-<org>`)
+# and which hostnames it may claim, and what a pull request deploys is unreviewed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - pull-secret.yaml
+  - network.yaml
+  - access.yaml
+replacements:
+  - source: {kind: Namespace, fieldPath: "metadata.labels.[adhar.io/organisation]"}
+    targets:
+      - select: {kind: ExternalSecret, name: harbor-dockercfg}
+        fieldPaths: [spec.secretStoreRef.name, spec.data.*.remoteRef.key]
+        options: {delimiter: "-", index: 1}
+      - select: {kind: RoleBinding}
+        fieldPaths: [subjects.0.name]
+        options: {delimiter: "-", index: 1}

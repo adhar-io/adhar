@@ -1,4 +1,9 @@
-# Ephemeral preview environments, one per pull request (ADR-0017).
+# Ephemeral preview environments, one per pull request (ADR-0017), for the
+# PLATFORM organisation's repositories. Every other organisation composes its own
+# pair of ApplicationSets (compositions/organisation/local.yaml, "Pull-request
+# previews") when this one exists: with an AppProject of its own, because a
+# tenant's pull request must not deploy through project `default`, and with the
+# namespace made by the platform (../organisation-namespace).
 #
 # ─────────────────────────────── how it works ───────────────────────────────
 #
@@ -84,7 +89,10 @@ spec:
                   secretName: gitea-credential
                   key: token
               filters:
+                # A name holding `--` would land in a tenant's preview namespace:
+                # `preview-<org>--<repo>-<n>` is how those are called.
                 - pathsExist: ["preview/kustomization.yaml"]
+                  repositoryMatch: '^([^-]|-[^-])*-?$'
           # 2. Which pull requests on those repositories. `{{ .repository }}` comes
           #    from the generator above (matrix interpolates the first generator's
           #    parameters into the second).

@@ -19,11 +19,14 @@ metadata:
   namespace: adhar-system
   annotations: {argocd.argoproj.io/sync-wave: "2"}
 rules:
-  - {apiGroups: [""], resources: [secrets], verbs: [get, create, update, patch]}
+  # list, delete: the per-person logins whose person has left (step 5).
+  - {apiGroups: [""], resources: [secrets], verbs: [get, list, create, update, patch, delete]}
   # Read the Keycloak user directory to provision Nexus accounts (step 5).
   - {apiGroups: [""], resources: [configmaps], resourceNames: [keycloak-directory], verbs: [get]}
   # Restart the console when nexus-credentials changes (it reads it as env).
   - {apiGroups: [apps], resources: [deployments], resourceNames: [adhar-console], verbs: [get, patch]}
+  # Which organisations have repositories of their own here (step 5).
+  - {apiGroups: [platform.adhar.io], resources: [organisations], verbs: [list]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -323,8 +326,8 @@ data:
     # 3) Enable the auth realms:
     #    - NpmToken       : `npm publish` bearer tokens
     #    - rutauth-realm  : Rut Auth (HTTP header) — lets the Keycloak
-    #      SSO in front of Nexus (oauth2-proxy) log the user in via the
-    #      X-Forwarded-User header. Nexus OSS has no native OIDC, so this
+    #      SSO in front of Nexus (oauth2-proxy) log the user in via a
+    #      request header (step 3b). Nexus OSS has no native OIDC, so this
     #      header-trust realm is how the proxied identity becomes a Nexus
     #      session. Order matters: rutauth-realm must precede the
     #      authenticating realm so the header is honoured first.
@@ -356,8 +359,7 @@ data:
           echo "ERROR: and without NpmToken 'npm publish' has no bearer-token realm." ;;
     esac
     # 3b) Rut Auth capability — tells Nexus which HTTP header carries the
-    # authenticated username. oauth2-proxy sends X-Forwarded-User (the
-    # Keycloak preferred_username). There is no stable public v1 endpoint
+    # authenticated username. There is no stable public v1 endpoint
     # for capabilities, so this uses the internal UI API and is strictly
     # best-effort (|| true): a version mismatch must not fail the sync.
     # If it already exists Nexus returns 400 (dup) — also fine.
@@ -382,31 +384,34 @@ data:
         -H 'Content-Type: application/json' -H 'X-Nexus-UI: true' \
         -X POST "${NEXUS}/service/extdirect" -d "$1" || echo 000
     }
-    # The header is X-Forwarded-Preferred-Username, NOT X-Forwarded-User:
-    # oauth2-proxy puts the token's `sub` (Keycloak's internal UUID) in
-    # X-Forwarded-User, which matches no Nexus account, so Nexus drew its own
-    # login form after a successful Keycloak sign-in (2026-10-18). The
-    # preferred username is what step 5 names the accounts after. A capability
-    # naming any other header is replaced.
-    RUT_HEADER="X-Forwarded-Preferred-Username"
+    # The header has a name of this cluster's own (sso-header.yaml): Nexus believes
+    # whoever sends it, so a guessable name made every pod that can reach Nexus an
+    # administrator (2026-12-19). The proxy in front of Nexus fills it with the
+    # Keycloak preferred_username, which is what step 5 names the accounts after.
+    # A capability naming any other header is REMOVED, also when the name is not
+    # known yet: no sign-in for a few minutes beats a door with no lock.
+    RUT_HEADER=$(secret_field nexus-sso-header header)
     ed '{"action":"capability_Capability","method":"read","data":null,"type":"rpc","tid":1}' /tmp/caps >/dev/null
     stale=$(jq -r --arg h "$RUT_HEADER" '.result.data[]? | select(.typeId=="rutauth" and .properties.httpHeader != $h) | .id' /tmp/caps 2>/dev/null || true)
     for id in $stale; do
       ed "{\"action\":\"capability_Capability\",\"method\":\"remove\",\"data\":[\"${id}\"],\"type\":\"rpc\",\"tid\":3}" /tmp/rm >/dev/null
-      echo "replaced rut-auth capability ${id} (it trusted a header no Nexus account matches)"
+      echo "removed rut-auth capability ${id} (it trusted another header)"
     done
     ed '{"action":"capability_Capability","method":"read","data":null,"type":"rpc","tid":1}' /tmp/caps >/dev/null
-    if jq -e --arg h "$RUT_HEADER" '.result.data[]? | select(.typeId=="rutauth" and .properties.httpHeader == $h)' /tmp/caps >/dev/null 2>&1; then
-      echo "rut-auth capability already present (${RUT_HEADER})"
+    if [ -z "${RUT_HEADER}" ]; then
+      echo "ERROR: Secret nexus-sso-header has no key 'header' yet, so nobody can sign in to Nexus through"
+      echo "ERROR: Keycloak until the next run finds it (ExternalSecret nexus-sso-header creates it)."
+    elif jq -e --arg h "$RUT_HEADER" '.result.data[]? | select(.typeId=="rutauth" and .properties.httpHeader == $h)' /tmp/caps >/dev/null 2>&1; then
+      echo "rut-auth capability already present"
     else
-      code=$(ed '{"action":"capability_Capability","method":"create","data":[{"typeId":"rutauth","enabled":true,"notes":"Keycloak SSO via oauth2-proxy (X-Forwarded-Preferred-Username)","properties":{"httpHeader":"X-Forwarded-Preferred-Username"}}],"type":"rpc","tid":2}' /tmp/rut)
+      code=$(ed "$(jq -nc --arg h "${RUT_HEADER}" '{action:"capability_Capability",method:"create",data:[{typeId:"rutauth",enabled:true,notes:"Keycloak SSO via oauth2-proxy",properties:{httpHeader:$h}}],type:"rpc",tid:2}')" /tmp/rut)
       # Ext.Direct answers 200 with success:false inside the body, so
       # the status code alone does not tell you whether it worked.
       if [ "${code}" = "200" ] && grep -q '"success":true' /tmp/rut 2>/dev/null; then
         echo "rut-auth capability created"
       else
         echo "ERROR: creating the rut-auth capability failed (HTTP ${code}): $(head -c 200 /tmp/rut 2>/dev/null)"
-        echo "ERROR: without it Nexus ignores X-Forwarded-User, so the Keycloak proxy in front"
+        echo "ERROR: without it Nexus ignores the proxy's identity header, so the Keycloak proxy in front"
         echo "ERROR: of Nexus authenticates the browser and Nexus still asks for a local login."
       fi
     fi
@@ -464,52 +469,321 @@ data:
     else
       echo "WARNING: nexus-secrets-key not found; Nexus keeps the default secrets encryption key"
     fi
-    # 5) One Nexus account per Keycloak user, so the proxy's X-Forwarded-User
-    # resolves to SOMEONE. Rut Auth authenticates the header but only for a
-    # user Nexus already has; a Keycloak user without one got Nexus's own
-    # sign-in form after logging in to Keycloak (2026-10-18). The accounts get
-    # a random password nobody is told (sign-in is always through the proxy),
-    # and roles follow Keycloak groups on every run:
-    #   platform-admin           -> nx-admin
-    #   platform-developer/other -> adhar-developer (browse, read, search, publish)
-    #   platform-viewer          -> adhar-viewer    (browse, read, search)
-    ensure_role() {
-      local id="$1" desc="$2" privs="$3"
-      code=$(curl -s -o /dev/null -w '%{http_code}' $AUTH "${API}/security/roles/${id}" || echo 000)
-      body=$(jq -nc --arg id "$id" --arg d "$desc" --argjson p "$privs" '{id:$id,name:$id,description:$d,privileges:$p,roles:[]}')
-      if [ "$code" = "200" ]; then
-        curl -s -o /dev/null $AUTH -H 'Content-Type: application/json' -X PUT "${API}/security/roles/${id}" -d "$body" || true
-      else
-        curl -s -o /dev/null $AUTH -H 'Content-Type: application/json' -X POST "${API}/security/roles" -d "$body" || true
-      fi
+    # 5) Who may see and publish what (per organisation since 2026-12-19).
+    #
+    # Nexus Community has one flat list of repositories, so an organisation's are
+    # told apart by NAME: `<organisation>.<anything>`. An organisation's name holds
+    # no dot, so the prefix is unambiguous. Until this existed every Keycloak user —
+    # and anybody may register one — could read AND overwrite every package on the
+    # platform, the ones every build resolves included.
+    #
+    #   shared          every repository without such a prefix (maven-public,
+    #                   npm-hosted, the proxies, the platform organisation's own).
+    #                   Everybody reads them, anonymous builds too; the platform's
+    #                   developers and the platform organisation publish to them.
+    #   <org>.<…>       the organisation's. Read by its members, published to by its
+    #                   teams, deleted from by its administrators; nobody else sees
+    #                   that they exist.
+    #
+    # Every organisation gets a hosted repository per ecosystem and a GROUP in front
+    # of it that also holds the shared ones, so one URL resolves everything:
+    #   <org>.maven-hosted  <org>.maven-public     (+ maven-public)
+    #   <org>.npm-hosted    <org>.npm-public       (+ npm-hosted, npm-registry)
+    #   <org>.pypi-hosted   <org>.pypi-public      (+ pypi-hosted, pypi-proxy)
+    # The group also lists the repositories its Repository objects asked for.
+    put() {  # $1=method $2=path $3=json; prints the status, body in /tmp/put
+      printf '%s' "$3" > /tmp/put.json
+      curl -s -m 60 -o /tmp/put -w '%{http_code}' $AUTH -H 'Content-Type: application/json' \
+        -X "$1" "${API}$2" --data-binary @/tmp/put.json || echo 000
     }
-    ensure_role adhar-viewer "Keycloak platform-viewer" '["nx-repository-view-*-*-browse","nx-repository-view-*-*-read","nx-search-read","nx-healthcheck-read"]'
-    ensure_role adhar-developer "Keycloak platform-developer" '["nx-repository-view-*-*-browse","nx-repository-view-*-*-read","nx-repository-view-*-*-add","nx-repository-view-*-*-edit","nx-search-read","nx-component-upload","nx-healthcheck-read","nx-apikey-all"]'
-    if kubectl -n adhar-system get configmap keycloak-directory -o jsonpath='{.data.users\.json}' > /tmp/users.json 2>/dev/null && [ -s /tmp/users.json ]; then
-      made=0; updated=0
-      for row in $(jq -c '.[] | @base64' /tmp/users.json | tr -d '"'); do
-        u=$(echo "$row" | base64 -d)
-        id=$(echo "$u" | jq -r '.username')
-        [ -n "$id" ] && [ "$id" != "admin" ] && [ "$id" != "anonymous" ] && [ "$id" != "${SVC_USER}" ] || continue
-        role=$(echo "$u" | jq -r 'if (.groups | index("platform-admin")) then "nx-admin" elif ((.groups | index("platform-viewer")) and ((.groups | index("platform-developer")) | not)) then "adhar-viewer" else "adhar-developer" end')
-        email=$(echo "$u" | jq -r '.email | if . == "" then empty else . end'); [ -n "$email" ] || email="${id}@users.adhar.local"
-        first=$(echo "$u" | jq -r '.firstName | if . == "" then empty else . end'); [ -n "$first" ] || first="$id"
-        last=$(echo "$u" | jq -r '.lastName | if . == "" then empty else . end'); [ -n "$last" ] || last="-"
-        enc=$(jq -rn --arg v "$id" '$v|@uri')
-        if curl -s $AUTH "${API}/security/users?userId=${enc}&source=default" | jq -e --arg id "$id" '.[] | select(.userId==$id)' >/dev/null 2>&1; then
-          body=$(jq -nc --arg id "$id" --arg f "$first" --arg l "$last" --arg e "$email" --arg r "$role" '{userId:$id,firstName:$f,lastName:$l,emailAddress:$e,source:"default",status:"active",readOnly:false,roles:[$r],externalRoles:[]}')
-          curl -s -o /dev/null $AUTH -H 'Content-Type: application/json' -X PUT "${API}/security/users/${enc}" -d "$body" && updated=$((updated+1)) || true
-        else
-          pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
-          body=$(jq -nc --arg id "$id" --arg f "$first" --arg l "$last" --arg e "$email" --arg r "$role" --arg p "$pw" '{userId:$id,firstName:$f,lastName:$l,emailAddress:$e,password:$p,status:"active",roles:[$r]}')
-          code=$(curl -s -o /tmp/u -w '%{http_code}' $AUTH -H 'Content-Type: application/json' -X POST "${API}/security/users" -d "$body" || echo 000)
-          case "$code" in 2*) made=$((made+1)) ;; *) echo "WARNING: could not create Nexus user ${id} (HTTP ${code}): $(head -c 160 /tmp/u)" ;; esac
+    FAILED=0
+    expect2xx() {  # $1=what $2=status
+      case "$2" in 2*) ;; *) echo "ERROR: $1 failed (HTTP $2): $(head -c 200 /tmp/put 2>/dev/null)"; FAILED=1 ;; esac
+    }
+    list_repos() { curl -s -m 60 $AUTH "${API}/repositories" | jq -c '[.[]|{name,format,type}]' > /tmp/repos.json && jq -e 'length>0' /tmp/repos.json >/dev/null; }
+    list_repos || { echo "ERROR: Nexus did not list its repositories"; exit 1; }
+
+    # Which organisations exist. Not knowing is not "none": with an unreadable list
+    # every member would lose their organisation's packages until the next run.
+    if kubectl -n "${NS}" get organisations.platform.adhar.io -o json > /tmp/orgs.raw 2>/tmp/orgs.err; then
+      jq -c '[.items[] | {name:(.spec.parameters.name // .metadata.name),
+               ready:(.metadata.deletionTimestamp == null and ([.status.conditions[]? | select(.type=="CredentialsReady" and .status=="True")] | length) > 0)}
+             | select(.name != "adhar" and (.name | test("^[a-z]([-a-z0-9]*[a-z0-9])?$")))]' /tmp/orgs.raw > /tmp/orgs.json
+    elif grep -q "have a resource type" /tmp/orgs.err && ! jq -e 'any(.[]; .name | endswith(".maven-hosted"))' /tmp/repos.json >/dev/null; then
+      # No control plane, so no organisations. Where there have been some, discovery
+      # missing the kind once reads the same, and would close every one of their builds.
+      echo '[]' > /tmp/orgs.json
+    else
+      echo "ERROR: could not list the Organisations; nobody's access was changed: $(head -c 200 /tmp/orgs.err)"; exit 1
+    fi
+
+    # CredentialsReady is the gate for a repository as for everything else of an
+    # organisation: it is refused to a new organisation that takes a deleted one's
+    # name, which would otherwise inherit its packages.
+    for org in $(jq -r '.[] | select(.ready) | .name' /tmp/orgs.json); do
+      for f in maven npm pypi; do
+        [ "$f" = maven ] && fmt=maven2 || fmt=$f
+        case "$f" in
+          maven) shared='["maven-public"]'; extra='{"maven":{"versionPolicy":"MIXED","layoutPolicy":"PERMISSIVE"}}' ;;
+          npm)   shared='["npm-hosted","npm-registry"]'; extra='{}' ;;
+          pypi)  shared='["pypi-hosted","pypi-proxy"]'; extra='{}' ;;
+        esac
+        hosted="${org}.${f}-hosted"; group="${org}.${f}-public"
+        if ! jq -e --arg n "$hosted" 'any(.[]; .name==$n)' /tmp/repos.json >/dev/null; then
+          code=$(put POST "/repositories/${f}/hosted" "$(jq -nc --arg n "$hosted" --argjson x "$extra" --argjson strict "$([ "$f" = maven ] && echo false || echo true)" \
+            '{name:$n,online:true,storage:{blobStoreName:"default",strictContentTypeValidation:$strict,writePolicy:"ALLOW"}} + $x')")
+          expect2xx "creating ${hosted}" "$code"; echo "created ${hosted}"
+        fi
+        # The organisation's own first: a package it publishes under a name that also
+        # exists upstream is the one its builds get.
+        members=$(jq -c --arg o "${org}." --arg first "$hosted" --arg fmt "$fmt" --argjson shared "$shared" \
+          '[.[]|.name] as $all | [$first] + ([.[] | select(.type=="hosted" and .format==$fmt and (.name|startswith($o)) and .name!=$first) | .name] | sort) + [$shared[] | select(. as $s | $all | index($s))]' /tmp/repos.json)
+        want=$(jq -nc --arg n "$group" --argjson m "$members" '{name:$n,online:true,storage:{blobStoreName:"default",strictContentTypeValidation:true},group:{memberNames:$m}}')
+        # Written only when it differs: Nexus restarts a repository on every write
+        # (see upsertrepo). Compared exactly: jq's `contains` takes "acme.npm-hosted"
+        # for "npm-hosted".
+        if ! jq -e --arg n "$group" 'any(.[]; .name==$n)' /tmp/repos.json >/dev/null; then
+          expect2xx "creating ${group}" "$(put POST "/repositories/${f}/group" "$want")"; echo "created ${group}"
+        elif ! curl -s -m 30 $AUTH "${API}/repositories/${f}/group/${group}" | jq -e --argjson m "$members" '.group.memberNames == $m' >/dev/null 2>&1; then
+          expect2xx "updating ${group}" "$(put PUT "/repositories/${f}/group/${group}" "$want")"; echo "updated ${group}"
         fi
       done
-      echo "nexus accounts from keycloak-directory: ${made} created, ${updated} refreshed"
+    done
+    list_repos || { echo "ERROR: Nexus did not list its repositories"; exit 1; }
+
+    ensure_role() {  # $1=id $2=description $3=privileges $4=roles; written only when it differs
+      local body code
+      body=$(jq -nc --arg id "$1" --arg d "$2" --argjson p "$3" --argjson r "${4:-[]}" '{id:$id,name:$id,description:$d,privileges:($p|unique),roles:($r|unique)}')
+      code=$(curl -s -m 30 -o /tmp/role -w '%{http_code}' $AUTH "${API}/security/roles/$1" || echo 000)
+      if [ "$code" = "200" ]; then
+        jq -e --argjson w "$body" '(.privileges|sort)==$w.privileges and (.roles|sort)==$w.roles' /tmp/role >/dev/null 2>&1 && return 0
+        expect2xx "updating role $1" "$(put PUT "/security/roles/$1" "$body")"
+      else
+        expect2xx "creating role $1" "$(put POST "/security/roles" "$body")"
+      fi
+    }
+    # The privileges Nexus makes for every repository, for the ones `select` keeps.
+    # `private`: the name has an organisation's shape. nuget.org-proxy is Nexus's own.
+    privileges() {  # $1=jq condition on a repository $2=actions
+      jq -c --argjson a "$2" 'def private: (.name|test("^[a-z]([-a-z0-9]*[a-z0-9])?\\.")) and .name!="nuget.org-proxy"; [.[] | select('"$1"') | "nx-repository-view-\(.format)-\(.name)-\($a[])"]' /tmp/repos.json
+    }
+    ensure_role adhar-viewer "Shared packages: browse, read, search" \
+      "$(privileges 'private|not' '["browse","read"]' | jq -c '. + ["nx-search-read","nx-healthcheck-read"]')"
+    ensure_role adhar-developer "Shared packages: publish" \
+      "$(privileges '(private|not) and .type=="hosted"' '["add","edit"]' | jq -c '. + ["nx-component-upload","nx-apikey-all"]')" '["adhar-viewer"]'
+    for org in $(jq -r '.[] | select(.ready) | .name' /tmp/orgs.json); do
+      own="(.name|startswith(\"${org}.\"))"
+      ensure_role "org.${org}.reader" "Packages of ${org}: read" "$(privileges "$own" '["browse","read"]')" '["adhar-viewer"]'
+      ensure_role "org.${org}.publisher" "Packages of ${org}: publish" \
+        "$(privileges "$own and .type==\"hosted\"" '["add","edit"]' | jq -c '. + ["nx-component-upload","nx-apikey-all"]')" "[\"org.${org}.reader\"]"
+      ensure_role "org.${org}.admin" "Packages of ${org}: publish and delete" "$(privileges "$own and .type==\"hosted\"" '["delete"]')" "[\"org.${org}.publisher\"]"
+    done
+
+    # Accounts. Written only when something differs.
+    curl -s -m 60 $AUTH "${API}/security/users?source=default" > /tmp/accounts.json
+    jq -e 'type=="array" and length>0' /tmp/accounts.json >/dev/null || { echo "ERROR: Nexus did not list its users"; exit 1; }
+    set_account() {  # $1=id $2=first $3=last $4=email $5=roles(json) $6=status; an existing account
+      local body
+      body=$(jq -nc --arg id "$1" --arg f "$2" --arg l "$3" --arg e "$4" --argjson r "$5" --arg s "$6" '{userId:$id,firstName:$f,lastName:$l,emailAddress:$e,source:"default",status:$s,readOnly:false,roles:$r,externalRoles:[]}')
+      jq -e --argjson w "$body" 'any(.[]; .userId==$w.userId and .firstName==$w.firstName and .lastName==$w.lastName and .emailAddress==$w.emailAddress and .status==$w.status and (.roles|sort)==($w.roles|sort))' /tmp/accounts.json >/dev/null && return 1
+      expect2xx "updating account $1" "$(put PUT "/security/users/$(jq -rn --arg v "$1" '$v|@uri')" "$body")"
+    }
+    has_account() { jq -e --arg id "$1" 'any(.[]; .userId==$id)' /tmp/accounts.json >/dev/null; }
+
+    # Who reads without signing in: the shared repositories, never an organisation's.
+    if has_account anonymous; then
+      set_account anonymous Anonymous User anonymous@example.org '["adhar-viewer"]' active && echo "anonymous: limited to the shared repositories" || true
+    fi
+
+    # Two accounts per organisation. Nobody can register their names: a Keycloak
+    # username is an e-mail address here.
+    #   ci-<org>       reads. Its builds run the organisation's scripts, pull
+    #                  requests' included (78-app-ci-tenants.yaml).
+    #   publish-<org>  publishes, for the organisation's own pipelines: Secret
+    #                  tenant-<org>-packages, served by the store `tenant-<org>`.
+    org_account() {  # $1=org $2=account $3=role $4=secret
+      local pw
+      pw=$(secret_field "$4" password)
+      if has_account "$2"; then
+        if [ -z "$pw" ] || ! authenticates "$2" "$pw"; then
+          pw=$(new_password); set_account "$2" "$1" "$2" "$2@users.adhar.local" "[\"$3\"]" active || true
+          set_password "$2" "$pw" || { FAILED=1; return 0; }
+          echo "$2: password replaced"
+        fi
+        set_account "$2" "$1" "$2" "$2@users.adhar.local" "[\"$3\"]" active || true
+      else
+        pw=$(new_password)
+        expect2xx "creating account $2" "$(put POST /security/users "$(jq -nc --arg id "$2" --arg f "$1" --arg e "$2@users.adhar.local" --arg r "$3" --arg p "$pw" '{userId:$id,firstName:$f,lastName:$id,emailAddress:$e,password:$p,status:"active",roles:[$r]}')")"
+        rm -f /tmp/put.json; echo "$2: created"
+      fi
+      client_files "$1" "$2" "$pw"
+      kubectl create secret generic "$4" -n "${NS}" \
+        --from-literal=username="$2" --from-file=/tmp/client --from-literal=url="${NEXUS}" \
+        --from-literal=maven-public="${NEXUS}/repository/$1.maven-public/" --from-literal=maven-hosted="${NEXUS}/repository/$1.maven-hosted/" \
+        --from-literal=npm-public="${NEXUS}/repository/$1.npm-public/" --from-literal=npm-hosted="${NEXUS}/repository/$1.npm-hosted/" \
+        --from-literal=pypi-public="${NEXUS}/repository/$1.pypi-public/" --from-literal=pypi-hosted="${NEXUS}/repository/$1.pypi-hosted/" \
+        --dry-run=client -o json | jq -c --arg o "$1" '.metadata.labels={"adhar.io/organisation":$o}' | kubectl apply -f - >/dev/null \
+        || { echo "ERROR: writing Secret $4 failed"; FAILED=1; }
+      rm -rf /tmp/client
+    }
+    # What a build needs to resolve the organisation's packages, ready to use: app-ci
+    # mounts these files (60-build-pipelines.yaml, 72-app-ci-stages.yaml) and so can
+    # a pipeline of the organisation's own. Passwords here are [A-Za-z0-9], so they
+    # need no escaping in any of the three formats.
+    client_files() {  # $1=org $2=account $3=password -> /tmp/client/{password,npmrc,settings.xml,pip.conf}
+      local base="${NEXUS}/repository" host; host="${NEXUS#*://}/repository"
+      mkdir -p /tmp/client
+      printf '%s' "$3" > /tmp/client/password
+      {
+        printf '@%s:registry=%s/%s.npm-public/\n' "$1" "$base" "$1"
+        printf '//%s/%s.npm-public/:_auth=%s\n' "$host" "$1" "$(printf '%s:%s' "$2" "$3" | base64 | tr -d '\n')"
+      } > /tmp/client/npmrc
+      # The first mirror only displaces Maven 3.8's own, which blocks plain HTTP.
+      {
+        printf '<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">\n  <servers>\n'
+        printf '    <server><id>nexus-public</id><username>%s</username><password>%s</password></server>\n' "$2" "$3"
+        printf '  </servers>\n  <mirrors>\n'
+        printf '    <mirror><id>maven-default-http-blocker</id><mirrorOf>dummy</mirrorOf><url>http://0.0.0.0/</url></mirror>\n'
+        printf '    <mirror><id>nexus-public</id><mirrorOf>*</mirrorOf><url>%s/%s.maven-public/</url></mirror>\n' "$base" "$1"
+        printf '  </mirrors>\n</settings>\n'
+      } > /tmp/client/settings.xml
+      printf '[global]\nindex-url = %s://%s:%s@%s/%s.pypi-public/simple/\ntrusted-host = %s\n' \
+        "${NEXUS%%://*}" "$2" "$3" "$host" "$1" "${NEXUS#*://}" > /tmp/client/pip.conf
+    }
+    new_password() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32; }
+    # Any endpoint answers an anonymous caller, so ask one that only says who you are.
+    authenticates() {  # $1=user $2=password
+      curlrc /tmp/probe.curlrc "$1" "$2"
+      [ "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -K /tmp/probe.curlrc "${API}/repositories" || echo 000)" = "200" ]
+    }
+    for org in $(jq -r '.[] | select(.ready) | .name' /tmp/orgs.json); do
+      org_account "$org" "ci-${org}" "org.${org}.reader" "app-ci-${org}-nexus"
+      org_account "$org" "publish-${org}" "org.${org}.publisher" "tenant-${org}-packages"
+    done
+    # A deleted organisation's accounts stop working; its packages stay, like its
+    # repositories in Gitea.
+    for id in $(jq -r --slurpfile o /tmp/orgs.json '.[] | select(.status=="active" and (.userId|test("^(ci|publish)-"))) | select(.userId as $u | [$o[0][].name | "ci-"+., "publish-"+.] | index($u) | not) | .userId' /tmp/accounts.json); do
+      set_account "$id" deleted "$id" "${id}@users.adhar.local" '["adhar-viewer"]' disabled && echo "${id}: disabled, its organisation is gone" || true
+    done
+
+    # A member's own login, for their cloud environments: Secret
+    # nexus-login-<first 20 hex of sha256(lowercased email)> in this namespace, which
+    # the Coder templates mount for the workspace's owner, as they do the Gitea
+    # credential (coder/manifests/git-credentials.yaml). It opens exactly what the
+    # person's roles do, so `@<org>/…` and <org>.maven-hosted resolve in a terminal
+    # as they do in CI. Members of a tenant organisation only: everybody else needs
+    # no login to read, and an administrator's never goes into a workspace.
+    person_logins() {
+      local row u id email orgs secret pw
+      jq -r 'select((.roles|index("nx-admin")|not) and any(.roles[]; startswith("org."))) | @base64' /tmp/people.json > /tmp/members
+      : > /tmp/logins
+      while read -r row; do
+        u=$(printf '%s' "$row" | base64 -d); id=$(printf '%s' "$u" | jq -r .id)
+        email=$(printf '%s' "$u" | jq -r '.email|ascii_downcase')
+        orgs=$(printf '%s' "$u" | jq -r '[.roles[]|select(startswith("org."))|split(".")[1]]|unique|.[]')
+        secret="nexus-login-$(printf '%s' "$email" | sha256sum | cut -c1-20)"
+        echo "$secret" >> /tmp/logins
+        pw=$(secret_field "$secret" password)
+        if [ -z "$pw" ] || ! authenticates "$id" "$pw"; then
+          pw=$(new_password); set_password "$id" "$pw" || { FAILED=1; continue; }
+          echo "${id}: login issued for their cloud environments"
+        elif [ "$(secret_field "$secret" organisations)" = "$(echo $orgs)" ]; then
+          continue
+        fi
+        person_files "$id" "$pw" $orgs
+        kubectl create secret generic "$secret" -n "${NS}" --from-file=/tmp/client --from-literal=username="$id" \
+          --from-literal=organisations="$(echo $orgs)" --dry-run=client -o json \
+          | jq -c '.metadata.labels={"adhar.io/nexus-login":"true"}' | kubectl apply -f - >/dev/null || { echo "ERROR: writing Secret ${secret} failed"; FAILED=1; }
+        rm -rf /tmp/client
+      done < /tmp/members
+      kubectl -n "${NS}" get secrets -l adhar.io/nexus-login=true -o name > /tmp/have || return 0
+      while read -r secret; do
+        grep -qx "${secret#secret/}" /tmp/logins || { kubectl -n "${NS}" delete "$secret" >/dev/null && echo "${secret}: removed, its person is no member any more"; }
+      done < /tmp/have
+    }
+    # As client_files, for somebody who may belong to several organisations: every
+    # organisation's repositories beside the shared ones, instead of one group.
+    person_files() {  # $1=account $2=password $3…=organisations
+      local id="$1" pw="$2" base="${NEXUS}/repository" host auth o skip='*' first=1; shift 2
+      host="${NEXUS#*://}/repository"
+      auth=$(printf '%s:%s' "$id" "$pw" | base64 | tr -d '\n')
+      mkdir -p /tmp/client; printf '%s' "$pw" > /tmp/client/password
+      : > /tmp/client/npmrc
+      printf '# adhar-platform-managed: rewritten on every start; delete this line to keep your own edits\n[global]\ntrusted-host = %s\n' "${NEXUS#*://}" > /tmp/client/pip.conf
+      for o in "$@"; do
+        skip="${skip},!${o}"
+        printf '@%s:registry=%s/%s.npm-public/\n//%s/%s.npm-public/:_auth=%s\n' "$o" "$base" "$o" "$host" "$o" "$auth" >> /tmp/client/npmrc
+        # A username is an e-mail address, and `@` ends the login part of a URL.
+        if [ -n "$first" ]; then first=""; printf 'index-url = '; else printf 'extra-index-url = '; fi >> /tmp/client/pip.conf
+        printf '%s://%s:%s@%s/%s.pypi-public/simple/\n' "${NEXUS%%://*}" "$(jq -rn --arg v "$id" '$v|@uri')" "$pw" "$host" "$o" >> /tmp/client/pip.conf
+      done
+      {
+        printf '<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">\n  <!-- adhar-platform-managed: rewritten on every start; delete this line to keep your own edits -->\n  <servers>\n'
+        for o in "$@"; do printf '    <server><id>%s</id><username>%s</username><password>%s</password></server>\n' "$o" "$(printf '%s' "$id" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')" "$pw"; done
+        printf '  </servers>\n  <mirrors>\n'
+        printf '    <mirror><id>maven-default-http-blocker</id><mirrorOf>dummy</mirrorOf><url>http://0.0.0.0/</url></mirror>\n'
+        printf '    <mirror><id>nexus-public</id><mirrorOf>%s</mirrorOf><url>%s/maven-public/</url></mirror>\n' "$skip" "$base"
+        printf '  </mirrors>\n  <profiles><profile><id>adhar-organisations</id><repositories>\n'
+        for o in "$@"; do printf '    <repository><id>%s</id><url>%s/%s.maven-hosted/</url><snapshots><enabled>true</enabled></snapshots></repository>\n' "$o" "$base" "$o"; done
+        printf '  </repositories></profile></profiles>\n  <activeProfiles><activeProfile>adhar-organisations</activeProfile></activeProfiles>\n</settings>\n'
+      } > /tmp/client/settings.xml
+    }
+
+    # One account per Keycloak user, so the proxy's identity header (step 3b)
+    # resolves to SOMEONE: Rut Auth authenticates the header, but only for a user
+    # Nexus already has; a Keycloak user without one got Nexus's own sign-in form
+    # after logging in to Keycloak (2026-10-18). The password is random and told to
+    # nobody. Roles follow the Keycloak groups on every run:
+    #   platform-admin                                       nx-admin
+    #   platform-developer / -engineer, members of `adhar`   adhar-developer
+    #   everybody else                                       adhar-viewer
+    #   org-<org> / ws-team-<org>.* / org-<org>-admin        + org.<org>.reader /
+    #                                                          publisher / admin
+    if kubectl -n "${NS}" get configmap keycloak-directory -o jsonpath='{.data.users\.json}' > /tmp/users.json 2>/dev/null && [ -s /tmp/users.json ]; then
+      jq -c --slurpfile o /tmp/orgs.json '
+        [$o[0][] | select(.ready) | .name] as $orgs
+        | .[] | [(.groups // [])[] | ltrimstr("/")] as $g
+        | select((.username // "") != "" and (.username | test("^(admin|anonymous|adhar-automation|ci-[^@]*|publish-[^@]*)$") | not))
+        | {id:.username, first:(if (.firstName//"")=="" then .username else .firstName end), last:(if (.lastName//"")=="" then "-" else .lastName end),
+           email:(if (.email//"")=="" then .username+"@users.adhar.local" else .email end),
+           roles:(if ($g|index("platform-admin")) then ["nx-admin"] else
+             [(if ($g|index("platform-developer")) or ($g|index("platform-engineer")) or
+                  ((($g|index("org-adhar")) or ($g|index("org-adhar-admin")) or any($g[]; startswith("ws-team-adhar."))) and ($g|index("platform-viewer")|not))
+               then "adhar-developer" else "adhar-viewer" end)]
+             + [$orgs[] as $n | if ($g|index("org-"+$n+"-admin")) then "org.\($n).admin"
+                  elif any($g[]; startswith("ws-team-\($n).")) then "org.\($n).publisher"
+                  elif ($g|index("org-"+$n)) then "org.\($n).reader" else empty end] end)}
+        ' /tmp/users.json > /tmp/people.json
+      jq -r @base64 /tmp/people.json > /tmp/people
+      made=0; updated=0
+      while read -r row; do
+        u=$(printf '%s' "$row" | base64 -d)
+        id=$(printf '%s' "$u" | jq -r .id); first=$(printf '%s' "$u" | jq -r .first); last=$(printf '%s' "$u" | jq -r .last)
+        email=$(printf '%s' "$u" | jq -r .email); roles=$(printf '%s' "$u" | jq -c .roles)
+        if has_account "$id"; then
+          set_account "$id" "$first" "$last" "$email" "$roles" active && updated=$((updated+1)) || true
+        else
+          code=$(put POST /security/users "$(printf '%s' "$u" | jq -c --arg p "$(new_password)" '{userId:.id,firstName:.first,lastName:.last,emailAddress:.email,password:$p,status:"active",roles:.roles}')")
+          rm -f /tmp/put.json
+          case "$code" in 2*) made=$((made+1)) ;; *) echo "WARNING: could not create Nexus user ${id} (HTTP ${code}): $(head -c 160 /tmp/put)" ;; esac
+        fi
+      done < /tmp/people
+      echo "nexus accounts from keycloak-directory: ${made} created, ${updated} changed"
+      person_logins
+      # Somebody who left Keycloak cannot pass the proxy any more, but an API key they
+      # made here would still work. Only accounts holding the roles above are ours to
+      # close, and only on a directory that is plausibly whole: one naming an admin.
+      if jq -e 'any(.[]; [(.groups//[])[]|ltrimstr("/")] | index("platform-admin"))' /tmp/users.json >/dev/null; then
+        for row in $(jq -r --slurpfile p /tmp/users.json '[$p[0][].username] as $here | .[] | select(.status=="active" and (.userId|test("^(admin|anonymous|adhar-automation|ci-[^@]*|publish-[^@]*)$")|not)) | select(.userId as $u | $here|index($u)|not) | select(any(.roles[]; test("^(adhar-(viewer|developer)|org\\..*)$"))) | @base64' /tmp/accounts.json); do
+          u=$(printf '%s' "$row" | base64 -d); id=$(printf '%s' "$u" | jq -r .userId)
+          set_account "$id" "$(printf '%s' "$u" | jq -r .firstName)" "$(printf '%s' "$u" | jq -r .lastName)" "$(printf '%s' "$u" | jq -r .emailAddress)" '["adhar-viewer"]' disabled \
+            && echo "${id}: disabled, no longer in Keycloak" || true
+        done
+      fi
     else
       echo "keycloak-directory not published yet; Keycloak users will be provisioned on the next run"
     fi
+    [ "${FAILED}" = 0 ] || { echo "nexus bootstrap finished with errors (above)"; exit 1; }
     echo "nexus bootstrap complete"
 ---
 apiVersion: batch/v1

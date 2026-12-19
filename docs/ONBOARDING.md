@@ -87,8 +87,48 @@ is read as unset, so it needs no edit; manifests already in its repositories do:
 deploy --template` and the Console write that name for new applications. The repository's own scripts
 run without the platform's credentials: see
 `application/adhar-supply-chain/manifests/78-app-ci-tenants.yaml` for what they can
-reach. Where Nexus refuses anonymous reads, create Secret `app-ci-tenant-nexus`
-(`username`, `password`) in adhar-system with a read-only Nexus account.
+reach. They resolve packages with the organisation's own read-only Nexus account
+(below), which a pull request's scripts may see.
+
+**Pull-request previews.** A pull request in one of the organisation's repositories
+that carries the label `preview` and a `preview/` overlay is built at its head commit
+and served at `https://<org>--<repo>-pr-<n>.<domain>` until it is closed. It runs in
+namespace `preview-<org>--<repo>-<n>`, which the platform creates (quota, network
+policy, pull Secret, the organisation's own secret store; the organisation's
+administrators manage it, its members look), under the Argo CD project
+`<org>.previews`. The Organisation composes this only where the
+`adhar-preview-environments` package runs, which is not the local profile. The
+templates ship the overlay, except agent services, functions and batch jobs.
+
+**Packages (Nexus).** Each organisation has private repositories beside the shared ones:
+
+| Repository | For |
+|---|---|
+| `<org>.maven-hosted`, `<org>.npm-hosted`, `<org>.pypi-hosted` | what the organisation publishes |
+| `<org>.maven-public`, `<org>.npm-public`, `<org>.pypi-public` | one address for all of it: its own first, then the platform's, then the public registries |
+
+| Who | May |
+|---|---|
+| `org-<org>` | read |
+| `ws-team-<org>.<team>` | read and publish |
+| `org-<org>-admin` | read, publish and delete |
+| everybody else, and other organisations | nothing (the shared repositories stay readable) |
+
+Builds resolve from `<org>.*-public` with no configuration in the repository. To publish
+from the organisation's namespaces, read `tenant-<org>-packages` through its store
+`tenant-<org>`; a Repository with package formats puts it in Secret
+`<name>-repository-packages`. `nexus-reconcile` applies all this within ten minutes.
+
+**Cloud environments (Coder).** Members of an organisation have a Coder account, made
+when they first open an environment in the Console and otherwise within five minutes
+(`coder-access`). Signing in to Coder alone makes none: anybody may register, and an
+environment is a shell inside the cluster. Somebody who is in no organisation and no
+platform group any more is suspended and their environments stopped; the files are kept,
+and everything works again when they are back. An environment reaches Git, Nexus, Harbor,
+Keycloak, the shared services that ask for the organisation's own credentials, the
+internet, the Kubernetes API with the person's own rights, and its owner's organisations'
+namespaces except production. It reaches no other environment and no other organisation;
+the platform's other services answer 403 even at their public address.
 
 **Readiness the Console waits on:** the composite's `Ready`, plus
 `CredentialsReady` — `Provisioning`, `Retrying` (with the failure count: read the
@@ -100,7 +140,11 @@ keycloak package's `gitea-team-map` job pre-creates each person's Gitea account
 (linked to their Keycloak identity, so the first sign-in needs no password) and
 keeps the mapped teams on their groups (`gitea-team-map.yaml`):
 `org-<org>-admin` → Owners, `org-<org>` → `members`, `ws-team-<org>.<team>` → the
-team `<team>`. Each Repository grants its owning team (and the delivery bot)
+team `<team>`. `platform-admin` → Owners of every organisation, as in the
+Console: a tenant sees the platform admins among its Gitea owners. (They are
+Gitea site admins, so this gives them no new access. Without it, an organisation
+declared with `kubectl` or GitOps, which has nobody in its groups yet, is a
+private Gitea organisation in nobody's dashboard.) Each Repository grants its owning team (and the delivery bot)
 exactly that repository. `owners`, `members` and `delivery` are reserved team
 names.
 
@@ -108,24 +152,30 @@ Observability is per organisation too: one Mimir / Loki / Tempo tenant and one
 Grafana org each ([design 0030](design/0030-observability-tenancy.md); built, not
 yet live-verified).
 
-What an organisation does NOT get yet: pull-request previews and translation sync
-in CI, a test sandbox of its own (all organisations' Testcontainers share
-`adhar-ci-sandbox`, so tests must use throwaway data), enforced signatures on its
-images (they are signed, and `verify-tenant-images` reports), a Plane workspace of its own (Plane members
-are pre-created for the platform organisation only), Coder access beyond platform
-groups, Nexus permissions, an aggregate quota across its projects.
+So is planning: each organisation has the Plane workspace `<org>`, with its
+admins as admins and its people as members, and only they (and the platform
+admins) are in it. `plane-project-access` creates it within five minutes of the
+Organisation becoming ready.
+
+What an organisation does NOT get yet: translation sync in CI, a test sandbox of its
+own (all organisations' Testcontainers share `adhar-ci-sandbox`, so tests must use
+throwaway data), enforced signatures on its images (they are signed, and
+`verify-tenant-images` reports), an aggregate quota across its projects.
 
 ### Reusing an organisation name
 
 Deleting an Organisation removes its namespace, store and RBAC, but not what the
 setup Job made through APIs: the Gitea organisation and repositories, the Harbor
 project and images, the RustFS user and buckets, the RabbitMQ vhost, and Secret
-`tenant-<org>-delivery`. A NEW Organisation with the same name refuses to adopt
+`tenant-<org>-delivery`; nor its Plane workspace, nor its Nexus repositories (its two
+Nexus accounts are disabled and its former members lose their rights). A NEW Organisation with the same name refuses to adopt
 them (its setup Job stops with `CredentialsReady=False`), because they hold the
 previous tenant's code and data. To free the name, a platform admin removes them
 — Gitea org `<org>`, Harbor project `<org>` and robots `kargo-<org>` and
 `ci-<org>`, RustFS user and policy `org-<org>` (and buckets `<org>.*`), RabbitMQ
-vhost and user, then Secrets `app-ci-<org>-registry` and `tenant-<org>-delivery`
+vhost and user, Plane workspace `<org>`, Nexus repositories `<org>.*`, roles `org.<org>.*`
+and accounts `ci-<org>` and `publish-<org>`, then Secrets `app-ci-<org>-registry`,
+`app-ci-<org>-nexus`, `tenant-<org>-packages` and `tenant-<org>-delivery`
 — and deletes the stuck Job so it runs again.
 
 A name can also be held by a Gitea **account**: users and organisations share

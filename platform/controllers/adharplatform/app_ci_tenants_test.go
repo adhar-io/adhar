@@ -205,8 +205,8 @@ func TestATenantsCodeRunsWithoutThePlatformsCredentials(t *testing.T) {
 		p := raw.(map[string]any)
 		params[fmt.Sprint(p["name"])] = fmt.Sprint(p["value"])
 	}
-	if params["registry-secret"] != "app-ci-$(tt.params.organisation)-registry" || params["nexus-account-secret"] != "app-ci-tenant-nexus" {
-		t.Errorf("a tenant build mounts %q and %q", params["registry-secret"], params["nexus-account-secret"])
+	if params["registry-secret"] != "app-ci-$(tt.params.organisation)-registry" || params["nexus-account-secret"] != "app-ci-$(tt.params.organisation)-nexus" || params["nexus-client-secret"] != "app-ci-$(tt.params.organisation)-nexus" {
+		t.Errorf("a tenant build mounts %q, %q and %q", params["registry-secret"], params["nexus-account-secret"], params["nexus-client-secret"])
 	}
 	if params["organisation"] != "$(tt.params.organisation)" || params["image-project"] != "$(tt.params.organisation)" {
 		t.Errorf("organisation %q, image-project %q; both are the organisation", params["organisation"], params["image-project"])
@@ -600,12 +600,17 @@ func TestAppCICatchupRefiresATenantsLostPush(t *testing.T) {
 		t.Errorf("acme's run of orders must not hide adhar's lost push:\n%s", r.out)
 	}
 
-	// Tenants have no preview builds.
+	// Its pull requests are built only when it has a pull-request Trigger.
 	w = world()
 	pr := built("web", previewPR(3, "feature/x", 20*time.Minute))
 	pr.org = "acme"
 	w.repos = []catchupRepo{pr}
 	wantFired(t, newCatchupEnv(t, w).run(0))
+	w.previewing = []string{"acme"}
+	if r := newCatchupEnv(t, w).run(0); len(r.posts) != 1 || r.posts[0].sha(t) != pr.prs[0].sha ||
+		sgDig(r.posts[0].payload(t), "repository", "owner", "login") != "acme" {
+		t.Errorf("acme's lost preview build was not re-fired:\n%s", r.out)
+	}
 
 	// Which organisations build is never guessed.
 	if r := newCatchupEnv(t, world()).run(0, "STUB_FAIL=get triggers"); r.ok || len(r.posts) != 0 {

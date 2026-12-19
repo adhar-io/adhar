@@ -183,6 +183,8 @@ type catchupWorld struct {
 	runs  []obj
 	// The organisations with a tenant app-ci Trigger on the cluster.
 	tenants []string
+	// Those of them whose pull requests it builds too.
+	previewing []string
 }
 
 func appHook() catchupHook {
@@ -538,6 +540,10 @@ func (e *catchupEnv) run(later time.Duration, env ...string) catchupRun {
 		triggers = append(triggers, obj{"metadata": obj{"name": "app-push-" + o,
 			"labels": obj{"adhar.io/app-ci": "tenant", "adhar.io/organisation": o}}})
 	}
+	for _, o := range e.world.previewing {
+		triggers = append(triggers, obj{"metadata": obj{"name": "app-pr-" + o,
+			"labels": obj{"adhar.io/app-ci": "tenant", "adhar.io/app-ci-previews": "true", "adhar.io/organisation": o}}})
+	}
 	b, _ = json.Marshal(obj{"kind": "List", "items": triggers})
 	if err := os.WriteFile(filepath.Join(e.dir, "triggers.json"), b, 0o644); err != nil {
 		t.Fatal(err)
@@ -577,6 +583,9 @@ func (e *catchupEnv) run(later time.Duration, env ...string) catchupRun {
 		accepted := celAccepts(t, f, p.payload(t))
 		for _, o := range e.world.tenants {
 			accepted = accepted || ev == "push" && celAccepts(t, tenantPushFilter(t, o), p.payload(t))
+		}
+		for _, o := range e.world.previewing {
+			accepted = accepted || ev == "pull_request" && celAccepts(t, tenantPRFilter(t, o), p.payload(t))
 		}
 		if !accepted {
 			t.Errorf("the listener's %s filter REFUSES this re-fire:\n%s", ev, p.Body)
@@ -1051,9 +1060,15 @@ func TestAppCICatchupMirrorsTheListenerFilters(t *testing.T) {
 		{"PR name with ..", set(pr, "repository.name", "a..b"), false, false},
 		{"PR from another organisation", set(pr, "repository.owner.login", "acme"), false, false},
 		{"PR on a platform repository", set(pr, "repository.name", "packages"), false, false},
+		{"PR of an organisation with previews", set(pr, "repository.owner.login", "globex"), false, true},
+		{"its closed PR", set(set(pr, "repository.owner.login", "globex"), "action", "closed"), false, false},
+		{"its PR without the label", set(set(pr, "repository.owner.login", "globex"), "pull_request.labels", []any{}), false, false},
+		{"its PR with a hostile ref", set(set(pr, "repository.owner.login", "globex"), "pull_request.head.ref", "a/../b"), false, false},
+		{"its push, which the platform's filter does not take", set(push, "repository.owner.login", "globex"), false, false},
 	}
 	pushFilter := listenerFilter(t, appCIManifest, "app-ci", "app-push")
 	prFilter := listenerFilter(t, appCIManifest, "app-ci", "pr-preview-build")
+	globexPR := tenantPRFilter(t, "globex")
 	// Every repository the listener excludes, by name, for both events: the
 	// copy must exclude exactly the same ones.
 	excluded := regexp.MustCompile(`body\.repository\.name in \[([^\]]*)\]`).FindStringSubmatch(pushFilter)
@@ -1088,7 +1103,7 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 for line in sys.stdin:
     b = json.loads(line)
-    print(json.dumps([m.push_accepted(b), m.pr_accepted(b)]))
+    print(json.dumps([m.push_accepted(b), m.pr_accepted(b, frozenset({"globex"}))]))
 `
 	cmd := exec.Command(relPython(t), "-I", "-S", "-c", driver, script)
 	cmd.Env = []string{"GITEA_API=http://x", "LISTENER_URL=http://y", "GITEA_USER=u", "GITEA_PASSWORD=p"}
@@ -1106,7 +1121,8 @@ for line in sys.stdin:
 		if err := json.Unmarshal([]byte(lines[i]), &py); err != nil {
 			t.Fatal(err)
 		}
-		celPush, celPR := celAccepts(t, pushFilter, cs.body), celAccepts(t, prFilter, cs.body)
+		celPush := celAccepts(t, pushFilter, cs.body)
+		celPR := celAccepts(t, prFilter, cs.body) || celAccepts(t, globexPR, cs.body)
 		if celPush != cs.wantPush || celPR != cs.wantPR {
 			t.Errorf("%s: the listener's filters say push=%v pr=%v, want push=%v pr=%v", cs.name, celPush, celPR, cs.wantPush, cs.wantPR)
 		}

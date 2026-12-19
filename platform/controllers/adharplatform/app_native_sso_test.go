@@ -59,6 +59,9 @@ func containerEnv(t *testing.T, manifest, kind, container string) (map[string]st
 			continue
 		}
 		spec, _ := doc["spec"].(map[string]any)
+		if jobTemplate, ok := spec["jobTemplate"].(map[string]any); ok { // a CronJob
+			spec, _ = jobTemplate["spec"].(map[string]any)
+		}
 		tmpl, _ := spec["template"].(map[string]any)
 		pod, _ := tmpl["spec"].(map[string]any)
 		containers, _ := pod["containers"].([]any)
@@ -121,10 +124,13 @@ func TestPlaneInstanceSetupEnablesTheForksKeycloakLogin(t *testing.T) {
 		`cfg("KEYCLOAK_CLIENT_SECRET", client_secret, "KEYCLOAK", encrypted=True)`,
 		`cfg("IS_KEYCLOAK_ENABLED", "1", "KEYCLOAK")`,
 		`cfg("ENABLE_KEYCLOAK_SYNC", "1", "KEYCLOAK")`,
-		// Membership follows the realm: the fork lands every Keycloak user in
-		// the platform workspace with a role from the `groups` claim, so SSO
-		// never ends on "create your workspace".
-		`cfg("KEYCLOAK_AUTO_JOIN_WORKSPACE", os.environ["WORKSPACE_SLUG"], "KEYCLOAK")`,
+		// Auto-join puts EVERY Keycloak user in one workspace, so a tenant's
+		// people landed in the platform's. plane-project-access gives each
+		// person their own organisations' workspaces instead.
+		`cfg("KEYCLOAK_AUTO_JOIN_WORKSPACE", "", "KEYCLOAK")`,
+		// Nobody but the platform makes workspaces: a person could take the
+		// slug of an organisation that does not exist yet.
+		`cfg("DISABLE_WORKSPACE_CREATION", "1", "WORKSPACE_MANAGEMENT")`,
 		`cfg("KEYCLOAK_ADMIN_GROUPS", "platform-admin", "KEYCLOAK")`,
 		// The payload the sign-in page AND the Job's own verification read is
 		// cached for two hours; cfg() bypasses the admin endpoints that
@@ -1044,8 +1050,8 @@ func TestPlaneSetupReachesKeycloakInCluster(t *testing.T) {
 	}
 }
 
-// Nexus OSS trusts the SSO proxy's X-Forwarded-User only for a user it already
-// has. Keycloak publishes its user directory and Nexus provisions an account per
+// Nexus OSS trusts the SSO proxy's identity header only for a user it already has
+// (who gets which role: nexus_organisations_test.go). Keycloak publishes its user directory and Nexus provisions an account per
 // entry, or every Keycloak user gets Nexus's own login form after signing in.
 func TestNexusProvisionsAnAccountForEveryKeycloakUser(t *testing.T) {
 	kc := readStackFile(t, "security/keycloak/manifests/keycloak-config.yaml")
@@ -1061,14 +1067,9 @@ func TestNexusProvisionsAnAccountForEveryKeycloakUser(t *testing.T) {
 	for _, want := range []string{
 		"get configmap keycloak-directory",
 		`resourceNames: [keycloak-directory]`,
-		`-X POST "${API}/security/users"`,
-		`"nx-admin" elif`,
+		`put POST /security/users`,
 		"ensure_role adhar-developer",
 		`"rutauth-realm","NexusAuthenticatingRealm","NpmToken"`,
-		// oauth2-proxy's X-Forwarded-User is the Keycloak UUID; the accounts are
-		// named by preferred username.
-		`RUT_HEADER="X-Forwarded-Preferred-Username"`,
-		`"properties":{"httpHeader":"X-Forwarded-Preferred-Username"}`,
 	} {
 		if !strings.Contains(nx, want) {
 			t.Errorf("nexus config job lacks %q", want)

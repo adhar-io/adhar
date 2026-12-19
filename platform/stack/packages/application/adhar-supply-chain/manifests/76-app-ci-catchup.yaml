@@ -45,8 +45,9 @@
 #
 # WHICH REPOSITORIES: the ones Gitea itself delivers to app-ci and the listener
 # accepts — those of the platform organisation, and of each tenant organisation
-# the listener holds a Trigger for (78-app-ci-tenants.yaml; pushes only), while
-# the organisation holds an active org hook to el-app-ci (register-app-ci-webhook
+# the listener holds a Trigger for (78-app-ci-tenants.yaml; its pull requests only
+# when it has a pull-request Trigger, i.e. the platform runs previews), while the
+# organisation holds an active org hook to el-app-ci (register-app-ci-webhook
 # adds the platform's, a Repository's setup Job a tenant's), for the events and
 # branches that hook delivers. The Triggers are read from the cluster on every
 # run, so this job knows an organisation exactly when the listener does.
@@ -92,7 +93,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: app-ci-catchup-1a141551
+  name: app-ci-catchup-7f3b3400
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: app-ci-catchup
@@ -142,8 +143,9 @@ data:
     # writeback). TestAppCICatchupMirrorsTheListenerFilters evaluates the CEL and
     # these predicates on the same payloads and requires the same answer. A tenant
     # organisation is one the listener holds a Trigger for (tenant_organisations);
-    # its Trigger carries the push filter with its own name as the owner and no
-    # excluded repositories, which are the platform's.
+    # its Triggers carry these filters with its own name as the owner and no
+    # excluded repositories, which are the platform's. Only an organisation with a
+    # pull-request Trigger has its previews built (preview_organisations).
     BRANCH = "main"
     OWNER = "adhar"
     SHA_PATTERN = r"^([0-9a-f]{40}|[0-9a-f]{64})$"
@@ -179,14 +181,14 @@ data:
             return False
 
 
-    def pr_accepted(body):
-        """pr-preview-build's filter."""
+    def pr_accepted(body, tenants=frozenset()):
+        """pr-preview-build's filter and, for tenants, their own Triggers'."""
         try:
             pr = body["pull_request"]
             head = pr["head"]
             return bool(body["action"] in PR_ACTIONS and _shaped(SHA_PATTERN, head["sha"])
                         and _shaped(REF_PATTERN, head["ref"]) and ".." not in head["ref"]
-                        and _repo_ok(body["repository"])
+                        and _repo_ok(body["repository"], tenants)
                         and any(l["name"] == PREVIEW_LABEL for l in pr["labels"]))
         except (KeyError, TypeError):
             return False
@@ -319,15 +321,20 @@ data:
 
 
     def tenant_organisations():
-        """The organisations the listener builds besides the platform's: those with
-        a Trigger carrying the label el-app-ci selects. Unreadable means unknown, and
-        nothing is fired on a guess."""
+        """The organisations the listener builds besides the platform's, and those of
+        them whose preview pull requests it builds: read from the Triggers carrying
+        the label el-app-ci selects. Unreadable means unknown, and nothing is fired
+        on a guess."""
         p = kubectl("get", "triggers.triggers.tekton.dev", "-l", "adhar.io/app-ci=tenant", "-o", "json")
         if p.returncode != 0:
             raise RuntimeError("listing the tenant app-ci Triggers failed: " + p.stderr.strip())
-        orgs = {((t.get("metadata") or {}).get("labels") or {}).get("adhar.io/organisation")
-                for t in json.loads(p.stdout).get("items", [])}
-        return frozenset(o for o in orgs if o and o != OWNER)
+        pushes, previews = set(), set()
+        for t in json.loads(p.stdout).get("items", []):
+            labels = (t.get("metadata") or {}).get("labels") or {}
+            org = labels.get("adhar.io/organisation")
+            if org and org != OWNER:
+                (previews if labels.get("adhar.io/app-ci-previews") == "true" else pushes).add(org)
+        return frozenset(pushes), frozenset(previews)
 
 
     class Ledger:
@@ -362,12 +369,12 @@ data:
             self.saved = json.dumps(self.entries, sort_keys=True)
 
 
-    def candidates(tenants):
+    def candidates(tenants, previewing):
         """Every build Gitea should have started, newest event inside the window."""
         out = []
         for org in pages("/admin/orgs"):
             oname = org["username"]
-            if oname != OWNER and oname not in tenants:
+            if oname != OWNER and oname not in tenants and oname not in previewing:
                 continue  # the listener has no trigger for any other owner
             hook = delivering_hook(pages("/orgs/%s/hooks" % q(oname)))
             if not hook:
@@ -381,8 +388,8 @@ data:
                 updated = parse_time(repo["updated_at"])
                 if "push" in events and branch_matches(branch_filter, BRANCH):
                     out += push_candidate(oname, base, updated, tenants)
-                if oname == OWNER and "pull_request" in events and repo.get("open_pr_counter", 0) > 0:
-                    out += pr_candidates(oname, base, branch_filter)
+                if (oname == OWNER or oname in previewing) and "pull_request" in events and repo.get("open_pr_counter", 0) > 0:
+                    out += pr_candidates(oname, base, branch_filter, previewing)
         out.sort(key=lambda c: (c["at"], c["key"]))
         return out
 
@@ -413,7 +420,7 @@ data:
                  "repo": base["name"], "sha": commit["id"], "org": oname, "payload": payload}]
 
 
-    def pr_candidates(oname, base, branch_filter):
+    def pr_candidates(oname, base, branch_filter, previewing):
         out = []
         # Newest update first; a PR not updated inside the window ends the walk.
         for pr in pages("/repos/%s/%s/pulls" % (q(oname), q(base["name"])),
@@ -432,7 +439,7 @@ data:
             payload = {"action": PR_ACTION, "repository": base,
                        "pull_request": {"head": {"sha": head.get("sha"), "ref": head.get("ref")},
                                         "labels": [{"name": l.get("name")} for l in pr.get("labels") or []]}}
-            if not pr_accepted(payload):
+            if not pr_accepted(payload, previewing):
                 continue
             out.append({"kind": "pull_request", "key": "%s/%s#%d@%s" % (oname, base["name"], pr["number"], head["sha"]),
                         "at": at, "repo": base["name"], "sha": head["sha"], "org": oname, "payload": payload})
@@ -482,7 +489,7 @@ data:
         # Nothing is fired unless the runs could be read: firing blind is how a
         # failure would be rebuilt in a loop.
         runs = recorded_runs()
-        found = candidates(tenant_organisations())
+        found = candidates(*tenant_organisations())
 
         fired, deferred, failed = 0, 0, False
         for c in found:
@@ -629,7 +636,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           volumes:
             - name: script
-              configMap: {name: app-ci-catchup-1a141551}
+              configMap: {name: app-ci-catchup-7f3b3400}
             - name: tmp
               emptyDir: {}
           containers:

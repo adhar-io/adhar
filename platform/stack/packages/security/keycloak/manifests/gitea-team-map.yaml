@@ -14,6 +14,16 @@
 #     the member group `org-<org>` -> its team `members`, which the Organisation
 #     creates holding NO repositories: a member is in the Gitea organisation
 #     (sees it and its people) without reaching any team's code;
+#   * `platform-admin` -> Owners of EVERY such organisation (2026-12-19), as in
+#     the console, where a platform admin administers them all. They are Gitea
+#     site admins (`--admin-group`), so this grants no access they lacked; it
+#     makes them members, without which a private organisation is in nobody's
+#     Gitea dashboard. An Organisation declared on the cluster has nobody in its
+#     Keycloak groups, and read as "never created in Gitea". Two groups now name
+#     one Owners team; that is safe at sign-in, because Gitea does not remove a
+#     person from a team another of their groups grants
+#     (resolveMappedMemberships, checked in v28.4.0), and sync_teams below
+#     compares with the union of the groups;
 #   * each Team: `ws-team-<org>.<team>` -> Gitea team `<team>` of `<org>`, the
 #     team the Team composition creates and each Repository grants its repo to.
 # Membership of an organisation is not access to every team's code: teams are
@@ -89,7 +99,8 @@ data:
         | ([$o[0].items[]? | select(.spec.parameters.createGiteaOrganisation != false)
             | (.spec.parameters.name // .metadata.name)] + ["adhar"]) as $giteaOrgs
         | reduce $orgs[] as $org ($base;
-            .["org-\($org)-admin"] = {($org): ["Owners"]}
+            .["platform-admin"][$org] = ["Owners"]
+            | .["org-\($org)-admin"] = {($org): ["Owners"]}
             | .["org-\($org)"] = {($org): ["members"]})
         | reduce ($t[0].items[]?
                   | {org: (.spec.parameters.organisation // "adhar"), team: (.spec.parameters.name // .metadata.name)}

@@ -248,7 +248,7 @@ spec:
             {{- if ne $name $org }}{{ $claims = append $claims (dict "key" "namespace-home" "name" $name "what" "home namespace") }}{{ end -}}
             {{- range $resolved }}{{ $claims = append $claims (dict "key" (printf "namespace-env-%s" .name) "name" .namespace "what" (printf "%s environment namespace" .name)) }}{{ end -}}
             {{- range $c := $claims -}}
-            {{-   if or (has $c.name $reservedNS) (hasPrefix "kube-" $c.name) -}}
+            {{-   if or (has $c.name $reservedNS) (hasPrefix "kube-" $c.name) (regexMatch "^preview-.*--" $c.name) -}}
             {{-     fail (printf "project %q cannot use %q as its %s: it is a reserved system namespace, and a project composes and OWNS its namespaces" $name $c.name $c.what) -}}
             {{-   end -}}
             {{-   range (default (list) (getExtraResources $ $c.key)) -}}

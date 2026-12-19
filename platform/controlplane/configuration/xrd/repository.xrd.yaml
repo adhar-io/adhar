@@ -151,9 +151,13 @@ spec:
                           default: [npm]
                           description: >-
                             Which hosted repositories to create, named
-                            `<repository>-<format>`. The platform's shared
-                            maven-hosted/npm-hosted/pypi-hosted repositories
-                            already exist; these are for a team that wants its own.
+                            `<organisation>.<repository>-<format>` and visible to that
+                            organisation only (the platform's own:
+                            `<repository>-<format>`, shared). Every organisation already
+                            has <organisation>.maven-hosted, .npm-hosted and .pypi-hosted;
+                            these are for a repository that wants its own. The
+                            credentials to publish are in Secret
+                            `<name>-repository-packages`.
                           items:
                             type: string
                             enum: [npm, maven2, pypi, raw, docker, nuget, helm]

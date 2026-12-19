@@ -96,22 +96,45 @@ the `plane-app` client that the keycloak package exports into
 `keycloak-clients`, proves the realm answers discovery on the backchannel, and
 writes `KEYCLOAK_ISSUER_URL` / `KEYCLOAK_INTERNAL_ISSUER_URL` /
 `KEYCLOAK_CLIENT_ID` / `KEYCLOAK_CLIENT_SECRET` (Fernet-encrypted) /
-`IS_KEYCLOAK_ENABLED` / `ENABLE_KEYCLOAK_SYNC`, plus
-`KEYCLOAK_AUTO_JOIN_WORKSPACE` (the `adhar` workspace) with
-`KEYCLOAK_ADMIN_GROUPS=platform-admin` and `KEYCLOAK_GUEST_GROUPS=platform-viewer`,
-so every Keycloak user is a workspace member the moment they first sign in,
-with a role that follows the realm's groups (everyone else is a Member). Only
-then does it turn the password form off.
+`IS_KEYCLOAK_ENABLED` / `ENABLE_KEYCLOAK_SYNC`. Only then does it turn the
+password form off. It also keeps two fork features off:
+`KEYCLOAK_AUTO_JOIN_WORKSPACE` is empty, because it puts every Keycloak user in
+one workspace whatever organisation they belong to, and
+`DISABLE_WORKSPACE_CREATION` is on, because workspaces follow organisations.
 
-Nobody has to sign in first, either: every five minutes `plane-project-access`
-reads `ConfigMap/keycloak-directory` and makes each person of the platform
-organisation (platform-* / admin / super-admin, `org-adhar`, `org-adhar-admin`,
-`ws-team-adhar.*`) a Plane account and workspace member — pre-created by email
-with no usable password, so their first "Continue with Keycloak" lands in it —
-at the role the same admin/guest groups give, capping project roles when a role
-drops, and removing Keycloak-created accounts that left the realm. Tenant
-users, the break-glass account and accounts deactivated in Plane are left alone
-(`plane_keycloak_members_test.go`). The Gitea-federation detour that stood in for this while
+### One workspace per organisation
+
+The console opens the Plane workspace named after the organisation somebody is
+working in. Every five minutes `plane-project-access`:
+
+1. creates the workspace `<slug>` of each Organisation whose `CredentialsReady`
+   is True (that condition is what refuses a slug a deleted organisation used),
+2. reads `ConfigMap/keycloak-directory` and gives each workspace its people:
+
+   | Workspace | Admin | Member | Guest |
+   |---|---|---|---|
+   | `adhar` | `platform-admin` | `platform-*` / `admin` / `super-admin`, `org-adhar`, `org-adhar-admin`, `ws-team-adhar.*` | `platform-viewer` |
+   | any other | `platform-admin`, `org-<slug>-admin` | `org-<slug>`, `ws-team-<slug>.*` | |
+
+3. makes each workspace's admins, and the console's key, members of every
+   project in it.
+
+People get a Plane account before they first sign in — pre-created by email with
+no usable password, so their first "Continue with Keycloak" lands in it. Anyone
+no longer in an organisation leaves its workspace; a lowered role caps their
+project roles. The break-glass account and accounts deactivated in Plane are
+left alone. Someone added to an organisation gets in within about ten minutes
+(the directory and this job each run every five); until then Plane shows them no
+workspace. Deleting an Organisation does not delete its workspace.
+
+A missing workspace and a rejected API key are both 403 in Plane. The body tells
+them apart: `You do not have permission to perform this action.` against `Given
+API token is not valid`.
+
+Guards: `plane_organisation_workspaces_test.go` (runs the real script),
+`plane_keycloak_members_test.go`.
+
+The Gitea-federation detour that stood in for this while
 the frontend was the stock image is retired, and the Job switches
 `IS_GITEA_ENABLED` off so clusters that ran it do not show two buttons.
 

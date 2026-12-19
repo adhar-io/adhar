@@ -252,10 +252,12 @@ spec:
     - {name: image-project, type: string, default: library}
     # What the BUILD step authenticates with: that step runs the repository's own
     # build scripts. The platform's repositories use the platform's logins; a
-    # tenant build gets a robot that may push to its own project only, and no
-    # Nexus account (78-app-ci-tenants.yaml).
+    # tenant build gets a robot that may push to its own project only, and a
+    # Nexus account that may only read (78-app-ci-tenants.yaml).
     - {name: registry-secret, type: string, default: harbor-dockercfg}
     - {name: nexus-account-secret, type: string, default: nexus-credentials}
+    # Nexus client files for build, test and e2e; only a tenant build names any.
+    - {name: nexus-client-secret, type: string, default: app-ci-no-nexus-client}
     # The commit being built. Also the image tag, so every build is addressable
     # by its commit — which is what per-PR previews deploy (ADR-0017). That tag
     # is PUBLISHED only once the image is signed and verified (task publish):
@@ -338,6 +340,7 @@ spec:
         - {name: previous-image, value: latest}
         - {name: registry-secret, value: "$(params.registry-secret)"}
         - {name: nexus-account-secret, value: "$(params.nexus-account-secret)"}
+        - {name: nexus-client-secret, value: "$(params.nexus-client-secret)"}
         - {name: jdkVersion, value: "$(tasks.toolchain.results.jdk)"}
         - {name: mavenVersion, value: "$(tasks.toolchain.results.maven)"}
         - {name: nodeVersion, value: "$(tasks.toolchain.results.node)"}
@@ -371,6 +374,7 @@ spec:
         - {name: nodeVersion, value: "$(tasks.build.results.node)"}
         - {name: goVersion, value: "$(tasks.build.results.go)"}
         - {name: pythonVersion, value: "$(tasks.build.results.python)"}
+        - {name: nexus-client-secret, value: "$(params.nexus-client-secret)"}
       workspaces: [{name: source, workspace: shared}]
     # End-to-end in a real browser against the app's own production build
     # (frontend templates' e2e/ suite). Skipped — no pod at all — when the
@@ -380,6 +384,7 @@ spec:
       when:
         - {input: "$(tasks.build.results.e2e)", operator: in, values: ["true"]}
       taskRef: {name: e2e-playwright}
+      params: [{name: nexus-client-secret, value: "$(params.nexus-client-secret)"}]
       workspaces: [{name: source, workspace: shared}]
     - name: secrets
       runAfter: [build]

@@ -292,6 +292,11 @@ spec:
               InstanceAdmin.objects.get_or_create(instance=instance, user=local_admin, defaults={"role": 20})
               cfg("ENABLE_SIGNUP", "1", "AUTHENTICATION")
               cfg("ENABLE_MAGIC_LINK_LOGIN", "0", "AUTHENTICATION")
+              # Workspaces are the platform's to make: `adhar` below, and one per
+              # Organisation, named by its slug, by plane-project-access. Anyone
+              # who could create one could take the slug of an organisation that
+              # does not exist yet (Gitea has the same rule for organisations).
+              cfg("DISABLE_WORKSPACE_CREATION", "1", "WORKSPACE_MANAGEMENT")
               # Email/password starts ON and is switched off further down once
               # the Keycloak provider is verified — see the note there. Enabling
               # it here first means an instance is never left with zero usable
@@ -372,13 +377,14 @@ spec:
                   cfg("KEYCLOAK_CLIENT_SECRET", client_secret, "KEYCLOAK", encrypted=True)
                   cfg("IS_KEYCLOAK_ENABLED", "1", "KEYCLOAK")
                   cfg("ENABLE_KEYCLOAK_SYNC", "1", "KEYCLOAK")
-                  # Membership follows the realm (fork feature, 1.4.2-2+): every
-                  # Keycloak user lands in the platform workspace on sign-in, with
-                  # the role taken from the `groups` claim — the same groups the
-                  # Gitea auth source maps (platform-admin / -developer / -viewer).
-                  # Nobody has to be invited, and nobody is dropped on
-                  # "create your workspace" after single sign-on.
-                  cfg("KEYCLOAK_AUTO_JOIN_WORKSPACE", os.environ["WORKSPACE_SLUG"], "KEYCLOAK")
+                  # Auto-join is OFF (2026-12-19). The fork knows one workspace
+                  # and puts EVERY Keycloak user in it at sign-in, whatever
+                  # organisation they belong to, so a tenant's people read the
+                  # platform's work items. plane-project-access gives each person
+                  # the workspaces of their own organisations, before they first
+                  # sign in. The two group lists stay so that switching it on again
+                  # would apply the platform's own groups.
+                  cfg("KEYCLOAK_AUTO_JOIN_WORKSPACE", "", "KEYCLOAK")
                   cfg("KEYCLOAK_ADMIN_GROUPS", "platform-admin", "KEYCLOAK")
                   cfg("KEYCLOAK_GUEST_GROUPS", "platform-viewer", "KEYCLOAK")
                   return f"enabled (client {client_id}, issuer {issuer}, backchannel {internal or issuer})", True

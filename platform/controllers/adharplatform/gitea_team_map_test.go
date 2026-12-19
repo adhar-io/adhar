@@ -97,7 +97,13 @@ func TestTenantGroupsMapOntoTheirOwnGiteaTeams(t *testing.T) {
 	m := runTeamMap(t, orgs, teams)
 
 	want := map[string]map[string][]string{
-		"org-acme-admin":         {"acme": {"Owners"}},
+		"org-acme-admin": {"acme": {"Owners"}},
+		// Platform admins own every organisation's Gitea organisation, and only
+		// those that have one: an Organisation declared on the cluster has nobody
+		// in its own groups, so its private Gitea org was in no one's dashboard.
+		"platform-admin":         {"adhar": {"Owners"}, "acme": {"Owners"}},
+		"platform-developer":     {"adhar": {"developers"}},
+		"platform-viewer":        {"adhar": {"viewers"}},
 		"org-acme":               {"acme": {"members"}},
 		"ws-team-acme.payments":  {"acme": {"payments"}},
 		"ws-team-adhar.platform": {"adhar": {"platform"}},
@@ -121,11 +127,62 @@ func TestTenantGroupsMapOntoTheirOwnGiteaTeams(t *testing.T) {
 			t.Errorf("group %s must not be mapped, maps to %v", g, v)
 		}
 	}
-	// The platform's own mapping survives, exactly as gitea-oauth-config writes it.
-	for _, g := range []string{"platform-admin", "platform-developer", "platform-viewer"} {
-		if _, ok := m[g]; !ok {
-			t.Errorf("the platform's own group %s dropped out of the map; its people would lose the adhar organisation", g)
+}
+
+// The sync stage itself, against a Gitea that answers from files: the new
+// organisation's Owners gains the platform admin, keeps its own admin (the two
+// groups name ONE team, so neither may evict the other) and the local
+// gitea_admin, and loses whoever left both groups.
+func TestPlatformAdminsJoinTheOwnersOfEveryOrganisation(t *testing.T) {
+	m := runTeamMap(t, `{"items":[{"metadata":{"name":"acme"},"spec":{"parameters":{"name":"acme"}}}]}`, `{"items":[]}`)
+	mapJSON, _ := json.Marshal(m)
+	s := giteaTeamMapScript(t)
+	start, end := strings.Index(s, "# >>> accounts"), strings.Index(s, "# <<< accounts")
+	if start < 0 || end < start {
+		t.Fatal("sync.sh has no `# >>> accounts` … `# <<< accounts` block")
+	}
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
 		}
+	}
+	write("users.json", `[
+	  {"id":"kc-pat","groups":["base-user","platform-admin"]},
+	  {"id":"kc-alice","groups":["org-acme","org-acme-admin"]},
+	  {"id":"kc-bob","groups":["org-acme"]},
+	  {"id":"kc-left","groups":[]}]`)
+	write("gusers.jsonl", `{"login":"pat","source_id":7,"login_name":"kc-pat"}
+{"login":"alice","source_id":7,"login_name":"kc-alice"}
+{"login":"bob","source_id":7,"login_name":"kc-bob"}
+{"login":"left","source_id":7,"login_name":"kc-left"}
+{"login":"gitea_admin","source_id":0,"login_name":""}
+`)
+	write("map.json", string(mapJSON))
+	write("acme-Owners", `[{"login":"gitea_admin"},{"login":"alice"},{"login":"left"}]`)
+	script := strings.ReplaceAll(s[start:end], "/tmp/", "$DIR/") + `
+gitea_api() {
+  case "$1 $2" in
+    "GET /orgs/acme/teams/search?q=Owners&"*) echo '{"data":[{"id":"acme-Owners","name":"Owners"}]}' > "$DIR/api.out"; echo 200 ;;
+    "GET /orgs/"*) echo '{"data":[]}' > "$DIR/api.out"; echo 200 ;;
+    "GET /teams/"*"/members"*) t="${2#/teams/}"; cp "$DIR/${t%%/*}" "$DIR/api.out"; echo 200 ;;
+    *) echo "$1 $2" >> "$DIR/writes"; echo 204 ;;
+  esac
+}
+touch "$DIR/writes"
+sync_teams "$DIR/users.json" 7 "$(cat "$DIR/map.json")"
+echo "== writes"; cat "$DIR/writes"
+`
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "DIR="+dir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("sync_teams failed: %v\n%s", err, out)
+	}
+	_, writes, _ := strings.Cut(string(out), "== writes\n")
+	want := "PUT /teams/acme-Owners/members/pat\nDELETE /teams/acme-Owners/members/left\n"
+	if writes != want {
+		t.Errorf("the Owners of acme were changed by:\n%s\nwant:\n%s\nfull output:\n%s", writes, want, out)
 	}
 }
 

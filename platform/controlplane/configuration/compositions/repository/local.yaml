@@ -118,6 +118,12 @@ spec:
             {{- $packages := dig "packages" dict $p -}}
             {{- $packagesOn := dig "enabled" false $packages -}}
             {{- $formats := dig "formats" (list "npm") $packages -}}
+            {{- /* Nexus keeps every repository in one list, and the part of a name before
+                   its first dot says whose it is (the nexus package's bootstrap.sh gives
+                   out access by it): `<org>.<repository>-<format>` is the organisation's
+                   alone. The platform's own carry no dot and are shared, so a dot in such
+                   a repository's name becomes a dash. */ -}}
+            {{- $packageBase := ternary (replace "." "-" $repo) (printf "%s.%s" $org $repo) (eq $org "adhar") -}}
             {{- $giteaHost := "gitea-http.adhar-system.svc.cluster.local:3000" -}}
             {{- $harbor := "https://harbor-core.adhar-system.svc.cluster.local/api/v2.0" -}}
             {{- $nexus := "http://nexus.adhar-system.svc.cluster.local:8081" -}}
@@ -160,7 +166,7 @@ spec:
                   "adhar.io/team" (toString (dig "team" "platform" $p))
                   "adhar.io/plane" "workload" -}}
             {{- if dig "project" "" $p }}{{ $_ := set $labels "adhar.io/project" (toString (dig "project" "" $p)) }}{{ end -}}
-            {{- $decl := dict "namespace" $ns "name" $name "repo" $repo "org" $org "description" $desc "private" $private "branch" $branch "autoInit" $autoInit "git" $gitOn "hook" $hookOn "container" $containerOn "public" $containerPublic "harborProject" $harborProject "quota" $quota "packages" $packagesOn "formats" $formats "deliveryGrant" true "teamGrant" $team -}}
+            {{- $decl := dict "namespace" $ns "name" $name "repo" $repo "org" $org "description" $desc "private" $private "branch" $branch "autoInit" $autoInit "git" $gitOn "hook" $hookOn "container" $containerOn "public" $containerPublic "harborProject" $harborProject "quota" $quota "packages" (ternary $packageBase false $packagesOn) "formats" $formats "deliveryGrant" true "teamGrant" $team -}}
             {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
             {{- $job := printf "%s-%s" (printf "repo-%s-%s" $ns $name | trunc 53 | trimSuffix "-") $hash -}}
             {{- $res := printf "repository-job-%s" $hash -}}
@@ -250,6 +256,7 @@ spec:
                               - {name: REPO, value: {{ quote $repo }}}
                               - {name: TEAM, value: {{ quote $team }}}
                               - {name: HARBOR_PROJECT, value: {{ quote $harborProject }}}
+                              - {name: PACKAGES, value: {{ quote $packageBase }}}
                               - {name: CI_LISTENER, value: {{ quote $ciListener }}}
                               - name: ORG_PAYLOAD
                                 value: {{ dict "username" $org "full_name" $org "visibility" "private" | toJson | quote }}
@@ -352,13 +359,17 @@ spec:
                                 if [ -n "${NEXUS_USER:-}" ]; then
                                   NAUTH="-u $NEXUS_USER:$NEXUS_PASSWORD -H Content-Type:application/json"
                                   {{- range $fmt := $formats }}
-                                  if [ "$(status $NAUTH "{{ $nexus }}/service/rest/v1/repositories/$REPO-{{ $fmt }}")" = 200 ]; then
-                                    echo "nexus $REPO-{{ $fmt }} exists"
+                                  if [ "$(status $NAUTH "{{ $nexus }}/service/rest/v1/repositories/$PACKAGES-{{ $fmt }}")" = 200 ]; then
+                                    echo "nexus $PACKAGES-{{ $fmt }} exists"
                                   else
-                                    BODY='{"name":"'"$REPO"'-{{ $fmt }}","online":true,"storage":{"blobStoreName":"default","strictContentTypeValidation":true,"writePolicy":"ALLOW"}}'
-                                    code=$(status $NAUTH -X POST "{{ $nexus }}/service/rest/v1/repositories/{{ $fmt }}/hosted" -d "$BODY")
-                                    echo "nexus $REPO-{{ $fmt }} created -> $code"
-                                    case "$code" in 201|400) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
+                                    # Nexus's path for maven2 is `maven`, and it refuses maven
+                                    # and docker without a section of their own. 400 is a
+                                    # refusal, never "exists": that was asked above.
+                                    {{- $section := get (dict "maven2" `,"maven":{"versionPolicy":"MIXED","layoutPolicy":"PERMISSIVE"}` "docker" `,"docker":{"v1Enabled":false,"forceBasicAuth":true}`) $fmt }}
+                                    BODY='{"name":"'"$PACKAGES"'-{{ $fmt }}","online":true,"storage":{"blobStoreName":"default","strictContentTypeValidation":true,"writePolicy":"ALLOW"}{{ $section }}}'
+                                    code=$(status $NAUTH -X POST "{{ $nexus }}/service/rest/v1/repositories/{{ trimSuffix "2" $fmt }}/hosted" -d "$BODY")
+                                    echo "nexus $PACKAGES-{{ $fmt }} created -> $code"
+                                    case "$code" in 201) : ;; *) cat /tmp/out; echo; exit 1 ;; esac
                                   fi
                                   {{- end }}
                                 else
@@ -423,6 +434,28 @@ spec:
                 - secretKey: password
                   remoteRef: { key: {{ printf "tenant-%s-delivery" $org | quote }}, property: gitPassword }
             {{- end }}
+            {{- if and (not $platformNS) $packagesOn }}
+            ---
+            # What the team's own pipelines publish with: Nexus account publish-<org>,
+            # which may write to the organisation's repositories only, with every URL and
+            # an npmrc, settings.xml and pip.conf ready to mount.
+            apiVersion: external-secrets.io/v1
+            kind: ExternalSecret
+            metadata:
+              name: {{ $name }}-repository-packages
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: repository-package-credentials
+              labels:
+                platform.adhar.io/repository: {{ $name }}
+            spec:
+              refreshInterval: 1h
+              secretStoreRef: { kind: ClusterSecretStore, name: {{ printf "tenant-%s" $org | quote }} }
+              target:
+                name: {{ $name }}-repository-packages
+              dataFrom:
+                - extract: { key: {{ printf "tenant-%s-packages" $org | quote }} }
+            {{- end }}
             ---
             apiVersion: platform.adhar.io/v1alpha1
             kind: Repository
@@ -437,7 +470,7 @@ spec:
               {{- if $packagesOn }}
               packageRepositories:
                 {{- range $fmt := $formats }}
-                - "{{ $nexus }}/repository/{{ $repo }}-{{ $fmt }}/"
+                - "{{ $nexus }}/repository/{{ $packageBase }}-{{ $fmt }}/"
                 {{- end }}
               {{- end }}
             ---
