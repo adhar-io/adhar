@@ -7,7 +7,7 @@ Email); this page is the contract it builds on.
 
 ```
 sign up (Keycloak)  →  invitation token (Console)  →  Organisation XR
-                                                     →  Team XR  <org>-core
+                                                     →  Team XR  <org>-platform
                                                      →  Project XR  <org>
                                                      →  wait: Ready on all three
 ```
