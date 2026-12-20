@@ -116,7 +116,8 @@ working in. Every five minutes `plane-project-access`:
    | `adhar` | `platform-admin` | `platform-*` / `admin` / `super-admin`, `org-adhar`, `org-adhar-admin`, `ws-team-adhar.*` | `platform-viewer` |
    | any other | `platform-admin`, `org-<slug>-admin` | `org-<slug>`, `ws-team-<slug>.*` | |
 
-3. makes each workspace's admins, and the console's key, members of every
+3. gives every platform `Project` a project in its organisation's workspace (below),
+4. makes each workspace's admins, and the console's key, members of every
    project in it.
 
 People get a Plane account before they first sign in — pre-created by email with
@@ -126,6 +127,23 @@ project roles. The break-glass account and accounts deactivated in Plane are
 left alone. Someone added to an organisation gets in within about ten minutes
 (the directory and this job each run every five); until then Plane shows them no
 workspace. Deleting an Organisation does not delete its workspace.
+
+### One Plane project per platform project
+
+A `Project` object and its Plane project are tied by `external_source: adhar` and
+`external_id: <Project name>`, so renaming either side keeps them together. The
+Console creates the Plane project together with the Project; this job covers every
+other way of making one, and a Plane that was down at the time.
+
+* The name is the annotation `adhar.io/display-name`, or the Project's name without
+  the organisation's prefix. Plane refuses punctuation in names, hyphens included, so
+  it is replaced with spaces.
+* A project of that name that is tied to nothing is taken over, not duplicated.
+* The people of the owning team join once. Somebody removed in Plane stays out.
+* Deleting the `Project` keeps the Plane project; one deleted in Plane is not made
+  again. To get a new one, create it in Plane and link it in the Console (Define →
+  project settings).
+* At most 20 are created per run, because the key's rate limit is shared.
 
 A missing workspace and a rejected API key are both 403 in Plane. The body tells
 them apart: `You do not have permission to perform this action.` against `Given

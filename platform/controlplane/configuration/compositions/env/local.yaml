@@ -133,7 +133,7 @@ spec:
             {{- if and (ne $xr.metadata.namespace "adhar-system") $xrNSOrg (ne $xrNSOrg $org) -}}
             {{-   fail (printf "environment %q declares organisation %q but its namespace %q belongs to organisation %q" $name $org $xr.metadata.namespace $xrNSOrg) -}}
             {{- end -}}
-            {{- if or (has $name (list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "local-path-storage" "adhar-environments")) (hasPrefix "kube-" $name) (regexMatch "^preview-.*--" $name) -}}
+            {{- if or (has $name (list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "local-path-storage" "adhar-environments")) (hasPrefix "kube-" $name) (hasPrefix "adhar-ci-sandbox" $name) (regexMatch "^preview-.*--" $name) -}}
             {{-   fail (printf "environment namespace %q is a reserved system namespace; an environment composes and OWNS its namespace" $name) -}}
             {{- end -}}
             {{- /*

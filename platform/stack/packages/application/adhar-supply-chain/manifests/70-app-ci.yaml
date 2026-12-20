@@ -258,6 +258,10 @@ spec:
     - {name: nexus-account-secret, type: string, default: nexus-credentials}
     # Nexus client files for build, test and e2e; only a tenant build names any.
     - {name: nexus-client-secret, type: string, default: app-ci-no-nexus-client}
+    # Where `test` runs its containers, and what stands before <repo>-tolgee-ci in
+    # the name of the Secret `localise` uses: an organisation's own (`<org>.`).
+    - {name: sandbox-namespace, type: string, default: adhar-ci-sandbox}
+    - {name: tolgee-secret-prefix, type: string, default: ""}
     # The commit being built. Also the image tag, so every build is addressable
     # by its commit — which is what per-PR previews deploy (ADR-0017). That tag
     # is PUBLISHED only once the image is signed and verified (task publish):
@@ -314,13 +318,10 @@ spec:
       when:
         - {input: "$(tasks.toolchain.results.tolgee)", operator: in, values: ["true"]}
         - {input: "$(params.git-ref)", operator: in, values: ["main"]}
-        # Secret <app>-tolgee-ci is found by the repository's NAME, so another
-        # organisation's repository of that name would push keys into this
-        # application's translations. Tenant builds use what is committed.
-        - {input: "$(params.organisation)", operator: in, values: ["adhar"]}
       taskRef: {name: tolgee-sync}
       params:
         - {name: app, value: "$(params.repo-name)"}
+        - {name: secret, value: "$(params.tolgee-secret-prefix)$(params.repo-name)-tolgee-ci"}
         - {name: nodeVersion, value: "$(tasks.toolchain.results.node)"}
       workspaces: [{name: source, workspace: shared}]
 
@@ -375,6 +376,7 @@ spec:
         - {name: goVersion, value: "$(tasks.build.results.go)"}
         - {name: pythonVersion, value: "$(tasks.build.results.python)"}
         - {name: nexus-client-secret, value: "$(params.nexus-client-secret)"}
+        - {name: sandbox-namespace, value: "$(params.sandbox-namespace)"}
       workspaces: [{name: source, workspace: shared}]
     # End-to-end in a real browser against the app's own production build
     # (frontend templates' e2e/ suite). Skipped — no pod at all — when the

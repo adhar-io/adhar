@@ -7,7 +7,8 @@ package webhooks
 // thirty individually-reasonable projects. This validator is the ceiling: on every
 // create or update it sums what the owning team already holds and refuses the
 // request if the total would exceed the team's declared allowance. A team is the
-// pair (organisation, team): see TeamRef.
+// pair (organisation, team): see TeamRef. The same request is then held to the
+// ceiling of the whole organisation (organisationquota.go).
 //
 // It fails OPEN in three situations, each deliberate:
 //   - no allowance ConfigMap, or no entry for the team and no `default` → nothing
@@ -50,26 +51,19 @@ var projectListGVK = schema.GroupVersionKind{
 type ProjectValidator struct {
 	Client    client.Client
 	Namespace string
-	decoder   admission.Decoder
-}
-
-// InjectDecoder satisfies the decoder-injection contract used by the other
-// validators in this package.
-func (v *ProjectValidator) InjectDecoder(d admission.Decoder) error {
-	v.decoder = d
-	return nil
 }
 
 func (v *ProjectValidator) Handle(ctx context.Context, req admission.Request) admission.Response {
 	log := ctrllog.FromContext(ctx).WithName("tenant-quota")
 
-	obj := &unstructured.Unstructured{}
-	if v.decoder != nil {
-		if err := v.decoder.Decode(req, obj); err != nil {
-			return admission.Errored(http.StatusBadRequest, err)
-		}
-	} else if err := obj.UnmarshalJSON(req.Object.Raw); err != nil {
+	obj, old, err := decodePair(req)
+	if err != nil {
 		return admission.Errored(http.StatusBadRequest, err)
+	}
+	if obj.GetDeletionTimestamp() != nil {
+		// Crossplane removes its finalizer with an UPDATE: a project over a ceiling
+		// that was lowered since could otherwise never finish being deleted.
+		return admission.Allowed("being deleted")
 	}
 
 	incoming, team, err := projectRequestFrom(obj)
@@ -77,12 +71,20 @@ func (v *ProjectValidator) Handle(ctx context.Context, req admission.Request) ad
 		// The caller's own numbers. Fail closed.
 		return admission.Denied(err.Error())
 	}
+	if refusal := organisationVerdict(ctx, v.Client, v.Namespace, obj, old); refusal != "" {
+		return admission.Denied(refusal)
+	}
 	if team.Team == "" {
 		// A project with no team has no tenant to charge; the composition's own
 		// required-field validation owns that complaint, not this one.
 		return admission.Allowed("no team declared; tenant quota not applicable")
 	}
 
+	tenants := newTenancy(v.Client, v.Namespace)
+	if team.Organisation, err = tenants.organisationOf(ctx, obj); err != nil {
+		log.Info("tenant quota not enforced: could not read the project's namespace", "team", team.String(), "error", err.Error())
+		return admission.Allowed("tenant quota unavailable")
+	}
 	allow, found, err := v.allowanceFor(ctx, team)
 	if err != nil {
 		log.Info("tenant quota not enforced: could not read the allowance", "team", team.String(), "error", err.Error())
@@ -92,7 +94,7 @@ func (v *ProjectValidator) Handle(ctx context.Context, req admission.Request) ad
 		return admission.Allowed(fmt.Sprintf("no tenant quota declared for team %q", team.String()))
 	}
 
-	existing, err := v.projectsOfTeam(ctx, team)
+	existing, err := v.projectsOfTeam(ctx, tenants, team)
 	if err != nil {
 		log.Info("tenant quota not enforced: could not list the team's projects", "team", team.String(), "error", err.Error())
 		return admission.Allowed("tenant usage unavailable")
@@ -106,6 +108,11 @@ func (v *ProjectValidator) Handle(ctx context.Context, req admission.Request) ad
 		return admission.Allowed("tenant usage unparseable")
 	}
 
+	if old != nil {
+		if was, itsTeam, err := projectRequestFrom(old); err == nil && itsTeam.Team == team.Team {
+			allow = allow.forChange(was, incoming)
+		}
+	}
 	verdict, err := Check(allow, usage, incoming)
 	if err != nil {
 		return admission.Denied(err.Error())
@@ -152,7 +159,7 @@ func (v *ProjectValidator) allowanceFor(ctx context.Context, team TeamRef) (Allo
 // projectsOfTeam lists the Projects of this team OF THIS ORGANISATION: another
 // organisation's team with the same slug is another tenant, and summing its
 // projects here charged one tenant for the other's usage.
-func (v *ProjectValidator) projectsOfTeam(ctx context.Context, team TeamRef) ([]ProjectRequest, error) {
+func (v *ProjectValidator) projectsOfTeam(ctx context.Context, tenants *tenancy, team TeamRef) ([]ProjectRequest, error) {
 	list := &unstructured.UnstructuredList{}
 	list.SetGroupVersionKind(projectListGVK)
 	if err := v.Client.List(ctx, list); err != nil {
@@ -161,6 +168,13 @@ func (v *ProjectValidator) projectsOfTeam(ctx context.Context, team TeamRef) ([]
 	var out []ProjectRequest
 	for i := range list.Items {
 		pr, t, err := projectRequestFrom(&list.Items[i])
+		if t.Team == team.Team {
+			org, oerr := tenants.organisationOf(ctx, &list.Items[i])
+			if oerr != nil {
+				return nil, oerr
+			}
+			t.Organisation = org
+		}
 		if err != nil || t != team {
 			// A sibling we cannot parse is surfaced by SumUsage only if it belongs
 			// to this team; one that fails to parse AND has no readable team is

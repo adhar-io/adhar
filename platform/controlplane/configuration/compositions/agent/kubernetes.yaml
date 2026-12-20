@@ -99,7 +99,7 @@ spec:
             {{- if or (gt (len $ns) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) -}}
             {{-   fail (printf "AgentWorkload %s/%s: %q is not a valid namespace name (lower case letters, digits and '-', at most 63 characters); the agent's namespace is <name>-<environment>" $xr.metadata.namespace $xr.metadata.name $ns) -}}
             {{- end -}}
-            {{- if or (has $ns (list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "dev" "test" "prod" "local-path-storage" "adhar-environments")) (hasPrefix "kube-" $ns) -}}
+            {{- if or (has $ns (list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "dev" "test" "prod" "local-path-storage" "adhar-environments")) (hasPrefix "kube-" $ns) (hasPrefix "adhar-ci-sandbox" $ns) -}}
             {{-   fail (printf "agent namespace %q is a reserved system namespace; an agent composes and OWNS its namespace" $ns) -}}
             {{- end -}}
             {{- range (default (list) (getExtraResources . "agentNamespace")) -}}

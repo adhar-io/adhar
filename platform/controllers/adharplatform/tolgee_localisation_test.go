@@ -295,6 +295,12 @@ func TestTheLocalisationStepIsIdenticalInEveryApplicationComposition(t *testing.
 // observed Project (multienv) when envs is non-nil.
 func renderLocalisation(t *testing.T, file, params string, envs []string, multienv bool) []map[string]any {
 	t.Helper()
+	return renderLocalisationFor(t, file, params, envs, multienv, "Acme")
+}
+
+// renderLocalisationFor is renderLocalisation for a project of a named organisation.
+func renderLocalisationFor(t *testing.T, file, params string, envs []string, multienv bool, org string) []map[string]any {
+	t.Helper()
 	src := compositionStepTemplate(t, file, "localisation")
 	xr := fromYAML(t, `
 apiVersion: platform.adhar.io/v1alpha1
@@ -315,7 +321,7 @@ spec:
 			es = append(es, map[string]any{"name": e, "namespace": "shop-" + e})
 		}
 		if es != nil {
-			observed["project"] = map[string]any{"resource": map[string]any{"status": map[string]any{"atProvider": map[string]any{"manifest": map[string]any{"status": map[string]any{"organisation": "Acme", "environments": es}}}}}}
+			observed["project"] = map[string]any{"resource": map[string]any{"status": map[string]any{"atProvider": map[string]any{"manifest": map[string]any{"status": map[string]any{"organisation": org, "environments": es}}}}}}
 		}
 	}
 	req := map[string]any{
@@ -401,7 +407,7 @@ func TestLocalisationProvisionsTheSecretsTheTemplatesReadInEveryEnvironment(t *t
 	}
 	script := strings.Join(toStrings(c["args"]), "\n")
 	for _, w := range []string{
-		`CI_SECRET="${APP}-tolgee-ci"`, `RT_SECRET="${APP}-tolgee"`, // the contract's Secret names
+		`RT_SECRET="${APP}-tolgee"`,                                                        // the contract's Secret names
 		"--from-literal=api-url=", "--from-literal=project-id=", "--from-literal=api-key=", // and keys
 		`put "$SYS" "$CI_SECRET"`, `for ns in $NAMESPACES`, // CI key in adhar-system, runtime key in every env
 		"if valid \"$CI_KEY\"; then", // keys are KEPT while Tolgee accepts them
@@ -555,8 +561,8 @@ func TestAppCILocalisesBeforeTheBuildOnlyForTolgeeRepositories(t *testing.T) {
 	}
 	env := envOf(step)
 	for k, key := range map[string]string{"TOLGEE_API_KEY": "api-key", "TOLGEE_API_URL": "api-url", "TOLGEE_PROJECT_ID": "project-id"} {
-		if env[k] != "secret:$(params.app)-tolgee-ci/"+key+"?" {
-			t.Errorf("%s comes from %q, want the optional Secret <app>-tolgee-ci key %s", k, env[k], key)
+		if env[k] != "secret:$(params.secret)/"+key+"?" {
+			t.Errorf("%s comes from %q, want key %s of the optional Secret the Pipeline names", k, env[k], key)
 		}
 	}
 	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(env["TOLGEE_CLI_VERSION"]) {

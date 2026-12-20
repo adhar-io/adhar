@@ -411,6 +411,13 @@ between them, so losing a node removes one A record's worth of capacity until
 the scale that replaces it rewrites the target list. A cloud load balancer
 (`clusterMode: managed`) health-checks instead.
 
+### 4.2 Outgoing mail
+
+Civo drops outgoing connections on ports 25, 465 and 587 on its own network; the
+cluster's firewall already allows all egress, so no rule changes that. Ask Civo
+to lift it for the account, or use a mail provider that listens on 2525 or 2587:
+[Onboarding §2](ONBOARDING.md#2-mail-secret-adhar-systemadhar-smtp).
+
 ## 5. Related
 
 [Provider guide](PROVIDER_GUIDE.md) ·

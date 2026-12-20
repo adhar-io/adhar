@@ -23,7 +23,8 @@ adharCompatibility:
   notes: >-
     Runs the official `tolgee/tolgee` image (Spring Boot, JVM). Per-application
     provisioning (project, languages, CI and read-only API keys, the
-    `<app>-tolgee-ci` and `<app>-tolgee` Secrets) is composed by the
+    `<app>-tolgee-ci` and `<app>-tolgee` Secrets, in adhar-system prefixed
+    `<org>.` for every organisation but the platform's) is composed by the
     Application compositions and therefore reaches a cluster with a controller
     release; the package itself is a stack push. Off in the local development
     core: it is a JVM, and applications fall back to the translations bundled

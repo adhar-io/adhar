@@ -103,8 +103,137 @@ func TestPlanePlatformWorkspaceSurvivesAnUnreadableOrganisationList(t *testing.T
 	}
 }
 
-// Its identity may list organisations, and nothing else.
-func TestPlaneProjectAccessMayOnlyListOrganisations(t *testing.T) {
+// A platform project is a project in its organisation's Plane workspace
+// (2026-12-19): creating one left Plane without it. Proven the same day against
+// plane-backend 1.4.2-4 itself, whose refusals the stand-in repeats.
+func TestEveryPlatformProjectIsAPlaneProject(t *testing.T) {
+	s := planeScenario{
+		Organisations: []planeOrganisation{{"acme", "Acme Corp", "True"}, {"gamma", "Gamma", "False"}},
+		Directory: map[string][]string{
+			"pa@x.io": {"platform-admin"}, "alice@x.io": {"org-acme", "org-acme-admin"},
+			"wes@x.io": {"ws-team-acme.web"}, "pia@x.io": {"ws-team-acme.pay"}, "out@x.io": {"ws-team-acme.web"}, "fox@x.io": {"ws-team-beta.web"},
+		},
+		Projects: []planePlatformProject{
+			{Name: "adhar", Team: "platform"}, // names no organisation: the platform's
+			{Name: "acme-shop-front", Organisation: "acme", Team: "web"},
+			{Name: "shopping", Organisation: "acme", Team: "web"},
+			{Name: "acme-pay", Organisation: "acme", Team: "pay", DisplayName: "Payments (v2) & co"},
+			{Name: "acme-made-by-hand", Organisation: "acme", Team: "web"},
+			{Name: "acme-dropped", Organisation: "acme", Team: "web"},
+			{Name: "acme-linked", Organisation: "acme", Team: "web"},
+			{Name: "acme-going", Organisation: "acme", Team: "web", Deleting: true},
+			{Name: "gamma-x", Organisation: "gamma", Team: "web"},
+		},
+		Workspaces: map[string]planeWorkspace{
+			"adhar": {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20}},
+			"acme": {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20, "wes@x.io": 15, "out@x.io": 15}, Projects: []planeProject{
+				{Name: "Made by hand", Identifier: "HAND"},
+				{Name: "Dropped", Identifier: "DROP", ExternalID: "acme-dropped", ExternalSource: "adhar", Deleted: true},
+				// Renamed in Plane; out@ was taken out of it there.
+				{Name: "Our plan", Identifier: "PLAN", ExternalID: "acme-linked", ExternalSource: "adhar", Members: map[string]int{"out@x.io": -15}},
+			}},
+		},
+	}
+	out := runPlaneReconcile(t, s)
+	if out.Failed != "" {
+		t.Fatalf("the run failed: %s\n%s", out.Failed, out.Log)
+	}
+	admins := func(team ...string) map[string]int {
+		m := map[string]int{"pa@x.io": 20, "alice@x.io": 20}
+		for _, mail := range team {
+			m[mail] = 15
+		}
+		return m
+	}
+	want := map[string]planeProject{
+		"acme-shop-front":   {Name: "Shop Front", Identifier: "SHOPF", Members: admins("wes@x.io", "out@x.io")},
+		"shopping":          {Name: "Shopping", Identifier: "SHOPP", Members: admins("wes@x.io", "out@x.io")},
+		"acme-pay":          {Name: "Payments v2 co", Identifier: "PAYME", Members: admins("pia@x.io")},
+		"acme-made-by-hand": {Name: "Made by hand", Identifier: "HAND", Members: admins("wes@x.io", "out@x.io")},
+		"acme-dropped":      {Name: "Dropped", Identifier: "DROP", Deleted: true, Members: map[string]int{}},
+		"acme-linked":       {Name: "Our plan", Identifier: "PLAN", Members: admins("wes@x.io")},
+	}
+	got := map[string]planeProject{}
+	for _, p := range out.Workspaces["acme"].Projects {
+		id := p.ExternalID
+		p.ExternalID = ""
+		if _, twice := got[id]; twice {
+			t.Errorf("platform project %q has two Plane projects", id)
+		}
+		got[id] = p
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("projects:\n got %+v\nwant %+v\n%s", got, want, out.Log)
+	}
+	if p := out.Workspaces["adhar"].Projects; len(p) != 1 || p[0].ExternalID != "adhar" {
+		t.Errorf("the platform's own project: %+v", p)
+	}
+	if _, ok := out.Workspaces["gamma"]; ok {
+		t.Error("a project brought up the workspace of an organisation that is not ready")
+	}
+}
+
+func TestPlaneProjectsDoNotTakeEachOthersNames(t *testing.T) {
+	s := planeScenario{
+		Organisations: []planeOrganisation{{"acme", "Acme Corp", "True"}},
+		Directory:     map[string][]string{"pa@x.io": {"platform-admin"}},
+		Projects: []planePlatformProject{
+			{Name: "acme-shop", Organisation: "acme", Team: "web"}, {Name: "shop", Organisation: "acme", Team: "web"}, {Name: "acme-shopfloor", Organisation: "acme", Team: "web"},
+			{Name: "acme-taken", Organisation: "acme", Team: "web"},
+		},
+		Workspaces: map[string]planeWorkspace{"adhar": {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20}},
+			"acme": {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20}, Projects: []planeProject{
+				{Name: "Taken", Identifier: "SHOPF", ExternalSource: "jira", ExternalID: "7"}, // imported: not ours to claim
+			}}},
+	}
+	out := runPlaneReconcile(t, s)
+	got := map[string]string{}
+	for _, p := range out.Workspaces["acme"].Projects {
+		got[p.ExternalID] = p.Name + "/" + p.Identifier
+	}
+	want := map[string]string{"7": "Taken/SHOPF", "acme-shop": "Shop/SHOP", "shop": "Shop 2/SHOP2", "acme-shopfloor": "Shopfloor/SHOPF2", "acme-taken": "Acme Taken/ACMET"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v\n%s", got, want, out.Log)
+	}
+	if out.Failed != "" {
+		t.Errorf("the run failed: %s", out.Failed)
+	}
+}
+
+// The console makes the same project at the moment somebody creates it there.
+func TestAPlaneProjectTheConsoleJustMadeIsNotAFailure(t *testing.T) {
+	out := runPlaneReconcile(t, planeScenario{
+		Organisations: []planeOrganisation{{"acme", "Acme Corp", "True"}},
+		Directory:     map[string][]string{"pa@x.io": {"platform-admin"}},
+		Projects:      []planePlatformProject{{Name: "acme-shop", Organisation: "acme", Team: "web"}},
+		Workspaces: map[string]planeWorkspace{"adhar": {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20}},
+			"acme": {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20}}},
+		Raced: []string{"acme-shop"},
+	})
+	if n := len(out.Workspaces["acme"].Projects); n != 1 || out.Failed != "" {
+		t.Errorf("%d projects, failure %q\n%s", n, out.Failed, out.Log)
+	}
+}
+
+// Plane's rate limit on the key is shared with everybody at the console.
+func TestPlaneProjectsAreCreatedAFewAtATime(t *testing.T) {
+	s := planeScenario{
+		Organisations: []planeOrganisation{{"acme", "Acme Corp", "True"}},
+		Directory:     map[string][]string{"pa@x.io": {"platform-admin"}},
+		Workspaces: map[string]planeWorkspace{"adhar": {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20}},
+			"acme": {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20}}},
+	}
+	for i := range 25 {
+		s.Projects = append(s.Projects, planePlatformProject{Name: fmt.Sprintf("acme-p%02d", i), Organisation: "acme", Team: "web"})
+	}
+	out := runPlaneReconcile(t, s)
+	if n := len(out.Workspaces["acme"].Projects); n != 20 || out.Failed != "" {
+		t.Errorf("%d projects in one run, want 20 (failure %q)", n, out.Failed)
+	}
+}
+
+// Its identity may list organisations and projects, and nothing else.
+func TestPlaneProjectAccessMayOnlyListOrganisationsAndProjects(t *testing.T) {
 	var rules, subject, role, runsAs any
 	for _, doc := range strings.Split(readStackFile(t, "application/plane/manifests/project-access.yaml"), "\n---\n") {
 		var obj map[string]any
@@ -122,7 +251,7 @@ func TestPlaneProjectAccessMayOnlyListOrganisations(t *testing.T) {
 			runsAs = dig(obj, "spec", "jobTemplate", "spec", "template", "spec", "serviceAccountName")
 		}
 	}
-	want := []any{map[string]any{"apiGroups": []any{"platform.adhar.io"}, "resources": []any{"organisations"}, "verbs": []any{"list"}}}
+	want := []any{map[string]any{"apiGroups": []any{"platform.adhar.io"}, "resources": []any{"organisations", "projects"}, "verbs": []any{"list"}}}
 	if !reflect.DeepEqual(rules, want) {
 		t.Errorf("rules = %v, want %v", rules, want)
 	}
@@ -134,17 +263,34 @@ func TestPlaneProjectAccessMayOnlyListOrganisations(t *testing.T) {
 type planeOrganisation struct{ Slug, Name, Ready string }
 
 type planeWorkspace struct {
-	Owner   string         `json:"owner"`
-	Name    string         `json:"name,omitempty"`
-	Members map[string]int `json:"members"`
+	Owner    string         `json:"owner"`
+	Name     string         `json:"name,omitempty"`
+	Members  map[string]int `json:"members"`
+	Projects []planeProject `json:"projects,omitempty"`
+}
+
+type planeProject struct {
+	Name           string         `json:"name"`
+	Identifier     string         `json:"identifier"`
+	ExternalSource string         `json:"external_source,omitempty"`
+	ExternalID     string         `json:"external_id,omitempty"`
+	Deleted        bool           `json:"deleted"`
+	Members        map[string]int `json:"members,omitempty"` // below zero: was a member, removed in Plane
+}
+
+type planePlatformProject struct {
+	Name, Organisation, Team, DisplayName string
+	Deleting                              bool
 }
 
 type planeScenario struct {
 	Organisations []planeOrganisation       `json:"-"`
 	ListStatus    int                       `json:"-"`
 	Directory     map[string][]string       `json:"-"`
+	Projects      []planePlatformProject    `json:"-"`
 	Workspaces    map[string]planeWorkspace `json:"workspaces"`
 	Local         []string                  `json:"local"` // last signed in without Keycloak
+	Raced         []string                  `json:"raced"` // made by the console while the run was on its way
 }
 
 type planeResult struct {
@@ -189,6 +335,27 @@ func runPlaneReconcile(t *testing.T, s planeScenario) planeResult {
 				"spec":     map[string]any{"parameters": map[string]any{"name": o.Slug, "displayName": o.Name}},
 				"status":   map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "CredentialsReady", "status": o.Ready}}},
 			})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+	})
+	mux.HandleFunc("/apis/platform.adhar.io/v1alpha1/namespaces/adhar-system/projects", func(w http.ResponseWriter, r *http.Request) {
+		if s.ListStatus != 0 {
+			w.WriteHeader(s.ListStatus)
+			return
+		}
+		items := []map[string]any{}
+		for _, p := range s.Projects {
+			meta, params := map[string]any{"name": p.Name}, map[string]any{"name": p.Name, "team": p.Team}
+			if p.Organisation != "" {
+				params["organisation"] = p.Organisation
+			}
+			if p.DisplayName != "" {
+				meta["annotations"] = map[string]any{"adhar.io/display-name": p.DisplayName}
+			}
+			if p.Deleting {
+				meta["deletionTimestamp"] = "2026-12-19T00:00:00Z"
+			}
+			items = append(items, map[string]any{"metadata": meta, "spec": map[string]any{"parameters": params}})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
 	})

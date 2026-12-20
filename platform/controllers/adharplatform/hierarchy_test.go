@@ -163,6 +163,10 @@ func TestHierarchyLabelsAreUniform(t *testing.T) {
 			if !strings.Contains(block, "adhar.io/organisation") && !viaDict {
 				t.Errorf("%s: a composed Namespace lacks adhar.io/organisation", f)
 			}
+			// An organisation's CI sandbox holds test containers, not its workload.
+			if strings.Contains(block, "name: {{ $sandbox }}\n") && strings.Contains(block, "adhar.io/plane: ci\n") {
+				continue
+			}
 			if !strings.Contains(block, "adhar.io/plane: workload") {
 				t.Errorf("%s: a composed Namespace lacks adhar.io/plane: workload", f)
 			}

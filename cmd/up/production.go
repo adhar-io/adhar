@@ -90,6 +90,7 @@ func createProductionCluster(ctx context.Context, cmd *cobra.Command, args []str
 
 	// If dry run, show what would be provisioned
 	if dryRun {
+		printMailBlocker(os.Stdout, mailBlockerFor(cfg, envConfig))
 		return showDryRunInfo(envConfig)
 	}
 
@@ -436,6 +437,7 @@ func printProductionSuccessMsg(envName, host, clusterName string) {
 	// block, because a self-signed certificate does not look like a DNS problem from
 	// a browser — it looks like the platform is broken.
 	printEdgeDNSBlocker()
+	printMailBlocker(os.Stdout, mailBlocker)
 }
 
 // printEdgeDNSBlocker reports why the platform's URLs will not work, if anything
@@ -544,6 +546,7 @@ func provisionCompletePlatformNew(ctx context.Context, providerManager *pfactory
 		// TestProvidersDoNotWriteProgressToStdout once it was widened to cover
 		// platform/providers' top-level files.
 		if dryRun {
+			printMailBlocker(os.Stdout, mailBlockerFor(cfg, envConfig))
 			if err := showDryRunInfo(envConfig); err != nil {
 				envFailures = append(envFailures, envFailure{envName, err})
 				continue
@@ -684,6 +687,7 @@ func provisionCompletePlatformNew(ctx context.Context, providerManager *pfactory
 		fmt.Println(renderCloudReadyPanel(cfg.GlobalSettings.DefaultHost, pfactory.ResolveClusterName(clusterName)))
 		fmt.Println()
 	}
+	printMailBlocker(os.Stdout, mailBlocker)
 
 	if successCount < total {
 		// Carry the first reason into the returned error. "failed to provision 1 out

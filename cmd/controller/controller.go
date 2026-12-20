@@ -138,7 +138,7 @@ func runController(cmd *cobra.Command, args []string) error {
 	if ok, err := webhooks.Register(mgr, namespace, ""); err != nil {
 		return fmt.Errorf("registering admission webhooks: %w", err)
 	} else if ok {
-		ctrllog.Log.Info("admission webhooks registered", "tenantQuota", webhooks.PathValidateProject)
+		ctrllog.Log.Info("admission webhooks registered", "tenantQuota", webhooks.PathValidateProject, "organisationQuota", webhooks.PathValidateOrganisationQuota)
 	} else {
 		ctrllog.Log.Info("admission webhooks not served: no serving certificate found; tenant quotas are not enforced on this cluster",
 			"certDir", webhooks.DefaultCertDir)

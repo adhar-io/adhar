@@ -15,7 +15,6 @@ package webhooks
 // else proceeds.
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -30,6 +29,9 @@ import (
 // rather than spelled twice.
 const (
 	PathValidateProject = "/validate-platform-adhar-io-v1alpha1-project"
+	// PathValidateOrganisationQuota takes the other kinds that grant an
+	// organisation capacity (GrantingKinds).
+	PathValidateOrganisationQuota = "/validate-platform-adhar-io-v1alpha1-organisation-quota"
 	// DefaultCertDir is where cert-manager mounts the serving certificate.
 	DefaultCertDir = "/tmp/k8s-webhook-server/serving-certs"
 )
@@ -65,10 +67,7 @@ func Register(mgr manager.Manager, namespace, certDir string) (bool, error) {
 		s.Options.CertDir = certDir
 	}
 
-	pv := &ProjectValidator{Client: mgr.GetClient(), Namespace: namespace}
-	if err := pv.InjectDecoder(admission.NewDecoder(mgr.GetScheme())); err != nil {
-		return false, fmt.Errorf("injecting the decoder: %w", err)
-	}
-	srv.Register(PathValidateProject, &admission.Webhook{Handler: pv})
+	srv.Register(PathValidateProject, &admission.Webhook{Handler: &ProjectValidator{Client: mgr.GetClient(), Namespace: namespace}})
+	srv.Register(PathValidateOrganisationQuota, &admission.Webhook{Handler: &OrganisationQuotaValidator{Client: mgr.GetClient(), Namespace: namespace}})
 	return true, nil
 }

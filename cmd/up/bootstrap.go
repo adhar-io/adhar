@@ -335,6 +335,7 @@ func bootstrapPlatformOnCluster(ctx context.Context, result *pfactory.ProvisionR
 	if err := ensureSMTPSecret(ctx, kubeClient, cfg); err != nil {
 		logger.Warnf("Outgoing mail not configured: %v (set it later in Console → Settings → Email, or re-run adhar up)", err)
 	}
+	mailBlocker = mailBlockerFor(cfg, envConfig)
 
 	// Adhar AI (globalSettings.ai): decide whether the platform serves its own
 	// models and whether the external provider is on, check the model catalog

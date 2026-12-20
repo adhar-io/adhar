@@ -40,6 +40,9 @@ package webhooks
 // code ships, so the feature fails OPEN by design and is opted into by declaring
 // the allowance.
 //
+// An organisation may have a ceiling over all its teams' projects together, in the
+// same ConfigMap: see organisationquota.go.
+//
 // The arithmetic here is deliberately separate from admission so it can be tested
 // without an API server: getting a quota comparison subtly wrong either blocks
 // legitimate work or silently permits overcommit, and neither is visible in a
@@ -106,6 +109,28 @@ type Allowance struct {
 	Memory   resource.Quantity
 	Pods     int64
 	Projects int
+}
+
+// forChange is the ceiling an UPDATE is held to: only the axes it raises. A ceiling
+// lowered below what a team already holds must not refuse every later write to the
+// team's projects, Crossplane's own included.
+func (a Allowance) forChange(was, is ProjectRequest) Allowance {
+	raises := func(was, is string) bool {
+		w, werr := resource.ParseQuantity(was)
+		i, ierr := resource.ParseQuantity(is)
+		return werr != nil || ierr != nil || i.Cmp(w) > 0
+	}
+	a.Projects = 0
+	if !raises(was.CPUQuota, is.CPUQuota) {
+		a.CPU = resource.Quantity{}
+	}
+	if !raises(was.MemoryQuota, is.MemoryQuota) {
+		a.Memory = resource.Quantity{}
+	}
+	if is.PodQuota <= was.PodQuota {
+		a.Pods = 0
+	}
+	return a
 }
 
 // Usage is what a team has already committed, summed across its projects.

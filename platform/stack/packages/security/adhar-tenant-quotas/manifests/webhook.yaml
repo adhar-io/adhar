@@ -5,7 +5,8 @@
 # individually-reasonable projects, so on a shared platform the per-namespace
 # quota is a floor-level control with no ceiling above it. This package adds the
 # ceiling: a validating webhook that sums what a team already holds and refuses a
-# project that would take it over its allowance.
+# project that would take it over its allowance, and does the same for an
+# organisation across all its teams.
 #
 # Three pieces, and each is here for a reason:
 #   • a cert-manager Certificate, because an admission webhook must serve TLS and
@@ -123,4 +124,23 @@ webhooks:
         apiVersions: ["v1alpha1"]
         operations: ["CREATE", "UPDATE"]
         resources: ["projects"]
+        scope: Namespaced
+  # An organisation's ceiling also counts the environments and agents it declares
+  # without a project (allowances.yaml).
+  - name: organisationquota.platform.adhar.io
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Ignore
+    timeoutSeconds: 5
+    clientConfig:
+      service:
+        name: adhar-webhook
+        namespace: adhar-system
+        path: /validate-platform-adhar-io-v1alpha1-organisation-quota
+        port: 443
+    rules:
+      - apiGroups: ["platform.adhar.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["environments", "agentworkloads"]
         scope: Namespaced

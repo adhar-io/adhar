@@ -1,7 +1,11 @@
 # verify-tenant-images, offline: which namespaces and images it looks at. An
-# in-scope image on an unreachable registry is an ERROR, which an Audit policy
-# reports; the platform organisation's namespaces and images from outside Harbor are
-# left alone.
+# in-scope image whose registry does not answer is an ERROR, which a Deny policy
+# refuses; the platform organisation's namespaces and images from outside the
+# platform's Harbor are left alone.
+#
+# Signed, unsigned and wrongly signed images were proven on a real cluster against a
+# private TLS registry (2026-12-19): the signed one runs, pinned to its digest; the
+# others are refused, as init and debug containers too.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Test
 metadata:
@@ -13,6 +17,6 @@ resources:
 variables: values.yaml
 context: ../cluster.yaml
 results:
-  - { policy: verify-tenant-images, isImageValidatingPolicy: true, kind: Pod, resources: [tenant-own-project], result: error }
-  - { policy: verify-tenant-images, isImageValidatingPolicy: true, kind: Pod, resources: [tenant-public-image], result: pass }
+  - { policy: verify-tenant-images, isImageValidatingPolicy: true, kind: Pod, resources: [tenant-by-digest, tenant-by-edge-name, tenant-init-container], result: error }
+  - { policy: verify-tenant-images, isImageValidatingPolicy: true, kind: Pod, resources: [tenant-public-image, tenant-own-harbor], result: pass }
   - { policy: verify-tenant-images, isImageValidatingPolicy: true, kind: Pod, resources: [platform-workload, unowned-namespace], result: skip }

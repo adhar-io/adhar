@@ -20,10 +20,18 @@
 # brings. For the platform's repositories they run as adhar-pipeline, which may
 # read the platform's signing key, with Harbor's and Nexus's accounts mounted.
 # For a tenant:
-#   - the run's identity is app-ci-tenant, which can do nothing but run test
-#     containers in adhar-ci-sandbox. Only the tasks that hold no repository
-#     code and need the key (scan-attest, sign, attest, verify) run as
-#     adhar-pipeline, and the review tasks as adhar-scan-gate;
+#   - the run's identity is app-ci-tenant, which is bound to nothing at all. Only
+#     the tasks that hold no repository code and need the key (scan-attest, sign,
+#     attest, verify) run as adhar-pipeline, and the review tasks as
+#     adhar-scan-gate;
+#   - `test` runs as app-ci-org-<org>, which may run test containers in
+#     adhar-ci-sandbox-<org> and can do nothing anywhere else. The Organisation
+#     composes both, with the sandbox's quota and the network policy that lets only
+#     this organisation's `test` pods in, and lets them out to no other sandbox;
+#   - `localise` syncs translations with the key of the organisation's own Tolgee
+#     project, Secret <org>.<app>-tolgee-ci, written by the Application that
+#     declares `localisation`. It reads a .tolgeerc the repository brings, so it is
+#     fenced like the rest;
 #   - the build pushes with robot `ci-<org>`, which may push to the Harbor
 #     project <org> only (Secret app-ci-<org>-registry, minted by the
 #     Organisation's setup Job);
@@ -36,12 +44,11 @@
 #     Publishing is the organisation's own pipeline's, with `publish-<org>`
 #     (Secret tenant-<org>-packages through the store tenant-<org>). Without the
 #     nexus package the Secret does not exist and Nexus is not used;
-#   - the pods of those three tasks reach DNS, Harbor, Nexus, the test sandbox,
-#     the API server and the public internet, nothing else of the platform or
-#     of another tenant.
+#   - the pods of build, test and e2e reach DNS, Harbor, Nexus and the public
+#     internet, nothing else of the platform or of another tenant.
 #
-# NOT COVERED. Tolgee synchronisation is skipped (see `localise`). All organisations share one test sandbox, whose containers
-# are visible to every suite running at the time: tests must use throwaway data.
+# The suites of ONE organisation share its sandbox: concurrent runs of its teams see
+# each other's containers, so tests still use throwaway data.
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -49,17 +56,6 @@ metadata:
   name: app-ci-tenant
   namespace: adhar-system
   annotations: {argocd.argoproj.io/sync-wave: "4"}
----
-# kubedock runs as the TaskRun's identity. Its Role exists in the sandbox only
-# (74-testcontainers-sandbox.yaml).
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: kubedock-app-ci-tenant
-  namespace: adhar-ci-sandbox
-  annotations: {argocd.argoproj.io/sync-wave: "4"}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: kubedock}
-subjects: [{kind: ServiceAccount, name: app-ci-tenant, namespace: adhar-system}]
 ---
 apiVersion: triggers.tekton.dev/v1beta1
 kind: TriggerTemplate
@@ -90,6 +86,8 @@ spec:
         # Pipeline later gets nothing unless it is named here.
         taskRunTemplate: {serviceAccountName: app-ci-tenant}
         taskRunSpecs:
+          # kubedock: rights in the organisation's own sandbox, and nowhere else.
+          - {pipelineTaskName: test, serviceAccountName: app-ci-org-$(tt.params.organisation)}
           - {pipelineTaskName: scan-policy, serviceAccountName: adhar-scan-gate}
           - {pipelineTaskName: scan-gate, serviceAccountName: adhar-scan-gate}
           - {pipelineTaskName: scan-report, serviceAccountName: adhar-scan-gate}
@@ -108,6 +106,9 @@ spec:
           - {name: registry-secret, value: app-ci-$(tt.params.organisation)-registry}
           - {name: nexus-account-secret, value: app-ci-$(tt.params.organisation)-nexus}
           - {name: nexus-client-secret, value: app-ci-$(tt.params.organisation)-nexus}
+          - {name: sandbox-namespace, value: adhar-ci-sandbox-$(tt.params.organisation)}
+          # No organisation's name holds a dot, so no two can spell one Secret.
+          - {name: tolgee-secret-prefix, value: $(tt.params.organisation).}
         workspaces:
           - name: shared
             volumeClaimTemplate:
@@ -151,6 +152,8 @@ spec:
         # Pipeline later gets nothing unless it is named here.
         taskRunTemplate: {serviceAccountName: app-ci-tenant}
         taskRunSpecs:
+          # kubedock: rights in the organisation's own sandbox, and nowhere else.
+          - {pipelineTaskName: test, serviceAccountName: app-ci-org-$(tt.params.organisation)}
           - {pipelineTaskName: scan-policy, serviceAccountName: adhar-scan-gate}
           - {pipelineTaskName: scan-gate, serviceAccountName: adhar-scan-gate}
           - {pipelineTaskName: scan-report, serviceAccountName: adhar-scan-gate}
@@ -172,6 +175,9 @@ spec:
           - {name: registry-secret, value: app-ci-$(tt.params.organisation)-registry}
           - {name: nexus-account-secret, value: app-ci-$(tt.params.organisation)-nexus}
           - {name: nexus-client-secret, value: app-ci-$(tt.params.organisation)-nexus}
+          - {name: sandbox-namespace, value: adhar-ci-sandbox-$(tt.params.organisation)}
+          # No organisation's name holds a dot, so no two can spell one Secret.
+          - {name: tolgee-secret-prefix, value: $(tt.params.organisation).}
         workspaces:
           - name: shared
             volumeClaimTemplate:
@@ -215,10 +221,33 @@ spec:
         - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: nexus}
       toPorts:
         - ports: [{port: "8081", protocol: TCP}]
-    # kubedock: creates the test containers and proxies their ports.
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+---
+# `localise` (70-app-ci.yaml) runs the Tolgee CLI against a configuration file the
+# repository brings: DNS, Tolgee and the npm registry the CLI comes from.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: app-ci-tenant-localise
+  namespace: adhar-system
+  labels: {app.kubernetes.io/part-of: adhar-supply-chain}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels: {adhar.io/app-ci: tenant, tekton.dev/pipelineTask: localise}
+  egress:
     - toEndpoints:
-        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-ci-sandbox}
-    - toEntities: [kube-apiserver]
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: tolgee}
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
     - toCIDRSet:
         - cidr: 0.0.0.0/0
           except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]

@@ -1,17 +1,30 @@
-# Admission REPORT on tenant images: Audit, never blocks.
+# Admission gate for tenant images: only what the platform's pipeline signed runs.
 #
 # app-ci signs the images it builds for a tenant organisation exactly as it signs
 # the platform's, but publishes them to the organisation's own Harbor project
 # (manifests/78-app-ci-tenants.yaml), which verify-supply-chain-images
 # (40-verify-images.yaml) does not look at: it enforces on `library` alone. This
-# policy reports a tenant workload whose Harbor image carries no platform signature.
+# policy is its counterpart for the namespaces of every other organisation, over the
+# whole of the platform's Harbor. It was Audit until 2026-12-19; the PolicyReports of
+# a live cluster showed `pass` for the images app-ci built, so Kyverno can read the
+# signatures of a private project.
 #
-# Audit and not Deny, for two reasons to settle first: the members of an
-# organisation may push to its project themselves, and their running workloads would
-# stop starting; and Kyverno has to read signatures from a PRIVATE project here,
-# which no policy did before. When the PolicyReports of a live cluster show `pass`
-# for images app-ci built, set validationActions to [Deny] with mutateDigest and
-# verifyDigest true, as 40-verify-images.yaml has them.
+# WHAT IT REFUSES. An image in the platform's Harbor without the platform's
+# signature: one an organisation's administrator pushed by hand (members can only
+# pull), or one the pipeline did not finish with. Images from any other registry are
+# not matched, whatever that registry is called, so a team's own Harbor is its own
+# affair: the names below are the platform's two, spelled out.
+#
+# An image whose signature cannot be READ is refused too, because an attacker's image
+# and an unreachable registry look the same from here. A pod that is already running
+# is not affected; a new one waits for Harbor, as its node would have to anyway, and
+# its controller retries. Kyverno itself being down admits (failurePolicy Ignore), as
+# it does for the platform's images.
+#
+# PODS ONLY (no autogen). `mutateDigest` pins a tag to the digest that was verified.
+# In a Deployment Argo CD would read that as drift and revert it for ever; a Pod is
+# nobody's manifest. Every workload kind ends in a Pod, so nothing is missed: a
+# refused image shows as `ReplicaFailure` on the Deployment, with the message below.
 apiVersion: policies.kyverno.io/v1
 kind: ImageValidatingPolicy
 metadata:
@@ -22,13 +35,16 @@ metadata:
     policies.kyverno.io/category: Software Supply Chain Security
     policies.kyverno.io/severity: high
     policies.kyverno.io/description: >-
-      Reports workloads of a tenant organisation whose image, from the platform's
-      Harbor, is not signed with the platform key. Audit only.
+      Refuses a pod of a tenant organisation whose image, from the platform's
+      Harbor, is not signed with the platform key.
 spec:
-  validationActions: [Audit]
+  validationActions: [Deny]
   evaluation:
     background:
       enabled: false
+  autogen:
+    podControllers:
+      controllers: []
   webhookConfiguration:
     timeoutSeconds: 30
   failurePolicy: Ignore
@@ -61,13 +77,18 @@ spec:
           oldObject.spec.?initContainers.orValue([]).map(c, c.image) ||
         object.spec.?ephemeralContainers.orValue([]).map(c, c.image) !=
           oldObject.spec.?ephemeralContainers.orValue([]).map(c, c.image)
-  # Any project of the platform's Harbor, by the name the pipeline pushes to and
-  # by the edge name workloads may pull by. A glob `*` crosses `/`.
+  # Any project of the platform's Harbor, by the name the pipeline pushes to and by
+  # the edge name workloads may pull by, with and without a port (the host is
+  # rewritten to the platform's when the stack is seeded). A glob `*` crosses `/`.
   matchImageReferences:
     - glob: "harbor-core.adhar-system.svc.cluster.local/*"
-    - glob: "harbor.*/*"
+    - glob: "harbor-core.adhar-system.svc.cluster.local:*/*"
+    - glob: "harbor.adhar.localtest.me/*"
+    - glob: "harbor.adhar.localtest.me:*/*"
   # An organisation's project is private, and Harbor serves it under the
   # cluster's own CA. Secret names are read in Kyverno's namespace, adhar-system.
+  # The login is for the in-cluster name, as every pull secret's is: by the edge name
+  # an organisation's image can be neither pulled nor verified.
   credentials:
     allowInsecureRegistry: true
     secrets: [harbor-dockercfg]
@@ -79,16 +100,16 @@ spec:
             string(base64.decode(resource.Get("v1", "secrets", "adhar-system", "cosign-key").data["cosign.pub"]))
         ctlog:
           insecureIgnoreTlog: true
-  # Report only: never rewrite the image.
   validationConfigurations:
-    mutateDigest: false
-    verifyDigest: false
-    required: false
+    mutateDigest: true
+    verifyDigest: true
+    required: true
   validations:
     - expression: >-
         images.all(category, images[category].all(image,
           verifyImageSignatures(image, [attestors.platformKey]) > 0))
       message: >-
-        the image is not signed with the platform key (Secret
-        adhar-system/cosign-key): it was not built by the platform's pipeline, or
-        its signature could not be read
+        this image was not built by the platform's pipeline, or its signature could
+        not be read: an organisation's Harbor images must carry the platform's
+        signature. Push the code to the organisation's Gitea repository and deploy
+        the image its pipeline publishes.

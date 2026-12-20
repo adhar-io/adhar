@@ -37,7 +37,7 @@ metadata:
 rules:
   # Read tolgee-admin / tolgee-admin-credentials and an application's existing
   # key Secrets (to KEEP their keys); create and server-side-apply
-  # `tolgee-admin`, `<app>-tolgee-ci` and `<app>-tolgee`.
+  # `tolgee-admin` and the `…-tolgee-ci` / `…-tolgee` Secrets of each application.
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, create, patch]

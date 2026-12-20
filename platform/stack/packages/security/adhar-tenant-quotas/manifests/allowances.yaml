@@ -1,4 +1,4 @@
-# Tenant allowances — the ceiling per team.
+# Tenant allowances — the ceiling per team, and per organisation.
 #
 # EMPTY BY DEFAULT, and that is the point: with no entry here nothing is
 # enforced, so installing this package cannot start rejecting projects on a
@@ -28,6 +28,28 @@
 # The sum is taken across every Project owned by the team, so the
 # ceiling constrains the TOTAL rather than each project. A project being updated
 # is not counted twice, so re-applying an unchanged project never trips the limit.
+#
+# AN ORGANISATION has any number of teams, so its ceiling is a separate entry:
+#
+#   data:
+#     organisation_default: |   # every organisation but the platform's own (`adhar`)
+#       cpu: "128"
+#       memory: 256Gi
+#       pods: "800"
+#       projects: 20
+#     organisation_acme: |      # `acme` needs more
+#       cpu: "256"
+#       memory: 512Gi
+#
+# It counts what the cluster will really let the organisation use: the quota of
+# every namespace its Projects, Environments and AgentWorkloads hold. A project with
+# `cpuQuota: 16` and the default dev, test and prod holds four namespaces of 16 CPU
+# and counts as 64, so set this number with the environments in mind. (A team's
+# ceiling above counts the same project as 16.) Both ceilings apply.
+#
+# Lowering a ceiling below what is already granted takes nothing away. It refuses
+# the next change that asks for more; changes that ask for the same or less, and
+# deletions, go through.
 apiVersion: v1
 kind: ConfigMap
 metadata:

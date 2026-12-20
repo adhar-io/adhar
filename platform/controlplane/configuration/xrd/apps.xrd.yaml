@@ -160,7 +160,8 @@ spec:
                     description: >-
                       Where the application's UI text comes from. With `provider: tolgee` the platform
                       creates a Tolgee project named after the application with these languages, a
-                      CI key published as Secret `<application>-tolgee-ci` in adhar-system (the
+                      CI key published as Secret `<application>-tolgee-ci` in adhar-system, or
+                      `<organisation>.<application>-tolgee-ci` for a tenant organisation (the
                       paved-road CI pushes new keys and pulls translations before each build), and a
                       read-only key published as Secret `<application>-tolgee` in every environment
                       namespace of the application, which the running app reads as TOLGEE_API_URL,

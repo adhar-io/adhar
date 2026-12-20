@@ -15,13 +15,13 @@ An IDP is a supply-chain amplifier: the base images, signing posture, and admiss
 | `security/adhar-supply-chain-policies` → `manifests/audit` (`adhar-supply-chain-policies`) | in-repo, 3 CEL policies | `enabled: "false"` | `enabled: "true"` | **Stage 1** — admission-time verify in Audit |
 | `security/adhar-supply-chain-policies` → `manifests/enforce` (`adhar-supply-chain-policies-enforce`) | in-repo, the same 3 policies | `enabled: "false"` | **`enabled: "true"`** (since 2026-09-13) | **Stage 2** — the same rules, `validationActions: [Deny]`. **The knob — flipped in production** |
 | `security/adhar-kyverno-policies` | `kyverno/kyverno-policies` 3.10.0, CEL ValidatingPolicies (+ `namespace-governance.yaml`, `tenant-route-hostnames.yaml`, `ai-workload-isolation.yaml`) | `enabled: "false"` | `enabled: "true"` | Baseline PSS `restricted`, plane-governance (Audit), tenant route hostnames (Deny) |
-| `application/adhar-supply-chain` (+ `adhar-supply-chain-kyverno` → `kyverno/`) | in-repo Tekton + CEL policies | `enabled: "true"` | `enabled: "true"` | Build identity + `cosign-key` + sign/attest Tasks; the narrow always-Enforce `verify-supply-chain-images` (§2.3) and the scan-attestation policy |
+| `application/adhar-supply-chain` (+ `adhar-supply-chain-kyverno` → `kyverno/`) | in-repo Tekton + CEL policies | `enabled: "true"` | `enabled: "true"` | Build identity + `cosign-key` + sign/attest Tasks; the always-Enforce `verify-supply-chain-images` and `verify-tenant-images` (§2.3) and the scan-attestation policy |
 | `security/trivy` | `aqua/trivy-operator` 0.36.0 | `enabled: "false"` | `enabled: "true"` | Continuous adhar-controlplane scan → CRD reports |
 | `application/harbor` | Harbor chart (v2.15.4) | `enabled: "true"` | `enabled: "true"` | Registry choke point; Trivy scan-on-push |
 | `security/cosign` | `sigstore/policy-controller` 0.10.7 | `enabled: "false"` | `enabled: "false"` | Sigstore `ClusterImagePolicy` admission; `stability: beta`, off because it and kpack both claim `Secret/webhook-certs` in `adhar-system` (only the gitops appset enables it) |
 | `security/adhar-policy-packs` | in-repo `cis.yaml`+`soc2.yaml`+`plane-isolation.yaml` | `enabled: "false"` | `enabled: "false"` | Opt-in CIS/SOC2 profiles, all Audit |
 
-All packages are wired into the ApplicationSet list generators and gated by the `enabled` selector (ADR-0004 model) — flipping supply-chain posture is a one-line Git edit (`adhar stack enable|disable`), not a redeploy. Note the local core runs neither the Audit nor the Enforce pack, nor the PSS baseline: locally only the narrow `verify-supply-chain-images` (from `adhar-supply-chain-kyverno`) verifies signatures.
+All packages are wired into the ApplicationSet list generators and gated by the `enabled` selector (ADR-0004 model) — flipping supply-chain posture is a one-line Git edit (`adhar stack enable|disable`), not a redeploy. Note the local core runs neither the Audit nor the Enforce pack, nor the PSS baseline: locally only `verify-supply-chain-images` and `verify-tenant-images` (from `adhar-supply-chain-kyverno`) verify signatures.
 
 ## 1. Base-image standard (Chainguard/Wolfi)
 
@@ -135,6 +135,8 @@ Only images built or released by the platform are matched; third-party images pa
 
 `application/adhar-supply-chain/kyverno/40-verify-images.yaml` (appset element `adhar-supply-chain-kyverno`, enabled in **both** profiles) ships `verify-supply-chain-images`: an `ImageValidatingPolicy`, **already `[Deny]`**, `required: true`, `mutateDigest: true`, scoped to `harbor-core.adhar-system.svc.cluster.local/library/*` and `harbor.*/library/*` and excluding `adhar-system` (where kpack build pods run, so platform-namespace admission is not coupled to Harbor availability). It reads the public key live from `cosign-key` through `resource.Get` — the placeholder PEM and the `cosign-policy-sync` PostSync Job that used to patch it in are gone — and ignores the tlog.
 
+`42-verify-tenant-images.yaml` (`verify-tenant-images`) holds every other organisation to the same rule: in its namespaces an image from any project of the platform's Harbor runs only with the platform's signature. It was Audit until 2026-12-19. It checks pods only (`autogen` off), so the digest it pins never becomes drift in a Deployment Argo CD owns, and it names the platform's Harbor exactly, so a team's own registry is not matched. An image an organisation's administrator pushed to Harbor by hand carries no signature and is refused.
+
 So enforcement of *platform-built* images in workload namespaces is not new. What this design adds is the **staged, environment-wide** pack around it: the same posture extended to `ghcr.io/adhar-io/*` and the platform-edge Harbor name, plus the tag and registry rules, with an Audit stage that predicts it and an Enforce stage that is a one-line switch. The two are consistent (same key, same `ignoreTlog`), so running both is harmless.
 
 ### 2.2 Sigstore policy-controller (`security/cosign`) — shipped, disabled in both profiles
@@ -237,7 +239,7 @@ ADR-0019's "runtime closes the loop" — a *legitimately signed* image doing ill
 | `disallow-latest-tag` | ✅ same | ✅ same package |
 | `restrict-image-registries` | ✅ same | ✅ same package — the allowlist was **not** tightened first (§4.3) |
 | `verify-supply-chain-images` (narrow, `adhar-supply-chain-kyverno`) | — | ✅ **always Deny**, every profile, for Harbor `library/*` outside `adhar-system` (§2.3) |
-| `verify-tenant-images` (`adhar-supply-chain-kyverno`) | ✅ **Audit only**, every profile, for `<org>/*` in an organisation's own namespaces | — |
+| `verify-tenant-images` (`adhar-supply-chain-kyverno`) | — | ✅ **Deny** (since 2026-12-19), every profile, for any project of the platform's Harbor in the namespaces of every organisation but `adhar` (§2.3) |
 | `verify-scan-attestation` (`adhar-supply-chain-kyverno`) | ✅ every profile | — |
 | baseline PSS `restricted`, `policy-packs` CIS/SOC2, `namespace-governance` | ✅ Audit (production) | not in scope here |
 

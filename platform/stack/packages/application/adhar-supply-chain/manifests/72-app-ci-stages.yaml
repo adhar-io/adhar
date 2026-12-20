@@ -38,6 +38,8 @@ spec:
     # The organisation's Nexus client files; the default names no Secret, so the
     # platform's own login is never mounted beside a test suite.
     - {name: nexus-client-secret, type: string, default: app-ci-no-nexus-client}
+    # Where its Testcontainers run: the platform's sandbox, or the organisation's own.
+    - {name: sandbox-namespace, type: string, default: adhar-ci-sandbox}
   workspaces:
     # Read-only: the suite runs on a private copy (below), in parallel with the
     # scans, whose results travel through this volume. A test could otherwise
@@ -46,7 +48,7 @@ spec:
   results:
     - {name: runner, description: "Which test runner ran (maven, gradle, npm, go, pytest, none)"}
   # Testcontainers needs a Docker API; kubedock provides one that runs each
-  # container as a pod in adhar-ci-sandbox (74-testcontainers-sandbox.yaml) and
+  # container as a pod in the sandbox namespace (74-testcontainers-sandbox.yaml) and
   # reverse-proxies its ports onto this pod's localhost. Bound to 127.0.0.1 so
   # only the steps of THIS pod can use it — on the default `:2475` any pod in
   # the cluster could start containers through it. --disable-dind: no
@@ -71,7 +73,7 @@ spec:
       args:
         - server
         - --listen-addr=127.0.0.1:2475
-        - --namespace=adhar-ci-sandbox
+        - --namespace=$(params.sandbox-namespace)
         - --reverse-proxy
         - --disable-dind
         - --pre-archive
@@ -730,7 +732,9 @@ metadata:
 spec:
   description: Push new localisation keys to Tolgee and pull the current translations into the checkout.
   params:
-    - {name: app, type: string, description: "The application (= repository) name; its Secret is <app>-tolgee-ci"}
+    - {name: app, type: string, description: "The application (= repository) name"}
+    # <app>-tolgee-ci, or <org>.<app>-tolgee-ci for an organisation's application.
+    - {name: secret, type: string, description: "The Secret the Application's localisation provisioned"}
     # The Node major the REPOSITORY declares (detect-toolchain), like every
     # other stage: the pipeline pins no runtime. The CLI needs Node >= 18.
     - {name: nodeVersion, type: string, default: "22"}
@@ -745,7 +749,7 @@ spec:
     # it, so a value carrying shell syntax would run. An env value is not
     # parsed (TestNoTektonStepScriptSubstitutesIntoTheShell).
     env:
-      - {name: PARAM_APP, value: "$(params.app)"}
+      - {name: PARAM_SECRET, value: "$(params.secret)"}
   steps:
     - name: sync
       image: docker.io/library/node:$(params.nodeVersion)-bookworm-slim
@@ -757,11 +761,11 @@ spec:
         - {name: npm_config_cache, value: /tmp/npm-cache}
         - {name: CI, value: "true"}
         - name: TOLGEE_API_URL
-          valueFrom: {secretKeyRef: {name: $(params.app)-tolgee-ci, key: api-url, optional: true}}
+          valueFrom: {secretKeyRef: {name: $(params.secret), key: api-url, optional: true}}
         - name: TOLGEE_PROJECT_ID
-          valueFrom: {secretKeyRef: {name: $(params.app)-tolgee-ci, key: project-id, optional: true}}
+          valueFrom: {secretKeyRef: {name: $(params.secret), key: project-id, optional: true}}
         - name: TOLGEE_API_KEY
-          valueFrom: {secretKeyRef: {name: $(params.app)-tolgee-ci, key: api-key, optional: true}}
+          valueFrom: {secretKeyRef: {name: $(params.secret), key: api-key, optional: true}}
       computeResources:
         requests: {cpu: 100m, memory: 256Mi}
         limits: {memory: 1Gi}
@@ -775,7 +779,7 @@ spec:
         done
         [ -n "$cfg" ] || skip "no .tolgeerc; nothing to localise"
         if [ -z "${TOLGEE_API_URL:-}" ] || [ -z "${TOLGEE_PROJECT_ID:-}" ] || [ -z "${TOLGEE_API_KEY:-}" ]; then
-          skip "Secret ${PARAM_APP}-tolgee-ci is missing or incomplete (does .adhar/app.yaml declare localisation.provider: tolgee?); building with the translations committed in the repository"
+          skip "Secret ${PARAM_SECRET} is missing or incomplete (does .adhar/app.yaml declare localisation.provider: tolgee?); building with the translations committed in the repository"
         fi
         if ! node -e 'fetch(process.env.TOLGEE_API_URL + "/api/public/configuration").then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))'; then
           skip "WARNING: Tolgee at ${TOLGEE_API_URL} does not answer; building with the translations committed in the repository"

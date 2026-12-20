@@ -295,6 +295,13 @@ rules:
     resources: ["clusterroles"]
     resourceNames: ["adhar-batch-operator"]
     verbs: ["bind"]
+  # Each Organisation binds its own CI identity to kubedock's role in its own test
+  # sandbox (compositions/organisation; application/adhar-supply-chain
+  # manifests/74-testcontainers-sandbox.yaml). The provider holds no pods. By name.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["adhar-ci-kubedock"]
+    verbs: ["bind"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["roles"]
     resourceNames: ["adhar-resilience-gate"]

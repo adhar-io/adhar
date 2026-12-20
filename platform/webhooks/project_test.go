@@ -44,8 +44,10 @@ func testScheme() *runtime.Scheme {
 	s := runtime.NewScheme()
 	_ = corev1.AddToScheme(s)
 	gv := schema.GroupVersion{Group: "platform.adhar.io", Version: "v1alpha1"}
-	s.AddKnownTypeWithName(gv.WithKind("Project"), &unstructured.Unstructured{})
-	s.AddKnownTypeWithName(gv.WithKind("ProjectList"), &unstructured.UnstructuredList{})
+	for _, kind := range GrantingKinds {
+		s.AddKnownTypeWithName(gv.WithKind(kind), &unstructured.Unstructured{})
+		s.AddKnownTypeWithName(gv.WithKind(kind+"List"), &unstructured.UnstructuredList{})
+	}
 	return s
 }
 

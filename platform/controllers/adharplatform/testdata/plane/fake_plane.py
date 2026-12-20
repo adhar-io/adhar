@@ -7,7 +7,7 @@ Plane itself is an image of several hundred MB with a database behind it; this
 keeps the membership rules testable in `make test`. Anything the script calls
 that is not here fails the run, so the stand-in cannot drift silently.
 """
-import contextlib, io, itertools, json, sys, types
+import contextlib, io, itertools, json, sys, types, urllib.error, urllib.request
 
 ids = itertools.count(1)
 
@@ -99,7 +99,7 @@ def model(kind, relations=None, **defaults):
         def bulk_update(self, rows, fields, batch_size=None):
             assert all(r in cls.rows for r in rows)
 
-    cls.objects = Manager()
+    cls.objects = cls.all_objects = Manager()
     return cls
 
 
@@ -109,7 +109,44 @@ Profile = model("Profile")
 Workspace = model("Workspace", {"owner": User}, name="")
 APIToken = model("APIToken", {"user": User}, is_active=True, workspace=None, created_at=0)
 WorkspaceMember = model("WorkspaceMember", {"member": User}, is_active=True)
-Project, ProjectMember, ProjectUserProperty = model("Project"), model("ProjectMember"), model("ProjectUserProperty")
+Project = model("Project", {"workspace": Workspace}, external_source=None, external_id=None, deleted=False)
+ProjectMember = model("ProjectMember", {"member": User, "project": Project, "workspace": Workspace}, is_active=True)
+ProjectUserProperty = model("ProjectUserProperty", {"user": User, "project": Project, "workspace": Workspace})
+ProjectIdentifier = model("ProjectIdentifier", {"workspace": Workspace})
+
+
+class LiveProjects:
+    """Plane's default manager hides what was deleted; all_objects does not."""
+    def __getattr__(self, attr):
+        return getattr(Query(p for p in Project.rows if not p.deleted), attr)
+
+
+Project.objects = LiveProjects()
+Project.objects_create = Project.all_objects.create
+
+real_urlopen = urllib.request.urlopen
+
+
+def urlopen(req, **kw):
+    """Plane's create-project endpoint, with the refusals the real one has."""
+    if not isinstance(req, urllib.request.Request) or req.get_method() != "POST":
+        return real_urlopen(req, **kw)
+    body, slug = json.loads(req.data), req.full_url.split("/workspaces/")[1].split("/")[0]
+    if body["external_id"] in (state.get("raced") or []):  # the console got there first
+        state["raced"].remove(body["external_id"])
+        Project.objects_create(workspace=next(w for w in Workspace.rows if w.slug == slug), **body)
+    live = [p for p in Project.rows if p.workspace.slug == slug and not p.deleted]
+    refused = (403 if req.get_header("X-api-key") != "console-key" else
+               400 if set(body["name"]) & set("&+,:;$^}{*=?@#|'<>.()%!-") or len(body["identifier"]) > 12 else
+               409 if any(body["name"] == p.name or body["identifier"] == p.identifier for p in live) else None)
+    if refused:
+        raise urllib.error.HTTPError(req.full_url, refused, "refused", {}, io.BytesIO(b"refused"))
+    ws = next(w for w in Workspace.rows if w.slug == slug)
+    Project.objects_create(workspace=ws, **body)
+    return contextlib.nullcontext()
+
+
+urllib.request.urlopen = urlopen
 
 modules = {
     "django.contrib.auth.hashers": {"make_password": lambda _: "!"},
@@ -117,7 +154,7 @@ modules = {
     "django.db.models": {"Min": lambda f: lambda r: getattr(r, f)},
     "django.db.models.functions": {"Lower": lambda f: lambda r: getattr(r, f).lower()},
     "plane.db.models": {c.__name__: c for c in (User, Profile, Workspace, APIToken, WorkspaceMember, Project,
-                                               ProjectMember, ProjectUserProperty)},
+                                               ProjectIdentifier, ProjectMember, ProjectUserProperty)},
     "plane.utils.cache": {"invalidate_cache_directly": lambda **_: None},
 }
 for path, names in modules.items():
@@ -138,6 +175,10 @@ for slug, w in state["workspaces"].items():
     ws = Workspace.objects.create(slug=slug, owner=user(w["owner"]))
     for mail, role in w["members"].items():
         WorkspaceMember.objects.create(workspace=ws, member=user(mail), role=role)
+    for p in w.get("projects") or []:
+        row = Project.objects_create(workspace=ws, **{k: v for k, v in p.items() if k != "members"})
+        for mail, role in (p.get("members") or {}).items():
+            ProjectMember.objects.create(project=row, workspace=ws, member=user(mail), role=abs(role), is_active=role > 0)
 APIToken.objects.create(user=user(state["workspaces"]["adhar"]["owner"]), label="adhar-console", token="console-key")
 
 log, failed = io.StringIO(), ""
@@ -148,5 +189,8 @@ with contextlib.redirect_stdout(log):
         failed = str(e.code or "")
 json.dump({"failed": failed, "log": log.getvalue(), "workspaces": {
     w.slug: {"owner": w.owner.email, "name": w.name,
-             "members": {m.member.email: m.role for m in WorkspaceMember.rows if m.workspace is w and m.is_active}}
+             "members": {m.member.email: m.role for m in WorkspaceMember.rows if m.workspace is w and m.is_active},
+             "projects": [{"name": p.name, "identifier": p.identifier, "external_id": p.external_id, "deleted": p.deleted,
+                           "members": {m.member.email: m.role for m in ProjectMember.rows if m.project is p and m.is_active}}
+                          for p in Project.rows if p.workspace is w] or None}
     for w in Workspace.rows}}, sys.stdout)

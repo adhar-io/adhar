@@ -86,10 +86,11 @@ spec:
               project: an organisation of that name would get a robot that may push
               the platform's images. `preview-…--…` is a pull request's preview
               namespace (below): a preview deploys unreviewed code into it and
-              deletes it when the pull request closes.
+              deletes it when the pull request closes. `adhar-ci-sandbox…` is where
+              CI runs test containers: the platform's, and one per organisation.
             */ -}}
             {{- $reserved := list "default" "kube-system" "kube-public" "kube-node-lease" "adhar-system" "kube-root-ca.crt" "dev" "test" "prod" "local-path-storage" "adhar-environments" "library" -}}
-            {{- if or (has $name $reserved) (hasPrefix "kube-" $name) (regexMatch "^preview-.*--" $name) -}}
+            {{- if or (has $name $reserved) (hasPrefix "kube-" $name) (hasPrefix "adhar-ci-sandbox" $name) (regexMatch "^preview-.*--" $name) -}}
             {{- fail (printf "organisation %q is a reserved namespace name; an organisation composes and OWNS its home namespace, so naming one after a system namespace would adopt it and delete it with the organisation" $name) -}}
             {{- end -}}
             {{- /*
@@ -125,6 +126,17 @@ spec:
                    have their own trigger on the listener (70-app-ci.yaml). */ -}}
             {{- $ciOn := and $gitea (ne $name "adhar") (gt (len (default (list) (getExtraResources . "tektonTriggersCRD"))) 0) -}}
             {{- $ciListener := "http://el-app-ci.adhar-system.svc.cluster.local:8080" -}}
+            {{- /* Where this organisation's test suites run their containers, and the
+                   identity they run them as (see "its own test sandbox" below). A
+                   namespace somebody else holds is refused, like the home namespace. */ -}}
+            {{- $sandbox := printf "adhar-ci-sandbox-%s" $name -}}
+            {{- $sandboxSA := printf "app-ci-org-%s" $name -}}
+            {{- range (ternary (default (list) (getExtraResources . "sandboxNamespace")) (list) $ciOn) -}}
+            {{-   $owner := default "" (get (default (dict) (dig "resource" "metadata" "labels" (dict) .)) "adhar.io/organisation") -}}
+            {{-   if ne $owner $name -}}
+            {{-     fail (printf "organisation %q cannot take namespace %q for its test containers: it already exists and belongs to %s" $name $sandbox (ternary (printf "organisation %q" $owner) "no organisation" (ne $owner ""))) -}}
+            {{-   end -}}
+            {{- end -}}
             {{- /*
               ── Pull-request previews (ADR-0017; 2026-12-19) ─────────────────────
               The preview-environments package lists the platform organisation's
@@ -203,6 +215,10 @@ spec:
                 apiVersion: v1
                 kind: Namespace
                 matchName: {{ $name | quote }}
+              sandboxNamespace:
+                apiVersion: v1
+                kind: Namespace
+                matchName: {{ $sandbox | quote }}
               kafkaBootstrap:
                 apiVersion: v1
                 kind: Service
@@ -1005,6 +1021,190 @@ spec:
                       - { ref: app-ci-push, kind: TriggerBinding }
                       - { name: organisation, value: {{ quote $name }} }
                     template: { ref: run-app-ci-tenant }
+            ---
+            # ── The organisation's own test sandbox (2026-12-19) ──
+            # Its `test` task runs a repository's Testcontainers as pods through
+            # kubedock (74-testcontainers-sandbox.yaml). All organisations used to share
+            # the platform's namespace and one ServiceAccount, and a test suite holds
+            # that account's token: it could list, exec into and delete the test
+            # databases of every other organisation's suite. Each organisation now has a
+            # namespace of its own, an identity that can act there and nowhere else, and
+            # a network policy on both sides. The rights are ClusterRole
+            # adhar-ci-kubedock, which the supply-chain package ships and this binds here
+            # only. The boundaries are the platform sandbox's, with about two thirds of
+            # its quota (TestAnOrganisationsSandboxIsBoxedInLikeThePlatforms).
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: ci-sandbox-sa
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ServiceAccount
+                  metadata:
+                    name: {{ $sandboxSA }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: ci-sandbox
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: Namespace
+                  metadata:
+                    name: {{ $sandbox }}
+                    labels:
+                      adhar.io/organisation: {{ $name | quote }}
+                      adhar.io/component: supply-chain
+                      # Not `workload`: no store, quota default or policy for the
+                      # organisation's deployed environments applies to test containers.
+                      adhar.io/plane: ci
+                      app.kubernetes.io/part-of: adhar
+                      pod-security.kubernetes.io/enforce: baseline
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: ci-sandbox-limits
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: LimitRange
+                  metadata:
+                    name: testcontainers-defaults
+                    namespace: {{ $sandbox }}
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  spec:
+                    limits:
+                      - type: Container
+                        default: { cpu: "1", memory: 1Gi }
+                        defaultRequest: { cpu: 100m, memory: 256Mi }
+                        max: { cpu: "2", memory: 4Gi }
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: ci-sandbox-quota
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ResourceQuota
+                  metadata:
+                    name: testcontainers
+                    namespace: {{ $sandbox }}
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  spec:
+                    hard:
+                      pods: "20"
+                      requests.cpu: "4"
+                      requests.memory: 8Gi
+                      limits.cpu: "12"
+                      limits.memory: 24Gi
+            ---
+            # In: this organisation's test pods (kubedock proxies from there) and the
+            # containers of one suite to each other. Out: DNS and each other.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: ci-sandbox-netpol
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: networking.k8s.io/v1
+                  kind: NetworkPolicy
+                  metadata:
+                    name: testcontainers-isolation
+                    namespace: {{ $sandbox }}
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  spec:
+                    podSelector: {}
+                    policyTypes: [Ingress, Egress]
+                    ingress:
+                      - from:
+                          - namespaceSelector:
+                              matchLabels: { kubernetes.io/metadata.name: adhar-system }
+                            podSelector:
+                              matchLabels:
+                                adhar.io/app-ci: tenant
+                                adhar.io/organisation: {{ $name | quote }}
+                                tekton.dev/pipelineTask: test
+                          - podSelector: {}
+                    egress:
+                      - to:
+                          - namespaceSelector:
+                              matchLabels: { kubernetes.io/metadata.name: kube-system }
+                            podSelector:
+                              matchLabels: { k8s-app: kube-dns }
+                        ports:
+                          - { protocol: UDP, port: 53 }
+                          - { protocol: TCP, port: 53 }
+                      - to:
+                          - podSelector: {}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: ci-sandbox-rolebinding
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: rbac.authorization.k8s.io/v1
+                  kind: RoleBinding
+                  metadata:
+                    name: kubedock
+                    namespace: {{ $sandbox }}
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: adhar-ci-kubedock }
+                  subjects:
+                    - { kind: ServiceAccount, name: {{ $sandboxSA }}, namespace: adhar-system }
+            ---
+            # What this organisation's test pods may reach besides what
+            # app-ci-tenant-code (78-app-ci-tenants.yaml) gives every tenant build: the
+            # API server, for kubedock, and their own sandbox.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: ci-sandbox-egress
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: cilium.io/v2
+                  kind: CiliumNetworkPolicy
+                  metadata:
+                    name: app-ci-tests-{{ $name }}
+                    namespace: adhar-system
+                    labels: { adhar.io/organisation: {{ $name | quote }} }
+                  spec:
+                    endpointSelector:
+                      matchLabels:
+                        adhar.io/app-ci: tenant
+                        adhar.io/organisation: {{ $name | quote }}
+                        tekton.dev/pipelineTask: test
+                    egress:
+                      - toEndpoints:
+                          - matchLabels: { "k8s:io.kubernetes.pod.namespace": {{ $sandbox }} }
+                      - toEntities: [kube-apiserver]
             {{- end }}
             {{- if $previewsOn }}
             {{- $prTrigger := printf "app-pr-%s" $name -}}

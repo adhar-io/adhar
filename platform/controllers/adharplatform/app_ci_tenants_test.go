@@ -163,6 +163,7 @@ func TestATenantsCodeRunsWithoutThePlatformsCredentials(t *testing.T) {
 		sa[fmt.Sprint(s["pipelineTaskName"])] = fmt.Sprint(s["serviceAccountName"])
 	}
 	want := map[string]string{"scan-policy": "adhar-scan-gate", "scan-gate": "adhar-scan-gate", "scan-report": "adhar-scan-gate",
+		"test":        "app-ci-org-$(tt.params.organisation)",
 		"scan-attest": "adhar-pipeline", "sign": "adhar-pipeline", "attest": "adhar-pipeline", "verify": "adhar-pipeline"}
 	if !reflect.DeepEqual(sa, want) {
 		t.Errorf("identities %v, want exactly %v", sa, want)
@@ -175,7 +176,8 @@ func TestATenantsCodeRunsWithoutThePlatformsCredentials(t *testing.T) {
 		}
 	}
 
-	// app-ci-tenant: one binding, to kubedock's Role in the sandbox.
+	// app-ci-tenant holds nothing at all; `test` runs as its organisation's own
+	// account, bound by the Organisation (tenant_ci_sandbox_test.go).
 	var bound []string
 	dir := "../../stack/packages/" + supplyChain
 	files, _ := filepath.Glob(dir + "*.yaml")
@@ -191,12 +193,8 @@ func TestATenantsCodeRunsWithoutThePlatformsCredentials(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(bound, []string{"RoleBinding adhar-ci-sandbox/kubedock"}) {
+	if len(bound) != 0 {
 		t.Errorf("app-ci-tenant is bound to %v; a test suite holds its token", bound)
-	}
-	ns := findDoc(t, docsOf(t, supplyChain+"74-testcontainers-sandbox.yaml"), "Namespace", "adhar-ci-sandbox")
-	if sgDig(ns, "metadata", "labels", "pod-security.kubernetes.io/enforce") != "baseline" {
-		t.Error("the sandbox admits privileged and hostPath pods, and a test suite may create pods there")
 	}
 
 	// The Secrets a code task mounts: parameterised, and pointed elsewhere.
@@ -235,11 +233,6 @@ func TestATenantsCodeRunsWithoutThePlatformsCredentials(t *testing.T) {
 			t.Errorf("Task %s may write the shared checkout: a test could rewrite the findings scan-gate judges", name)
 		}
 	}
-
-	// Translations are found by repository name alone.
-	if b, _ := json.Marshal(tasks["localise"]["when"]); !strings.Contains(string(b), `{"input":"$(params.organisation)","operator":"in","values":["adhar"]}`) {
-		t.Error("localise runs for a tenant: <repo>-tolgee-ci may be another organisation's application")
-	}
 }
 
 func TestATenantsCodeReachesNoOtherPartOfThePlatform(t *testing.T) {
@@ -275,7 +268,7 @@ func TestATenantsCodeReachesNoOtherPartOfThePlatform(t *testing.T) {
 		}
 	}
 	sort.Strings(to)
-	if want := []string{"0.0.0.0/0", "adhar-ci-sandbox", "adhar-system", "adhar-system", "kube-apiserver", "kube-system"}; !reflect.DeepEqual(to, want) {
+	if want := []string{"0.0.0.0/0", "adhar-system", "adhar-system", "kube-system"}; !reflect.DeepEqual(to, want) {
 		t.Errorf("egress to %v, want %v", to, want)
 	}
 }

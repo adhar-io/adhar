@@ -8,8 +8,9 @@ curated core turns Kyverno off). Requires the `kyverno` package:
   adhar-controlplane Harbor CA. Without it, builds cannot push to Harbor over TLS.
 - `40-verify-images.yaml` — the enforce policy that admits only images signed
   by the platform's cosign key. Without it, unsigned images are admitted.
-- `42-verify-tenant-images.yaml` — AUDIT only: reports a tenant organisation's
-  workloads whose Harbor image is not signed with the platform key.
+- `42-verify-tenant-images.yaml` — the same for every other organisation's
+  namespaces: an image from the platform's Harbor runs only with the platform's
+  signature. Pods only, so a tag in a Deployment stays as Git has it.
 - `45-verify-scan-attestation.yaml` — AUDIT only: reports workloads whose image
   has no signed Trivy `vuln` attestation, one older than 7 days, or unwaived
   CRITICAL findings in it. Never blocks; the signature policy decides admission.
@@ -45,6 +46,8 @@ The proof is `../policy-tests/` (`make policy-test`):
   account; cluster-admin through a RoleBinding; the seed Job; the namespace
   controller). The same expectations were run against the legacy policy on the
   1.19 CLI: identical, except the one deliberate difference below.
+- `verify-tenant-images` — offline: which namespaces, registries and containers
+  it covers.
 - `verify-images` — offline: out-of-scope images, the adhar-system exclusion,
   autogen to Deployments/CronJobs, digest pinning, the unchanged-image skip.
   Signed / unsigned / wrong-key / stale / CRITICAL / waived verdicts were proven

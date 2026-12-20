@@ -134,7 +134,7 @@ func TestCIRunsE2EAndIntegrationSuitesBeforeSigning(t *testing.T) {
 	for _, a := range side["args"].([]any) {
 		args[a.(string)] = true
 	}
-	for _, want := range []string{"--listen-addr=127.0.0.1:2475", "--namespace=adhar-ci-sandbox", "--reverse-proxy", "--disable-dind"} {
+	for _, want := range []string{"--listen-addr=127.0.0.1:2475", "--namespace=$(params.sandbox-namespace)", "--reverse-proxy", "--disable-dind"} {
 		if !args[want] {
 			t.Errorf("kubedock lacks %s", want)
 		}
@@ -149,7 +149,7 @@ func TestCIRunsE2EAndIntegrationSuitesBeforeSigning(t *testing.T) {
 		t.Error("kubedock lacks --pre-archive: files copied before start (withCopyToContainer) arrive after the entrypoint ran")
 	}
 	cmCreate := false
-	for _, r := range dig(docs["Role/kubedock"], "rules").([]any) {
+	for _, r := range dig(docs["ClusterRole/adhar-ci-kubedock"], "rules").([]any) {
 		rule := r.(map[string]any)
 		res, _ := rule["resources"].([]any)
 		verbs, _ := rule["verbs"].([]any)
@@ -158,16 +158,21 @@ func TestCIRunsE2EAndIntegrationSuitesBeforeSigning(t *testing.T) {
 		}
 	}
 	if !cmCreate {
-		t.Error("kubedock's sandbox Role cannot create ConfigMaps, which --pre-archive copies become")
+		t.Error("ClusterRole adhar-ci-kubedock cannot create ConfigMaps, which --pre-archive copies become")
 	}
 	if args["--prune-start"] {
 		t.Error("kubedock --prune-start deletes OTHER runs' containers in the shared sandbox")
 	}
 
 	// Its rights exist in the sandbox only.
-	rb := docs["RoleBinding/kubedock-adhar-pipeline"]
-	if dig(rb, "metadata", "namespace") != "adhar-ci-sandbox" || dig(rb, "roleRef", "kind") != "Role" {
-		t.Error("kubedock's permissions are not confined to adhar-ci-sandbox")
+	rb := docs["RoleBinding/kubedock-platform"]
+	if dig(rb, "metadata", "namespace") != "adhar-ci-sandbox" || dig(rb, "roleRef", "name") != "adhar-ci-kubedock" {
+		t.Error("the platform's suites cannot run containers in adhar-ci-sandbox")
+	}
+	for name, d := range docs {
+		if strings.HasPrefix(name, "ClusterRoleBinding/") && dig(d, "roleRef", "name") == "adhar-ci-kubedock" {
+			t.Errorf("%s grants kubedock's rights in every namespace", name)
+		}
 	}
 	if docs["NetworkPolicy/testcontainers-isolation"] == nil || docs["ResourceQuota/testcontainers"] == nil || docs["LimitRange/testcontainers-defaults"] == nil {
 		t.Error("the sandbox lost its isolation, quota or default limits")

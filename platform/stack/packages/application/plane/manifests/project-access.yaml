@@ -35,6 +35,24 @@
 # DELETED organisation used: without it a new organisation would be handed the
 # old one's work items. A workspace is never deleted here.
 #
+# And every platform PROJECT is a project there (2026-12-19). Creating one, from the
+# console, the CLI or Git, made namespaces, pipelines and repositories and left Plane
+# without it, so its team had nowhere to plan until somebody made a second project by
+# hand and linked the two. Each Project object of an organisation now has a Plane
+# project in that organisation's workspace:
+#   * created through Plane's own API with the console's key, so it starts with
+#     Plane's default states, and with the parts the Define phase uses switched on;
+#   * tied to the object by external_source `adhar` + external_id `<Project name>`,
+#     which a rename in Plane does not break and the console reads as the link;
+#   * a project somebody already made with the same name is taken as that one, not
+#     duplicated;
+#   * the people of the owning team join it as members once. Somebody taken out of it
+#     in Plane stays out.
+# What Plane holds is work people wrote, so nothing is removed: deleting the platform
+# project keeps its Plane project, and one deleted in Plane is not made again. The
+# console does the same the moment a project is created there (workspace/plane-project.ts);
+# this run is what covers every other way, and a Plane that was down.
+#
 # Before the projects, the same run makes each workspace's MEMBERSHIP follow
 # Keycloak (2026-12-03). Until then a person reached Plane only by signing in
 # once, so someone who had never opened Plane did not exist there, nobody could
@@ -64,7 +82,7 @@
 # The script lives in a ConfigMap Argo CD tracks: a change to it shows up as a
 # diff and reaches the next run, which a script inlined in a hook never did.
 ---
-# Its own identity, for one read: which organisations exist.
+# Its own identity, for two reads: which organisations and projects exist.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -78,7 +96,7 @@ metadata:
   namespace: adhar-system
 rules:
   - apiGroups: ["platform.adhar.io"]
-    resources: ["organisations"]
+    resources: ["organisations", "projects"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -102,13 +120,13 @@ metadata:
   namespace: adhar-system
 data:
   reconcile.py: |
-    import json, os, ssl, sys, urllib.error, urllib.request, uuid
+    import json, os, re, ssl, sys, urllib.error, urllib.request, uuid
     from django.contrib.auth.hashers import make_password
     from django.db import transaction
     from django.db.models import Min
     from django.db.models.functions import Lower
-    from plane.db.models import (APIToken, Profile, Project, ProjectMember, ProjectUserProperty, User, Workspace,
-                                 WorkspaceMember)
+    from plane.db.models import (APIToken, Profile, Project, ProjectIdentifier, ProjectMember, ProjectUserProperty,
+                                 User, Workspace, WorkspaceMember)
     from plane.utils.cache import invalidate_cache_directly
 
     ADMIN, MEMBER, GUEST = 20, 15, 5
@@ -167,24 +185,27 @@ data:
                 out[mail] = (groups, str(u.get("firstName") or ""), str(u.get("lastName") or ""))
         return out
 
-    def organisations():
-        """[(slug, display name)] of the tenants' Organisations whose setup finished."""
+    def declared(plural):
+        """The platform's own objects of one kind."""
         sa = "/var/run/secrets/kubernetes.io/serviceaccount"
         base = os.environ.get("KUBE_API_URL") or (
             f"https://{os.environ['KUBERNETES_SERVICE_HOST']}:{os.environ.get('KUBERNETES_SERVICE_PORT', '443')}")
         req = urllib.request.Request(
-            f"{base}/apis/platform.adhar.io/v1alpha1/namespaces/{os.environ['NAMESPACE']}/organisations",
+            f"{base}/apis/platform.adhar.io/v1alpha1/namespaces/{os.environ['NAMESPACE']}/{plural}",
             headers={"Authorization": "Bearer " + open(f"{sa}/token").read().strip(), "Accept": "application/json"})
         try:
             with urllib.request.urlopen(req, context=ssl.create_default_context(cafile=f"{sa}/ca.crt")
                                         if base.startswith("https") else None, timeout=20) as r:
-                items = json.loads(r.read().decode()).get("items") or []
+                return json.loads(r.read().decode()).get("items") or []
         except urllib.error.HTTPError as err:
             if err.code == 404:
-                return []  # no Organisation kind on this cluster (yet)
+                return []  # no such kind on this cluster (yet)
             raise
+
+    def organisations():
+        """[(slug, display name)] of the tenants' Organisations whose setup finished."""
         out = []
-        for o in items:
+        for o in declared("organisations"):
             params = (o.get("spec") or {}).get("parameters") or {}
             org = str(params.get("name") or o["metadata"]["name"])
             if org == PLATFORM_ORG:
@@ -195,6 +216,26 @@ data:
                 continue
             out.append((org, str(params.get("displayName") or org)[:80]))
         return sorted(out)
+
+    def plane_name(text):
+        """Plane refuses a project name holding any of these, a hyphen included."""
+        return " ".join(re.sub(r"[&+,:;$^}{*=?@#|'<>.()%!-]", " ", text).split())[:255]
+
+    def platform_projects():
+        """{organisation: [(object name, possible names, description, team)]} of every Project."""
+        out = {}
+        for o in declared("projects"):
+            meta, params = o["metadata"], (o.get("spec") or {}).get("parameters") or {}
+            if meta.get("deletionTimestamp"):
+                continue
+            org = str(params.get("organisation") or PLATFORM_ORG)
+            full = str(params.get("name") or meta["name"])
+            # The console names them `<org>-<project>`; inside the workspace the prefix says nothing.
+            short = full[len(org) + 1:] if full.startswith(org + "-") else full
+            shown = str((meta.get("annotations") or {}).get("adhar.io/display-name") or "")
+            names = [n for n in (plane_name(shown), plane_name(short).title(), plane_name(full).title()) if n]
+            out.setdefault(org, []).append((meta["name"], names, str(params.get("description") or ""), str(params.get("team") or "")))
+        return out
 
     # ── The workspace of an organisation ───────────────────────────────────
     def ensure_workspace(org, name):
@@ -311,29 +352,76 @@ data:
         print(f"workspace {ws.slug}: the console key's user made an admin", flush=True)
         return True
 
+    # ── A Plane project for every platform project ─────────────────────────
+    budget = [20]  # creations per run: the key's rate limit is everybody's
+
+    def ensure_projects(ws, projects):
+        if key is None:
+            return
+        # A project deleted in Plane counts as known: that was somebody's decision.
+        known = set(Project.all_objects.filter(workspace=ws, external_source="adhar").values_list("external_id", flat=True))
+        for xr, names, description, _ in sorted(projects):
+            if xr in known:
+                continue
+            live = {plane_name(p.name).casefold(): p for p in Project.objects.filter(workspace=ws)}
+            same = next((live[n.casefold()] for n in names if n.casefold() in live and not live[n.casefold()].external_id), None)
+            if same is not None:
+                Project.objects.filter(pk=same.pk).update(external_source="adhar", external_id=xr)
+                print(f"{ws.slug}/{same.identifier}: is platform project {xr}", flush=True)
+                continue
+            name = next(n for n in (*names, *(f"{names[0]} {i}" for i in range(2, 1000))) if n.casefold() not in live)
+            if budget[0] == 0:
+                print(f"{ws.slug}: platform project {xr} waits for the next run", flush=True)
+                continue
+            budget[0] -= 1
+            taken = ({p.identifier for p in live.values()}
+                     | set(ProjectIdentifier.objects.filter(workspace=ws).values_list("name", flat=True)))
+            stem = re.sub(r"[^A-Z0-9]", "", name.upper())[:5] or re.sub(r"[^A-Z0-9]", "", xr.upper())[:5]
+            identifier = next(i for i in (f"{stem}{n or ''}" for n in [0, *range(2, 1000)]) if i not in taken)
+            req = urllib.request.Request(
+                f"{os.environ['PLANE_API_URL'].rstrip('/')}/api/v1/workspaces/{ws.slug}/projects/", method="POST",
+                headers={"X-API-Key": key.token, "Content-Type": "application/json"},
+                data=json.dumps({"name": name, "identifier": identifier, "description": description,
+                                 "external_source": "adhar", "external_id": xr, "cycle_view": True, "module_view": True,
+                                 "issue_views_view": True, "page_view": True}).encode())
+            try:
+                with urllib.request.urlopen(req, timeout=30):
+                    print(f"{ws.slug}/{identifier}: created for platform project {xr}", flush=True)
+            except urllib.error.HTTPError as err:
+                detail = err.read().decode(errors="replace")[:200]
+                if err.code == 409:  # the console made it a moment ago; the next run ties the two
+                    print(f"{ws.slug}: {name} appeared in Plane meanwhile ({detail})", flush=True)
+                else:
+                    failures.append(f"{ws.slug}: Plane refused platform project {xr}: {err.code} {detail}")
+
     # ── Every admin, and the console key, in every project ─────────────────
-    def sync_projects(ws):
+    def sync_projects(ws, teams=None):
+        """`teams` is {platform project: {emails of its team}}: they join it once."""
         # Who must reach every project: each active workspace admin, plus the
         # console key's user at whatever role it holds in the workspace.
-        targets = {}
+        targets, everybody = {}, {}
         for wm in WorkspaceMember.objects.filter(workspace=ws, is_active=True).select_related("member"):
             if not wm.member.is_active:
                 continue
+            everybody[wm.member_id] = (min(wm.role, MEMBER), wm.member.email)
             if wm.role == ADMIN or (key is not None and wm.member_id == key.user_id and wm.role >= MEMBER):
                 targets[wm.member_id] = (wm.role, wm.member.email)
         if key is not None and key.user_id not in targets:
             print(f"WARNING: the console key's user is not an active member of workspace {ws.slug}", flush=True)
 
-        sort_floor = {uid: v for uid, v in ProjectUserProperty.objects.filter(workspace=ws, user_id__in=targets)
+        sort_floor = {uid: v for uid, v in ProjectUserProperty.objects.filter(workspace=ws, user_id__in=everybody)
                       .values("user_id").annotate(v=Min("sort_order")).values_list("user_id", "v")}
         changed = []
         projects = list(Project.objects.filter(workspace=ws))
         for project in projects:
-            current = {pm.member_id: pm for pm in ProjectMember.objects.filter(project=project, member_id__in=targets)}
-            have_props = set(ProjectUserProperty.objects.filter(project=project, user_id__in=targets)
+            current = {pm.member_id: pm for pm in ProjectMember.objects.filter(project=project, member_id__in=everybody)}
+            have_props = set(ProjectUserProperty.objects.filter(project=project, user_id__in=everybody)
                              .values_list("user_id", flat=True))
+            team = (teams or {}).get(project.external_id, ()) if project.external_source == "adhar" else ()
+            # Whoever was ever a member is left as Plane has them.
+            joining = {uid: v for uid, v in everybody.items() if v[1].lower() in team and uid not in current and uid not in targets}
             create, update, props, notes = [], [], [], []
-            for uid, (role, email) in targets.items():
+            for uid, (role, email) in {**targets, **joining}.items():
                 pm = current.get(uid)
                 if pm is None:
                     create.append(ProjectMember(member_id=uid, role=role, project_id=project.id, workspace_id=ws.id))
@@ -373,13 +461,21 @@ data:
     if people is None:
         print("keycloak-directory not published yet; workspace membership left as is", flush=True)
 
+    try:
+        projects = platform_projects()
+    except Exception as exc:  # noqa: BLE001 — membership is done either way
+        projects = {}
+        failures.append(f"could not list the platform's projects ({type(exc).__name__}: {exc}); none were created in Plane")
+
     def reconcile(ws, org):
         changed = sync_members(ws, org, people) if people is not None else False
         if org != PLATFORM_ORG:  # plane-instance-setup decides who holds `adhar`
             changed = ensure_key_member(ws) or changed
         if changed:
             invalidate_cache_directly(path=f"/api/workspaces/{ws.slug}/members/", url_params=False, user=False, multiple=True)
-        sync_projects(ws)
+        ensure_projects(ws, projects.get(org, []))
+        sync_projects(ws, {xr: {m for m, (groups, _, _) in (people or {}).items() if f"ws-team-{org}.{team}" in groups}
+                           for xr, _, _, team in projects.get(org, [])})
 
     reconcile(platform_ws, PLATFORM_ORG)
     try:

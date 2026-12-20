@@ -1,9 +1,23 @@
-# `.invalid` never resolves (RFC 6761), so every verdict is decided offline.
+# The edge name resolves to this machine, where nothing answers as a registry, and
+# the in-cluster name nowhere, so every verdict is decided offline.
 apiVersion: v1
 kind: Pod
-metadata: { name: tenant-own-project, namespace: shop-dev }
+metadata: { name: tenant-by-digest, namespace: shop-dev }
 spec:
-  containers: [{ name: app, image: "harbor.adhar.invalid/acme/shop@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]
+  containers: [{ name: app, image: "harbor-core.adhar-system.svc.cluster.local/acme/shop@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: tenant-by-edge-name, namespace: shop-dev }
+spec:
+  containers: [{ name: app, image: "harbor.adhar.localtest.me:1/acme/shop@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: tenant-init-container, namespace: shop-dev }
+spec:
+  initContainers: [{ name: init, image: "harbor-core.adhar-system.svc.cluster.local:443/acme/shop@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]
+  containers: [{ name: app, image: "docker.io/library/nginx:1.27" }]
 ---
 apiVersion: v1
 kind: Pod
@@ -11,14 +25,21 @@ metadata: { name: tenant-public-image, namespace: shop-dev }
 spec:
   containers: [{ name: app, image: "docker.io/library/nginx:1.27" }]
 ---
+# A Harbor the team runs somewhere else.
+apiVersion: v1
+kind: Pod
+metadata: { name: tenant-own-harbor, namespace: shop-dev }
+spec:
+  containers: [{ name: app, image: "harbor.acme.invalid/shop/app:1.0" }]
+---
 apiVersion: v1
 kind: Pod
 metadata: { name: platform-workload, namespace: dev }
 spec:
-  containers: [{ name: app, image: "harbor.adhar.invalid/team/app@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]
+  containers: [{ name: app, image: "harbor-core.adhar-system.svc.cluster.local/team/app@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]
 ---
 apiVersion: v1
 kind: Pod
 metadata: { name: unowned-namespace, namespace: loose }
 spec:
-  containers: [{ name: app, image: "harbor.adhar.invalid/acme/shop@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]
+  containers: [{ name: app, image: "harbor-core.adhar-system.svc.cluster.local/acme/shop@sha256:0000000000000000000000000000000000000000000000000000000000000000" }]

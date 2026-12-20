@@ -14,7 +14,7 @@ time when Tolgee cannot be reached.
 | Where | What happens |
 |---|---|
 | **Control plane** (Application compositions, step `localisation`) | For an `Application` whose `spec.parameters.localisation.provider` is `tolgee`, an idempotent Job (named by a hash of the declaration) ensures the Tolgee organisation (the Adhar organisation's slug, `adhar` by default), a project named after the application, the declared languages, and two project API keys, published as Secrets. |
-| **CI** (`app-ci`, adhar-supply-chain) | When the repository has a `.tolgeerc` and `<app>-tolgee-ci` exists, a build of `main` runs `tolgee push --force-mode KEEP` (new keys from the source-language file; existing translations are never overwritten) and then `tolgee pull` into the path `.tolgeerc` declares, BEFORE the build — so the image bundles fresh translations. A repository without Tolgee config skips the stage without a pod. |
+| **CI** (`app-ci`, adhar-supply-chain) | When the repository has a `.tolgeerc` and its CI Secret (below) exists, a build of `main` runs `tolgee push --force-mode KEEP` (new keys from the source-language file; existing translations are never overwritten) and then `tolgee pull` into the path `.tolgeerc` declares, BEFORE the build — so the image bundles fresh translations. A repository without Tolgee config skips the stage without a pod. |
 | **Runtime** (the app's own Deployment) | Reads `TOLGEE_API_URL`, `TOLGEE_PROJECT_ID`, `TOLGEE_API_KEY` from Secret `<app>-tolgee` with `optional: true`, so an app without localisation (or on a cluster without Tolgee) still starts and serves its bundled translations. |
 
 ### Opting in
@@ -36,6 +36,13 @@ spec:
 |---|---|---|---|
 | `<app>-tolgee-ci` | `adhar-system` | `api-url`, `project-id`, `api-key` | `keys.view`, `keys.create`, `keys.edit`, `translations.view`, `translations.edit`, `translations.state-edit` |
 | `<app>-tolgee` | every environment namespace of the app (and a canonical copy in `adhar-system`) | `api-url`, `project-id`, `api-key` | `translations.view` |
+
+In `adhar-system`, which every organisation shares, the names of every organisation but
+the platform's (`adhar`) start with the organisation: `<org>.<app>-tolgee-ci` and
+`<org>.<app>-tolgee`. The app itself always reads `<app>-tolgee` in its own namespace.
+
+An organisation's name is its Tolgee organisation's slug. Tolgee wants three characters,
+so a shorter name is padded with `-` (`ab` → `ab-`).
 
 `api-url` is the adhar-controlplane address, `http://tolgee.adhar-system.svc.cluster.local:8080`.
 A browser cannot reach it: a single-page app fetches its translations through

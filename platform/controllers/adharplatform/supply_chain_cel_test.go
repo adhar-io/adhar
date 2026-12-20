@@ -10,7 +10,9 @@ package adharplatform
 // kyverno CLI cannot load.
 
 import (
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -239,4 +241,65 @@ func renderedSignaturePolicy(t *testing.T, stage string) map[string]any {
 func sgList(v any) []any {
 	l, _ := v.([]any)
 	return l
+}
+
+// A tenant organisation's images are held to the platform's signature as the
+// platform's own are (2026-12-19; proven on a real cluster against a private TLS
+// registry). Each field below is one the enforcement falls apart without.
+func TestATenantsImagesMustCarryThePlatformsSignature(t *testing.T) {
+	const rel = "application/adhar-supply-chain/kyverno/42-verify-tenant-images.yaml"
+	out, cleanup, err := stageStack(filepath.Join("..", "..", "stack"), v1alpha1.BuildCustomizationSpec{Host: "hub.example.com", Port: "443", Protocol: "https"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	policy := yamlDocs(t, filepath.Join(out, "packages", filepath.FromSlash(rel)))[0]
+	platform := docsOf(t, "application/adhar-supply-chain/kyverno/40-verify-images.yaml")[0]
+	for _, same := range [][]any{{"spec", "validationActions"}, {"spec", "validationConfigurations"}, {"spec", "attestors"}, {"spec", "failurePolicy"}, {"spec", "matchConditions"}} {
+		if a, b := sgDig(policy, same...), sgDig(platform, same...); a == nil || !reflect.DeepEqual(a, b) {
+			t.Errorf("%v is %v for a tenant's images and %v for the platform's", same, a, b)
+		}
+	}
+	// Every pod, and the container `kubectl debug` adds, of every organisation but the
+	// platform's. The verdict itself is the policy fixture's and the cluster run's.
+	if got, want := mustJSON(sgDig(policy, "spec", "matchConstraints", "namespaceSelector")),
+		`{"matchExpressions":[{"key":"adhar.io/organisation","operator":"Exists"},{"key":"adhar.io/organisation","operator":"NotIn","values":["adhar"]}]}`; got != want {
+		t.Errorf("it selects the namespaces %s, want %s", got, want)
+	}
+	if got := mustJSON(sgDig(policy, "spec", "matchConstraints", "resourceRules")); got != `[{"apiGroups":[""],"apiVersions":["v1"],"operations":["CREATE","UPDATE"],"resources":["pods","pods/ephemeralcontainers"]}]` {
+		t.Errorf("it matches %s", got)
+	}
+	if got := strings.Join(strings.Fields(toString(sgDig(policy, "spec", "validations", 0, "expression"))), " "); len(sgList(sgDig(policy, "spec", "validations"))) != 1 ||
+		got != "images.all(category, images[category].all(image, verifyImageSignatures(image, [attestors.platformKey]) > 0))" {
+		t.Errorf("it passes an image when %s", got)
+	}
+	// A tag pinned to its digest inside a Deployment is drift Argo CD reverts.
+	if got, ok := sgDig(policy, "spec", "autogen", "podControllers", "controllers").([]any); !ok || len(got) != 0 {
+		t.Errorf("the policy rewrites the images of pod controllers, which Argo CD owns: autogen %v", got)
+	}
+	// Both names of the platform's Harbor, on this cluster's own host, and no other.
+	var globs []string
+	for _, r := range sgList(sgDig(policy, "spec", "matchImageReferences")) {
+		globs = append(globs, toString(sgDig(r, "glob")))
+	}
+	covered := func(image string) bool {
+		for _, g := range globs {
+			if regexp.MustCompile("^" + strings.ReplaceAll(regexp.QuoteMeta(g), `\*`, ".*") + "$").MatchString(image) {
+				return true
+			}
+		}
+		return false
+	}
+	for image, want := range map[string]bool{
+		"harbor-core.adhar-system.svc.cluster.local/acme/shop:1":     true,
+		"harbor-core.adhar-system.svc.cluster.local:443/acme/shop:1": true,
+		"harbor.hub.example.com/acme/shop:1":                         true,
+		"harbor.hub.example.com:443/acme/shop:1":                     true,
+		"harbor.acme.com/shop:1":                                     false,
+		"docker.io/library/nginx:1":                                  false,
+	} {
+		if covered(image) != want {
+			t.Errorf("%s: covered = %v, want %v (globs %v)", image, !want, want, globs)
+		}
+	}
 }

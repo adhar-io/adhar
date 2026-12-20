@@ -95,7 +95,8 @@ func metaLabels(doc map[string]any) map[string]any {
 // and it took a day to trace; kpack and Kubeflow generators already drop theirs.
 //
 // adhar-ci-sandbox is the one exception: a namespace the platform writes itself,
-// never vendored or moved, where test suites of every organisation create pods.
+// never vendored or moved, where the platform's own test suites create pods (every
+// other organisation's sandbox is composed: tenant_ci_sandbox_test.go).
 // It enforces `baseline`, which refuses a privileged or hostPath pod.
 func TestNoPackageShipsAPodSecurityEnforcingNamespace(t *testing.T) {
 	for _, f := range stackPackageManifests(t) {

@@ -6,7 +6,7 @@ kind: AdharPackage
 name: adhar-tenant-quotas
 category: security
 version: "0.1.0"
-description: Hierarchical tenant quotas — a per-team ceiling above the per-namespace ResourceQuota, enforced at admission so one team cannot consume the platform with many individually-reasonable projects.
+description: Hierarchical tenant quotas — a ceiling per team and per organisation above the per-namespace ResourceQuota, enforced at admission so one tenant cannot consume the platform with many individually-reasonable projects.
 maintainer:
   name: Adhar Platform Team
   url: https://github.com/adhar-io/adhar
@@ -19,7 +19,7 @@ dependencies:
   # Issues and rotates the webhook serving certificate, and injects the CA.
   - name: cert-manager
     category: security
-  # The ceiling is enforced on Project, which Crossplane serves.
+  # The ceilings are enforced on Project, Environment and AgentWorkload, which Crossplane serves.
   - name: crossplane
     category: infrastructure
 provenance:
