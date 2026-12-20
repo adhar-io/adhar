@@ -65,8 +65,7 @@ invitations are not mailed.
 | DigitalOcean | 25, 465, 587 | [its documentation](https://docs.digitalocean.com/support/why-is-smtp-blocked/) |
 | AWS, Azure, GCP | 25 | their defaults; some accounts differ |
 
-`adhar up` names the blocked port in its closing output, and Settings → Email
-shows a notice when the saved server cannot be reached. There are two ways out:
+Settings → Email shows a notice when the saved server cannot be reached. There are two ways out:
 
 * ask the cloud to lift the block for the account, and keep the settings; or
 * use a mail provider that also listens on another port: 2525 with `starttls`

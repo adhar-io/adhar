@@ -2,9 +2,7 @@ package config
 
 import (
 	"fmt"
-	"net"
 	"net/mail"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -153,44 +151,4 @@ func SMTPSecretData(s *SMTPConfig) (data map[string]string, passwordSource strin
 		"username":        user,
 		"password":        password,
 	}, passwordSource, nil
-}
-
-// cloudBlockedMailPorts are the SMTP ports a cloud's own network drops on the
-// way out, whatever the cluster's firewall allows. Civo drops all three: from a
-// pod (2026-12-19) portquiz.net answered on 588 and not on 587, with a firewall
-// that permits all egress. DigitalOcean documents the same default
-// (docs.digitalocean.com/support/why-is-smtp-blocked). AWS, Azure and GCP block
-// plain port 25 only.
-var cloudBlockedMailPorts = map[string][]int{
-	"civo":         {25, 465, 587},
-	"digitalocean": {25, 465, 587},
-	"aws":          {25},
-	"azure":        {25},
-	"gcp":          {25},
-}
-
-// BlockedPortReason says why mail set in globalSettings.smtp will not leave a
-// cluster on this cloud, or "" when nothing is known to stop it. Nothing in the
-// cluster reports it: the connection times out, sign-up quietly works without
-// email verification, and invitations never arrive. A warning and not an error,
-// because a cloud can lift the block for an account. A relay inside the cluster
-// or on a private address never crosses the cloud's edge, so it is not judged.
-func (s *SMTPConfig) BlockedPortReason(cloud string) string {
-	if !s.IsEnabled() || internalMailHost(s.Host) {
-		return ""
-	}
-	port := s.ResolvedPort()
-	if !slices.Contains(cloudBlockedMailPorts[strings.ToLower(strings.TrimSpace(cloud))], port) {
-		return ""
-	}
-	return fmt.Sprintf("%s blocks outgoing connections on port %d by default, so the platform cannot reach %s:%d",
-		cloud, port, strings.TrimSpace(s.Host), port)
-}
-
-func internalMailHost(host string) bool {
-	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsPrivate() || ip.IsLoopback()
-	}
-	return !strings.Contains(host, ".") || strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".cluster.local")
 }

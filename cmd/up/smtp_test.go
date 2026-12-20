@@ -1,7 +1,6 @@
 package up
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"regexp"
@@ -16,7 +15,6 @@ import (
 
 	"adhar-io/adhar/globals"
 	"adhar-io/adhar/platform/config"
-	pfactory "adhar-io/adhar/platform/providers"
 )
 
 func smtpCfg(s *config.SMTPConfig) *config.Config {
@@ -126,15 +124,6 @@ func TestSMTPIsWiredIntoAdharUp(t *testing.T) {
 	if !strings.Contains(read("bootstrap.go"), "ensureSMTPSecret(ctx, kubeClient, cfg)") {
 		t.Error("bootstrapPlatformOnCluster does not write the adhar-smtp Secret")
 	}
-	if !strings.Contains(read("bootstrap.go"), "mailBlocker = mailBlockerFor(cfg, envConfig)") {
-		t.Error("the bootstrap does not record that the cloud blocks the mail port")
-	}
-	if n := strings.Count(read("production.go"), "printMailBlocker(os.Stdout, mailBlocker)"); n != 2 {
-		t.Errorf("production.go prints the mail blocker %d times in its closing output, want 2 (single- and multi-environment paths)", n)
-	}
-	if n := strings.Count(read("production.go"), "printMailBlocker(os.Stdout, mailBlockerFor(cfg, envConfig))"); n != 2 {
-		t.Errorf("production.go prints the mail blocker in %d dry runs, want 2", n)
-	}
 }
 
 // The keys written are the keys Keycloak's realm reconcile reads
@@ -172,39 +161,5 @@ func TestSMTPSecretKeysAreTheOnesKeycloakReads(t *testing.T) {
 	sort.Strings(got)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("adhar up writes %v; Keycloak reads %v", got, want)
-	}
-}
-
-// `adhar up` ended in success on Civo with a mail server no pod could reach,
-// and only a CronJob's log said so. The closing output names the cause and what
-// to do about it; a provided cluster's provider is its DNS zone's cloud, so
-// nothing is claimed about the network it runs on.
-func TestAdharUpSaysWhenTheCloudBlocksTheMailPort(t *testing.T) {
-	env := func(mode string) *config.ResolvedEnvironmentConfig {
-		return &config.ResolvedEnvironmentConfig{Name: "prod", ProviderConfig: &config.ConfigProviderConfig{Type: "civo", ClusterMode: mode}}
-	}
-	smtp := &config.SMTPConfig{Host: "smtp.example.com", Port: 465, Security: "ssl", From: "a@example.com"}
-
-	reason := mailBlockerFor(smtpCfg(smtp), env(pfactory.ClusterModeCompute))
-	if reason == "" {
-		t.Fatal("Civo drops port 465 and nothing was said")
-	}
-	var out bytes.Buffer
-	printMailBlocker(&out, reason)
-	for _, want := range []string{"smtp.example.com:465", "2525", "globalSettings.smtp", "Settings → Email"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("the warning does not mention %q:\n%s", want, out.String())
-		}
-	}
-
-	if r := mailBlockerFor(smtpCfg(smtp), env(pfactory.ClusterModeProvided)); r != "" {
-		t.Errorf("a provided cluster was judged by its DNS cloud: %s", r)
-	}
-	if r := mailBlockerFor(smtpCfg(nil), env(pfactory.ClusterModeCompute)); r != "" {
-		t.Errorf("no mail configured, yet: %s", r)
-	}
-	out.Reset()
-	if printMailBlocker(&out, ""); out.Len() != 0 {
-		t.Errorf("nothing is wrong, yet it printed:\n%s", out.String())
 	}
 }
