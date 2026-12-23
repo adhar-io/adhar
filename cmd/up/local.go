@@ -258,6 +258,14 @@ func (lp *LocalProvisioner) Provision(ctx context.Context, args []string) (err e
 		tracker.Stop()
 		return err
 	}
+	// A cluster made before its certificate had to carry a name (the
+	// `*.<env>.<host>` app routes) is re-issued from the same local CA first;
+	// SetupSelfSignedCertificate below only ever creates.
+	if err := kind.RefreshLocalPlatformCertificate(ctx, kubeClient, lp.options.TemplateData); err != nil {
+		tracker.Fail(2)
+		tracker.Stop()
+		return err
+	}
 	cert, err := kind.SetupSelfSignedCertificate(ctx, kubeClient, lp.options.TemplateData)
 	if err != nil {
 		tracker.Fail(2)
@@ -998,8 +1006,10 @@ func behindProxy() bool {
 // minor the day it ships, and Kind publishes the node image some time later,
 // so refusing it made every plain `adhar up` fail — CI's e2e included, on
 // every commit after the 1.38 default landed (2026-12-17). The default
-// therefore runs the newest node image Kind HAS published, says so, and moves
-// to the default itself as soon as its image appears, with nothing to change.
+// therefore runs the newest node image Kind HAS published and moves to the
+// default itself as soon as its image appears, with nothing to change. Only
+// at debug level: nothing is for the operator to do, and a warning on every
+// local `adhar up` until Kind publishes was noise (removed 2026-12-24).
 func localKindVersion(ctx context.Context, name string) (string, error) {
 	v, err := kind.NodeVersion(kubeVersion)
 	if err != nil {
@@ -1018,8 +1028,7 @@ func localKindVersion(ctx context.Context, name string) (string, error) {
 	if newest == "" || newest == v {
 		return "", err
 	}
-	logger.Warnf("Kind has not published a node image for Kubernetes %s (the default) yet; creating the cluster on %s, the newest it has. "+
-		"The default moves to %s by itself once Kind publishes it; pass --kube-version to choose another.", v, newest, v)
+	logger.Debugf("Kind has no node image for Kubernetes %s (the default) yet; using %s, the newest it has", v, newest)
 	return newest, nil
 }
 

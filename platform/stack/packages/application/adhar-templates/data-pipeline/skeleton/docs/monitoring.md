@@ -32,7 +32,7 @@ The platform Prometheus has an empty `serviceMonitorSelector`, so this object is
 picked up as-is — no extra release label required.
 
 The placeholder image this skeleton ships
-(`docker.io/dagster/dagster-webserver:1.9.5`) does **not** serve `/metrics`, so
+(`docker.io/dagster/dagster-celery-k8s:1.13.34`) does **not** serve `/metrics`, so
 until you replace it the target shows as **DOWN** under
 **Prometheus -> Status -> Targets** and the dashboard panels stay empty. That is
 expected, not a broken install — the object ships from day one so that becoming

@@ -1,7 +1,7 @@
 # Golden-path data pipeline runtime. Pins are minimal and known-compatible;
 # the platform image (manifests/deployment.yaml) installs the same set.
-dagster==1.9.5
-dagster-webserver==1.9.5
+dagster==1.13.34
+dagster-webserver==1.13.34
 pyiceberg[pyarrow]==0.9.1   # PyArrow FileIO; s3fs pins an aiobotocore that conflicts with boto3
 pyarrow>=17.0.0
 dbt-core==1.9.1

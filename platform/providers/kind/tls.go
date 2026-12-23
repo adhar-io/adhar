@@ -57,6 +57,82 @@ func createCertificateAndKeySecret(ctx context.Context, kubeClient client.Client
 	return nil
 }
 
+// updateSecretData makes an existing Secret hold want's data, writing only when
+// it differs: a re-run with the same certificate changes nothing, a re-issued
+// one reaches every copy.
+func updateSecretData(ctx context.Context, kubeClient client.Client, want *corev1.Secret) error {
+	have := &corev1.Secret{}
+	if err := kubeClient.Get(ctx, client.ObjectKeyFromObject(want), have); err != nil {
+		return err
+	}
+	same := len(have.Data) == len(want.Data)
+	for k, v := range want.Data {
+		if !bytes.Equal(have.Data[k], v) {
+			same = false
+		}
+	}
+	if same {
+		return nil
+	}
+	have.Data = want.Data
+	return kubeClient.Update(ctx, have)
+}
+
+// RefreshLocalPlatformCertificate brings a RUNNING local cluster's platform
+// certificate up to the names it must carry now (PlatformCertificateSANs). It
+// runs before SetupSelfSignedCertificate on every local `adhar up`, which only
+// ever creates: a cluster made before the environment wildcards existed kept
+// serving `*.<host>` alone, and every `<app>.<env>.<host>` route failed in the
+// browser (2026-12-24).
+//
+// The new certificate comes from the SAME local CA, so the root kube-apiserver
+// trusts through --oidc-ca-file does not change; a certificate from anywhere
+// else is left alone, with a warning, because replacing it would split the two.
+// Local (Kind) clusters only: a cloud platform's certificate is cert-manager's.
+func RefreshLocalPlatformCertificate(ctx context.Context, kubeClient client.Client, config v1alpha1.BuildCustomizationSpec) error {
+	sans := PlatformCertificateSANs(config)
+	running, _, err := getIngressCertificateAndKey(ctx, kubeClient, globals.SelfSignedCertSecretName, globals.AdharSystemNamespace)
+	if k8serrors.IsNotFound(err) {
+		return nil // a new cluster: SetupSelfSignedCertificate creates it with every name
+	}
+	if err != nil {
+		return fmt.Errorf("reading the platform certificate: %w", err)
+	}
+	if certificateCoversSANs(running, sans) {
+		return nil
+	}
+	cert, key, ok, err := reissueFromLocalCA(PlatformPKIDirName, sans, running, time.Now())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		logger.Warnf("The platform certificate does not cover %v, so those addresses fail in the browser; `adhar up --recreate` issues one that does", missingSANs(running, sans))
+		return nil
+	}
+	for _, s := range []*corev1.Secret{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: globals.SelfSignedCertSecretName, Namespace: globals.AdharSystemNamespace},
+			Type:       corev1.SecretTypeTLS,
+			Data:       map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: argocdTLSSecretName, Namespace: globals.AdharSystemNamespace},
+			Type:       corev1.SecretTypeTLS,
+			Data:       map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: globals.SelfSignedCertCMName, Namespace: corev1.NamespaceDefault},
+			Data:       map[string][]byte{globals.SelfSignedCertCMKeyName: cert},
+		},
+	} {
+		if err := updateSecretData(ctx, kubeClient, s); err != nil && !k8serrors.IsNotFound(err) {
+			return fmt.Errorf("updating secret %s/%s: %w", s.Namespace, s.Name, err)
+		}
+	}
+	logger.Debugf("re-issued the platform certificate for %v from the local CA", sans)
+	return nil
+}
+
 func createIngressCertificateSecret(ctx context.Context, kubeClient client.Client, cert []byte) error {
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -331,13 +407,31 @@ func certificateHasName(cert *x509.Certificate, want string) bool {
 
 // PlatformCertificateSANs returns the SANs the platform certificate must carry
 // for the given build configuration.
+//
+// Besides the host and its wildcard it names `*.<env>.<host>` for every route
+// environment: an application's environment hostname is
+// `<app>.<env>.<host>`, two labels below the host, and a wildcard covers one,
+// so `*.<host>` alone left every app route (transaction-service.dev.…) with a
+// name mismatch the browser refuses whatever CA it trusts (2026-12-24). The
+// Gateway already listens on `*.<env>.<host>`; this is the same list the cloud
+// certificate is issued for (RouteEnvironments).
 func PlatformCertificateSANs(config v1alpha1.BuildCustomizationSpec) []string {
-	sans := []string{globals.DefaultHostName, globals.DefaultSANWildcard}
-	if config.Host != globals.DefaultHostName && config.Host != "" {
-		sans = []string{config.Host, fmt.Sprintf("*.%s", config.Host)}
+	host := globals.DefaultHostName
+	if config.Host != "" {
+		host = config.Host
 	}
-	if config.IngressHost != config.Host && config.IngressHost != "" {
-		sans = append(sans, config.IngressHost, fmt.Sprintf("*.%s", config.IngressHost))
+	hosts := []string{host}
+	if config.IngressHost != host && config.IngressHost != "" {
+		hosts = append(hosts, config.IngressHost)
+	}
+	route := config
+	route.Host = host
+	var sans []string
+	for _, h := range hosts {
+		sans = append(sans, h, "*."+h)
+		for _, env := range route.RouteEnvironments() {
+			sans = append(sans, fmt.Sprintf("*.%s.%s", env, h))
+		}
 	}
 	return sans
 }

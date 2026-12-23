@@ -29,7 +29,7 @@ spec:
           # promotes an image with dagster/pipeline.py + dbt/ baked in. The
           # stock Dagster webserver serves the same UI/GraphQL contract on :3000;
           # replace with your registry image on first release.
-          image: docker.io/dagster/dagster-webserver:1.9.5
+          image: docker.io/dagster/dagster-celery-k8s:1.13.34
           command: ["dagster-webserver"]
           args: ["-h", "0.0.0.0", "-p", "3000", "-w", "/opt/dagster/workspace.yaml"]
           envFrom:

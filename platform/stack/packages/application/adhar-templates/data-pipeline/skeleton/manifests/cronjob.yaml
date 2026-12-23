@@ -36,7 +36,7 @@ spec:
               # Placeholder until the paved-road pipeline promotes an image with
               # dagster/pipeline.py + dbt/ baked in. Replace with your registry
               # image; the command already targets the scaffolded module.
-              image: docker.io/dagster/dagster:1.9.5
+              image: docker.io/dagster/dagster-celery-k8s:1.13.34
               command: ["dagster"]
               args:
                 - "asset"

@@ -561,3 +561,45 @@ func PrepareLocalTrust(out io.Writer, interactive bool, sans []string) {
 		}
 	}
 }
+
+// reissueFromLocalCA re-signs the on-disk platform certificate for sans when
+// running — the certificate the cluster serves — was issued by the local CA
+// this machine still has. ok is false, with nothing changed, when it was not
+// (self-signed, ADHAR_LOCAL_TLS=self-signed, another machine's CA): then a new
+// certificate would come with a root kube-apiserver does not trust.
+func reissueFromLocalCA(dir string, sans []string, running []byte, now time.Time) (cert, key []byte, ok bool, err error) {
+	if localTLSOptedOut() {
+		return nil, nil, false, nil
+	}
+	block, _ := pem.Decode(running)
+	if block == nil {
+		return nil, nil, false, nil
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, nil, false, nil
+	}
+	ca, err := ensureLocalCA(sans, now)
+	if err != nil || ca == nil {
+		return nil, nil, false, nil
+	}
+	if leaf.CheckSignatureFrom(ca.cert) != nil {
+		return nil, nil, false, nil
+	}
+	cert, key, err = ensureLocalCASignedOnDisk(dir, sans, ca, now)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return cert, key, true, nil
+}
+
+// missingSANs lists the names in sans that certPEM does not cover.
+func missingSANs(certPEM []byte, sans []string) []string {
+	var out []string
+	for _, s := range sans {
+		if !certificateCoversSANs(certPEM, []string{s}) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
