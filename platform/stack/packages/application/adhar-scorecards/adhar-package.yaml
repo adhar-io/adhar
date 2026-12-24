@@ -35,7 +35,7 @@ provenance:
 planeAffinity: control-plane
 stability: beta
 resources:
-  localSafe: false   # mirrors the enabled gate in adhar-appset-local.yaml
+  localSafe: true    # mirrors the enabled gate in adhar-appset-local.yaml
 keywords:
   - scorecards
   - readiness

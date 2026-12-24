@@ -103657,25 +103657,6 @@ spec:
       for: 15m
       labels:
         severity: warning
-    - alert: KubePodNotReady
-      annotations:
-        description: Pod {{ $labels.namespace }}/{{ $labels.pod }} has been in a non-ready
-          state for longer than 15 minutes on cluster {{ $labels.cluster }}.
-        runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready
-        summary: Pod has been in a non-ready state for more than 15 minutes.
-      expr: "sum by (namespace, pod, job, cluster) (\n  max by (namespace, pod, job,\
-        \ cluster) (\n    kube_pod_status_phase{job=\"kube-state-metrics\", namespace=~\"\
-        .*\", phase=~\"Pending|Unknown\"}\n    or\n    (\n      kube_pod_status_phase{job=\"\
-        kube-state-metrics\", namespace=~\".*\", phase=\"Running\"} == 1\n      and\
-        \ on (namespace, pod, cluster)\n      kube_pod_status_ready{job=\"kube-state-metrics\"\
-        , namespace=~\".*\", condition=\"true\"} == 0\n    )\n  ) * on (namespace,\
-        \ pod, cluster) group_left() topk by (namespace, pod, cluster) (\n    1, max\
-        \ by (namespace, pod, owner_kind, cluster) (kube_pod_owner{owner_kind!=\"\
-        Job\"})\n  )\n) > 0\nunless on (namespace, pod, cluster)\nkube_pod_status_reason{job=\"\
-        kube-state-metrics\", namespace=~\".*\", reason=\"SchedulingGated\"} == 1"
-      for: 15m
-      labels:
-        severity: warning
     - alert: KubeDeploymentGenerationMismatch
       annotations:
         description: Deployment generation for {{ $labels.namespace }}/{{ $labels.deployment

@@ -305,7 +305,13 @@ defaultRules:
     # fsSelector: 'fstype=~"ext[234]|btrfs|xfs|zfs"'
 
   ## Disabled PrometheusRule alerts
-  disabled: {}
+  ## ADHAR: KubePodNotReady is replaced by manifests/kube-pod-not-ready.yaml,
+  ## the same alert with Tekton's TaskRun pods exempted beside the chart's Job
+  ## pods. A task pod reads NotReady the moment its first step exits, so the
+  ## stock rule fired on every app-ci run that waited 15 minutes in scan-gate
+  ## for a reviewer (2026-12-25).
+  disabled:
+    KubePodNotReady: true
   # KubeAPIDown: true
   # NodeRAIDDegraded: true
 

@@ -1,0 +1,54 @@
+# KubePodNotReady, as kube-prometheus-stack 96.4.0 ships it, with ONE change:
+# pods owned by a Tekton TaskRun are exempt, as the chart already exempts pods
+# owned by a Job. The chart's copy is switched off in values.yaml
+# (defaultRules.disabled.KubePodNotReady).
+#
+# Why: a Tekton task pod runs its steps as containers one after another, and a
+# container that has exited is not ready, so the pod reads Ready=False from the
+# moment its first step finishes until the last one does. Every app-ci run that
+# waited in scan-gate for a reviewer for more than 15 minutes (the wait is up
+# to approvalTimeoutMinutes, 12 h by default) raised a warning alert and a
+# Notification Center entry about a pod that was working exactly as designed
+# (app-ci-transaction-service-…-scan-gate-pod on Kind, 2026-12-24). A task that
+# really is stuck is the pipeline's to report: its TaskRun times out and fails.
+#
+# Keep the rest in step with the chart on a chart bump;
+# TestKubePodNotReadyExemptsTektonTaskPods holds the halves together.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: adhar-kube-pod-not-ready
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+  labels:
+    app.kubernetes.io/name: adhar-kube-pod-not-ready
+    app.kubernetes.io/part-of: adhar
+spec:
+  groups:
+    - name: adhar.kubernetes-apps
+      rules:
+        - alert: KubePodNotReady
+          annotations:
+            description: Pod {{ $labels.namespace }}/{{ $labels.pod }} has been in a non-ready state for longer than 15 minutes on cluster {{ $labels.cluster }}.
+            runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready
+            summary: Pod has been in a non-ready state for more than 15 minutes.
+          expr: |-
+            sum by (namespace, pod, job, cluster) (
+              max by (namespace, pod, job, cluster) (
+                kube_pod_status_phase{job="kube-state-metrics", namespace=~".*", phase=~"Pending|Unknown"}
+                or
+                (
+                  kube_pod_status_phase{job="kube-state-metrics", namespace=~".*", phase="Running"} == 1
+                  and on (namespace, pod, cluster)
+                  kube_pod_status_ready{job="kube-state-metrics", namespace=~".*", condition="true"} == 0
+                )
+              ) * on (namespace, pod, cluster) group_left() topk by (namespace, pod, cluster) (
+                1, max by (namespace, pod, owner_kind, cluster) (kube_pod_owner{owner_kind!~"Job|TaskRun"})
+              )
+            ) > 0
+            unless on (namespace, pod, cluster)
+            kube_pod_status_reason{job="kube-state-metrics", namespace=~".*", reason="SchedulingGated"} == 1
+          for: 15m
+          labels:
+            severity: warning

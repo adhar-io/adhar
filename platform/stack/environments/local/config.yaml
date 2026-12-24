@@ -146,7 +146,7 @@ packages:
     category: "ai"
     manifestPath: "ai/vllm/manifests/gpu"
   - name: "adhar-scorecards"
-    enabled: "false"
+    enabled: "true"
     namespace: "adhar-system"
     category: "application"
     manifestPath: "application/adhar-scorecards/manifests"
