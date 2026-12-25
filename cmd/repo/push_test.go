@@ -234,6 +234,14 @@ func TestPushReplacesTheTreeInOneCommit(t *testing.T) {
 	if err != nil || again.Changed || revCount(t, remote) != 2 {
 		t.Errorf("a second push of the same folder: %+v %v", again, err)
 	}
+
+	// --allow-empty: nothing changed, yet one commit, so CI runs again.
+	rebuild := plan
+	rebuild.AllowEmpty = true
+	again, err = runPush(context.Background(), rebuild)
+	if err != nil || again.Changed || again.Commit == "" || revCount(t, remote) != 3 {
+		t.Errorf("--allow-empty: %+v %v, %d commits", again, err, revCount(t, remote))
+	}
 }
 
 // A repository with no branch yet gets it from the push.

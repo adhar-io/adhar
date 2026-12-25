@@ -63,6 +63,7 @@ var (
 	pushResetImages  bool
 	pushInsecure     bool
 	pushDryRun       bool
+	pushAllowEmpty   bool
 	platformName     = "adhar"
 	secretsGVR       = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 	servicesGVR      = schema.GroupVersionResource{Version: "v1", Resource: "services"}
@@ -78,6 +79,7 @@ func init() {
 	pushCmd.Flags().BoolVar(&pushResetImages, "reset-images", false, "Take the overlays' images: from the folder instead of keeping what Kargo promoted")
 	pushCmd.Flags().BoolVar(&pushInsecure, "insecure", false, "Do not verify Gitea's TLS certificate (self-signed local platforms)")
 	pushCmd.Flags().BoolVar(&pushDryRun, "dry-run", false, "Show what would change and push nothing")
+	pushCmd.Flags().BoolVar(&pushAllowEmpty, "allow-empty", false, "Commit even when nothing changed, so CI builds what is there again")
 	_ = pushCmd.MarkFlagRequired("from")
 	RepoCmd.AddCommand(pushCmd)
 }
@@ -104,7 +106,8 @@ Examples:
   adhar repo create payments-api -n shop-dev --team payments
   adhar repo push payments-api -n shop-dev --from ./services/payments-api
   adhar repo push payments-api -n shop-dev --from . --dry-run
-  adhar repo push shop-docs --from ./docs --keep automation --skip-ci`,
+  adhar repo push shop-docs --from ./docs --keep automation --skip-ci
+  adhar repo push payments-api -n shop-dev --from . --allow-empty -m "Rebuild"   # run CI again`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -156,6 +159,7 @@ Examples:
 			Message:     pushMessage,
 			SkipCI:      pushSkipCI,
 			DryRun:      pushDryRun,
+			AllowEmpty:  pushAllowEmpty,
 			Destination: t.Org + "/" + t.Repo,
 		}
 		verb := "Pushing"
@@ -168,6 +172,8 @@ Examples:
 			return err
 		}
 		switch {
+		case !res.Changed && res.Commit != "":
+			fmt.Println(helpers.CreateSuccess(fmt.Sprintf("Pushed %s to %s (%s): no change, a new build", res.Commit, plan.Destination, plan.Branch)))
 		case !res.Changed:
 			fmt.Println(helpers.CreateSuccess(fmt.Sprintf("%s is already up to date", plan.Destination)))
 		case pushDryRun:
@@ -363,6 +369,7 @@ type pushPlan struct {
 	Message              string
 	SkipCI               bool
 	DryRun               bool
+	AllowEmpty           bool
 	Destination          string
 }
 
@@ -452,13 +459,13 @@ func runPush(c context.Context, p pushPlan) (pushResult, error) {
 		}
 	}
 	res.Changed = len(res.Changes) > 0
-	if !res.Changed || p.DryRun {
+	if p.DryRun || (!res.Changed && !(p.AllowEmpty && hasBranch)) {
 		return res, nil
 	}
 
 	name, email := identity(c, p)
 	msg := commitMessage(p, rev, dirty)
-	if _, err := g.run(c, work, "-c", "user.name="+name, "-c", "user.email="+email, "commit", "-q", "-m", msg); err != nil {
+	if _, err := g.run(c, work, "-c", "user.name="+name, "-c", "user.email="+email, "commit", "-q", "--allow-empty", "-m", msg); err != nil {
 		return pushResult{}, err
 	}
 	if _, err := g.run(c, work, "push", "-q", "origin", "HEAD:refs/heads/"+p.Branch); err != nil {
