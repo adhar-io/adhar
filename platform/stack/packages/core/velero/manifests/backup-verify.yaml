@@ -1,0 +1,119 @@
+# The identity a BackupPolicy's restore test runs as (compositions/backup/
+# velero.yaml, `verification.enabled`).
+#
+# The test restores the latest backup into namespaces of its own, checks it, and
+# deletes them again. It needs to create and delete namespaces, and RBAC cannot
+# limit either to a set of names that is only known per policy (create cannot be
+# limited by name at all). So the identity is ONE platform ServiceAccount, shipped
+# here, and the limit is the API server's own: the ValidatingAdmissionPolicy below
+# lets it create a namespace only with the label adhar.io/backup-verify, and
+# change or delete only a namespace that already carries it. Every other
+# namespace on the cluster is out of its reach, whatever its script does.
+#
+# This lives in the package and not in the composition because provider-
+# kubernetes may not create ClusterRoles: a composition that could would let any
+# composition author grant itself the cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adhar-backup-verify
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: velero
+    adhar.io/component: backup
+---
+# Read the backups, and create, watch and remove the test's own Restores. Velero
+# reads Restores in its own namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: adhar-backup-verify
+  namespace: adhar-system
+  labels:
+    adhar.io/component: backup
+rules:
+  - apiGroups: ["velero.io"]
+    resources: ["backups"]
+    verbs: ["get", "list"]
+  - apiGroups: ["velero.io"]
+    resources: ["restores"]
+    verbs: ["create", "get", "list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adhar-backup-verify
+  namespace: adhar-system
+  labels:
+    adhar.io/component: backup
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: adhar-backup-verify
+subjects:
+  - kind: ServiceAccount
+    name: adhar-backup-verify
+    namespace: adhar-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-backup-verify
+  labels:
+    adhar.io/component: backup
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: adhar-backup-verify
+  labels:
+    adhar.io/component: backup
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: adhar-backup-verify
+subjects:
+  - kind: ServiceAccount
+    name: adhar-backup-verify
+    namespace: adhar-system
+---
+# In the API server, so it holds whether or not Kyverno is up: Fail, not Ignore.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: adhar-backup-verify-namespaces
+  labels:
+    adhar.io/component: backup
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: is-the-restore-test
+      expression: request.userInfo.username == "system:serviceaccount:adhar-system:adhar-backup-verify"
+  validations:
+    - expression: >-
+        request.operation == "CREATE"
+        ? has(object.metadata.labels) && "adhar.io/backup-verify" in object.metadata.labels
+        : has(oldObject.metadata.labels) && "adhar.io/backup-verify" in oldObject.metadata.labels
+      message: >-
+        the backup restore test may create a namespace only with the label
+        adhar.io/backup-verify, and change or delete only a namespace that carries it
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: adhar-backup-verify-namespaces
+  labels:
+    adhar.io/component: backup
+spec:
+  policyName: adhar-backup-verify-namespaces
+  validationActions: [Deny]

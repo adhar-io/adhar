@@ -141,12 +141,12 @@ spec:
                                   type: string
                     snapshotVolumes:
                       type: boolean
-                      default: true
-                      description: "Create volume snapshots"
+                      default: false
+                      description: "Create volume snapshots. Off by default: the platform installs no volume snapshot location and its default StorageClass is node-local, which no snapshotter can snapshot"
                     defaultVolumesToRestic:
                       type: boolean
                       default: false
-                      description: "Use Restic for volume backups by default"
+                      description: "Back up every pod volume's files by default (Velero's defaultVolumesToFsBackup). Leave it off and name the volumes you mean: on this platform it once copied the object store into itself"
                     hooks:
                       type: object
                       properties:
@@ -194,6 +194,7 @@ spec:
                                       - Fail
                     encryption:
                       type: object
+                      description: "Asks the store to encrypt. aws: SSE-S3 (AES256), or SSE-KMS with kmsKeyId. gcp: kmsKeyId names the Cloud KMS key. minio (the platform's RustFS) and azure: the store's own encryption at rest. encryptionKeySecretRef is refused: Velero's object-store plugins take no customer key"
                       properties:
                         enabled:
                           type: boolean
@@ -211,13 +212,16 @@ spec:
                               type: string
                     notifications:
                       type: object
+                      description: "Alerts on Velero's metrics for this schedule (BackupPolicyBackupFailed, BackupPolicyBackupOverdue, BackupPolicyVerificationFailed with onFailure; BackupPolicyBackupSucceeded with onSuccess). They reach the Console's notification centre like every platform alert; each channel adds an Alertmanager route. Channel config keys: slack apiURLSecret (Secret in adhar-system holding the webhook URL), apiURLKey (default url), channel; webhook urlSecret, urlKey (default url); email to, from, smarthost"
                       properties:
                         enabled:
                           type: boolean
                         onSuccess:
                           type: boolean
+                          default: false
                         onFailure:
                           type: boolean
+                          default: true
                         channels:
                           type: array
                           items:
@@ -235,14 +239,17 @@ spec:
                                   type: string
                     verification:
                       type: object
+                      description: "A restore test on a schedule of its own: restores the latest completed backup into namespaces this policy owns (restoreNamespace, or restoreNamespace-<i> for several included namespaces), checks Velero restored items without errors, and deletes them. Only ConfigMaps, ServiceAccounts, RBAC, Deployments and StatefulSets (scaled to zero) and CronJobs (suspended) are restored. Needs includedNamespaces listed explicitly"
                       properties:
                         enabled:
                           type: boolean
                           default: false
                         schedule:
                           type: string
+                          description: "Cron schedule of the restore test (default '0 5 * * 0')"
                         restoreNamespace:
                           type: string
+                          description: "Base name of the restore namespaces (default <name>-verify). An existing namespace without the label adhar.io/backup-verify=<name> is never touched"
                     tags:
                       type: object
                       additionalProperties:

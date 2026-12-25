@@ -43,7 +43,7 @@ package enablement in `adhar stack list`.
 | Node autoscaling | ✅&nbsp;live | `platform/controllers/autoscaler` drives each provider's `ScaleNodeGroup` (AWS, Azure, GCP, DigitalOcean, Civo, custom); ran live on DigitalOcean, GCP and Azure |
 | Upgrades | ✅&nbsp;live | `adhar upgrade` (foundation converge + reviewed stack diff) |
 | Backup and restore | ✅&nbsp;live | Velero package, `adhar backup` / `adhar restore`, CNPG barman backups to RustFS |
-| Multi-master control plane (compute mode) | 🔜 | One control-plane node only; providers reject more ([PRODUCTION.md](PRODUCTION.md)) |
+| Multi-master control plane (compute mode) | 🟡&nbsp;partial | Built 2026-12-15 (`platform/providers/kubeadm_ha.go`): `enableHAMode` asks for three control planes with stacked etcd behind an API load balancer Adhar creates and `adhar down` deletes, on AWS, Azure, GCP, DigitalOcean and Civo; `custom` takes `masterIPs` + `controlPlaneEndpoint`; `controlPlaneReplicas: "1"` keeps one. Unit-tested, not yet run end to end ([PRODUCTION.md](PRODUCTION.md)) |
 
 ## Phase 2 — Multi-Cluster Platform
 

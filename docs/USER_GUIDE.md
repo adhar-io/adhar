@@ -171,6 +171,7 @@ adhar cache create sessions            # a Valkey cache (Cache), one node
 adhar cache create sessions --replicas 2
 adhar bucket create uploads            # S3 object storage (Bucket)
 adhar repo create payments-api --team payments   # Gitea repo + CI webhook + Harbor project
+adhar repo push payments-api --from ./payments-api  # its content, one commit by the delivery bot
 adhar database create --name orders --engine postgresql
 adhar cache connection sessions        # where host/port/uri are published
 adhar application bind <app> sessions  # mount that Secret into a workload
@@ -180,6 +181,9 @@ adhar release create api-v42 --project shop --app api --env prod --freight <hash
 Pass `-n <your namespace>` to create them where your team works; in a team's
 namespace the organisation comes from the namespace (a bucket is
 `<organisation>.<name>`, a repository lives in the organisation's Gitea).
+`adhar repo push` commits a folder's content as the organisation's delivery
+bot, so you need no Gitea token, only kube access to that bot's credential; it
+never force-pushes and keeps the images Kargo promoted in `deploy/envs/*`.
 
 Each is a namespaced Crossplane request, so RBAC you already have decides who may
 create one, and the platform publishes the connection details as a Secret.

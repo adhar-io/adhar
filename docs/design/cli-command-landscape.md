@@ -78,6 +78,7 @@ default namespace.
 | `adhar cache create <name>` | Provision a Valkey cache | `Cache` XR | ✅ (also `list\|status\|connection\|delete`) |
 | `adhar bucket create <name>` | Object bucket on RustFS | `Bucket` XR | ✅ (designed as `service create --type object` / `Storage`; also `list\|status\|credentials\|delete`) |
 | `adhar repo create <name>` | Gitea repo + Harbor project (+ Nexus repos) | `Repository` XR | ✅ |
+| `adhar repo push <name> --from <dir>` | Commit a folder's content to the repository as the organisation's delivery bot (no Gitea token; never force-pushes; keeps Kargo's overlay images and `--keep` paths) | reads the `Repository` XR + `tenant-<org>-delivery` | ✅ |
 | `adhar application bind <app> <service> [--secret]` | Inject the connection secret into an app (`envFrom`, then roll) | secret ref wiring (`<service>-app` by convention) | ✅ (designed as top-level `adhar bind`) |
 | `adhar service create --name … --type ClusterIP\|NodePort` | — | plain Kubernetes `Service`, **not** a backing service | note: the name collides with the design's backing-service verb |
 

@@ -18,6 +18,12 @@ import (
 // DigitalOcean cluster (2026-11-29) and the Organisation never went Ready.
 var objectManifestKind = regexp.MustCompile(`manifest:\s*\n\s+apiVersion:\s*["']?([A-Za-z0-9./-]+)["']?\s*\n\s+kind:\s*["']?([A-Za-z]+)`)
 
+// The same, for a KCL composition that wraps each manifest in a helper,
+// `_object("<resource name>", {apiVersion: ..., kind: ...})` (backup/velero.yaml):
+// the YAML pattern above cannot see those, and until 2026-12-25 that hid a
+// BackupPolicy whose Velero objects provider-kubernetes could not create.
+var kclObjectHelperKind = regexp.MustCompile(`_object\("[^"]+",\s*\{\s*\n\s+apiVersion:\s*"([A-Za-z0-9./-]+)"\s*\n\s+kind:\s*"([A-Za-z]+)"`)
+
 func pluralOf(kind string) string {
 	k := strings.ToLower(kind)
 	switch {
@@ -60,7 +66,8 @@ func TestProviderKubernetesMayComposeEveryObjectKind(t *testing.T) {
 		raw, _ := os.ReadFile(p)
 		rel, _ := filepath.Rel(dir, p)
 		src := string(raw)
-		for _, idx := range objectManifestKind.FindAllStringSubmatchIndex(src, -1) {
+		matches := append(objectManifestKind.FindAllStringSubmatchIndex(src, -1), kclObjectHelperKind.FindAllStringSubmatchIndex(src, -1)...)
+		for _, idx := range matches {
 			m := []string{src[idx[0]:idx[1]], src[idx[2]:idx[3]], src[idx[4]:idx[5]]}
 			obj := strings.LastIndex(src[:idx[0]], "kind: Object")
 			observeOnly := obj >= 0 && strings.Contains(src[obj:idx[0]], `managementPolicies: ["Observe"]`)

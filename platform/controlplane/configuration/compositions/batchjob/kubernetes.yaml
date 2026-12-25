@@ -586,6 +586,12 @@ spec:
             {{-   else if and $published (ne $published (printf "%s-queue" $cq.name)) -}}
             {{-     $missing = append $missing (printf "Queue %s publishes its connection as Secret %s, not %s-queue, which every chunked run mounts" $cq.name $published $cq.name) -}}
             {{-     if not $missingReason }}{{ $missingReason = "ChunkQueueUnavailable" }}{{ end -}}
+            {{-   else if and (eq $cq.field "requestQueue") (not (dig "spec" "parameters" "deadLetter" "enabled" true $qxr)) -}}
+            {{- /* The kit dead-letters a chunk that fails twice and refuses a run whose request
+                       Queue has no dead-letter queue (exit 2, chunking-connection): say it here,
+                       before every pod of every run exits on it. */ -}}
+            {{-     $missing = append $missing (printf "chunking.requestQueue names Queue %s, which has deadLetter.enabled: false: a chunked run dead-letters a chunk that fails twice, so its request Queue needs a dead-letter queue" $cq.name) -}}
+            {{-     if not $missingReason }}{{ $missingReason = "ChunkQueueUnavailable" }}{{ end -}}
             {{-   end -}}
             {{- end -}}
             {{- /* D26: the Bucket must exist here and publish its connection as
@@ -1033,15 +1039,6 @@ spec:
                    refusal: open-metadata is opt-in in every profile. */ -}}
             {{- if and $lineageOn (not $lineageURL) (not (getExtraResources . "lineageReceiver")) -}}
             {{-   $warnings = append $warnings (printf "lineage is enabled but OpenMetadata is not installed (no Service %s/openmetadata): its runs send their lineage nowhere until the open-metadata package is enabled, or lineage.url names another receiver" $platformNS) -}}
-            {{- end -}}
-            {{- /* Closed at logical feature-completeness (2026-11-22, design 0025 §15.2): the
-                   platform half of these two is built and the kit half is deferred, so the
-                   definition is accepted and the job says what its runs will do. */ -}}
-            {{- if $chunked -}}
-            {{-   $warnings = append $warnings "remote chunking needs a kit with KIT-4.1; this kit refuses the run with exit 2 unsupported-distribution" -}}
-            {{- end -}}
-            {{- if $lineageOn -}}
-            {{-   $warnings = append $warnings "lineage emission is not in the kit; no events are sent" -}}
             {{- end -}}
 
             {{- /* Conditions and the summary line. */ -}}

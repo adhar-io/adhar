@@ -153,7 +153,16 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 
 	switch {
 	case fileFlag != "":
-		appliedName, appliedNamespace, err = deployFromFile(ctx, kubeconfigPath, appName, deploymentNamespace, fileFlag)
+		// A file says where its Application lives and where it deploys; only
+		// flags given on the command line override that (see fileApplication).
+		over := fileOverrides{defaultNamespace: deploymentNamespace}
+		if cmd.Flags().Changed("namespace") {
+			over.namespace = deploymentNamespace
+		}
+		if cmd.Flags().Changed("dest-namespace") {
+			over.destNamespace = destinationNSFlag
+		}
+		appliedName, appliedNamespace, err = deployFromFile(ctx, kubeconfigPath, appName, over, fileFlag)
 	case templateFlag != "":
 		for _, w := range templateIgnoredFlags(cmd.Flags().Changed) {
 			helpers.Println(helpers.WarningStyle.Render("!") + " " + w)
@@ -711,45 +720,70 @@ func deployFromRepo(ctx context.Context, kubeconfigPath, appName, namespace stri
 	return appObj.GetName(), appObj.GetNamespace(), nil
 }
 
-func deployFromFile(ctx context.Context, kubeconfigPath, appName, namespace, filePath string) (string, string, error) {
+// fileOverrides are the command-line flags a --file deploy applies on top of
+// the file.
+type fileOverrides struct {
+	namespace        string // -n given: the Application's namespace
+	defaultNamespace string // the namespace when neither -n nor the file names one
+	destNamespace    string // --dest-namespace given
+}
+
+func deployFromFile(ctx context.Context, kubeconfigPath, appName string, over fileOverrides, filePath string) (string, string, error) {
 	appObj, err := loadApplicationFromFile(filePath)
 	if err != nil {
 		return "", "", err
 	}
+	fileApplication(appObj, appName, over)
+	if err := applyApplication(ctx, kubeconfigPath, appObj); err != nil {
+		return "", "", err
+	}
+	return appObj.GetName(), appObj.GetNamespace(), nil
+}
 
+// fileApplication completes an Application read from a file.
+//
+// The file's own metadata.namespace and destination win over the flags'
+// DEFAULTS: until 2026-12-25 the -n default (the dev environment) replaced the
+// namespace the file named and was also written in as its destination, so
+// `adhar application deploy x -f x.yaml` of a project's Application (namespace
+// adhar-system, environments from its project) created a second Application in
+// `dev` that deployed to `dev`. Flags given explicitly still override.
+func fileApplication(appObj *unstructured.Unstructured, appName string, over fileOverrides) {
+	// mapFrom hands back a detached empty map for a missing key: attach each.
 	metadata := mapFrom(appObj.Object, "metadata")
+	appObj.Object["metadata"] = metadata
 	metadata["name"] = appName
-	if namespace != "" {
-		metadata["namespace"] = namespace
+	if over.namespace != "" {
+		metadata["namespace"] = over.namespace
+	} else if ns, _ := metadata["namespace"].(string); ns == "" {
+		metadata["namespace"] = over.defaultNamespace
 	}
 
 	spec := mapFrom(appObj.Object, "spec")
-	if len(spec) == 0 {
-		spec = map[string]interface{}{}
-		appObj.Object["spec"] = spec
-	}
-
-	// Allow overrides for destination namespace/server if user specified flags.
+	appObj.Object["spec"] = spec
 	params := mapFrom(spec, "parameters")
-	if params == nil {
-		params = map[string]interface{}{}
-		spec["parameters"] = params
-	}
+	spec["parameters"] = params
 
-	if _, ok := params["project"]; !ok {
+	_, fileNamesProject := params["project"]
+	if !fileNamesProject {
 		params["project"] = projectFlag
 	}
 
+	// With a project, the composition takes the environments from it and
+	// ignores destination; without one, it deploys where destination says.
 	dest := mapFrom(params, "destination")
-	if len(dest) == 0 {
-		dest = map[string]interface{}{}
-		params["destination"] = dest
-	}
-	if destinationNSFlag != "" {
-		dest["namespace"] = destinationNSFlag
+	switch {
+	case over.destNamespace != "":
+		dest["namespace"] = over.destNamespace
+	case dest["namespace"] == nil && !fileNamesProject:
+		// No project to take environments from: deploy beside the Application.
+		dest["namespace"] = metadata["namespace"]
 	}
 	if destinationSrv != "" {
 		dest["server"] = destinationSrv
+	}
+	if len(dest) > 0 {
+		params["destination"] = dest
 	}
 
 	source := mapFrom(params, "source")
@@ -764,22 +798,20 @@ func deployFromFile(ctx context.Context, kubeconfigPath, appName, namespace, fil
 	}
 	params["source"] = source
 
-	// Normalise to a Application XR and ensure a provider-aware
-	// composition is selected, so file-based deploys take the same control-plane
-	// path as repo-based ones.
+	// Normalise to a Application XR. A project's Application names no
+	// composition, as the Console's and a template scaffold's do
+	// (pavedRoadApplication): the XRD's default, application-multienv, composes
+	// the project's environments, Warehouse and Stages. The provider-aware
+	// selector picked application-local-argocd instead, one Argo CD Application
+	// and no promotion, for every file that named a project (2026-12-25).
+	// Without a project, file deploys take the same path as --repo ones.
 	appObj.Object["apiVersion"] = helpers.XRGroup + "/" + helpers.XRVersion
 	appObj.Object["kind"] = "Application"
 	crossplane := mapFrom(spec, "crossplane")
-	if _, ok := crossplane["compositionSelector"]; !ok {
+	if _, ok := crossplane["compositionSelector"]; !ok && !fileNamesProject {
 		crossplane["compositionSelector"] = helpers.CompositionSelector("application", nil)
 		spec["crossplane"] = crossplane
 	}
-
-	if err := applyApplication(ctx, kubeconfigPath, appObj); err != nil {
-		return "", "", err
-	}
-
-	return appObj.GetName(), appObj.GetNamespace(), nil
 }
 
 func loadApplicationFromFile(path string) (*unstructured.Unstructured, error) {

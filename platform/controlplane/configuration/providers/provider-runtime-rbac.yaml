@@ -226,6 +226,17 @@ rules:
   - apiGroups: ["monitoring.coreos.com"]
     resources: ["prometheusrules", "servicemonitors", "podmonitors"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # A BackupPolicy's notification channels (compositions/backup/velero.yaml):
+  # one AlertmanagerConfig per policy, in adhar-system.
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["alertmanagerconfigs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # A BackupPolicy's own BackupStorageLocation and Schedule, in adhar-system
+  # where Velero reads them. Its restore test runs as the velero package's
+  # adhar-backup-verify, so no Restore is created by the provider.
+  - apiGroups: ["velero.io"]
+    resources: ["backupstoragelocations", "schedules"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Search (compositions/search) composes an OpenSearchCluster and the
   # users, roles, index-lifecycle and snapshot policies around it, run by the
   # opensearch-k8s-operator in data/opensearch; Vector

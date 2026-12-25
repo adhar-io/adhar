@@ -403,11 +403,16 @@ spec:
 - **Restart is the kit's.** A chunk that was sent and never answered is reprocessed
   when the run restarts, from the manager's last commit. Writers must therefore be
   idempotent, as they already must be for a restart.
-- **Not built on the kit side.** The platform renders all of the above today; the
-  kit's remote-chunking beans (`adhar.batch.distribution=chunked`, KIT-4.1) are
-  deferred. A run of a chunked job therefore ends at once: every pod exits 2
-  (`invalid`, reason `unsupported-distribution`) before a step runs, and none does
-  the work as a single run. Keep jobs on `single` or `partitioned`.
+- **The kit runs it** (KIT-4.1, since 2026-12-25). Build the step with
+  `RemoteChunking.step(...)` and add `spring-batch-integration` and
+  `spring-integration-amqp` to the application. Define the job the same way in every
+  role: the manager reads and publishes chunks, a worker processes and writes them in
+  its own transaction and acknowledges a chunk only after it commits. A chunk that
+  fails twice goes to the request Queue's dead-letter queue and fails the step, so the
+  request Queue must keep `deadLetter.enabled` (the job reports a Queue without one as
+  a missing prerequisite). A pod that cannot reach its queues exits 2 (`invalid`,
+  reason `chunking-connection`) before a step runs, and no pod does the work as a
+  single run. See the kit's batch README, "Remote chunking".
 - **One organisation per broker credential.** A tenant `Queue` lives in its
   organisation's vhost and hands out the organisation's user, not the broker's `admin`
   (design §18 R16, resolved 2026-11-29); a platform Queue in `adhar-system` keeps the
@@ -423,8 +428,13 @@ receiver, not the client's default), `OPENLINEAGE_NAMESPACE`
 (`adhar/<organisation>/<team>[/<project>]/<environment>`) and, from
 `lineage.credentialsSecretRef`, `OPENLINEAGE_API_KEY`. `lineage.url` points them at
 another receiver. Lineage works in any mode and is advisory: a receiver that is down
-never fails a run. The kit does not emit lineage yet (KIT-4.2, deferred): a run
-with these variables logs one INFO line saying so and is otherwise unaffected.
+never fails a run. The kit emits START and COMPLETE/FAIL/ABORT for each job execution
+(KIT-4.2, since 2026-12-25) when `io.openlineage:openlineage-java` is on the
+application's class path. The job is named `<ADHAR_BATCH_NAME>.<job>`, and its inputs
+and outputs are the tables and S3 prefixes the kit's readers and writers touch. Events
+are counted in `adhar.batch.lineage.events{result}`; a receiver that is down or refuses
+the token never changes the run's exit code, and stopping waits at most
+`adhar.batch.lineage.flush-timeout` (5s).
 
 ## Run history beyond 90 days (Phase 4)
 
@@ -566,20 +576,14 @@ each is reopened by its condition, not by a date.
 | CL-2 | Kafka, fixed-width and XML presets | A second team hand-writes the same reader or writer configuration | The Spring Batch classes, configured in the job |
 | CL-3 | `BatchRunLauncher` (starting a run from a Spring service) | A service must start a run from its own code and no schedule, `dependsOn`, workflow step or in-service trigger fits | `adhar batch run`, the Console, the `adhar-batch-steps/run` workflow step |
 | CL-4 | The notification bridge | A team needs a business notification at a run's end that neither the alerts nor a consumer of `adhar.batch` gives it | The application listens to `BatchRunEvent` itself, or consumes the topic |
-| CL-5 | The remote-chunking runtime (KIT-4.1) | A job is measured to be bound by processing or writing and cannot be split by key, so `mode: partitioned` does not fit | `mode: partitioned` |
+| CL-5 | ~~The remote-chunking runtime (KIT-4.1)~~ | Reopened and built in the kit on 2026-12-25 | — |
 | CL-6 | Iceberg / Parquet I/O | A batch job must write a lakehouse table itself, and files in a `Bucket` loaded with Trino will not do | S3 readers and writers on the job's `bucket` |
-| CL-7 | OpenLineage emission (KIT-4.2) | `open-metadata` is enabled in a profile and a team asks for job-level lineage | Nothing is sent |
+| CL-7 | ~~OpenLineage emission (KIT-4.2)~~ | Reopened and built in the kit on 2026-12-25 | — |
 | CL-8 | The chunked option of the batch templates | With CL-5 | `springboot-batch-partitioned` |
 
-Two of these have a field you can already set, and the job tells you what it does:
-
-- **`mode: chunked` is accepted and composed, and its runs do not execute.** The kit
-  refuses the run on every pod with exit 2, reason `unsupported-distribution`. The
-  job's `status.message`, `adhar batch describe` and the Console's job drawer say
-  "remote chunking needs a kit with KIT-4.1; this kit refuses the run with exit 2
-  unsupported-distribution".
-- **`lineage.enabled` sets the `OPENLINEAGE_*` variables and nothing reads them.** The
-  same three places say "lineage emission is not in the kit; no events are sent".
+CL-5 and CL-7 were reopened and built in the kit on 2026-12-25; their live run
+(A4.19, a chunked job on a cluster with two `Queue` XRs) is still to be done. CL-8,
+the chunked option of the batch templates, is now unblocked and not yet built.
 
 Still waiting on a cluster, not on code: the live acceptance runs (design 0025 §15).
 The platform's own deferrals (Volcano `NamespaceQueue`/fair share, the Workload API

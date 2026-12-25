@@ -50,8 +50,7 @@ var describeCmd = &cobra.Command{
 				jobView    `json:",inline" yaml:",inline"`
 				Parameters []paramField `json:"parameters" yaml:"parameters"`
 				Runs       []runView    `json:"runs" yaml:"runs"`
-				Notes      []string     `json:"notes,omitempty" yaml:"notes,omitempty"`
-			}{view, declaredFields(job), views, deferredNotes(job, view.Message)})
+			}{view, declaredFields(job), views})
 		}
 		printDescription(job, view, last, podsUnknown)
 		return nil
@@ -120,9 +119,6 @@ func printDescription(job *unstructured.Unstructured, v jobView, last []runRow, 
 	helpers.Printf("status         %s\n", jobStatusCell(v.Status))
 	if v.Message != "" {
 		helpers.Printf("message        %s\n", v.Message)
-	}
-	for _, note := range deferredNotes(job, v.Message) {
-		helpers.Printf("note           %s\n", note)
 	}
 
 	fields := declaredFields(job)

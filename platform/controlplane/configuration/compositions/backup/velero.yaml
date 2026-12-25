@@ -19,6 +19,9 @@ spec:
         kind: KCLRun
         spec:
           source: |
+            import json
+            import regex
+
             oxr = option("params").oxr
             # BackupPolicy through this composition is the platform's, in adhar-system
             # only (2026-12-16): it applies a Velero BackupStorageLocation and Schedule
@@ -27,25 +30,88 @@ spec:
             # may name ANY composition in spec.crossplane.compositionRef, so the refusal
             # lives here, not only on the kind.
             assert oxr.metadata.namespace == "adhar-system", "BackupPolicy ${oxr.metadata.name} must be created in namespace adhar-system, not ${oxr.metadata.namespace}: composition backuppolicy-velero is the platform's (Velero backs up and execs into every namespace)"
-            ocds = option("params").ocds
+            ocds: any = option("params").ocds or {}
 
             params = oxr.spec.parameters
-            metadata = oxr.metadata
+            policy = oxr.metadata.name
+            # Velero runs in adhar-system on this platform (ADR-0011), and it reads its
+            # BackupStorageLocations, Schedules, Restores and credential Secrets from its
+            # OWN namespace only. Until 2026-12-25 this composition wrote them into a
+            # `velero` namespace (and composed that Namespace, a cluster-scoped object a
+            # namespaced XR may not compose), where no Velero ever looked.
+            veleroNamespace = "adhar-system"
             # All resources here are provider-kubernetes Objects, which must
             # reference the kubernetes-provider ClusterProviderConfig (per conventions).
             providerConfigName = "kubernetes-provider"
 
-            # Backup configuration
+            # `x or default` is wrong for a boolean whose default is true: `false or true`
+            # is true, so `snapshotVolumes: false` could never take effect. Read booleans
+            # through this instead.
+            _bool = lambda v: any, d: bool -> bool {
+                d if v == None or v == Undefined else bool(v)
+            }
+
             schedule = params.schedule or "0 2 * * *"
             retentionDays = params.retentionDays or 7
-            paused = params.paused or False
+            paused = _bool(params.paused, False)
 
             # Storage location
-            storageLocation = params.storageLocation
-            provider = storageLocation.provider
-            bucket = storageLocation.bucket
-            prefix = storageLocation.prefix or metadata.name
-            region = storageLocation.region or "us-west-2"
+            storageLocation = params.storageLocation or {}
+            provider = storageLocation.provider or "minio"
+            bucket = storageLocation.bucket or "adhar-backups"
+            prefix = storageLocation.prefix or policy
+            _extraConfig = storageLocation.config or {}
+
+            # Velero reads the credential Secret from its own namespace, so a Secret
+            # anywhere else is a policy that can never reach its store.
+            _cred = storageLocation.credentialsSecretRef or {}
+            assert (_cred.namespace or veleroNamespace) == veleroNamespace, "BackupPolicy ${policy}: storageLocation.credentialsSecretRef is in namespace ${_cred.namespace}; Velero reads credentials from ${veleroNamespace} only"
+            # The platform's own object store (RustFS) credential, as an AWS-INI profile
+            # under `cloud` (core/velero manifests/credentials.yaml), is the default for
+            # the minio provider; a cloud store must name its own.
+            _credName = _cred.name or ("velero-s3-credentials" if provider == "minio" else "")
+            _credKey = _cred.key or "cloud"
+            assert _credName, "BackupPolicy ${policy}: storageLocation.credentialsSecretRef.name is required for provider ${provider}: the Secret in ${veleroNamespace} holding the store's credential"
+
+            # Encryption. Velero has no on/off switch of its own; it asks the STORE to
+            # encrypt, and how depends on the store.
+            encryption = params.encryption or {}
+            encryptionOn = _bool(encryption.enabled, True)
+            _kms = encryption.kmsKeyId or ""
+            assert not encryption.encryptionKeySecretRef, "BackupPolicy ${policy}: encryption.encryptionKeySecretRef is not supported by Velero's object-store plugins; use encryption.kmsKeyId (aws, gcp) or the store's own encryption at rest"
+
+            _encryptionConfig = {}
+            _encryptionNote = ""
+            if provider == "aws" and encryptionOn:
+                _encryptionConfig = {kmsKeyId: _kms} if _kms else {serverSideEncryption: "AES256"}
+            elif provider == "gcp" and encryptionOn and _kms:
+                _encryptionConfig = {kmsKeyName: _kms}
+            elif provider == "minio" and encryptionOn:
+                _encryptionNote = "; encryption is the platform object store's own encryption at rest (RustFS takes no per-request key)"
+            elif provider == "azure" and encryptionOn:
+                _encryptionNote = "; encryption is Azure Storage's own encryption at rest"
+
+            # Provider. `minio` is the S3-compatible path, which on this platform is the
+            # RustFS the platform's own `default` location uses (core/velero values.yaml):
+            # Velero's AWS plugin with a path-style endpoint. Until 2026-12-25 it mapped to
+            # NO provider at all, so the BackupStorageLocation carried `provider: null`.
+            _providerName = "aws" if provider == "minio" else provider
+            _providerConfig = {}
+            if provider == "minio":
+                _providerConfig = {
+                    region: storageLocation.region or "minio"
+                    s3Url: "http://rustfs.adhar-system.svc.cluster.local:9000"
+                    s3ForcePathStyle: "true"
+                    # aws-sdk-go-v2 checksums break S3-compatible stores; "" is the
+                    # documented setting for a non-AWS endpoint (core/velero values.yaml).
+                    checksumAlgorithm: ""
+                }
+            elif provider == "aws":
+                _providerConfig = {region: storageLocation.region or "us-west-2"}
+            elif provider == "azure":
+                assert _extraConfig.resourceGroup and _extraConfig.storageAccount, "BackupPolicy ${policy}: provider azure needs storageLocation.config.resourceGroup and storageLocation.config.storageAccount"
+
+            _bslConfig = _providerConfig | _encryptionConfig | _extraConfig
 
             # Resource filtering
             includedNamespaces = params.includedNamespaces or ["*"]
@@ -54,175 +120,383 @@ spec:
             excludedResources = params.excludedResources or []
             labelSelector = params.labelSelector or {}
 
-            # Backup options
-            snapshotVolumes = params.snapshotVolumes or True
-            defaultVolumesToRestic = params.defaultVolumesToRestic or False
+            # No volume snapshot location is installed (core/velero snapshotsEnabled:
+            # false) and the default StorageClass is node-local, which no snapshotter can
+            # snapshot; so this is off unless asked for.
+            snapshotVolumes = _bool(params.snapshotVolumes, False)
+            # Velero 1.10 renamed the field, and 1.18's Schedule has only the new name;
+            # the old one was silently dropped by the API server.
+            defaultVolumesToFsBackup = _bool(params.defaultVolumesToRestic, False)
 
-            # Encryption
-            encryption = params.encryption or {}
-            enableEncryption = encryption.enabled or True
+            tags = params.tags or {}
 
-            deletionPolicy = params.deletionPolicy or "Delete"
+            _hooks = params.hooks or {}
+            _hookResources = [{
+                name: "pre-backup-{}".format(idx)
+                includedNamespaces: includedNamespaces
+                pre: [{exec: {
+                    container: hook.exec.container
+                    command: hook.exec.command
+                    onError: hook.exec.onError or "Continue"
+                }}]
+            } for idx, hook in _hooks.preBackup or []] + [{
+                name: "post-backup-{}".format(idx)
+                includedNamespaces: includedNamespaces
+                post: [{exec: {
+                    container: hook.exec.container
+                    command: hook.exec.command
+                    onError: hook.exec.onError or "Continue"
+                }}]
+            } for idx, hook in _hooks.postBackup or []]
 
-            veleroNamespace = "velero"
+            _labels = {
+                feature: "backup"
+                component: "velero"
+                "adhar.io/backup-policy": policy
+            }
 
-            # Provider-specific configuration
-            _providerConfig = {}
-            if provider == "aws":
-                _providerConfig = {
-                    provider: "aws"
-                    bucket: bucket
-                    region: region
-                    config: {
-                        region: region
+            _object = lambda resourceName: str, manifest: {str:} -> {str:} {
+                {
+                    apiVersion: "kubernetes.m.crossplane.io/v1alpha1"
+                    kind: "Object"
+                    metadata: {
+                        name: resourceName
+                        labels: _labels
+                        annotations: {"krm.kcl.dev/composition-resource-name": resourceName}
+                    }
+                    spec: {
+                        forProvider.manifest: manifest
+                        providerConfigRef: {name: providerConfigName, kind: "ClusterProviderConfig"}
                     }
                 }
-            elif provider == "gcp":
-                _providerConfig = {
-                    provider: "gcp"
-                    bucket: bucket
-                }
-            elif provider == "azure":
-                _providerConfig = {
-                    provider: "azure"
-                    bucket: bucket
-                    config: {
-                        resourceGroup: storageLocation.config?.resourceGroup or ""
-                        storageAccount: storageLocation.config?.storageAccount or ""
-                    }
-                }
+            }
 
             _items = [
-                {
-                    apiVersion: "v1"
-                    kind: "Namespace"
-                    metadata.name: veleroNamespace
-                    metadata.labels: {
-                        feature: "backup"
-                        "app.kubernetes.io/managed-by": "adhar"
-                    }
-                },
-                {
-                    apiVersion: "kubernetes.m.crossplane.io/v1alpha1"
-                    kind: "Object"
-                    metadata.name: "backup-storage-location"
-                    metadata.labels: {
-                        feature: "backup"
-                        component: "velero"
-                    }
+                _object("backup-storage-location", {
+                    apiVersion: "velero.io/v1"
+                    kind: "BackupStorageLocation"
+                    metadata: {name: policy, namespace: veleroNamespace, labels: _labels}
                     spec: {
-                        forProvider: {
-                            manifest: {
-                                apiVersion: "velero.io/v1"
-                                kind: "BackupStorageLocation"
-                                metadata: {
-                                    name: metadata.name
-                                    namespace: veleroNamespace
-                                }
-                                spec: {
-                                    provider: _providerConfig.provider
-                                    objectStorage: {
-                                        bucket: bucket
-                                        prefix: prefix
-                                    }
-                                    if _providerConfig.region:
-                                        config: {
-                                            region: _providerConfig.region
-                                        }
-                                    if storageLocation.credentialsSecretRef:
-                                        credential: {
-                                            name: storageLocation.credentialsSecretRef.name
-                                            key: storageLocation.credentialsSecretRef.key or "cloud"
-                                        }
-                                }
-                            }
-                        }
-                        providerConfigRef.name: providerConfigName
-                        providerConfigRef.kind: "ClusterProviderConfig"
+                        provider: _providerName
+                        objectStorage: {bucket: bucket, prefix: prefix}
+                        if _bslConfig:
+                            config: _bslConfig
+                        credential: {name: _credName, key: _credKey}
                     }
-                },
-                {
-                    apiVersion: "kubernetes.m.crossplane.io/v1alpha1"
-                    kind: "Object"
-                    metadata.name: "backup-schedule"
-                    metadata.labels: {
-                        feature: "backup"
-                        component: "velero"
-                    }
+                }),
+                _object("backup-schedule", {
+                    apiVersion: "velero.io/v1"
+                    kind: "Schedule"
+                    metadata: {name: policy, namespace: veleroNamespace, labels: _labels}
                     spec: {
-                        forProvider: {
-                            manifest: {
-                                apiVersion: "velero.io/v1"
-                                kind: "Schedule"
-                                metadata: {
-                                    name: metadata.name
-                                    namespace: veleroNamespace
-                                }
-                                spec: {
-                                    schedule: schedule
-                                    paused: paused
-                                    template: {
-                                        includedNamespaces: includedNamespaces
-                                        if excludedNamespaces and len(excludedNamespaces) > 0:
-                                            excludedNamespaces: excludedNamespaces
-                                        if includedResources and len(includedResources) > 0:
-                                            includedResources: includedResources
-                                        if excludedResources and len(excludedResources) > 0:
-                                            excludedResources: excludedResources
-                                        if labelSelector and labelSelector.matchLabels:
-                                            labelSelector: labelSelector
-                                        snapshotVolumes: snapshotVolumes
-                                        defaultVolumesToRestic: defaultVolumesToRestic
-                                        storageLocation: metadata.name
-                                        ttl: "{}h0m0s".format(retentionDays * 24)
-                                        if params.hooks:
-                                            hooks: {
-                                                if params.hooks.preBackup:
-                                                    resources: [{
-                                                        name: hook.name or "pre-backup-{}".format(idx)
-                                                        includedNamespaces: hook.includedNamespaces or ["*"]
-                                                        pre: [{
-                                                            exec: {
-                                                                container: hook.exec.container
-                                                                command: hook.exec.command
-                                                                onError: hook.exec.onError or "Continue"
-                                                            }
-                                                        }]
-                                                    } for idx, hook in params.hooks.preBackup]
-                                            }
-                                    }
-                                }
-                            }
+                        schedule: schedule
+                        paused: paused
+                        template: {
+                            if tags:
+                                metadata.labels: tags
+                            includedNamespaces: includedNamespaces
+                            if excludedNamespaces:
+                                excludedNamespaces: excludedNamespaces
+                            if includedResources:
+                                includedResources: includedResources
+                            if excludedResources:
+                                excludedResources: excludedResources
+                            if labelSelector.matchLabels or labelSelector.matchExpressions:
+                                labelSelector: labelSelector
+                            snapshotVolumes: snapshotVolumes
+                            defaultVolumesToFsBackup: defaultVolumesToFsBackup
+                            storageLocation: policy
+                            ttl: "{}h0m0s".format(retentionDays * 24)
+                            if _hookResources:
+                                hooks.resources: _hookResources
                         }
-                        providerConfigRef.name: providerConfigName
-                        providerConfigRef.kind: "ClusterProviderConfig"
                     }
-                }
+                }),
             ]
 
-            # Get observed state
-            _observedResources = ocds or {}
-            _scheduleObserved = (_observedResources.get("backup-schedule", {}) or {}).get("resource", {}) or {}
-            _scheduleStatus = _scheduleObserved.get("status", {}) or {}
+            # ---------------------------------------------------------------------------
+            # Verification: a restore test on a schedule of its own. It restores the latest
+            # COMPLETED backup of this policy into namespaces it owns, checks that Velero
+            # restored items without errors, and deletes them again. What it restores is
+            # bounded so the test can never act: workloads come back scaled to zero,
+            # CronJobs suspended, and nothing that claims a hostname, an address, a volume,
+            # a credential or a cloud resource is restored at all.
+            verification = params.verification or {}
+            verifyOn = _bool(verification.enabled, False)
+            verifySchedule = verification.schedule or "0 5 * * 0"
+            restoreBase = verification.restoreNamespace or "{}-verify".format(policy)
+            _reserved = ["adhar-system", "default", "dev", "test", "prod", "local-path-storage", "adhar-environments"]
+            _dnsLabel = r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+            _verifyName = "{}-backup-verify".format(policy)
+
+            _restoreTargets = []
+            if verifyOn:
+                assert "*" not in includedNamespaces, "BackupPolicy ${policy}: verification needs includedNamespaces listed explicitly; a restore test of every namespace would restore the platform itself"
+                _restoreTargets = [restoreBase] if len(includedNamespaces) == 1 else ["{}-{}".format(restoreBase, i) for i, _ in includedNamespaces]
+                assert all t in _restoreTargets {
+                    regex.match(t, _dnsLabel) and len(t) <= 63
+                }, "BackupPolicy ${policy}: verification.restoreNamespace ${restoreBase} gives restore namespaces ${_restoreTargets}, which must be DNS labels of at most 63 characters"
+                assert all t in _restoreTargets {
+                    t not in includedNamespaces and t not in _reserved and not t.startswith("kube-")
+                }, "BackupPolicy ${policy}: verification would restore into ${_restoreTargets}; a restore namespace must not be a namespace this policy backs up, nor a platform namespace"
+
+            _mapping = {ns: _restoreTargets[i] for i, ns in includedNamespaces} if verifyOn else {}
+
+            # Velero's resource modifiers: a JSON patch whose value is inserted raw.
+            _modifiers = {
+                version: "v1"
+                resourceModifierRules: [
+                    {conditions.groupResource: "deployments.apps", patches: [{operation: "replace", path: "/spec/replicas", value: "0"}]}
+                    {conditions.groupResource: "statefulsets.apps", patches: [{operation: "replace", path: "/spec/replicas", value: "0"}]}
+                    {conditions.groupResource: "cronjobs.batch", patches: [{operation: "replace", path: "/spec/suspend", value: "true"}]}
+                ]
+            }
+            _restoreResources = ["configmaps", "serviceaccounts", "roles.rbac.authorization.k8s.io", "rolebindings.rbac.authorization.k8s.io", "deployments.apps", "statefulsets.apps", "cronjobs.batch"]
+
+            _verifyScript = """\
+            set -eu
+            NS="$VELERO_NAMESPACE"
+            RESTORE="$POLICY-verify-$(date -u +%Y%m%d%H%M%S)"
+            cleanup() {
+              kubectl -n "$NS" delete restores.velero.io "$RESTORE" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+              for t in $TARGETS; do
+                kubectl delete namespace "$t" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+              done
+            }
+            trap cleanup EXIT
+
+            backup=$(kubectl -n "$NS" get backups.velero.io -l "velero.io/schedule-name=$POLICY" -o json \
+              | jq -r '[.items[] | select(.status.phase == "Completed")] | sort_by(.status.completionTimestamp) | last | .metadata.name // empty')
+            if [ -z "$backup" ]; then
+              echo "backup-verify: no completed backup of schedule $POLICY yet"
+              exit 1
+            fi
+
+            # A restore namespace is this policy's only if it carries its label: an
+            # existing namespace without it is somebody else's and is never touched.
+            for t in $TARGETS; do
+              if kubectl get namespace "$t" -o name >/dev/null 2>&1; then
+                owner=$(kubectl get namespace "$t" -o jsonpath='{.metadata.labels.adhar\\.io/backup-verify}')
+                if [ "$owner" != "$POLICY" ]; then
+                  echo "backup-verify: namespace $t exists and is not this policy's; refusing to restore into it"
+                  trap - EXIT
+                  exit 2
+                fi
+                kubectl delete namespace "$t" --wait=true --timeout=10m
+              fi
+              # Created WITH its label, in one request: the admission policy refuses the
+              # restore-test identity a namespace without it.
+              jq -n --arg name "$t" --arg policy "$POLICY" \
+                '{apiVersion: "v1", kind: "Namespace", metadata: {name: $name, labels: {"adhar.io/backup-verify": $policy}}}' \
+                | kubectl create -f -
+            done
+
+            jq -n --arg name "$RESTORE" --arg ns "$NS" --arg backup "$backup" --arg modifiers "$POLICY-backup-verify" \
+              --argjson mapping "$MAPPING" --argjson resources "$RESOURCES" '{
+                apiVersion: "velero.io/v1", kind: "Restore",
+                metadata: {name: $name, namespace: $ns, labels: {"adhar.io/backup-verify": $backup}},
+                spec: {backupName: $backup, includedNamespaces: ($mapping | keys), namespaceMapping: $mapping,
+                       includedResources: $resources, includeClusterResources: false, restorePVs: false,
+                       existingResourcePolicy: "none", resourceModifier: {kind: "ConfigMap", name: $modifiers}}
+              }' | kubectl create -f -
+
+            phase="timeout"
+            for _ in $(seq 1 180); do
+              phase=$(kubectl -n "$NS" get restores.velero.io "$RESTORE" -o jsonpath='{.status.phase}')
+              case "$phase" in Completed|PartiallyFailed|Failed|FailedValidation) break ;; esac
+              sleep 10
+            done
+            status=$(kubectl -n "$NS" get restores.velero.io "$RESTORE" -o json)
+            restored=$(echo "$status" | jq -r '.status.progress.itemsRestored // 0')
+            errors=$(echo "$status" | jq -r '.status.errors // 0')
+            warnings=$(echo "$status" | jq -r '.status.warnings // 0')
+            echo "backup-verify: backup $backup restore $RESTORE phase=$phase restored=$restored errors=$errors warnings=$warnings"
+            [ "$phase" = "Completed" ] && [ "$errors" = "0" ] && [ "$restored" -gt 0 ]
+            """
+
+            if verifyOn:
+                _items += [
+                    _object("verify-modifiers", {
+                        apiVersion: "v1"
+                        kind: "ConfigMap"
+                        metadata: {name: _verifyName, namespace: veleroNamespace, labels: _labels}
+                        data: {"modifiers.yaml": json.encode(_modifiers)}
+                    }),
+                    _object("verify-cronjob", {
+                        apiVersion: "batch/v1"
+                        kind: "CronJob"
+                        metadata: {name: _verifyName, namespace: veleroNamespace, labels: _labels}
+                        spec: {
+                            schedule: verifySchedule
+                            concurrencyPolicy: "Forbid"
+                            successfulJobsHistoryLimit: 1
+                            failedJobsHistoryLimit: 1
+                            jobTemplate.spec: {
+                                backoffLimit: 0
+                                activeDeadlineSeconds: 3600
+                                template: {
+                                    metadata.labels: _labels
+                                    spec: {
+                                        # The platform's restore-test identity (core/velero manifests/
+                                        # backup-verify.yaml): the API server lets it create, change
+                                        # and delete only namespaces labelled adhar.io/backup-verify.
+                                        serviceAccountName: "adhar-backup-verify"
+                                        restartPolicy: "Never"
+                                        enableServiceLinks: False
+                                        securityContext: {runAsNonRoot: True, runAsUser: 65532, seccompProfile.type: "RuntimeDefault"}
+                                        volumes: [{name: "tmp", emptyDir: {}}]
+                                        containers: [{
+                                            name: "verify"
+                                            image: "docker.io/alpine/k8s:1.37.4"
+                                            command: ["bash", "-c", _verifyScript]
+                                            env: [
+                                                {name: "POLICY", value: policy}
+                                                {name: "VELERO_NAMESPACE", value: veleroNamespace}
+                                                {name: "TARGETS", value: " ".join(_restoreTargets)}
+                                                {name: "MAPPING", value: json.encode(_mapping)}
+                                                {name: "RESOURCES", value: json.encode(_restoreResources)}
+                                                # kubectl keeps its discovery cache under HOME; the
+                                                # root filesystem is read-only.
+                                                {name: "HOME", value: "/tmp"}
+                                            ]
+                                            volumeMounts: [{name: "tmp", mountPath: "/tmp"}]
+                                            resources: {requests: {cpu: "10m", memory: "64Mi"}, limits.memory: "256Mi"}
+                                            securityContext: {allowPrivilegeEscalation: False, readOnlyRootFilesystem: True, capabilities.drop: ["ALL"]}
+                                        }]
+                                    }
+                                }
+                            }
+                        }
+                    }),
+                ]
+
+            # ---------------------------------------------------------------------------
+            # Notifications: alerts on Velero's own metrics for this schedule, which reach
+            # the Console's notification centre like every platform alert, and, for each
+            # channel, an AlertmanagerConfig route. Alertmanager selects every
+            # AlertmanagerConfig and matches it on namespace (OnNamespace), and Velero's
+            # series carry namespace adhar-system, which is where this policy lives.
+            notifications = params.notifications or {}
+            notifyOn = _bool(notifications.enabled, False)
+            onFailure = _bool(notifications.onFailure, True)
+            onSuccess = _bool(notifications.onSuccess, False)
+            channels = notifications.channels or []
+            _sel = 'schedule="{}"'.format(policy)
+            _ruleLabels = {"backup_policy": policy}
+
+            _rules = []
+            if notifyOn and onFailure:
+                _rules += [
+                    {
+                        alert: "BackupPolicyBackupFailed"
+                        expr: "velero_backup_last_status{{{}}} == 0".format(_sel)
+                        labels: _ruleLabels | {severity: "critical"}
+                        annotations: {
+                            summary: "Backup policy {} failed its last backup".format(policy)
+                            description: "The last backup of Velero schedule {} did not complete. Read it with `velero backup describe` or `kubectl -n {} get backups.velero.io -l velero.io/schedule-name={}`.".format(policy, veleroNamespace, policy)
+                        }
+                    }
+                    {
+                        alert: "BackupPolicyBackupOverdue"
+                        # Twice the retention window would be too late; a backup older
+                        # than two days on a daily schedule is overdue. Expressed against
+                        # the last success, so a schedule that never succeeded fires too.
+                        expr: "time() - velero_backup_last_successful_timestamp{{{}}} > 2 * 86400".format(_sel)
+                        "for": "30m"
+                        labels: _ruleLabels | {severity: "warning"}
+                        annotations: {
+                            summary: "Backup policy {} has had no successful backup for two days".format(policy)
+                            description: "Velero schedule {} last succeeded more than two days ago.".format(policy)
+                        }
+                    }
+                ]
+                if verifyOn:
+                    _rules += [{
+                        alert: "BackupPolicyVerificationFailed"
+                        expr: 'kube_job_status_failed{{namespace="{}", job_name=~"{}-[0-9]+"}} > 0'.format(veleroNamespace, _verifyName)
+                        labels: _ruleLabels | {severity: "critical"}
+                        annotations: {
+                            summary: "The restore test of backup policy {} failed".format(policy)
+                            description: "CronJob {}/{} could not restore the latest backup cleanly. Read its log.".format(veleroNamespace, _verifyName)
+                        }
+                    }]
+            if notifyOn and onSuccess:
+                _rules += [{
+                    alert: "BackupPolicyBackupSucceeded"
+                    # Fires once per successful backup and resolves 15 minutes later.
+                    expr: "time() - velero_backup_last_successful_timestamp{{{}}} < 900".format(_sel)
+                    labels: _ruleLabels | {severity: "info"}
+                    annotations: {summary: "Backup policy {} completed a backup".format(policy)}
+                }]
+
+            # One receiver per channel. A Slack or webhook URL is a credential, so it is
+            # read from a Secret in adhar-system, never written into the object.
+            _receiver = lambda i: int, c: {str:} -> {str:} {
+                _cfg = c.config or {}
+                _r: {str:any} = {name: "{}-{}".format(c.type, i)}
+                if c.type == "slack":
+                    assert _cfg.apiURLSecret, "BackupPolicy ${policy}: a slack channel needs config.apiURLSecret, the Secret in ${veleroNamespace} holding the incoming-webhook URL (key config.apiURLKey, default url)"
+                    _r = _r | {slackConfigs: [{
+                        apiURL: {name: _cfg.apiURLSecret, key: _cfg.apiURLKey or "url"}
+                        if _cfg.channel:
+                            channel: _cfg.channel
+                        sendResolved: True
+                    }]}
+                elif c.type == "webhook":
+                    assert _cfg.urlSecret, "BackupPolicy ${policy}: a webhook channel needs config.urlSecret, the Secret in ${veleroNamespace} holding the URL (key config.urlKey, default url)"
+                    _r = _r | {webhookConfigs: [{urlSecret: {name: _cfg.urlSecret, key: _cfg.urlKey or "url"}, sendResolved: True}]}
+                elif c.type == "email":
+                    assert _cfg.to, "BackupPolicy ${policy}: an email channel needs config.to"
+                    _r = _r | {emailConfigs: [{
+                        to: _cfg.to
+                        if _cfg["from"]:
+                            "from": _cfg["from"]
+                        if _cfg.smarthost:
+                            smarthost: _cfg.smarthost
+                        sendResolved: True
+                    }]}
+                _r
+            }
+            _receivers = [_receiver(i, c) for i, c in channels]
+
+            if _rules:
+                _items += [_object("notify-rules", {
+                    apiVersion: "monitoring.coreos.com/v1"
+                    kind: "PrometheusRule"
+                    metadata: {name: "{}-backup-policy".format(policy), namespace: veleroNamespace, labels: _labels}
+                    spec.groups: [{name: "backup-policy-{}".format(policy), rules: _rules}]
+                })]
+            if _rules and _receivers:
+                _items += [_object("notify-routes", {
+                    apiVersion: "monitoring.coreos.com/v1alpha1"
+                    kind: "AlertmanagerConfig"
+                    metadata: {name: "{}-backup-policy".format(policy), namespace: veleroNamespace, labels: _labels}
+                    spec: {
+                        route: {
+                            receiver: _receivers[0].name
+                            matchers: [{name: "backup_policy", value: policy, matchType: "="}]
+                            groupBy: ["alertname"]
+                            routes: [{receiver: r.name, matchers: [{name: "backup_policy", value: policy, matchType: "="}], "continue": True} for r in _receivers[1:]]
+                        }
+                        receivers: _receivers
+                    }
+                })]
+
+            # ---------------------------------------------------------------------------
+            # Status. An Object reports what it applied under status.atProvider.manifest;
+            # the Schedule's own status is inside that, not on the Object itself.
+            _scheduleStatus = ocds?["backup-schedule"]?.Resource?.status?.atProvider?.manifest?.status or {}
+            _bslPhase = ocds?["backup-storage-location"]?.Resource?.status?.atProvider?.manifest?.status?.phase or ""
 
             _phase = "Pending"
             _message = "Backup policy provisioning initiated"
-            _ready = False
-            _lastBackupTime = ""
-            _lastBackupStatus = ""
-
-            if _scheduleStatus:
+            _lastBackupTime = _scheduleStatus.lastBackup or ""
+            if _bslPhase == "Unavailable":
+                _phase = "Failed"
+                _message = "Velero cannot reach backup storage location ${policy} (bucket ${bucket}, prefix ${prefix}); check its credential and endpoint"
+            elif _scheduleStatus:
                 _phase = "Paused" if paused else "Active"
-                _lastBackup = _scheduleStatus.get("lastBackup", "")
-                _lastBackupTime = _lastBackup
-                
-                if _lastBackup:
-                    _message = "Backup policy is active"
-                    _ready = True
-                    _lastBackupStatus = "Completed"
-                else:
-                    _message = "Waiting for first backup"
-                    _ready = True
+                _message = ("Backup policy is active" if _lastBackupTime else "Waiting for first backup") + _encryptionNote
 
             items = _items + [{
                 apiVersion: "platform.adhar.io/v1alpha1"
@@ -231,11 +505,9 @@ spec:
                 status: {
                     phase: _phase
                     message: _message
-                    ready: _ready
+                    ready: _phase in ["Active", "Paused"]
                     if _lastBackupTime:
                         lastBackupTime: _lastBackupTime
-                    if _lastBackupStatus:
-                        lastBackupStatus: _lastBackupStatus
                 }
             }]
 

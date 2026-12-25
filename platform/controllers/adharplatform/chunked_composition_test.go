@@ -195,12 +195,27 @@ func chAssertSameShapeAsPartitioned(t *testing.T, cluster []map[string]any, chun
 	}
 }
 
-// A chunked run can never start without its broker, so a Queue that is missing, or
-// that publishes its connection under another name than the template mounts, is a
-// missing prerequisite: the schedule is suspended and the condition says which.
+// A chunked run can never start without its broker, so a Queue that is missing, that
+// publishes its connection under another name than the template mounts, or a request
+// Queue with no dead-letter queue, is a missing prerequisite: the schedule is suspended and the condition says which.
 func TestChunkedRunNeedsItsQueues(t *testing.T) {
 	scheduled := bjWithParams(chXR(t), map[string]any{"schedule": map[string]any{"cron": "0 2 * * *"}})
 	renamed := func(d map[string]any) { d["status"].(map[string]any)["connectionSecret"] = "elsewhere" }
+	// The kit dead-letters a chunk that fails twice and exits 2 when the request Queue has
+	// no dead-letter queue; the reply Queue carries only answers.
+	noDeadLetter := func(d map[string]any) {
+		spec, _ := d["spec"].(map[string]any)
+		if spec == nil {
+			spec = map[string]any{}
+			d["spec"] = spec
+		}
+		params, _ := spec["parameters"].(map[string]any)
+		if params == nil {
+			params = map[string]any{}
+			spec["parameters"] = params
+		}
+		params["deadLetter"] = map[string]any{"enabled": false}
+	}
 	for _, c := range []struct {
 		name    string
 		cluster []map[string]any
@@ -211,6 +226,8 @@ func TestChunkedRunNeedsItsQueues(t *testing.T) {
 		{"the reply Queue is missing", chNative(t, "ledger-replies"), "chunking.replyQueue names Queue ledger-replies, which does not exist in namespace dev"},
 		{"a Queue publishes another Secret", vcEdit(chNative(t), "ledger-replies", renamed), "Queue ledger-replies publishes its connection as Secret elsewhere, not ledger-replies-queue"},
 		{"a Queue not yet reconciled (no status) still counts", vcEdit(chNative(t), "ledger-chunks", func(d map[string]any) { delete(d, "status") }), ""},
+		{"the request Queue has no dead-letter queue", vcEdit(chNative(t), "ledger-chunks", noDeadLetter), "chunking.requestQueue names Queue ledger-chunks, which has deadLetter.enabled: false"},
+		{"the reply Queue needs none", vcEdit(chNative(t), "ledger-replies", noDeadLetter), ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			docs := vcMustRender(t, scheduled, c.cluster, nil)
@@ -355,18 +372,14 @@ func TestLineageSetsTheOpenLineageClientsVariables(t *testing.T) {
 	}
 }
 
-// The batch framework closed on 2026-11-22 with the platform half of remote chunking
-// and lineage built and the kit half deferred (design 0025 §15.2). The definition is
-// still accepted, so the job itself must say what its runs will do: a chunked run is
-// refused by the kit with exit 2, and a lineage job sends nothing. Each note appears
-// only on the job it is about, on both paths, and the XRD says the same where a person
-// reads the field.
-const (
-	chDeferredChunkingNote = "remote chunking needs a kit with KIT-4.1; this kit refuses the run with exit 2 unsupported-distribution"
-	chDeferredLineageNote  = "lineage emission is not in the kit; no events are sent"
-)
+// The batch framework closed on 2026-11-22 with the kit half of remote chunking and
+// lineage deferred, and the job said so in status.message. The kit runs both since
+// 2026-12-25 (KIT-4.1, KIT-4.2), so neither the job nor the XRD may still tell a person
+// that a chunked run is refused or that lineage sends nothing: that sentence would send
+// them to work around a feature that runs.
+var chStaleKitWording = []string{"KIT-4.1;", "unsupported-distribution", "no events are sent", "NOT RUNNABLE YET", "NOTHING IS SENT YET"}
 
-func TestDeferredKitFeaturesAreSaidOnTheJob(t *testing.T) {
+func TestChunkingAndLineageAreNoLongerSaidToBeDeferred(t *testing.T) {
 	message := func(t *testing.T, xr map[string]any, cluster []map[string]any) string {
 		return fmt.Sprint(bjStatus(t, vcMustRender(t, xr, cluster, nil))["message"])
 	}
@@ -374,57 +387,49 @@ func TestDeferredKitFeaturesAreSaidOnTheJob(t *testing.T) {
 	chunkedOnly := bjWithParams(chXR(t), lineageOff)
 	single := bjXR(t, "xr-scheduled.yaml")
 	singleLineage := bjWithParams(single, map[string]any{"lineage": map[string]any{"enabled": true}})
-	lineageDeclaredOff := bjWithParams(single, map[string]any{"lineage": map[string]any{"enabled": false, "url": "http://marquez.data.svc:5000"}})
-	partitioned := vcXR(t, "xr-partitioned.yaml")
 	singleCluster := append(bjCluster(t), chExtras(t)...)
 
 	for name, c := range map[string]struct {
-		xr                map[string]any
-		cluster           []map[string]any
-		chunking, lineage bool
+		xr      map[string]any
+		cluster []map[string]any
 	}{
-		"chunked with lineage, natively":       {chXR(t), chNative(t), true, true},
-		"chunked with lineage, on Volcano":     {chXR(t), chCluster(t), true, true},
-		"chunked without lineage":              {chunkedOnly, chNative(t), true, false},
-		"chunked without lineage, on Volcano":  {chunkedOnly, chCluster(t), true, false},
-		"single with lineage":                  {singleLineage, singleCluster, false, true},
-		"single with lineage to its own store": {bjWithParams(single, map[string]any{"lineage": map[string]any{"enabled": true, "url": "http://marquez.data.svc:5000"}}), singleCluster, false, true},
-		"single":                               {single, singleCluster, false, false},
-		"single with lineage declared off":     {lineageDeclaredOff, singleCluster, false, false},
-		"partitioned":                          {partitioned, vcCluster(t), false, false},
+		"chunked with lineage, natively":   {chXR(t), chNative(t)},
+		"chunked with lineage, on Volcano": {chXR(t), chCluster(t)},
+		"chunked without lineage":          {chunkedOnly, chNative(t)},
+		"single with lineage":              {singleLineage, singleCluster},
 	} {
 		t.Run(name, func(t *testing.T) {
 			msg := message(t, c.xr, c.cluster)
-			if got := strings.Contains(msg, chDeferredChunkingNote); got != c.chunking {
-				t.Errorf("the chunking note present = %v, want %v: %q", got, c.chunking, msg)
-			}
-			if got := strings.Contains(msg, chDeferredLineageNote); got != c.lineage {
-				t.Errorf("the lineage note present = %v, want %v: %q", got, c.lineage, msg)
+			for _, stale := range chStaleKitWording {
+				if strings.Contains(msg, stale) {
+					t.Errorf("status.message still says %q: %q", stale, msg)
+				}
 			}
 		})
 	}
 
-	// A note is a warning, never a refusal: the job composes and its schedule is not
-	// suspended for it, and a missing Queue still leads the message.
+	// A scheduled chunked job with lineage has nothing to warn about: its message is the
+	// schedule and only the schedule.
 	scheduled := bjWithParams(chXR(t), map[string]any{"schedule": map[string]any{"cron": "30 1 * * *", "timeZone": "Asia/Singapore"}})
-	docs := vcMustRender(t, scheduled, chNative(t), nil)
-	if c := bjCondition(t, docs, "PrerequisitesReady"); c["status"] != "True" {
-		t.Errorf("a deferred kit feature made a prerequisite of the job: %v", c)
-	}
-	if msg := fmt.Sprint(bjStatus(t, docs)["message"]); !strings.HasPrefix(msg, "scheduled ") || !strings.Contains(msg, chDeferredChunkingNote) {
-		t.Errorf("status.message = %q, want the schedule first and the note after it", msg)
+	if msg := fmt.Sprint(bjStatus(t, vcMustRender(t, scheduled, chNative(t), nil))["message"]); !strings.HasPrefix(msg, "scheduled ") || strings.Contains(msg, ";") {
+		t.Errorf("status.message = %q, want the schedule alone", msg)
 	}
 
-	// The XRD says it where the field is described, in the composition's words.
+	// The XRD describes what the kit does, where a person reads the field.
 	xrd := readYAMLDocs(t, filepath.Join(controlPlaneDir(t), "xrd/batchjob.xrd.yaml"))[0]
 	v0 := dig(xrd, "spec", "versions").([]any)[0].(map[string]any)
 	props := dig(v0, "schema", "openAPIV3Schema", "properties", "spec", "properties", "parameters", "properties").(map[string]any)
 	flat := func(v any) string { return strings.Join(strings.Fields(fmt.Sprint(v)), " ") }
-	if d := flat(dig(props, "mode", "description")); !strings.Contains(d, chDeferredChunkingNote) {
-		t.Errorf("mode's description does not say chunked is deferred: %s", d)
-	}
-	if d := flat(dig(props, "lineage", "description")); !strings.Contains(d, chDeferredLineageNote) {
-		t.Errorf("lineage's description does not say emission is deferred: %s", d)
+	for field, want := range map[string]string{"mode": "chunking-connection", "lineage": "<ADHAR_BATCH_NAME>.<job>"} {
+		d := flat(dig(props, field, "description"))
+		if !strings.Contains(d, want) {
+			t.Errorf("%s's description does not say %q: %s", field, want, d)
+		}
+		for _, stale := range chStaleKitWording {
+			if strings.Contains(d, stale) {
+				t.Errorf("%s's description still says %q", field, stale)
+			}
+		}
 	}
 }
 

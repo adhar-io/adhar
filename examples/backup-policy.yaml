@@ -26,14 +26,12 @@ spec:
     retentionDays: 30
     paused: false
     storageLocation:
-      # minio is the S3-compatible path, which on this platform is RustFS.
+      # minio is the S3-compatible path, which on this platform is RustFS, with
+      # the platform's own credential (Secret velero-s3-credentials, key cloud)
+      # when none is named. Velero reads a credential from adhar-system only.
       provider: minio
       bucket: adhar-backups
       prefix: payments
-      credentialsSecretRef:
-        name: rustfs-root-creds
-        namespace: adhar-system
-        key: credentials
     includedNamespaces:
       - payments-api-dev
       - payments-api-test
@@ -41,10 +39,14 @@ spec:
     excludedResources:
       - events
       - events.events.k8s.io
-    snapshotVolumes: true
+    # No snapshot location is installed and the default StorageClass is
+    # node-local, so volumes are not snapshotted.
+    snapshotVolumes: false
     defaultVolumesToRestic: false
     encryption:
       enabled: true
+    # A weekly restore test into payments-restore-test-0..2 (one per included
+    # namespace), with workloads scaled to zero, deleted again afterwards.
     verification:
       enabled: true
       schedule: "0 5 * * 0"
@@ -53,7 +55,11 @@ spec:
       enabled: true
       onFailure: true
       onSuccess: false
+      # The alerts reach the Console's notification centre on their own; a
+      # channel adds an Alertmanager route. The Slack webhook URL is a Secret
+      # in adhar-system (key `url`), never written here.
       channels:
         - type: slack
           config:
             channel: "#payments-alerts"
+            apiURLSecret: payments-slack-webhook

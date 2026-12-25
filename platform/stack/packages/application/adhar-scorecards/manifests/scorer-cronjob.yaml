@@ -1206,3 +1206,96 @@ spec:
                 name: adhar-scorecard-config
             - name: tmp
               emptyDir: {}
+---
+# The first score, right after the package syncs. The CronJob's first tick can
+# be up to 30 minutes after the package is enabled, and until it publishes
+# adhar-system/adhar-scorecards the Console reads "Not available — scores are
+# catalog-derived" for a package that is installed and healthy (Kind,
+# 2026-12-25: enabled 17:43, first score 18:00). Same pod as the CronJob's —
+# TestScorecardFirstRunMatchesTheCronJob keeps them identical apart from the
+# command — so the first score is the score.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: adhar-scorecard-first-score
+  namespace: adhar-system
+  labels:
+    adhar.io/component: scorecards
+    app.kubernetes.io/name: adhar-scorecard
+    app.kubernetes.io/part-of: adhar
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        adhar.io/component: scorecards
+        app.kubernetes.io/name: adhar-scorecard
+        app.kubernetes.io/part-of: adhar
+    spec:
+      serviceAccountName: adhar-scorecard
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: scorer
+          image: alpine/k8s:1.37.4
+          imagePullPolicy: IfNotPresent
+          # A failed first run must not fail the sync (the hook would hold
+          # the app Degraded); the CronJob tries again within 30 minutes.
+          command: ["bash", "-c", "bash /scripts/score.sh || echo 'adhar-scorecard: first run failed; the CronJob retries within 30 minutes'"]
+          env:
+            - name: OUTPUT_NAMESPACE
+              value: adhar-system
+            - name: OUTPUT_CONFIGMAP
+              value: adhar-scorecards
+            - name: CONFIG_DIR
+              value: /config
+            # kubectl needs a writable HOME/cache with a read-only root FS.
+            - name: HOME
+              value: /tmp
+            - name: KUBECACHEDIR
+              value: /tmp/.kube/cache
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              # jq crunches the projected API payloads; 250m made the job
+              # miss its deadline on a full platform.
+              cpu: "1"
+              memory: 256Mi
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: script
+          configMap:
+            name: adhar-scorecard-script
+            defaultMode: 0555
+        - name: config
+          configMap:
+            name: adhar-scorecard-config
+        - name: tmp
+          emptyDir: {}

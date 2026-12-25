@@ -79,7 +79,7 @@ var platformOnlyCompositions = []platformOnlyComposition{
 	{file: "network/gcp-vpc.yaml", kind: "Network", engine: engineKCL, spec: params(map[string]any{"region": "europe-west1", "cidrBlock": "10.0.0.0/16"}), doesNotCompile: "top-level `for` statements are not KCL; the step fails before composing anything (pre-existing)"},
 	// Objects and Helm releases with the platform's authority.
 	{file: "auth/keycloak.yaml", kind: "AuthStack", engine: engineKCL, spec: params(map[string]any{"realm": "adhar"})},
-	{file: "backup/velero.yaml", kind: "BackupPolicy", engine: engineKCL, spec: params(map[string]any{"storageLocation": map[string]any{"provider": "aws", "bucket": "backups"}})},
+	{file: "backup/velero.yaml", kind: "BackupPolicy", engine: engineKCL, spec: params(map[string]any{"storageLocation": map[string]any{"provider": "aws", "bucket": "backups", "credentialsSecretRef": map[string]any{"name": "aws-backups"}}})},
 	{file: "costtracker/opencost.yaml", kind: "CostTracker", engine: engineKCL, spec: params(map[string]any{})},
 	{file: "logs/loki-stack.yaml", kind: "Logging", engine: engineKCL, spec: params(map[string]any{})},
 	{file: "secretrotation/aws-secrets-manager.yaml", kind: "SecretRotation", engine: engineKCL, spec: params(map[string]any{"provider": "vault", "secretType": "generic"}), doesNotCompile: "top-level `for` statements are not KCL; the step fails before composing anything (pre-existing)"},
