@@ -302,10 +302,11 @@ data:
                 update.append(wm)
                 capped.append((u.id, role))
 
-        # People of the realm who are not in this organisation, and Keycloak
-        # identities no longer in the realm, leave. Never the owner or the console
-        # key's user. A local account the realm does not know may stay in the
-        # platform's workspace (break-glass), not in a tenant's.
+        # People of the realm who are not in this organisation, Keycloak
+        # identities no longer in the realm, and local accounts the realm does not
+        # know, leave — the platform's workspace included, since there is no
+        # break-glass account any more (instance-setup.yaml). Never the owner, the
+        # console key's user or Plane's own bots.
         gone = []
         if complete:
             keep = [i for i in (ws.owner_id, key.user_id if key else None) if i]
@@ -318,10 +319,10 @@ data:
                     notes.append(f"{mail}: not in organisation {org}, removed")
                 elif wm.member.last_login_medium == "keycloak":
                     notes.append(f"{mail}: no longer in Keycloak, removed")
-                elif org != PLATFORM_ORG and not wm.member.is_bot:
+                elif not wm.member.is_bot:
                     notes.append(f"{mail}: a local account, removed from organisation {org}")
                 else:
-                    continue  # the break-glass account, Plane's own bots
+                    continue  # Plane's own bots
                 wm.is_active = False
                 gone.append(wm)
         with transaction.atomic():
@@ -538,7 +539,7 @@ spec:
           serviceAccountName: plane-project-access
           containers:
             - name: reconcile
-              image: ghcr.io/adhar-io/plane-backend:1.4.2-4
+              image: ghcr.io/adhar-io/plane-backend:1.5.3-1
               envFrom:
                 - configMapRef: {name: plane-app-vars}
                 - secretRef: {name: plane-app-secrets}

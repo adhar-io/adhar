@@ -49,7 +49,8 @@ func TestEveryOrganisationHasItsOwnPlaneWorkspace(t *testing.T) {
 		t.Fatalf("the run failed: %s\n%s", out.Failed, out.Log)
 	}
 	want := map[string]planeWorkspace{
-		"adhar": {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20, "dev@x.io": 15, "view@x.io": 5, "break-glass@adhar.local": 20}},
+		// The retired break-glass account is a local account like any other now: it leaves.
+		"adhar": {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20, "dev@x.io": 15, "view@x.io": 5}},
 		"acme":  {Owner: "pa@x.io", Name: "Acme Corp", Members: map[string]int{"pa@x.io": 20, "alice@x.io": 20, "tina@x.io": 15, "bob@x.io": 15}},
 		"beta":  {Owner: "pa@x.io", Members: map[string]int{"pa@x.io": 20, "beth@x.io": 15}},
 	}

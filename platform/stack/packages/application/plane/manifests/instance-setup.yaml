@@ -9,7 +9,7 @@
 #     (ghcr.io/adhar-io/plane-backend) adds a generic OIDC provider,
 #     plane/authentication/provider/oauth/keycloak.py, that upstream Community
 #     Edition does not ship (its providers are email, magic code, gitea,
-#     github, gitlab, google — `grep -ril oidc` in v1.4.2 returns nothing).
+#     github, gitlab, google — `grep -ril oidc` in v1.5.3 returns nothing).
 #     The fork reads its settings from InstanceConfiguration (category
 #     KEYCLOAK), and the api-migrate Job seeds those rows from the pod env,
 #     which is "0"/empty here because the client secret does not exist until
@@ -24,23 +24,26 @@
 #     plane-space and plane-admin render "Continue with Keycloak"), so the
 #     detour is gone and the Job switches IS_GITEA_ENABLED off.
 #
-# Plus the instance admin itself: until an instance admin has completed the
-# "god-mode" setup, Plane's sign-in page shows "No authentication methods
-# available" — so this Job completes it. It creates a LOCAL break-glass instance
-# admin (plane-admin@adhar.local) with a generated password (surfaced by
-# `adhar get secrets -p plane`), marks the instance set up, and enables password
-# login + sign-up. That account exists for /god-mode/ only: the fork's god-mode
-# sign-in (/api/instances/admins/sign-in/, apps/admin sign-in-form.tsx) is an
-# email/password form checked against InstanceAdmin rows, on its own admin
-# session cookie — it has no Keycloak button, so a Keycloak identity cannot be
-# the instance admin. Idempotent and re-runnable, and it VERIFIES the result
-# through the same API the web app reads (/api/instances/) before exiting: if
-# the instance is not set up, or no authentication method is enabled, the Job
-# exits non-zero and ArgoCD retries. A Job that exits 0 having enabled nothing
-# is exactly the bug this guards.
+# Plus the instance itself. Until it is marked set up, Plane's sign-in page
+# shows "No authentication methods available" and /god-mode/ offers its
+# first-admin form to whoever arrives first, so this Job marks it set up (upstream
+# then refuses that form) and makes the realm's PLATFORM ADMINS its instance
+# admins. They reach /god-mode/ with the same Keycloak sign-in as everything
+# else: the fork's god-mode sign-in (/api/instances/admins/keycloak/, the
+# `plane-app` client's third redirect URI in sso.yaml) maps a VERIFIED Keycloak
+# email to an EXISTING instance admin and never creates an account. Nobody has a
+# Plane password, and the email/password form is off everywhere.
 #
-# Everything a PERSON sees belongs to the Keycloak platform admin, not to that
-# local account. The Job resolves the realm's platform admin from the
+# There used to be a local break-glass admin, plane-admin@adhar.local, with a
+# generated password, because god-mode had no Keycloak sign-in. It is gone
+# (2026-12-26): a cluster that still has it hands everything it owns to the
+# platform admin and loses the account on the next sync (section 7). Idempotent
+# and re-runnable, and it VERIFIES the result through the same API the web app
+# reads (/api/instances/) before exiting: if the instance is not set up, or no
+# authentication method is enabled, the Job exits non-zero and ArgoCD retries.
+# A Job that exits 0 having enabled nothing is exactly the bug this guards.
+#
+# Everything a PERSON sees belongs to the Keycloak platform admin. The Job resolves the realm's platform admin from the
 # keycloak-directory ConfigMap the keycloak package publishes (every realm user
 # with their groups, no credentials; the group is the KEYCLOAK_ADMIN_GROUPS
 # below) and pre-creates them in Plane by email — no usable password,
@@ -51,17 +54,12 @@
 #     default) and is its admin member,
 #   - owns the console's Plane API key, so everything the console does through
 #     the API (projects, work items …) is attributed to a real person,
-#   - takes over project lead / default assignee and project-admin seats the
-#     local account held.
-# Existing clusters migrate on the next sync: workspace ownership moves off the
-# local account, a new key is minted for the platform admin and written to
-# `plane-api-token` (PLANE_URL / PLANE_TOKEN / PLANE_WORKSPACE), the old key is
-# deactivated, and the local account leaves the workspace (it is re-added while
-# Keycloak is NOT verified, because then it is the only way in). Rows are moved
-# with queryset updates, so created_by/updated_by history is never rewritten.
-# If no platform admin can be resolved the Job logs a WARNING and keeps the
-# workspace/key with whoever holds them now — never back-migrates, never
-# blocks sign-in.
+#   - is an instance admin, with every other member of the group.
+# The console key is written to `plane-api-token` (PLANE_URL / PLANE_TOKEN /
+# PLANE_WORKSPACE); a superseded key is deactivated only after the Secret carries
+# the new one. If no platform admin can be resolved the Job logs a WARNING and
+# keeps the workspace, the key and the instance admins as they are — never
+# back-migrates, never blocks sign-in.
 #
 # The console reads `plane-api-token` into its env key by key
 # (core/adhar-console) when its pod starts, so the Secret carries
@@ -69,7 +67,6 @@
 # restarts the console when its pod predates it. Plane only speaks X-API-Key on
 # /api/v1, and the public route sits behind oauth2-proxy, so the console needs
 # the in-cluster URL + a real key, not the user's session.
-# (Plain .yaml on purpose: the ESO template directives must survive seeding.)
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -121,49 +118,6 @@ roleRef:
   name: plane-instance-setup
   apiGroup: rbac.authorization.k8s.io
 ---
-apiVersion: generators.external-secrets.io/v1alpha1
-kind: Password
-metadata:
-  name: plane-admin
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "-2"}
-spec:
-  length: 24
-  digits: 4
-  symbols: 0
-  noUpper: false
-  allowRepeat: true
----
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: plane-admin-credentials
-  namespace: adhar-system
-  annotations: {argocd.argoproj.io/sync-wave: "-2"}
-spec:
-  refreshInterval: '0'
-  target:
-    name: plane-admin-credentials
-    template:
-      metadata:
-        labels:
-          # `adhar get secrets -p plane` prints anything carrying these.
-          adhar.io/cli-secret: 'true'
-          adhar.io/package-name: plane
-      engineVersion: v2
-      data:
-        username: plane-admin@adhar.local
-        password: '{{ .PASSWORD }}'
-  dataFrom:
-    - sourceRef:
-        generatorRef:
-          apiVersion: generators.external-secrets.io/v1alpha1
-          kind: Password
-          name: plane-admin
-      rewrite:
-        - transform:
-            template: 'PASSWORD'
----
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -182,17 +136,17 @@ spec:
       serviceAccountName: plane-instance-setup
       containers:
         - name: setup
-          image: ghcr.io/adhar-io/plane-backend:1.4.2-4
+          image: ghcr.io/adhar-io/plane-backend:1.5.3-1
           envFrom:
             - configMapRef: {name: plane-app-vars}
             - secretRef: {name: plane-app-secrets}
             - secretRef: {name: plane-generated-keys}
             - secretRef: {name: plane-doc-store-secrets}
           env:
-            - name: ADMIN_EMAIL
-              valueFrom: {secretKeyRef: {name: plane-admin-credentials, key: username}}
-            - name: ADMIN_PASSWORD
-              valueFrom: {secretKeyRef: {name: plane-admin-credentials, key: password}}
+            # The retired break-glass account (see the header). Section 7 hands
+            # what it owns to the platform admin and removes it; nothing creates it.
+            - name: RETIRED_LOCAL_ADMIN_EMAIL
+              value: plane-admin@adhar.local
             # Workspace the console's Define phase works in (its
             # `planeWorkspace` default). Must be a valid Plane slug.
             - name: WORKSPACE_SLUG
@@ -241,8 +195,9 @@ spec:
               cd /code
               python manage.py shell <<'PY'
               import base64, datetime, json, os, ssl, sys, time, urllib.error, urllib.parse, urllib.request, uuid
-              from django.db import transaction
+              from django.db import IntegrityError, models, transaction
               from django.db.models import Min
+              from django.db.models.deletion import Collector, ProtectedError
               from plane.db.models import (APIToken, Profile, Project, ProjectMember, ProjectUserProperty, User,
                                            Workspace, WorkspaceMember)
               from plane.license.models import Instance, InstanceAdmin, InstanceConfiguration
@@ -258,22 +213,7 @@ spec:
                       defaults={"value": encrypt_data(value) if encrypted else value,
                                 "category": category, "is_encrypted": encrypted})
 
-              # ── 1. break-glass instance admin + credential login ─────────────
-              # A LOCAL account, for /god-mode/ only (see the header): the fork's
-              # god-mode sign-in is email/password against InstanceAdmin rows and
-              # offers no Keycloak. It owns nothing a person uses — section 4
-              # gives the workspace and the console key to the platform admin.
-              email = os.environ["ADMIN_EMAIL"].strip().lower()
-              password = os.environ["ADMIN_PASSWORD"]
-              local_admin, created = User.objects.get_or_create(email=email, defaults={
-                  "username": uuid.uuid4().hex, "first_name": "Adhar", "last_name": "Admin",
-                  "is_active": True, "is_email_verified": True})
-              local_admin.set_password(password)
-              local_admin.is_password_autoset = False
-              local_admin.is_active = True
-              local_admin.is_email_verified = True
-              local_admin.save()
-
+              # ── 1. the instance: set up, and no password sign-in ─────────────
               # The Instance row is created by the api-migrate Job. Wait for it
               # rather than dying immediately — this Job is a PostSync hook and a
               # crash here used to burn a backoff slot for nothing.
@@ -287,9 +227,11 @@ spec:
               if instance is None:
                   raise SystemExit("FATAL: no Instance row after 5 minutes — is plane-api-migrate stuck?")
 
+              # Once it is set up, upstream refuses /god-mode/'s first-admin form
+              # (InstanceAdminSignUpEndpoint), so nobody can claim the instance in
+              # the moments before section 4 names its admins.
               instance.is_setup_done = True
               instance.save()
-              InstanceAdmin.objects.get_or_create(instance=instance, user=local_admin, defaults={"role": 20})
               cfg("ENABLE_SIGNUP", "1", "AUTHENTICATION")
               cfg("ENABLE_MAGIC_LINK_LOGIN", "0", "AUTHENTICATION")
               # Workspaces are the platform's to make: `adhar` below, and one per
@@ -297,12 +239,15 @@ spec:
               # who could create one could take the slug of an organisation that
               # does not exist yet (Gitea has the same rule for organisations).
               cfg("DISABLE_WORKSPACE_CREATION", "1", "WORKSPACE_MANAGEMENT")
-              # Email/password starts ON and is switched off further down once
-              # the Keycloak provider is verified — see the note there. Enabling
-              # it here first means an instance is never left with zero usable
-              # methods, which renders as "No authentication methods available".
-              cfg("ENABLE_EMAIL_PASSWORD", "1", "AUTHENTICATION")
-              print(f"instance setup done; break-glass instance admin {'created' if created else 'updated'}: {email}", flush=True)
+              # Single sign-on means one sign-in. Nobody here has a Plane password —
+              # Keycloak is everyone's way in, the platform admin's account is
+              # pre-created with an unusable one — so an email/password form could
+              # only sign somebody UP, as a second, local identity Keycloak knows
+              # nothing about. It stays off even while Keycloak is not usable: the
+              # sign-in page then offers no method, and the verification in
+              # section 8 fails the Job, which is the truth about that instance.
+              cfg("ENABLE_EMAIL_PASSWORD", "0", "AUTHENTICATION")
+              print("instance set up; email/password sign-in off", flush=True)
 
               # In-cluster kube API, used to read keycloak-clients (2) and to
               # write the console's token Secret (4).
@@ -409,34 +354,6 @@ spec:
               # rows, and two buttons that both end at Keycloak is not SSO.
               cfg("IS_GITEA_ENABLED", "0", "GITEA")
 
-              # ── Single sign-on means one sign-in, so hide the password form ──
-              #
-              # Reaching Plane already required a Keycloak session at the edge
-              # proxy. Showing an email/password box after that reads as "log in
-              # again" and invites people to create a SECOND, local identity that
-              # Keycloak knows nothing about — the opposite of single sign-on.
-              # "Continue with Keycloak" should be the only thing on the page.
-              #
-              # Strictly conditional on the method the page can DRAW being on.
-              # With the fork's frontend that is the native Keycloak provider
-              # (is_keycloak_enabled is in its auth bundle: apps/web/core/hooks/
-              # oauth/core.tsx); keycloak_ready is only True after this Job has
-              # read the client secret AND seen the realm answer discovery, so
-              # the form is never removed in favour of a method that cannot work.
-              #
-              # The god-mode instance admin is unaffected. That sign-in posts to
-              # /api/instances/admins/sign-in/, which authenticates InstanceAdmin
-              # rows directly; ENABLE_EMAIL_PASSWORD governs the WORKSPACE
-              # sign-in page only. `adhar get secrets -p plane` still prints the
-              # admin credentials, and they still work at /god-mode/.
-              if keycloak_ready:
-                  cfg("ENABLE_EMAIL_PASSWORD", "0", "AUTHENTICATION")
-                  print("auth: email/password disabled — Keycloak is the only rendered method", flush=True)
-              else:
-                  cfg("ENABLE_EMAIL_PASSWORD", "1", "AUTHENTICATION")
-                  print("auth: KEEPING email/password — the Keycloak provider is not ready, so removing "
-                        "the form would leave no way in", flush=True)
-
               # ── 4. the Keycloak platform admin: who owns the workspace and the key ──
               # Resolved from the realm's user directory (KEYCLOAK_DIRECTORY_CONFIGMAP),
               # never hardcoded: the members of the group KEYCLOAK_ADMIN_GROUPS names
@@ -447,6 +364,7 @@ spec:
               # yet, so one read is enough.
               ADMIN_GROUP = "platform-admin"  # == KEYCLOAK_ADMIN_GROUPS above
               slug = os.environ["WORKSPACE_SLUG"]
+              RETIRED_EMAIL = (os.environ.get("RETIRED_LOCAL_ADMIN_EMAIL") or "").strip().lower()
 
               def kube_get(url):
                   req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "Accept": "application/json"})
@@ -467,7 +385,7 @@ spec:
                                   continue
                               groups = {str(g).strip().strip("/").rsplit("/", 1)[-1] for g in (u.get("groups") or [])}
                               mail = str(u.get("email") or "").strip().lower()
-                              if ADMIN_GROUP in groups and "@" in mail:
+                              if ADMIN_GROUP in groups and "@" in mail and mail != RETIRED_EMAIL:
                                   found[mail] = (mail, str(u.get("firstName") or ""), str(u.get("lastName") or ""))
                           if found:
                               return [found[k] for k in sorted(found)], f"ConfigMap {name}"
@@ -508,16 +426,17 @@ spec:
 
               ws = Workspace.objects.filter(slug=slug).select_related("owner").first()
               platform_admin = None
+              admins = None  # who the directory names; None when it could not be read or names nobody
               try:
                   admins, source = directory_admins()
                   # Sticky: once a platform admin owns the workspace it stays theirs while
                   # they remain in the group; otherwise the first by email.
                   pick = next((a for a in admins if ws is not None and ws.owner.email == a[0]), admins[0] if admins else None)
                   if pick is None:
-                      print(f"WARNING: platform admin NOT resolved — {source}. The workspace and the console key stay "
-                            f"with their current owner ({ws.owner.email if ws else email}); the next sync retries.", flush=True)
-                  elif pick[0] == email:
-                      print(f"WARNING: the directory names the break-glass account {email} as platform admin; ignoring", flush=True)
+                      admins = None
+                      print(f"WARNING: platform admin NOT resolved — {source}. The workspace, the console key and the "
+                            f"instance admins stay as they are ({ws.owner.email if ws else 'no workspace yet'}); the next "
+                            "sync retries.", flush=True)
                   else:
                       platform_admin, note = ensure_platform_admin(*pick)
                       print(f"platform admin {pick[0]} (from {source}): {note}", flush=True)
@@ -525,108 +444,74 @@ spec:
                           print("WARNING: workspace and console key stay with their current owner", flush=True)
               except Exception as exc:  # noqa: BLE001 — ownership is never worth a broken sign-in
                   detail = exc.read().decode()[:300] if isinstance(exc, urllib.error.HTTPError) else exc
-                  print(f"WARNING: platform admin lookup FAILED ({type(exc).__name__}: {detail}); workspace and console "
-                        "key stay with their current owner", flush=True)
-                  platform_admin = None
+                  print(f"WARNING: platform admin lookup FAILED ({type(exc).__name__}: {detail}); workspace, console "
+                        "key and instance admins stay as they are", flush=True)
+                  platform_admin, admins = None, None
 
-              # ── 5. platform workspace, ownership migration, console API key ──────────
+              # ── 4b. /god-mode/: the platform admins are the instance admins ──────────
+              # It follows the realm the way the workspace roles do: every member of
+              # ADMIN_GROUP is an instance admin and nobody else is, so leaving the group
+              # in Keycloak also ends instance settings. The fork's god-mode sign-in
+              # admits exactly these rows. Only from a directory that names at least one
+              # platform admin: a failed read or an empty group changes nothing, so a
+              # publish that went wrong cannot lock everyone out of instance settings.
+              god = []
+              if admins:
+                  for mail, first, last in admins:
+                      if platform_admin is not None and platform_admin.email == mail:
+                          u, note = platform_admin, "the platform admin"
+                      else:
+                          u, note = ensure_platform_admin(mail, first, last)
+                      if u is None:
+                          print(f"god-mode: {mail} {note}; not made an instance admin", flush=True)
+                          continue
+                      god.append(u)
+                      if InstanceAdmin.objects.get_or_create(instance=instance, user=u, defaults={"role": ADMIN_ROLE})[1]:
+                          print(f"god-mode: {mail} is an instance admin", flush=True)
+              if god:
+                  for row in InstanceAdmin.objects.filter(instance=instance).exclude(user__in=god).select_related("user"):
+                      print(f"god-mode: {row.user.email if row.user else '(no account)'} is no longer an instance admin "
+                            f"(not in {ADMIN_GROUP})", flush=True)
+                      row.delete()
+              else:
+                  print("god-mode: instance admins left as they are (no platform admin resolved)", flush=True)
+
+              # ── 5. platform workspace and console API key ────────────────────────────
               if platform_admin is not None:
                   owner = platform_admin
               elif ws is not None and ws.owner.is_active:
                   owner = ws.owner          # never back-migrate on a lookup that failed
               else:
-                  owner = local_admin       # fresh cluster without a resolvable admin
+                  # A fresh cluster whose directory names no platform admin yet: there is
+                  # nobody to own the workspace or the key. Retried by the Job's backoff.
+                  raise SystemExit("FATAL: no platform admin resolved and no workspace to keep — nobody to own "
+                                   f"workspace {slug} or the console key; the next attempt retries")
               ws, ws_created = Workspace.objects.get_or_create(slug=slug, defaults={
                   "name": os.environ.get("WORKSPACE_NAME") or slug, "owner": owner})
               print(f"workspace {slug} {'created' if ws_created else 'present'}", flush=True)
 
-              def ensure_admin_member(member):
-                  wm = WorkspaceMember.objects.filter(workspace=ws, member=member).first()
+              def ensure_admin_member(workspace, member):
+                  wm = WorkspaceMember.objects.filter(workspace=workspace, member=member).first()
                   if wm is None:
-                      WorkspaceMember.objects.create(workspace=ws, member=member, role=ADMIN_ROLE, is_active=True)
+                      WorkspaceMember.objects.create(workspace=workspace, member=member, role=ADMIN_ROLE, is_active=True)
                       return "added as admin"
                   if wm.role < ADMIN_ROLE or not wm.is_active:
                       WorkspaceMember.objects.filter(pk=wm.pk).update(role=ADMIN_ROLE, is_active=True)
                       return "raised to admin"
                   return None
 
-              members_changed = False
               if platform_admin is not None:
-                  if ws.owner_id == local_admin.id:
-                      # .update(), not save(): BaseModel.save() outside a request blanks
-                      # created_by/updated_by, and history is not ours to rewrite.
-                      Workspace.objects.filter(pk=ws.pk).update(owner=platform_admin)
-                      print(f"workspace {slug}: ownership transferred {email} -> {platform_admin.email}", flush=True)
-                  elif ws.owner_id != platform_admin.id:
-                      print(f"workspace {slug} is owned by {ws.owner.email}, not the break-glass account; ownership left as is", flush=True)
-                  note = ensure_admin_member(platform_admin)
+                  if ws.owner_id != platform_admin.id and ws.owner.email.lower() != RETIRED_EMAIL:
+                      print(f"workspace {slug} is owned by {ws.owner.email}; ownership left as is", flush=True)
+                  note = ensure_admin_member(ws, platform_admin)
                   if note:
-                      members_changed = True
                       print(f"workspace {slug}: {platform_admin.email} {note}", flush=True)
-
-                  # Projects the local account led or administered pass to the platform
-                  # admin (plane-project-access adds every workspace admin to every project
-                  # too, but on a 5-minute schedule; this closes that window before the
-                  # local account's seats are released below).
-                  for field in ("project_lead", "default_assignee"):
-                      n = Project.objects.filter(workspace=ws, **{field: local_admin}).update(**{field: platform_admin})
-                      if n:
-                          print(f"projects: {field} moved to {platform_admin.email} on {n} project(s)", flush=True)
-                  seats = list(ProjectMember.objects.filter(workspace=ws, member=local_admin, is_active=True, role=ADMIN_ROLE)
-                               .values_list("project_id", flat=True))
-                  if seats:
-                      have = {pm.project_id: pm for pm in ProjectMember.objects.filter(project_id__in=seats, member=platform_admin)}
-                      props = set(ProjectUserProperty.objects.filter(project_id__in=seats, user=platform_admin)
-                                  .values_list("project_id", flat=True))
-                      floor = ProjectUserProperty.objects.filter(workspace=ws, user=platform_admin).aggregate(v=Min("sort_order"))["v"]
-                      create, prop_rows, raise_ids = [], [], []
-                      for pid in seats:
-                          pm = have.get(pid)
-                          if pm is None:
-                              create.append(ProjectMember(member=platform_admin, role=ADMIN_ROLE, project_id=pid, workspace_id=ws.id))
-                          elif not pm.is_active or pm.role < ADMIN_ROLE:
-                              raise_ids.append(pm.pk)
-                          if pid not in props:
-                              floor = floor - 10000 if floor is not None else 65535
-                              prop_rows.append(ProjectUserProperty(user=platform_admin, project_id=pid, workspace_id=ws.id, sort_order=floor))
-                      # Plane's own add-member path (bulk_create, ignore_conflicts) — the
-                      # same as plane-project-access; ProjectMember.save() would insert a
-                      # second ProjectUserProperty for a previously soft-deleted member.
-                      with transaction.atomic():
-                          ProjectMember.objects.filter(pk__in=raise_ids).update(is_active=True, role=ADMIN_ROLE)
-                          ProjectMember.objects.bulk_create(create, batch_size=50, ignore_conflicts=True)
-                          ProjectUserProperty.objects.bulk_create(prop_rows, batch_size=50, ignore_conflicts=True)
-                      if create or raise_ids:
-                          print(f"projects: {platform_admin.email} made admin of {len(create) + len(raise_ids)} project(s) "
-                                f"{email} administered", flush=True)
-
-              # The break-glass account is a workspace member only while it is the way in:
-              # with Keycloak verified and a platform admin in charge it leaves the
-              # workspace (and its project seats), so it shows up nowhere a person works;
-              # while Keycloak is NOT verified the password form is back on and this
-              # account is re-admitted, because then nobody else can sign in. A lookup
-              # that merely failed changes nothing (no flapping on a transient error).
-              if platform_admin is not None and keycloak_ready:
-                  n = WorkspaceMember.objects.filter(workspace=ws, member=local_admin, is_active=True).update(is_active=False)
-                  p = ProjectMember.objects.filter(workspace=ws, member=local_admin, is_active=True).update(is_active=False)
-                  if n or p:
-                      members_changed = True
-                      print(f"workspace {slug}: break-glass {email} removed from the workspace and {p} project(s); "
-                            "it keeps /god-mode/ only", flush=True)
-              elif not keycloak_ready or ws.owner_id == local_admin.id:
-                  note = ensure_admin_member(local_admin)
-                  if note:
-                      members_changed = True
-                      print(f"workspace {slug}: break-glass {email} {note} (Keycloak not verified, or it still owns the workspace)", flush=True)
-              if members_changed:
-                  invalidate_cache_directly(path=f"/api/workspaces/{slug}/members/", url_params=False, user=False, multiple=True)
+                      invalidate_cache_directly(path=f"/api/workspaces/{slug}/members/", url_params=False, user=False, multiple=True)
 
               # The console's key belongs to the platform admin — or, unresolved, to the
               # workspace owner as it stands, so a failed lookup never rotates it back.
-              ws.refresh_from_db()
-              key_user = platform_admin or (ws.owner if ws.owner.is_active else local_admin)
-              if key_user.id != local_admin.id:
-                  ensure_admin_member(key_user)
+              key_user = platform_admin or owner
+              ensure_admin_member(ws, key_user)
               label = "adhar-console"
               token = APIToken.objects.filter(user=key_user, label=label, is_active=True, workspace__isnull=True).order_by("created_at").first()
               if token is None:
@@ -670,13 +555,132 @@ spec:
               print(f"secret {ns}/{name} written (http {st}; key of {key_user.email}, minted {minted})", flush=True)
 
               # Only now that the Secret carries the new key: retire every other console
-              # key (the local account's, from before the migration). plane-project-access
+              # key (the retired account's, from before the migration). plane-project-access
               # also reads "the" console key by this label, so exactly one stays active.
-              retired = APIToken.objects.filter(label=label, is_active=True, workspace__isnull=True).exclude(pk=token.pk).update(is_active=False)
-              if retired:
-                  print(f"console API key: {retired} superseded key(s) deactivated", flush=True)
+              superseded = APIToken.objects.filter(label=label, is_active=True, workspace__isnull=True).exclude(pk=token.pk).update(is_active=False)
+              if superseded:
+                  print(f"console API key: {superseded} superseded key(s) deactivated", flush=True)
 
-              # ── 7. VERIFY through the API the web app actually reads ─────────
+              # ── 7. the retired break-glass account leaves ───────────────────────────
+              # >>> retire-local-account
+              # Rows that belong to the account itself and go with it: memberships,
+              # tokens, preferences, reactions, subscriptions, assignments. Anything
+              # else that would be deleted with it is shared work (a workspace it owns,
+              # a project it leads, a page or a comment it wrote) and is handed to the
+              # heir first. Django's own deletion collector then says what deleting it
+              # would still take; if that is more than these rows, the account is
+              # deactivated instead of deleted, and the run says what holds it.
+              PERSONAL = {
+                  "db.APIToken", "db.Account", "db.Device", "db.DeviceSession", "db.Profile", "db.SocialLoginConnection",
+                  "db.Session", "db.UserFavorite", "db.UserRecentVisit", "db.UserNotificationPreference",
+                  "db.EmailNotificationLog", "db.Notification", "db.WorkspaceMember", "db.WorkspaceMemberInvite",
+                  "db.ProjectMember", "db.ProjectMemberInvite", "db.ProjectPublicMember", "db.ProjectUserProperty",
+                  "db.CycleUserProperties", "db.ModuleUserProperties", "db.WorkspaceUserProperties", "db.WorkspaceTheme",
+                  "db.WorkspaceUserLink", "db.WorkspaceHomePreference", "db.WorkspaceUserPreference", "db.Sticky",
+                  "db.IssueSubscriber", "db.IssueReaction", "db.CommentReaction", "db.IssueVote", "db.IssueMention",
+                  "db.IssueAssignee", "db.DraftIssueAssignee", "db.ExporterHistory", "db.Importer",
+                  "license.InstanceAdmin", "admin.LogEntry", "authtoken.Token", "token_blacklist.OutstandingToken",
+              }
+
+              def would_delete(user):
+                  """{model label: rows} that deleting `user` would remove, beyond the user."""
+                  collector = Collector(using="default")
+                  collector.collect([user])
+                  found = {m._meta.label: len(objs) for m, objs in collector.data.items() if objs}
+                  for qs in collector.fast_deletes:
+                      n = qs.count()
+                      if n:
+                          found[qs.model._meta.label] = found.get(qs.model._meta.label, 0) + n
+                  found.pop(user._meta.label, None)
+                  return found
+
+              def hand_over(old, heir):
+                  """Give `heir` every shared row `old` holds through a CASCADE foreign key."""
+                  moved = {}
+                  for rel in old._meta.related_objects:
+                      # Seen from the user, a foreign key to it is one-to-many.
+                      if not (rel.one_to_many or rel.one_to_one) or rel.on_delete is not models.CASCADE:
+                          continue
+                      model, field = rel.related_model, rel.field.name
+                      if model._meta.label in PERSONAL:
+                          continue
+                      manager = getattr(model, "all_objects", None) or model._base_manager
+                      rows = manager.filter(**{field: old})
+                      try:
+                          with transaction.atomic():
+                              n = rows.update(**{field: heir})
+                      except IntegrityError:
+                          # The heir already holds the same row (a unique key): move one by
+                          # one and drop the duplicates, which say what the heir's own row says.
+                          n = 0
+                          for pk in list(rows.values_list("pk", flat=True)):
+                              try:
+                                  with transaction.atomic():
+                                      n += manager.filter(pk=pk).update(**{field: heir})
+                              except IntegrityError:
+                                  manager.filter(pk=pk).delete()
+                      if n:
+                          moved[f"{model._meta.label}.{field}"] = n
+                  return moved
+
+              def retire_local_account(old, heir, instance):
+                  """Hand `old`'s shared work to `heir`, then delete `old` — or deactivate it when
+                  deleting would take more than its own rows. Returns a line for the log."""
+                  # Project admin seats it held: the heir gets one in each (the seats themselves
+                  # are the old account's and go with it).
+                  seats = list(ProjectMember.objects.filter(member=old, is_active=True, role=ADMIN_ROLE)
+                               .values_list("project_id", "workspace_id"))
+                  have = {pm.project_id: pm for pm in ProjectMember.objects.filter(project_id__in=[p for p, _ in seats], member=heir)}
+                  props = set(ProjectUserProperty.objects.filter(project_id__in=[p for p, _ in seats], user=heir)
+                              .values_list("project_id", flat=True))
+                  create, prop_rows, raise_ids = [], [], []
+                  for pid, wid in seats:
+                      pm = have.get(pid)
+                      if pm is None:
+                          create.append(ProjectMember(member=heir, role=ADMIN_ROLE, project_id=pid, workspace_id=wid))
+                      elif not pm.is_active or pm.role < ADMIN_ROLE:
+                          raise_ids.append(pm.pk)
+                      if pid not in props:
+                          prop_rows.append(ProjectUserProperty(user=heir, project_id=pid, workspace_id=wid, sort_order=65535))
+                  # Plane's own add-member path (bulk_create, ignore_conflicts), the same as
+                  # plane-project-access: ProjectMember.save() would insert a second
+                  # ProjectUserProperty for a previously soft-deleted member.
+                  with transaction.atomic():
+                      ProjectMember.objects.filter(pk__in=raise_ids).update(is_active=True, role=ADMIN_ROLE)
+                      ProjectMember.objects.bulk_create(create, batch_size=50, ignore_conflicts=True)
+                      ProjectUserProperty.objects.bulk_create(prop_rows, batch_size=50, ignore_conflicts=True)
+                  # Every workspace it owned is the heir's, as an admin member.
+                  for workspace in Workspace.objects.filter(owner=old):
+                      WorkspaceMember.objects.update_or_create(workspace=workspace, member=heir,
+                                                               defaults={"role": ADMIN_ROLE, "is_active": True})
+                  moved = hand_over(old, heir)
+                  InstanceAdmin.objects.filter(user=old).delete()
+                  APIToken.objects.filter(user=old).update(is_active=False)
+                  try:
+                      left = {k: v for k, v in would_delete(old).items() if k not in PERSONAL}
+                  except ProtectedError as exc:
+                      left = {"protected": len(exc.protected_objects)}
+                  handed = ", ".join(f"{k} {v}" for k, v in sorted(moved.items())) or "nothing"
+                  if left:
+                      User.objects.filter(pk=old.pk).update(is_active=False, is_password_autoset=True,
+                                                            password="!retired-break-glass")
+                      WorkspaceMember.objects.filter(member=old).update(is_active=False)
+                      ProjectMember.objects.filter(member=old).update(is_active=False)
+                      return (f"WARNING: {old.email} DEACTIVATED, not deleted — deleting it would also remove "
+                              + ", ".join(f"{k} {v}" for k, v in sorted(left.items())) + f"; handed to {heir.email}: {handed}")
+                  old.delete()
+                  return f"{old.email} removed; handed to {heir.email}: {handed}"
+              # <<< retire-local-account
+
+              old_account = User.objects.filter(email__iexact=RETIRED_EMAIL).first() if RETIRED_EMAIL else None
+              if old_account is not None and platform_admin is None:
+                  print(f"WARNING: {RETIRED_EMAIL} is still here and no platform admin is resolved to take what it "
+                        "owns; it stays until a sync that resolves one", flush=True)
+              elif old_account is not None:
+                  print("retire: " + retire_local_account(old_account, platform_admin, instance), flush=True)
+                  invalidate_cache_directly(path=f"/api/workspaces/{slug}/members/", url_params=False, user=False, multiple=True)
+
+              # ── 8. VERIFY through the API the web app actually reads ─────────
               # The sign-in screen renders "No authentication methods available"
               # purely from this payload. Exiting 0 without asserting it is what
               # let a broken instance ship, so assert it here and fail loudly.
@@ -733,13 +737,19 @@ spec:
                   # an upstream (non-fork) image has no KEYCLOAK category at all.
                   failures.append("KEYCLOAK rows written but /api/instances/ does not report is_keycloak_enabled "
                                   "— is plane-api running the adhar-io fork image?")
-              # The migration, asserted in the database it wrote.
+              # What sections 4b–7 wrote, asserted in the database.
               if platform_admin is not None:
                   ws.refresh_from_db()
-                  if ws.owner_id == local_admin.id:
-                      failures.append(f"workspace {slug} is still owned by the break-glass account {email}")
+                  if ws.owner_id != platform_admin.id and ws.owner.email.lower() == RETIRED_EMAIL:
+                      failures.append(f"workspace {slug} is still owned by the retired account {RETIRED_EMAIL}")
                   if token.user_id != platform_admin.id or not APIToken.objects.filter(pk=token.pk, is_active=True).exists():
                       failures.append(f"the console key is not an active key of the platform admin {platform_admin.email}")
+                  if User.objects.filter(email__iexact=RETIRED_EMAIL, is_active=True).exists():
+                      failures.append(f"the retired account {RETIRED_EMAIL} can still sign in")
+              if god and not InstanceAdmin.objects.filter(instance=instance, user__in=god).exists():
+                  failures.append("no platform admin is an instance admin: nobody can open /god-mode/")
+              if RETIRED_EMAIL and InstanceAdmin.objects.filter(user__email__iexact=RETIRED_EMAIL).exists():
+                  failures.append(f"the retired account {RETIRED_EMAIL} is still an instance admin")
               if failures:
                   raise SystemExit("FATAL: " + "; ".join(failures))
               print(f"OK: Plane is set up. Sign-in page offers {drawable}; "

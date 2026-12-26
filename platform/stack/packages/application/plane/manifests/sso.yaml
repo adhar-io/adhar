@@ -82,7 +82,8 @@ data:
       "frontchannelLogout": true,
       "redirectUris": [
         "https://plane.adhar.localtest.me:8443/auth/keycloak/callback/",
-        "https://plane.adhar.localtest.me:8443/auth/spaces/keycloak/callback/"
+        "https://plane.adhar.localtest.me:8443/auth/spaces/keycloak/callback/",
+        "https://plane.adhar.localtest.me:8443/api/instances/admins/keycloak/callback/"
       ],
       "webOrigins": ["https://plane.adhar.localtest.me:8443"]
     }

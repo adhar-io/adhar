@@ -686,10 +686,17 @@ func TestPlaneRendersTheKeycloakLoginAndNothingElse(t *testing.T) {
 			"one that catches a locked sign-in page")
 	}
 
-	// 2. The password form comes off only behind a VERIFIED Keycloak provider.
-	if !strings.Contains(code, "if keycloak_ready:\n") || !strings.Contains(code, `cfg("ENABLE_EMAIL_PASSWORD", "0", "AUTHENTICATION")`) {
-		t.Error("the password form is not removed when Keycloak is verified; after an edge SSO login the " +
+	// 2. The password form is never on. Nobody has a Plane password (the
+	// break-glass account it once existed for is gone), so the form could only
+	// sign somebody up as a second, local identity Keycloak knows nothing about —
+	// even while Keycloak is not usable, when the Job fails instead.
+	if !strings.Contains(code, `cfg("ENABLE_EMAIL_PASSWORD", "0", "AUTHENTICATION")`) {
+		t.Error("the setup Job does not switch the password form off; after an edge SSO login the " +
 			"email/password box reads as a second identity and is the opposite of single sign-on")
+	}
+	if strings.Contains(code, `cfg("ENABLE_EMAIL_PASSWORD", "1"`) {
+		t.Error("the setup Job can switch the password form ON; nobody has a Plane password, so it would only " +
+			"offer anyone behind the edge proxy a local sign-up")
 	}
 	if strings.Contains(code, "if keycloak_ready or gitea_ready:") {
 		t.Error("the password form is gated on the retired Gitea bridge")

@@ -2,7 +2,7 @@
 set -e
 
 INSTALL_YAML="manifests/install.yaml"
-CHART_VERSION="1.9.2"
+CHART_VERSION="1.9.4"
 
 echo "# PLANE INSTALL RESOURCES" >${INSTALL_YAML}
 echo "# This file is auto-generated with 'platform/stack/packages/application/plane/generate-manifests.sh'" >>${INSTALL_YAML}
@@ -79,17 +79,17 @@ PYEOF
 # does not know, so running the fork backend under the upstream frontend (as this
 # package did until 1.4.2-2) left the sign-in page unable to show Keycloak at all.
 # The fork's CI publishes all six images under one tag — the upstream line plus a
-# build number (1.4.2-4 for v1.4.2) — so the tag cannot come from the chart's
+# build number (1.5.3-1 for v1.5.3) — so the tag cannot come from the chart's
 # `planeVersion` value and is rewritten here, the same way the MinIO images are.
 #
 # Verified public and multi-arch (linux/amd64 + linux/arm64) before pinning:
 #   curl -H "Authorization: Bearer $(ghcr token)" \
-#     https://ghcr.io/v2/adhar-io/plane-frontend/manifests/1.4.2-4
+#     https://ghcr.io/v2/adhar-io/plane-frontend/manifests/1.5.3-1
 python3 - ${INSTALL_YAML} <<'PYEOF'
 import re, sys
 
 path = sys.argv[1]
-tag = "1.4.2-4"
+tag = "1.5.3-1"
 src = open(path).read()
 total = 0
 for name in ("backend", "frontend", "admin", "space", "live"):
@@ -257,63 +257,44 @@ open(path, "w").write(src)
 print(f"plane: signing keys come from plane-generated-keys ({m} workloads)")
 PYEOF
 
-# Serve the frontends without the images' per-client-IP rate limit.
+# Serve the frontends without a per-client-IP rate limit that every user shares.
 #
-# plane-web and plane-admin are Caddy, and the fork's Caddyfile allows 300
-# static requests a minute per {client_ip}. Behind the platform every request
-# reaches Caddy from the SSO proxy, and the client IP it resolves is the load
-# balancer's node address, so ALL users share one budget. The onboarding page
-# loads a few hundred JS chunks on a cold cache: the first visit after sign-in
-# tripped the limit, Caddy held requests ~50 s, the proxy cancelled them, and
-# /onboarding/ never rendered (AWS, 2026-10-31). Static files are content-hashed
-# and cached, and the Gateway and Keycloak already front the app, so the copy
-# mounted here is the image's own Caddyfile with only the rate limit removed.
-# Pinned by TestPlaneFrontendsServeStaticFilesWithoutAPerIPLimit.
+# plane-web and plane-admin are Caddy, and their Caddyfile limits static requests
+# per {client_ip}. Behind the platform every request reaches Caddy from the SSO
+# proxy, and the client IP it resolves is the load balancer's node address, so
+# ALL users share one budget. The onboarding page loads a few hundred JS chunks
+# on a cold cache: the first visit after sign-in tripped the limit (then 300 a
+# minute), Caddy held requests ~50 s, the proxy cancelled them, and /onboarding/
+# never rendered (AWS, 2026-10-31).
+#
+# This package used to mount its own copy of the Caddyfile without the limit.
+# Since v1.5.3 upstream reads the limit from WEB_ASSET_RATE_LIMIT /
+# ADMIN_ASSET_RATE_LIMIT (apps/{web,admin}/caddy/Caddyfile, default 3000), and
+# its Caddyfile also caches content-hashed assets as immutable and answers a
+# missing chunk with 404 instead of index.html — both lost under a copied file.
+# So the image's own Caddyfile stays, and the limit is set out of reach of one
+# shared address. Pinned by TestPlaneFrontendsServeStaticFilesWithoutAPerIPLimit.
 python3 - ${INSTALL_YAML} <<'PYEOF'
 import sys
 path = sys.argv[1]
 src = open(path).read()
+LIMIT = "1000000"  # requests a minute: effectively none, and still a valid Caddy integer
 
-def caddyfile(fallback, note):
-    return ("{\n\tservers {\n\t\ttrusted_proxies static private_ranges\n\t}\n}\n\n"
-            ":3000 {\n\troot * /usr/share/caddy/html\n\n"
-            "\t# Security headers (HSTS is set at the TLS terminator)\n"
-            "\theader {\n\t\tX-Frame-Options \"DENY\"\n\t\tX-Content-Type-Options \"nosniff\"\n"
-            "\t\tX-XSS-Protection \"1; mode=block\"\n\t}\n\n"
-            f"\t# SPA fallback{note}\n\ttry_files {{path}} {fallback}\n\tfile_server\n\n"
-            "\t# Access logs to stdout (default in Caddy)\n"
-            "\tlog {\n\t\toutput stdout\n\t\tformat console\n\t}\n}\n")
-
-targets = [
-    ("plane-web-wl", "plane-web", "web.Caddyfile", caddyfile("/index.html", "")),
-    ("plane-admin-wl", "plane-admin", "admin.Caddyfile",
-     caddyfile("/god-mode/index.html", ": the admin build is served from /god-mode")),
-]
+targets = [("plane-web-wl", "plane-web", "WEB_ASSET_RATE_LIMIT"),
+           ("plane-admin-wl", "plane-admin", "ADMIN_ASSET_RATE_LIMIT")]
 docs = src.split("\n---\n")
-for deploy, container, key, _ in targets:
+for deploy, container, var in targets:
     hits = [i for i, d in enumerate(docs) if "kind: Deployment\n" in d and f"\n  name: {deploy}\n" in d]
     if len(hits) != 1:
         raise SystemExit(f"{deploy} Deployment not found exactly once: the chart changed shape")
     d = docs[hits[0]]
-    anchor = "      serviceAccount: plane-srv-account\n"
-    if d.count(anchor) != 1 or d.count(f"      - name: {container}\n") != 1:
-        raise SystemExit(f"{deploy}: container {container} or its serviceAccount not found exactly once")
-    mount = f"        - {{name: caddyfile, mountPath: /etc/caddy/Caddyfile, subPath: {key}}}\n"
-    vol = "      - name: caddyfile\n        configMap: {name: plane-caddyfiles}\n"
-    if "      volumes:\n" in d:
-        # The container's own volumeMounts end where the pod's volumes begin.
-        vi = d.index("      volumes:\n")
-        d = d[:vi] + mount + d[vi:]
-        d = d.replace(anchor, vol + anchor, 1)
-    else:
-        d = d.replace(anchor, "        volumeMounts:\n" + mount + "      volumes:\n" + vol + anchor, 1)
+    anchor = f"      - name: {container}\n"
+    if d.count(anchor) != 1 or "env:" in d.split(anchor, 1)[1].split("\n      - name: ", 1)[0]:
+        raise SystemExit(f"{deploy}: container {container} not found exactly once, or the chart now sets its env")
+    d = d.replace(anchor, anchor + f"        env:\n        - name: {var}\n          value: \"{LIMIT}\"\n", 1)
     docs[hits[0]] = d
-src = "\n---\n".join(docs).rstrip("\n")
-src += "\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: plane-caddyfiles\n  namespace: adhar-system\ndata:\n"
-for _, _, key, body in targets:
-    src += f"  {key}: |\n" + "".join("    " + l + "\n" if l else "\n" for l in body.splitlines())
-open(path, "w").write(src)
-print("plane-web, plane-admin: static files served without a per-client-IP rate limit")
+open(path, "w").write("\n---\n".join(docs))
+print("plane-web, plane-admin: static asset rate limit raised out of reach of a shared address")
 PYEOF
 
 # Uploads go from the BROWSER straight to the object store, on a URL the API

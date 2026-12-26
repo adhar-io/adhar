@@ -681,7 +681,7 @@ secrets -p <app>` prints the credentials:
 |----------|-------------------------------------------------------------|-------------------------------------|
 | Coder    | **Keycloak OIDC natively** ("Sign in with Keycloak"); break-glass owner `adhar-admin` | `adhar get secrets -p coder` |
 | Kargo    | Keycloak OIDC natively (UI + CLI)                           | your Keycloak user                  |
-| Plane    | **Keycloak OIDC** ("Continue with Keycloak", the only button — the password form is off), added by the platform's own Plane build (`ghcr.io/adhar-io/plane-*`); the local `plane-admin@adhar.local` account is the break-glass instance admin for `/god-mode/` only | `adhar get secrets -p plane` (break-glass) |
+| Plane    | **Keycloak OIDC** ("Continue with Keycloak", the only button — the password form is off), added by the platform's own Plane build (`ghcr.io/adhar-io/plane-*`); `/god-mode/` signs in the same way, for members of `platform-admin`. No Plane account has a password | — (Keycloak) |
 | Airbyte  | Airbyte's own login (`global.auth.enabled`); OIDC is Enterprise-only | `adhar get secrets -p airbyte` |
 | Metabase | Metabase's own login (setup wizard completed automatically; SSO is paid) | `adhar get secrets -p metabase` |
 | Penpot   | **Keycloak OIDC natively** ("Sign in with OpenID"); password login kept | your Keycloak user            |
