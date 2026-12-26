@@ -138,7 +138,7 @@ Examples:
 		if pushBranch != "" {
 			t.Branch = pushBranch
 		}
-		user, pass, err := deliveryCredential(c, client, t.Org)
+		user, pass, err := deliveryCredential(c, client, t.Org, t.Repo)
 		if err != nil {
 			return err
 		}
@@ -233,12 +233,22 @@ func targetOf(obj *unstructured.Unstructured) (pushTarget, error) {
 	return pushTarget{Org: parts[0], Repo: parts[1], Branch: branch}, nil
 }
 
+// platformRepos are the platform organisation's own repositories: `adhar
+// upgrade` and the platform write them, and app-ci never builds them (the same
+// names as its trigger's filter, 70-app-ci.yaml). Applications requested in the
+// platform organisation live next to them and are pushed like a tenant's.
+var platformRepos = map[string]bool{
+	"adhar": true, "adhar-kit": true, "adhar-ui": true, globals.GitOpsRepoTemplates: true, "templates": true,
+	globals.GitOpsRepoPackages: true, globals.GitOpsRepoEnvironments: true, "performance-tests": true,
+}
+
 // deliveryCredential reads the organisation's delivery bot with the CALLER's
-// kube credentials. The platform organisation has no delivery bot: its
-// repositories are written by `adhar upgrade`.
-func deliveryCredential(c context.Context, client dynamic.Interface, org string) (string, string, error) {
-	if org == globals.GiteaPlatformOrg {
-		return "", "", fmt.Errorf("repositories of the platform organisation %q are written by adhar upgrade; push only to a tenant organisation's", org)
+// kube credentials. The platform organisation has one too (Secret
+// tenant-adhar-delivery, granted on each repository requested there), but the
+// repositories the platform itself writes are never pushed to.
+func deliveryCredential(c context.Context, client dynamic.Interface, org, repo string) (string, string, error) {
+	if org == globals.GiteaPlatformOrg && platformRepos[repo] {
+		return "", "", fmt.Errorf("%s/%s is the platform's own repository, written by adhar upgrade; push only to a repository requested with adhar repo create", org, repo)
 	}
 	secret := "tenant-" + org + "-delivery"
 	obj, err := client.Resource(secretsGVR).Namespace(globals.AdharSystemNamespace).Get(c, secret, metav1.GetOptions{})

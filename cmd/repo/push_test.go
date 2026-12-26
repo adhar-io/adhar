@@ -53,24 +53,35 @@ func TestAPushGoesWhereTheRepositoryStatusSays(t *testing.T) {
 }
 
 // Only who may read the organisation's delivery bot may push, and the
-// platform's own organisation is not pushed to.
+// platform's own repositories are not pushed to.
 func TestThePushIsTheOrganisationsDeliveryBot(t *testing.T) {
 	client := fakeClient(deliverySecret("anvita", "delivery-anvita", "s3cret"))
-	user, pass, err := deliveryCredential(context.Background(), client, "anvita")
+	user, pass, err := deliveryCredential(context.Background(), client, "anvita", "shop")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if user != "delivery-anvita" || pass != "s3cret" {
 		t.Errorf("credential %q/%q", user, pass)
 	}
-	if _, _, err := deliveryCredential(context.Background(), client, "globex"); err == nil || !strings.Contains(err.Error(), "tenant-globex-delivery") {
+	if _, _, err := deliveryCredential(context.Background(), client, "globex", "shop"); err == nil || !strings.Contains(err.Error(), "tenant-globex-delivery") {
 		t.Errorf("an organisation whose bot the caller cannot read: %v", err)
 	}
-	if _, _, err := deliveryCredential(context.Background(), client, "adhar"); err == nil || !strings.Contains(err.Error(), "adhar upgrade") {
-		t.Errorf("the platform organisation: %v", err)
+	// The platform organisation has a delivery bot of its own for the applications requested in it
+	// (their images go to library/<name>), but what adhar upgrade writes is never pushed to.
+	platform := fakeClient(deliverySecret("adhar", "delivery-adhar", "p4ss"))
+	if user, _, err := deliveryCredential(context.Background(), platform, "adhar", "question-bank"); err != nil || user != "delivery-adhar" {
+		t.Errorf("an application requested in the platform organisation: %q, %v", user, err)
+	}
+	for _, repo := range []string{"packages", "environments", "adhar-templates", "templates", "adhar", "adhar-kit", "adhar-ui", "performance-tests"} {
+		if _, _, err := deliveryCredential(context.Background(), platform, "adhar", repo); err == nil || !strings.Contains(err.Error(), "adhar upgrade") {
+			t.Errorf("the platform's own repository %s: %v", repo, err)
+		}
+	}
+	if _, _, err := deliveryCredential(context.Background(), client, "globex", "packages"); err == nil || strings.Contains(err.Error(), "adhar upgrade") {
+		t.Errorf("a tenant's repository named like a platform one is the tenant's: %v", err)
 	}
 	empty := deliverySecret("acme", "", "x")
-	if _, _, err := deliveryCredential(context.Background(), fakeClient(empty), "acme"); err == nil {
+	if _, _, err := deliveryCredential(context.Background(), fakeClient(empty), "acme", "shop"); err == nil {
 		t.Error("a secret without gitUsername was accepted")
 	}
 }

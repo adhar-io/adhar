@@ -138,6 +138,11 @@ func TestTheRepositoryJobSeedsTheAutomationHomeOnce(t *testing.T) {
 	if p["branch"] != "main" {
 		t.Errorf("the seed commits to %v; the Application tracks main", p["branch"])
 	}
+	// The project's repository is no application: app-ci builds every push to main of the organisation
+	// unless the message says [skip ci], and a build of documents fails detection.
+	if !strings.Contains(fmt.Sprint(p["message"]), "[skip ci]") {
+		t.Errorf("the seed commit %q starts an app-ci build of the project's repository, which fails", p["message"])
+	}
 	readme, err := base64.StdEncoding.DecodeString(fmt.Sprint(p["content"]))
 	if err != nil {
 		t.Fatalf("seed content is not base64: %v", err)
