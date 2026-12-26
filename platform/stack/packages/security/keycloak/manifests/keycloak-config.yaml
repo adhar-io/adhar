@@ -992,6 +992,72 @@ data:
     }
     # <<< telemetry-writers
 
+    # >>> app-groups (exercised by keycloak_app_groups_test.go; keep it self-contained)
+    #
+    # An application declares realm groups next to its client: a `groups.json`
+    # key, [{"name": "...", "attributes": {"key": ["value"]}}], in its ConfigMap
+    # labelled adhar.io/keycloak-client=true. What it is for: a user-attribute
+    # mapper falls back to the attributes of the user's groups when the user has
+    # none, so a group carrying an application attribute (Pariksha's tenant_id)
+    # hands it to its members. Only an administrator can put someone in a group;
+    # an attribute the user profile let users edit, they could choose themselves.
+    #
+    # Only groups this pass made are changed: each carries
+    # adhar.io/declared-by=<ConfigMap>, and a group of the same name without that
+    # marker (made by hand, by the platform, by another app's ConfigMap) is left
+    # alone with a warning. Names the platform owns (platform-*, ws-*) are
+    # refused. The declared attributes are authoritative; other attributes on the
+    # group are kept. Membership is never touched: it is the administrators'.
+    APP_GROUP_MARKER=adhar.io/declared-by
+    app_group_id() {
+      kc "${REALM_URL}/groups?search=$1&exact=true" 2>/dev/null \
+        | jq -r --arg n "$1" '.[]? | select(.name==$n) | .id' | head -n1
+    }
+    # ensure_app_group <configmap> <group JSON>
+    ensure_app_group() {
+      local cm="$1" g="$2" name attrs gid rep owner
+      name=$(echo "${g}" | jq -r '.name // empty' 2>/dev/null)
+      if ! echo "${name}" | grep -Eq '^[a-z0-9][a-z0-9._-]{0,62}$'; then
+        echo "WARNING: ${cm}: group name '${name}' is not a lower-case name; skipped"; return 0
+      fi
+      case "${name}" in platform-*|ws-*)
+        echo "WARNING: ${cm}: group ${name} has a name the platform owns; refused"; return 0 ;;
+      esac
+      # Values as lists of strings, and never the marker: an app cannot claim another's group.
+      attrs=$(echo "${g}" | jq -c --arg m "${APP_GROUP_MARKER}" \
+        '(.attributes // {}) | with_entries(.value |= (if type == "array" then map(tostring) else [tostring] end)) | del(.[$m])')
+      gid=$(app_group_id "${name}")
+      if [ -z "${gid}" ]; then
+        kc -X POST --data "$(jq -nc --arg n "${name}" --arg m "${APP_GROUP_MARKER}" --arg cm "${cm}" --argjson a "${attrs}" \
+          '{name: $n, attributes: ($a + {($m): [$cm]})}')" "${REALM_URL}/groups" >/dev/null 2>&1
+        gid=$(app_group_id "${name}")
+        if [ -n "${gid}" ]; then echo "created group ${name} for ${cm}"; else echo "WARNING: could not create group ${name}; will retry"; fi
+        return 0
+      fi
+      rep=$(kc "${REALM_URL}/groups/${gid}" 2>/dev/null)
+      owner=$(echo "${rep}" | jq -r --arg m "${APP_GROUP_MARKER}" '.attributes[$m][0] // empty' 2>/dev/null)
+      if [ "${owner}" != "${cm}" ]; then
+        echo "WARNING: group ${name} exists and was not declared by ${cm} (${owner:-made another way}); left alone"; return 0
+      fi
+      echo "${rep}" | jq -c --argjson a "${attrs}" --arg m "${APP_GROUP_MARKER}" --arg cm "${cm}" \
+        '.attributes = ((.attributes // {}) + $a + {($m): [$cm]})' > /tmp/app-group.json
+      kc -X PUT --data @/tmp/app-group.json "${REALM_URL}/groups/${gid}" >/dev/null 2>&1 \
+        && echo "reconciled group ${name} for ${cm}"
+      return 0
+    }
+    reconcile_app_groups() {
+      local name b64 g
+      kubectl -n adhar-system get configmap -l adhar.io/keycloak-client=true -o json 2>/dev/null \
+        | jq -r '.items[]? | select(.data["groups.json"] != null) | "\(.metadata.name) \(.data["groups.json"] | @base64)"' \
+        | while read -r name b64; do
+            echo "${b64}" | base64 -d | jq -c '.[]?' 2>/dev/null | while read -r g; do
+              ensure_app_group "${name}" "${g}" </dev/null
+            done
+          done || true
+      return 0
+    }
+    # <<< app-groups
+
     # ensure_clients_secret: the keycloak-clients Secret lives in the cluster
     # and can be lost independently of the realm (e.g. a namespace migration)
     # — recreate it when missing so the per-client patches below have a
@@ -1398,6 +1464,7 @@ data:
       ensure_clients_secret
       reconcile_clients_and_nudge
       reconcile_telemetry_writers
+      reconcile_app_groups
       reconcile_idps
       reconcile_temporal_identity
       publish_directory
@@ -1717,6 +1784,7 @@ data:
     ensure_clients_secret
     reconcile_clients_and_nudge
     reconcile_telemetry_writers
+    reconcile_app_groups
     # Federation is reconciled on the full run too, not only on the CronJob:
     # a fresh realm must come up already federated, or the first person to log
     # in after a rebuild is told their corporate identity is unknown.

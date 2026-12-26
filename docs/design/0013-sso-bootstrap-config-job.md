@@ -87,7 +87,7 @@ The Job **must** run at wave 20 as a `Sync` hook rather than `PostSync`: as a `P
 
 ### 4.2 Clients mode (CronJob)
 
-Exits 0 if the `adhar` realm does not exist yet. Otherwise, in order: `reconcile_smtp` (first, so the client pass's deadline cannot starve a mail change made in the Console), `ensure_clients_secret`, `reconcile_clients_and_nudge`, `reconcile_telemetry_writers`, `reconcile_idps`, `reconcile_temporal_identity`, `publish_directory`. This is what lets an app package ship its own Keycloak client and have it provisioned without a keycloak re-sync.
+Exits 0 if the `adhar` realm does not exist yet. Otherwise, in order: `reconcile_smtp` (first, so the client pass's deadline cannot starve a mail change made in the Console), `ensure_clients_secret`, `reconcile_clients_and_nudge`, `reconcile_telemetry_writers`, `reconcile_app_groups`, `reconcile_idps`, `reconcile_temporal_identity`, `publish_directory`. This is what lets an app package ship its own Keycloak client and have it provisioned without a keycloak re-sync.
 
 ### 4.3 TLS relaxation and realm hardening (full mode, every sync)
 
@@ -120,7 +120,7 @@ realm_exists                       || REALM_OK=0
 if REALM_OK and no "argocd" client: "half-provisioned"; DELETE admin/realms/adhar; REALM_OK=0
 if !REALM_OK:  full provisioning (set -e) — §4.6
 # then, on a fresh AND an existing realm alike:
-ensure_clients_secret; reconcile_clients_and_nudge; telemetry writers; IdPs; temporal identity;
+ensure_clients_secret; reconcile_clients_and_nudge; telemetry writers; app groups; IdPs; temporal identity;
 console service-account roles; publish_directory
 ```
 
@@ -149,6 +149,7 @@ Clients are **not** created here any more — the shared pass in §4.4 creates t
 ### 4.7 Other per-run reconcilers
 
 - `reconcile_telemetry_writers` — converges group `platform-telemetry-writer` to exactly the service accounts of clients `mimir`, `loki`, `tempo` (design 0030).
+- `reconcile_app_groups` — groups an application declares in its client ConfigMap, under a `groups.json` key: `[{"name": "...", "attributes": {"key": ["value"]}}]`. A user-attribute mapper falls back to the attributes of the user's groups, so a group can hand an application attribute (Pariksha's `tenant_id`) to the people an administrator puts in it, which users cannot choose for themselves. Each group is created with `adhar.io/declared-by=<ConfigMap>`, and only a group carrying that ConfigMap's marker is updated (declared attributes authoritative, others kept); a same-named group without it is left alone with a warning. Names the platform owns (`platform-*`, `ws-*`) and non-lower-case names are refused. Membership is never touched.
 - `reconcile_idps` — every ConfigMap labelled `adhar.io/keycloak-idp=true` with an `idp.json` becomes an identity provider (Okta/Entra/SAML examples in `identity-federation.yaml`), **with its group mappers** reconciled by name.
 - `reconcile_temporal_identity` — the `temporal` client and its `permissions` claim (design 0029).
 
@@ -204,7 +205,7 @@ The realm's platform groups map onto ClusterRoles via `ClusterRoleBinding`s keye
 
 ## 9. Testing
 
-The bash itself has no envtest, but the script is pinned by static guards over the shipped manifest in `platform/controllers/adharplatform/` — `keycloak_realm_test.go` (lifespans, hardening order), `keycloak_signup_test.go` (open sign-up hardening, SMTP contract, reserved addresses), `keycloak_seed_users_test.go` (test users local-only, retirement), `keycloak_clients_key_test.go` (`ARGOCD_SESSION_TOKEN` always present), `keycloak_consumer_nudge_test.go`, `keycloak_telemetry_writers_test.go`, `keycloak_credentials_trace_test.go` (no xtrace) — some of which execute extracted `# >>> … # <<<` blocks of `configure.sh` in a shell. Behavioural coverage:
+The bash itself has no envtest, but the script is pinned by static guards over the shipped manifest in `platform/controllers/adharplatform/` — `keycloak_realm_test.go` (lifespans, hardening order), `keycloak_signup_test.go` (open sign-up hardening, SMTP contract, reserved addresses), `keycloak_seed_users_test.go` (test users local-only, retirement), `keycloak_clients_key_test.go` (`ARGOCD_SESSION_TOKEN` always present), `keycloak_consumer_nudge_test.go`, `keycloak_telemetry_writers_test.go`, `keycloak_app_groups_test.go`, `keycloak_credentials_trace_test.go` (no xtrace) — some of which execute extracted `# >>> … # <<<` blocks of `configure.sh` in a shell. Behavioural coverage:
 
 - **e2e** `tests/e2e/bootstrap` — a full `adhar up` → verify → `adhar down` cycle; a green run implies the realm job produced `keycloak-clients` and the wave-40 ExternalSecrets resolved (otherwise Keycloak stays `OutOfSync` and the platform never reports deployed).
 - **parity** `platform/controllers/adharplatform/parity_test.go` — asserts appset/package wiring integrity that keeps the keycloak package present and enabled.
@@ -235,5 +236,5 @@ Still suggested: a lint/CI check that every `*-client-payload.json` / `client.js
 - **`jupyterhub` is no longer split-brain.** It used to be created only by the jupyterhub package's own job, so a fresh `keycloak-clients` had no `JUPYTERHUB_*` keys. Its payload is now also a labelled ConfigMap, so the keycloak pass registers it like any other; the package's own Job remains as a fast path writing the same client. Two writers of one Secret is still a mild coupling.
 - **The three producers are now one.** The full-provision build, the rebuild-if-missing branch and the resync loop each wrote a slightly different key set; all three are replaced by `ensure_clients_secret` + `ensure_client`, so every path writes the same keys.
 - **The `adhar` realm is hardened, not relaxed.** The ADR-era job set `sslRequired=NONE` on both realms; only `master` is relaxed now, and the `adhar` realm carries open-sign-up hardening (§4.3).
-- **Scope grew beyond clients.** The job also owns the realm's mail (`adhar-smtp`), IdP federation, the telemetry-writer group, Temporal's identity, the console service account's realm-management roles and the `keycloak-directory` publication — all reconciled on every run, none in the ADR.
+- **Scope grew beyond clients.** The job also owns the realm's mail (`adhar-smtp`), IdP federation, the telemetry-writer group, groups applications declare, Temporal's identity, the console service account's realm-management roles and the `keycloak-directory` publication — all reconciled on every run, none in the ADR.
 - **Gitea SSO is not purely an ExternalSecret.** The ADR frames the credential hand-off as "ESO → per-service secrets". For Gitea the `gitea-oauth` ExternalSecret exists, but the actual login source is registered imperatively by the separate `gitea-oauth-config` Job (wave 30) running `gitea admin auth ...` inside the Gitea pod, and team membership by the `gitea-team-map` CronJob (wave 31).
