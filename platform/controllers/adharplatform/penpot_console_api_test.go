@@ -658,6 +658,13 @@ func (m *penpotMock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(400, "validation", "params-validation")
 			return
 		}
+		// 2.20 backend/src/app/auth/passwords.clj `validate-password`: at least
+		// 8 characters, with a lowercase letter, an uppercase letter, a digit
+		// and a special character. Sign-in checks none of it.
+		if !penpotStrongPassword(str("password")) {
+			fail(400, "validation", "weak-password")
+			return
+		}
 		if m.profiles[strings.ToLower(str("email"))] != nil {
 			fail(400, "validation", "email-already-exists")
 			return
@@ -737,6 +744,13 @@ func (m *penpotMock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// penpotStrongPassword is Penpot 2.20's registration policy.
+func penpotStrongPassword(p string) bool {
+	return len(p) >= 8 && strings.ContainsAny(p, "abcdefghijklmnopqrstuvwxyz") &&
+		strings.ContainsAny(p, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") && strings.ContainsAny(p, "0123456789") &&
+		strings.ContainsAny(p, "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+}
+
 func (m *penpotMock) take() (calls, problems []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -790,8 +804,12 @@ exit 2
 `
 
 const (
-	penpotRobotEmail    = "adhar-console@adhar.local"
-	penpotRobotPassword = "N0tTheRealOneButLongEnough4Tests"
+	penpotRobotEmail = "adhar-console@adhar.local"
+	// Letters and digits only, as the generator made them before it added
+	// symbols: Penpot 2.20 refuses it at registration, so the Job registers
+	// the robot with it topped up (penpotRobotRegistered).
+	penpotRobotPassword   = "N0tTheRealOneButLongEnough4Tests"
+	penpotRobotRegistered = penpotRobotPassword + "-"
 )
 
 // penpotJob runs the shipped run.sh outside a cluster: against an in-process
@@ -940,9 +958,10 @@ func TestPenpotConsoleTokenJobMintsReusesAndRotates(t *testing.T) {
 	}
 	calls, problems := mock.take()
 	check("fresh", problems)
-	// login-with-password twice: the first answers wrong-credentials (no such
-	// profile yet), the second signs the freshly registered robot in.
-	for c, want := range map[string]int{"login-with-password": 2, "prepare-register-profile": 1, "register-profile": 1, "create-access-token": 1, "create-team": 1} {
+	// login-with-password three times: the topped-up and the plain password
+	// both answer wrong-credentials (no such profile yet), the third signs the
+	// freshly registered robot in.
+	for c, want := range map[string]int{"login-with-password": 3, "prepare-register-profile": 1, "register-profile": 1, "create-access-token": 1, "create-team": 1} {
 		if called(calls, c) != want {
 			t.Errorf("fresh: %s called %d times, want %d (calls %v)", c, called(calls, c), want, calls)
 		}
@@ -966,6 +985,9 @@ func TestPenpotConsoleTokenJobMintsReusesAndRotates(t *testing.T) {
 		t.Errorf("fresh: PENPOT_URL = %q, want the URL the Job reached Penpot at (%q)", sec["PENPOT_URL"], j.url)
 	}
 	mock.mu.Lock()
+	if p := mock.profiles[robot]; p == nil || p.Password != penpotRobotRegistered {
+		t.Error("fresh: the robot did not register with its password topped up to Penpot's policy")
+	}
 	first := mock.tokens[sec["PENPOT_TOKEN"]]
 	var team *penpotMockTeam
 	for _, tm := range mock.teams {
@@ -1131,7 +1153,7 @@ func TestPenpotConsoleTokenJobMintsReusesAndRotates(t *testing.T) {
 
 	// Nothing secret is ever printed.
 	all := strings.Join(j.printed, "\n")
-	for _, secret := range []string{password, sec["PENPOT_TOKEN"], rotated["PENPOT_TOKEN"]} {
+	for _, secret := range []string{password, penpotRobotRegistered, sec["PENPOT_TOKEN"], rotated["PENPOT_TOKEN"]} {
 		if strings.Contains(all, secret) {
 			t.Error("run.sh printed a password or a token")
 		}
@@ -1142,6 +1164,51 @@ func TestPenpotConsoleTokenJobMintsReusesAndRotates(t *testing.T) {
 		if strings.Contains(all, v) {
 			t.Error("run.sh printed a session token")
 		}
+	}
+}
+
+// A robot registered under a Penpot without a password policy (before 2.20)
+// has the plain generated password. The Job must still sign it in — with that
+// password, after the topped-up one is refused — and never try to register it
+// again (which would only answer email-already-exists and lock the console out).
+func TestPenpotConsoleTokenJobSignsInARobotRegisteredBeforeThePasswordPolicy(t *testing.T) {
+	j := newPenpotJob(t)
+	j.console(penpotTokenSecret)
+	j.mock.profiles[penpotRobotEmail] = &penpotMockProfile{ID: j.mock.id(), Email: penpotRobotEmail, Password: penpotRobotPassword, Fullname: "Adhar Console"}
+	if err := j.run(penpotRobotPassword); err != nil {
+		t.Fatalf("run.sh: %v", err)
+	}
+	calls, problems := j.mock.take()
+	for _, p := range problems {
+		t.Error(p)
+	}
+	if n := penpotCalled(calls, "login-with-password"); n != 2 {
+		t.Errorf("login-with-password called %d times, want 2 (topped-up refused, then plain): %v", n, calls)
+	}
+	if penpotCalled(calls, "prepare-register-profile")+penpotCalled(calls, "register-profile") != 0 {
+		t.Errorf("the registered robot was registered again: %v", calls)
+	}
+	if sec := j.published(); sec["PENPOT_TOKEN"] == "" || sec["PENPOT_TEAM_ID"] == "" {
+		t.Errorf("nothing usable was published: %v", sec)
+	}
+}
+
+// The generator makes passwords Penpot 2.20 accepts as they are (the Job's
+// top-up is for ones generated before), with symbols that need no quoting.
+func TestPenpotRobotPasswordGeneratorMeetsPenpotsPolicy(t *testing.T) {
+	gen := penpotDocNamed(t, penpotTokenDocs(t), "Password", penpotRobotSecret)
+	if n, _ := penpotAt(gen, "spec", "symbols").(int); n < 1 {
+		t.Errorf("Password %s symbols = %v: Penpot 2.20 refuses to register a password without a special character", penpotRobotSecret, n)
+	}
+	if n, _ := penpotAt(gen, "spec", "digits").(int); n < 1 {
+		t.Errorf("Password %s digits = %v: Penpot 2.20 requires a digit", penpotRobotSecret, n)
+	}
+	if up, _ := penpotAt(gen, "spec", "noUpper").(bool); up {
+		t.Errorf("Password %s noUpper: Penpot 2.20 requires an uppercase letter", penpotRobotSecret)
+	}
+	syms, _ := penpotAt(gen, "spec", "symbolCharacters").(string)
+	if syms == "" || strings.Trim(syms, "-_.!") != "" {
+		t.Errorf("Password %s symbolCharacters = %q, want a non-empty subset of -_.! (no quoting anywhere)", penpotRobotSecret, syms)
 	}
 }
 

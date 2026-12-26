@@ -214,6 +214,13 @@ func checkAgainstSchema(value interface{}, schema map[string]interface{}, path s
 	if preserve, _ := schema["x-kubernetes-preserve-unknown-fields"].(bool); preserve {
 		return nil
 	}
+	// A value of the wrong type is refused for the WHOLE object (the
+	// PlatformConfig example's `features: {aiGateway: "true"}` against a
+	// boolean schema never applied, and nothing said so until 2026-12-26).
+	if want, _ := schema["type"].(string); want != "" && !schemaTypeAccepts(schema, want, value) {
+		return []string{fmt.Sprintf("%s is %s, the schema wants %s — the API server REFUSES the object",
+			path, jsonTypeOf(value), want)}
+	}
 
 	switch v := value.(type) {
 	case map[string]interface{}:
@@ -272,6 +279,69 @@ func checkAgainstSchema(value interface{}, schema map[string]interface{}, path s
 		}
 	}
 	return problems
+}
+
+// schemaTypeAccepts reports whether value has the OpenAPI type want. Numbers
+// arrive from YAML as float64 or int; an integer must be integral.
+func schemaTypeAccepts(schema map[string]interface{}, want string, value interface{}) bool {
+	if value == nil {
+		nullable, _ := schema["nullable"].(bool)
+		return nullable
+	}
+	if intOrString, _ := schema["x-kubernetes-int-or-string"].(bool); intOrString {
+		switch value.(type) {
+		case string, int, int64, float64:
+			return true
+		}
+		return false
+	}
+	switch want {
+	case "string":
+		_, ok := value.(string)
+		return ok
+	case "boolean":
+		_, ok := value.(bool)
+		return ok
+	case "object":
+		_, ok := value.(map[string]interface{})
+		return ok
+	case "array":
+		_, ok := value.([]interface{})
+		return ok
+	case "integer":
+		switch n := value.(type) {
+		case int, int64:
+			return true
+		case float64:
+			return n == float64(int64(n))
+		}
+		return false
+	case "number":
+		switch value.(type) {
+		case int, int64, float64:
+			return true
+		}
+		return false
+	}
+	return true
+}
+
+func jsonTypeOf(value interface{}) string {
+	switch value.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "a string"
+	case bool:
+		return "a boolean"
+	case map[string]interface{}:
+		return "an object"
+	case []interface{}:
+		return "an array"
+	case int, int64, float64:
+		return "a number"
+	}
+	return fmt.Sprintf("%T", value)
 }
 
 // prunedBelow reports what the API server drops from a value it has no schema

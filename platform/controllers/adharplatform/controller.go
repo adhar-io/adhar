@@ -107,6 +107,10 @@ type AdharPlatformReconciler struct {
 	// ADHAR_PLATFORM_IMAGE, then the deployed manager's image.
 	PlatformImage string
 
+	// platformConfigApplied is the digest of the PlatformConfig last applied
+	// (platform_config.go), so an unchanged one is not re-sent every pass.
+	platformConfigApplied string
+
 	// KnowledgeBundle overrides the bundle reconcileKnowledgeBundle publishes;
 	// nil (the normal case) publishes this binary's own, knowledge.Current().
 	KnowledgeBundle *knowledge.Bundle
@@ -385,6 +389,12 @@ func (r *AdharPlatformReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if !localBuild.Status.Crossplane.ControlPlaneApplied {
 		logger.Info("Waiting for Crossplane control plane to finish applying; will retry")
 		return ctrl.Result{RequeueAfter: defaultRequeueTime}, nil
+	}
+
+	// The platform's own PlatformConfig (Adhar Resources → Tenancy). Its kind
+	// is defined by the control plane just applied; never holds the reconcile.
+	if pcErr := r.reconcilePlatformConfig(ctx, &localBuild); pcErr != nil {
+		logger.Info("PlatformConfig not published yet (will retry)", "error", pcErr.Error())
 	}
 
 	// If ExitOnSync is enabled, check if we should shut down

@@ -35,6 +35,14 @@
 # revoked. Requires `enable-access-tokens` in config.flags (values.yaml): the
 # backend compiles token authentication out without it.
 #
+# Penpot 2.20 added a password policy to registration (lowercase, uppercase,
+# digit and special character; sign-in does not check it). A robot password
+# generated without one of those classes is topped up with what it lacks, the
+# same way on every run, and the robot registers with that; sign-in tries it
+# first and then the plain password, which a robot registered under an older
+# Penpot still has. `adhar get secrets -p penpot` shows the plain one: to sign
+# in as the robot by hand, append what it lacks in the order a, A, 0, -.
+#
 # The script lives in ConfigMap penpot-console-token, NOT in the Job: Argo CD
 # leaves hooks out of the app's sync status, so a change made only inside a
 # hook never re-runs it. A change to the tracked ConfigMap makes the app
@@ -51,9 +59,15 @@ metadata:
   namespace: adhar-system
   annotations: {argocd.argoproj.io/sync-wave: "-2"}
 spec:
+  # Penpot 2.20+ registers a profile only with a password that holds a
+  # lowercase letter, an uppercase letter, a digit and a special character
+  # (backend app.auth.passwords `validate-password`, `weak-password`). Symbols
+  # from a set that needs no quoting anywhere. A password generated before
+  # they were added (CreatedOnce keeps it) is topped up by run.sh instead.
   length: 32
   digits: 6
-  symbols: 0
+  symbols: 4
+  symbolCharacters: "-_.!"
   noUpper: false
   allowRepeat: true
 ---
@@ -177,6 +191,20 @@ data:
     : "${ROBOT_EMAIL:?ROBOT_EMAIL is not set (Secret penpot-console-robot, key email)}"
     : "${ROBOT_PASSWORD:?ROBOT_PASSWORD is not set (Secret penpot-console-robot, key password)}"
 
+    # The password the robot registers with. Penpot 2.20+ refuses a new
+    # profile whose password lacks a lowercase letter, an uppercase letter, a
+    # digit or a special character (weak-password); a password generated
+    # before the generator added symbols (CreatedOnce keeps it) lacks one.
+    # Topping it up the same way on every run keeps it stable, so sign-in
+    # finds it again. Sign-in itself checks no policy: a robot registered
+    # under an older Penpot keeps signing in with the plain password.
+    REGISTER_PASSWORD=$ROBOT_PASSWORD
+    [[ $REGISTER_PASSWORD == *[a-z]* ]] || REGISTER_PASSWORD+=a
+    [[ $REGISTER_PASSWORD == *[A-Z]* ]] || REGISTER_PASSWORD+=A
+    [[ $REGISTER_PASSWORD == *[0-9]* ]] || REGISTER_PASSWORD+=0
+    [[ $REGISTER_PASSWORD == *[^A-Za-z0-9]* ]] || REGISTER_PASSWORD+=-
+    export ROBOT_PASSWORD REGISTER_PASSWORD
+
     umask 077
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
@@ -262,18 +290,31 @@ data:
       [ -n "$cookie" ] || return 1
       printf 'Authorization: Bearer %s\n' "$cookie" >"$work/session.hdr"
     }
-    login() { rpc login-with-password "$(jq -nc '{email: env.ROBOT_EMAIL, password: env.ROBOT_PASSWORD}')"; }
+    # login VAR — sign in with the password in the environment variable VAR
+    # (jq reads it from there: it is never on a command line).
+    login() { rpc login-with-password "$(jq -nc --arg v "$1" '{email: env.ROBOT_EMAIL, password: env[$v]}')"; }
+    wrong_credentials() { [ "$code" = 400 ] && [ "$(why)" = wrong-credentials ]; }
+    # The registration password first (what a robot registered by this
+    # script has), then the plain one (a robot registered before Penpot had a
+    # password policy) when the two differ.
+    signin() {
+      login REGISTER_PASSWORD
+      if wrong_credentials && [ "$REGISTER_PASSWORD" != "$ROBOT_PASSWORD" ]; then login ROBOT_PASSWORD; fi
+    }
 
     if [ -z "$token" ]; then
-      login
+      signin
       if [ "$code" != 200 ]; then
         # An unknown email and a wrong password are the same answer
         # (wrong-credentials); registration tells them apart.
-        [ "$code" = 400 ] && [ "$(why)" = wrong-credentials ] || rpc_failed login-with-password
-        rpc prepare-register-profile "$(jq -nc '{fullname: env.ROBOT_NAME, email: env.ROBOT_EMAIL, password: env.ROBOT_PASSWORD}')"
+        wrong_credentials || rpc_failed login-with-password
+        rpc prepare-register-profile "$(jq -nc '{fullname: env.ROBOT_NAME, email: env.ROBOT_EMAIL, password: env.REGISTER_PASSWORD}')"
         if [ "$code" != 200 ]; then
           if [ "$(why)" = email-already-exists ]; then
             needs_person "the robot $ROBOT_EMAIL exists in Penpot but refuses the password in Secret penpot-console-robot: that Secret was regenerated after the robot registered (the Secret deleted, or penpot switched off and on while its database survived). Penpot cannot reset another profile's password. Restore the old Secret, or free the address so a new robot registers on the next sync: kubectl -n $NS exec penpot-postgresql-0 -- psql -U penpot -d penpot -c \"UPDATE profile SET email = 'retired-' || id || '@adhar.local' WHERE email = '$ROBOT_EMAIL'\" (the old robot's teams keep their other members; the console then works in a new \"$TEAM_NAME\" team)"
+          fi
+          if [ "$(why)" = weak-password ]; then
+            needs_person "Penpot refuses the robot's password as weak ($(jq -r '.hint // empty' "$work/body" 2>/dev/null)): its password policy no longer matches the top-up in this script (lowercase, uppercase, digit, special character)"
           fi
           rpc_failed prepare-register-profile "the robot cannot register: is enable-registration still in PENPOT_FLAGS?"
         fi
@@ -284,7 +325,7 @@ data:
         unset REGISTRATION
         [ "$code" = 200 ] || rpc_failed register-profile "the robot cannot register"
         log "registered the robot profile $ROBOT_EMAIL"
-        login
+        login REGISTER_PASSWORD
         [ "$code" = 200 ] || rpc_failed "login-with-password (just after registering)" "the robot registered but cannot sign in: is disable-email-verification still in PENPOT_FLAGS?"
       fi
       session_header || needs_person "login-with-password set no auth-token cookie"
