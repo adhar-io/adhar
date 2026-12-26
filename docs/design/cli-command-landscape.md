@@ -85,9 +85,9 @@ default namespace.
 ### Hierarchy & tenancy (operator core)
 | Command | Intent | Status |
 |---|---|---|
-| `adhar org create/list` | Manage organisations | 🔜 (the Console creates `Organisation` XRs; no CLI verb) |
+| `adhar organisation create/list/status` (alias `org`) | Manage organisations (`Organisation` XR + its Platform Team + default `Project`, as the Console's onboarding declares them) | ✅ (2026-12-26) — server-side apply as `adhar-cli`, identity by parameters, never over the platform's or the Console's XRs; the Console adopts it and creates its Keycloak groups. No `delete`: that is the Console's (groups, directory, name reservation) |
 | `adhar project create --org <o> --team <t> --name <n> [--tier] [--cpu --memory --pods] [--no-repo]` | Manage projects (`Project` XR) | ✅ create only; no `project list` |
-| `adhar team add/list --role …` | Team membership → Keycloak group → kube RBAC | 🔜 as designed; Keycloak membership is reachable through `adhar auth group add-member\|remove-member` and `adhar auth role assign\|revoke` |
+| `adhar team create/list/status --org <o>` | Manage teams (`Team` XR, object `<org>-<team>`, the Console's disambiguation on collision) | ✅ (2026-12-26). Membership stays in Keycloak: `adhar auth group add-member\|remove-member ws-team-<org>.<team>` and `adhar auth role assign\|revoke`; no `team add --role` |
 | `adhar target --org --project` | Set active scope (`cf target`) | 🔜 |
 | `adhar login` | OIDC login to the platform (Keycloak) | ✅ as `adhar auth login [username]` (+ `logout`, `whoami`, `token`) |
 

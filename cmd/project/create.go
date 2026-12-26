@@ -24,6 +24,7 @@ import (
 	"adhar-io/adhar/platform/logger"
 
 	"github.com/spf13/cobra"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 var (
@@ -75,8 +76,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid --tier %q: use dev, test or prod", projTier)
 	}
 
-	logger.Info(fmt.Sprintf("▣ Creating project %s (org: %s, team: %s, provider: %s)",
-		projName, projOrg, projTeam, helpers.ActiveProvider()))
+	logger.Info(fmt.Sprintf("▣ Creating project %s (org: %s, team: %s)", projName, projOrg, projTeam))
 
 	parameters := map[string]interface{}{
 		"organisation":     projOrg,
@@ -90,9 +90,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		"createRepository": !projNoRepo,
 	}
 
-	// Same provider-aware control-plane path the Console uses.
-	xr := helpers.NewXR("Project", projName, projNamespace, "project", nil,
-		map[string]interface{}{"parameters": parameters})
+	xr := projectXR(parameters)
 
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -113,4 +111,21 @@ func repoSuffix() string {
 		return ""
 	}
 	return " and Gitea repository"
+}
+
+// projectXR is the Project request. It names the XRD's defaultCompositionRef,
+// as the Console does: Project has one composition (project-local) on every
+// platform, and a selector carrying the active provider (`provider: aws` with
+// ADHAR_PROVIDER set) matched none, so the request was accepted and composed
+// nothing. The hierarchy labels are the ones the Console stamps.
+func projectXR(parameters map[string]interface{}) *unstructured.Unstructured {
+	xr := helpers.NewDefaultXR("Project", projName, projNamespace,
+		map[string]interface{}{"parameters": parameters})
+	xr.SetLabels(map[string]string{
+		"adhar.io/managed-by":   "adhar-cli",
+		"adhar.io/organisation": projOrg,
+		"adhar.io/team":         projTeam,
+		"adhar.io/project":      projName,
+	})
+	return xr
 }

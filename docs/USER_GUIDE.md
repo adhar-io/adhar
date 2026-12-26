@@ -408,9 +408,12 @@ adhar environment list
 adhar environment switch dev
 ```
 
-**Projects** — an organisation → team → project → application hierarchy with a namespace, quota and (optionally) a Gitea repo:
+**Organisations, teams and projects** — the organisation → team → project → application hierarchy. An organisation comes with its Platform Team and a default project, as the Console's onboarding makes it; the Console creates the Keycloak groups within a minute:
 
 ```bash
+adhar organisation create acme --display-name "Acme Corp" --wait
+adhar team create payments --org acme
+adhar organisation status acme
 adhar project create --name orders --org acme --team payments --tier dev \
   --cpu 4 --memory 8Gi --pods 30
 ```

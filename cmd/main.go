@@ -64,6 +64,7 @@ import (
 	"adhar-io/adhar/cmd/service"
 	"adhar-io/adhar/cmd/stack"
 	"adhar-io/adhar/cmd/storage"
+	"adhar-io/adhar/cmd/tenancy"
 	"adhar-io/adhar/cmd/traces"
 	"adhar-io/adhar/cmd/up"
 	"adhar-io/adhar/cmd/upgrade"
@@ -124,6 +125,8 @@ func init() {
 
 	// Assign each command to a persona group for a tidy, discoverable help layout.
 	// Develop — build, ship & self-serve resources.
+	tenancy.OrganisationCmd.GroupID = GroupDevelop
+	tenancy.TeamCmd.GroupID = GroupDevelop
 	project.ProjectCmd.GroupID = GroupDevelop
 	apps.ApplicationCmd.GroupID = GroupDevelop
 	functioncmd.FunctionCmd.GroupID = GroupDevelop
@@ -217,23 +220,25 @@ func init() {
 		logs.LogsCmd,                // Logs command for centralized logging
 		security.SecurityCmd,        // Security command for security operations
 
-		auth.AuthCmd,         // Auth command for authentication and authorization
-		gitops.GitOpsCmd,     // GitOps command for GitOps operations
-		network.NetworkCmd,   // Network command for network diagnostics
-		db.DatabaseCmd,       // DB command for database management
-		metrics.MetricsCmd,   // Metrics command for metrics management
-		traces.TracesCmd,     // Traces command for distributed tracing
-		pipeline.PipelineCmd, // Pipeline command for CI/CD pipelines
-		storage.StorageCmd,   // Storage command for storage management
-		project.ProjectCmd,   // Project command for the ownership hierarchy (org/team/project)
-		webhook.WebhookCmd,   // Webhook command for webhook management
-		secrets.SecretsCmd,   // Secrets command for secrets management
-		service.ServiceCmd,   // Service command for service management
-		scale.ScaleCmd,       // Scale command for resource scaling
-		backup.BackupCmd,     // Backup command for backup management
-		restore.RestoreCmd,   // Restore command for restoration
-		policy.PolicyCmd,     // Policy command for policy management
-		help.HelpCmd,         // Help command for enhanced help
-		version.VersionCmd,   // Version command for version information
+		auth.AuthCmd,            // Auth command for authentication and authorization
+		gitops.GitOpsCmd,        // GitOps command for GitOps operations
+		network.NetworkCmd,      // Network command for network diagnostics
+		db.DatabaseCmd,          // DB command for database management
+		metrics.MetricsCmd,      // Metrics command for metrics management
+		traces.TracesCmd,        // Traces command for distributed tracing
+		pipeline.PipelineCmd,    // Pipeline command for CI/CD pipelines
+		storage.StorageCmd,      // Storage command for storage management
+		tenancy.OrganisationCmd, // Organisation command: the top of the ownership hierarchy
+		tenancy.TeamCmd,         // Team command: the teams that own projects
+		project.ProjectCmd,      // Project command for the ownership hierarchy (org/team/project)
+		webhook.WebhookCmd,      // Webhook command for webhook management
+		secrets.SecretsCmd,      // Secrets command for secrets management
+		service.ServiceCmd,      // Service command for service management
+		scale.ScaleCmd,          // Scale command for resource scaling
+		backup.BackupCmd,        // Backup command for backup management
+		restore.RestoreCmd,      // Restore command for restoration
+		policy.PolicyCmd,        // Policy command for policy management
+		help.HelpCmd,            // Help command for enhanced help
+		version.VersionCmd,      // Version command for version information
 	)
 }
