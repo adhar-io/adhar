@@ -191,6 +191,7 @@ json.dump({"failed": failed, "log": log.getvalue(), "workspaces": {
     w.slug: {"owner": w.owner.email, "name": w.name,
              "members": {m.member.email: m.role for m in WorkspaceMember.rows if m.workspace is w and m.is_active},
              "projects": [{"name": p.name, "identifier": p.identifier, "external_id": p.external_id, "deleted": p.deleted,
+                           "intake_view": bool(getattr(p, "intake_view", False)),
                            "members": {m.member.email: m.role for m in ProjectMember.rows if m.project is p and m.is_active}}
                           for p in Project.rows if p.workspace is w] or None}
     for w in Workspace.rows}}, sys.stdout)

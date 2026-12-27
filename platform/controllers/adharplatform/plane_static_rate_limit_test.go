@@ -80,3 +80,52 @@ func TestPlaneFrontendsServeStaticFilesWithoutAPerIPLimit(t *testing.T) {
 		}
 	}
 }
+
+// Plane must not throttle its API keys.
+//
+// Plane limits each API key (API_KEY_RATE_LIMIT, a DRF SimpleRateThrottle rate,
+// chart default 60/minute). The console reaches Plane with ONE key for every
+// person using Define, so the whole platform shared 60 requests a minute: one
+// dashboard load spent it, and every Define page then read "Plane is
+// rate-limiting the console" for a minute (2026-12-27).
+func TestPlaneDoesNotRateLimitItsApiKeys(t *testing.T) {
+	const floor = 1_000_000 // requests a minute
+	body := readStackFile(t, "application/plane/manifests/install.yaml")
+	found := false
+	for _, doc := range regexp.MustCompile(`(?m)^---\s*$`).Split(body, -1) {
+		var obj map[string]interface{}
+		if yaml.Unmarshal([]byte(doc), &obj) != nil || obj == nil {
+			continue
+		}
+		if obj["kind"] != "ConfigMap" || dig(obj, "metadata", "name") != "plane-app-vars" {
+			continue
+		}
+		found = true
+		rate := toString(dig(obj, "data", "API_KEY_RATE_LIMIT"))
+		perMinute, ok := drfRatePerMinute(rate)
+		if !ok || perMinute < floor {
+			t.Errorf("plane-app-vars sets API_KEY_RATE_LIMIT=%q; below %d a minute every console user shares one throttled key", rate, floor)
+		}
+	}
+	if !found {
+		t.Fatal("ConfigMap plane-app-vars not found: the chart changed shape and the API key limit may be its default 60/minute")
+	}
+	if !regexp.MustCompile(`(?m)^  api_key_rate_limit: "`).MatchString(readStackFile(t, "application/plane/values.yaml")) {
+		t.Error("values.yaml does not set env.api_key_rate_limit; regenerating would bring back the chart's 60/minute")
+	}
+}
+
+// drfRatePerMinute reads a DRF throttle rate ("<n>/<period>", period by its
+// first letter: s, m, h, d) as requests a minute.
+func drfRatePerMinute(rate string) (float64, bool) {
+	num, period, ok := strings.Cut(rate, "/")
+	n, err := strconv.Atoi(num)
+	if !ok || err != nil || period == "" {
+		return 0, false
+	}
+	seconds := map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[period[0]]
+	if seconds == 0 {
+		return 0, false
+	}
+	return float64(n) * 60 / seconds, true
+}

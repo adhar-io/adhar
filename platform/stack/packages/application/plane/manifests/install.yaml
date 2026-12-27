@@ -124,7 +124,7 @@ data:
   DOCKERIZED: "1"
   GUNICORN_WORKERS: "1"
   MINIO_ENDPOINT_SSL: "1"
-  API_KEY_RATE_LIMIT: "60/minute"
+  API_KEY_RATE_LIMIT: "1000000/second"
   ENABLE_DRF_SPECTACULAR: "0"
   WEB_URL: "https://plane.adhar.localtest.me:8443"
   CORS_ALLOWED_ORIGINS: "http://plane.adhar.localtest.me:8443,https://plane.adhar.localtest.me:8443"
@@ -408,7 +408,7 @@ spec:
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/version: "1.5.1"
       annotations:
-        checksum/config: "14dc573b78b3fbfa9951a3a9dca827c7f019d6f83f439f297e194aa231a2fc85"
+        checksum/config: "db801d90f363ecacc6a6c8034939ec56dbffd80f052d5bef73b32c8de7799b7e"
     spec:
       containers:
       - name: plane-api
@@ -480,7 +480,7 @@ spec:
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/version: "1.5.1"
       annotations:
-        checksum/config: "14dc573b78b3fbfa9951a3a9dca827c7f019d6f83f439f297e194aa231a2fc85"
+        checksum/config: "db801d90f363ecacc6a6c8034939ec56dbffd80f052d5bef73b32c8de7799b7e"
     spec:
       containers:
       - name: plane-beat-worker
@@ -712,7 +712,7 @@ spec:
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/version: "1.5.1"
       annotations:
-        checksum/config: "14dc573b78b3fbfa9951a3a9dca827c7f019d6f83f439f297e194aa231a2fc85"
+        checksum/config: "db801d90f363ecacc6a6c8034939ec56dbffd80f052d5bef73b32c8de7799b7e"
     spec:
       containers:
       - name: plane-worker
@@ -951,7 +951,7 @@ spec:
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/version: "1.5.1"
       annotations:
-        checksum/config: "14dc573b78b3fbfa9951a3a9dca827c7f019d6f83f439f297e194aa231a2fc85"
+        checksum/config: "db801d90f363ecacc6a6c8034939ec56dbffd80f052d5bef73b32c8de7799b7e"
     spec:
       containers:
       - name: plane-api-migrate

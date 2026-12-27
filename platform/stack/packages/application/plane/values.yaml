@@ -42,6 +42,15 @@ worker:
   memoryRequest: 704Mi
   memoryLimit: 1536Mi
 env:
+  # No per-key API limit. Plane throttles each API key (DRF SimpleRateThrottle,
+  # chart default 60/minute), and the console reaches Plane with ONE key for
+  # every person using Define, so the whole platform shared 60 requests a
+  # minute: a single dashboard load spent it and every page then showed "Plane
+  # is rate-limiting the console" for a minute. A per-SECOND window keeps the
+  # throttle's request history (a list it rewrites into Redis on every call)
+  # one second long; the count is out of reach. Pinned by
+  # TestPlaneDoesNotRateLimitItsApiKeys.
+  api_key_rate_limit: "1000000/second"
   # The bucket the rustfs package provisions for this app.
   docstore_bucket: "plane"
   # RustFS ignores the region but every S3 client insists on one.

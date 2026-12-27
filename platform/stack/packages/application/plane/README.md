@@ -212,6 +212,17 @@ containers, which replaces this package's own copy of the Caddyfile (that copy
 would also have dropped upstream's immutable caching of hashed assets).
 Guard: `plane_static_rate_limit_test.go`.
 
+## No API key rate limit
+
+Plane throttles each API key (`API_KEY_RATE_LIMIT`, chart default `60/minute`).
+The console reaches Plane with ONE key for every person using Define, so the
+whole platform shared 60 requests a minute: one dashboard load spent it and
+every Define page then said "Plane is rate-limiting the console" for a minute.
+`values.yaml` sets `env.api_key_rate_limit: "1000000/second"`. The window is a
+second, not a minute, because the throttle rewrites its request history into
+Redis on every call, and a one-second history stays tiny. The console no longer
+paces its own Plane calls either. Guard: `TestPlaneDoesNotRateLimitItsApiKeys`.
+
 ## Regenerating
 
 ```bash

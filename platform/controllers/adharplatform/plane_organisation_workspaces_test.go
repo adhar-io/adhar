@@ -147,9 +147,10 @@ func TestEveryPlatformProjectIsAPlaneProject(t *testing.T) {
 		return m
 	}
 	want := map[string]planeProject{
-		"acme-shop-front":   {Name: "Shop Front", Identifier: "SHOPF", Members: admins("wes@x.io", "out@x.io")},
-		"shopping":          {Name: "Shopping", Identifier: "SHOPP", Members: admins("wes@x.io", "out@x.io")},
-		"acme-pay":          {Name: "Payments v2 co", Identifier: "PAYME", Members: admins("pia@x.io")},
+		// Projects the platform creates have intake on; ones it only adopts keep theirs.
+		"acme-shop-front":   {Name: "Shop Front", Identifier: "SHOPF", IntakeView: true, Members: admins("wes@x.io", "out@x.io")},
+		"shopping":          {Name: "Shopping", Identifier: "SHOPP", IntakeView: true, Members: admins("wes@x.io", "out@x.io")},
+		"acme-pay":          {Name: "Payments v2 co", Identifier: "PAYME", IntakeView: true, Members: admins("pia@x.io")},
 		"acme-made-by-hand": {Name: "Made by hand", Identifier: "HAND", Members: admins("wes@x.io", "out@x.io")},
 		"acme-dropped":      {Name: "Dropped", Identifier: "DROP", Deleted: true, Members: map[string]int{}},
 		"acme-linked":       {Name: "Our plan", Identifier: "PLAN", Members: admins("wes@x.io")},
@@ -166,7 +167,7 @@ func TestEveryPlatformProjectIsAPlaneProject(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("projects:\n got %+v\nwant %+v\n%s", got, want, out.Log)
 	}
-	if p := out.Workspaces["adhar"].Projects; len(p) != 1 || p[0].ExternalID != "adhar" {
+	if p := out.Workspaces["adhar"].Projects; len(p) != 1 || p[0].ExternalID != "adhar" || !p[0].IntakeView {
 		t.Errorf("the platform's own project: %+v", p)
 	}
 	if _, ok := out.Workspaces["gamma"]; ok {
@@ -276,6 +277,7 @@ type planeProject struct {
 	ExternalSource string         `json:"external_source,omitempty"`
 	ExternalID     string         `json:"external_id,omitempty"`
 	Deleted        bool           `json:"deleted"`
+	IntakeView     bool           `json:"intake_view,omitempty"`
 	Members        map[string]int `json:"members,omitempty"` // below zero: was a member, removed in Plane
 }
 

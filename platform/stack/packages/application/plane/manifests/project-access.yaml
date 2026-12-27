@@ -384,7 +384,10 @@ data:
                 headers={"X-API-Key": key.token, "Content-Type": "application/json"},
                 data=json.dumps({"name": name, "identifier": identifier, "description": description,
                                  "external_source": "adhar", "external_id": xr, "cycle_view": True, "module_view": True,
-                                 "issue_views_view": True, "page_view": True}).encode())
+                                 "issue_views_view": True, "page_view": True,
+                                 # Intake is the one feature Plane creates OFF; a project made
+                                 # without it showed the console's Intake page as "off".
+                                 "intake_view": True}).encode())
             try:
                 with urllib.request.urlopen(req, timeout=30):
                     print(f"{ws.slug}/{identifier}: created for platform project {xr}", flush=True)
