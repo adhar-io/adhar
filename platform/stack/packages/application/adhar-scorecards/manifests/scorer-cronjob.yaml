@@ -4,7 +4,7 @@
 # step, no custom image. Runnable by hand:
 #   kubectl -n adhar-system run scorecard --rm -it --restart=Never \
 #     --overrides='{"spec":{"serviceAccountName":"adhar-scorecard"}}' \
-#     --image=alpine/k8s:1.37.4 -- bash /scripts/score.sh
+#     --image=alpine/k8s:1.38.0 -- bash /scripts/score.sh
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -1158,7 +1158,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: scorer
-              image: alpine/k8s:1.37.4
+              image: alpine/k8s:1.38.0
               imagePullPolicy: IfNotPresent
               command: ["bash", "/scripts/score.sh"]
               env:
@@ -1249,7 +1249,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: scorer
-          image: alpine/k8s:1.37.4
+          image: alpine/k8s:1.38.0
           imagePullPolicy: IfNotPresent
           # A failed first run must not fail the sync (the hook would hold
           # the app Degraded); the CronJob tries again within 30 minutes.

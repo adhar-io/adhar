@@ -381,7 +381,7 @@ spec:
               emptyDir: {medium: Memory, sizeLimit: 32Mi}
           containers:
             - name: access
-              image: docker.io/alpine/k8s:1.37.4
+              image: docker.io/alpine/k8s:1.38.0
               command: [/bin/bash, /var/script/run.sh]
               env:
                 - {name: HOME, value: /tmp}

@@ -167,6 +167,11 @@ spec:
                     spec: {
                         forProvider.manifest: manifest
                         providerConfigRef: {name: providerConfigName, kind: "ClusterProviderConfig"}
+                        # The status step below reads these two Objects' observed
+                        # manifests; watched, so it sees them change at once instead
+                        # of after provider-kubernetes' 10-minute poll.
+                        if resourceName in ["backup-storage-location", "backup-schedule"]:
+                            watch: True
                     }
                 }
             }
@@ -347,7 +352,7 @@ spec:
                                         volumes: [{name: "tmp", emptyDir: {}}]
                                         containers: [{
                                             name: "verify"
-                                            image: "docker.io/alpine/k8s:1.37.4"
+                                            image: "docker.io/alpine/k8s:1.38.0"
                                             command: ["bash", "-c", _verifyScript]
                                             env: [
                                                 {name: "POLICY", value: policy}

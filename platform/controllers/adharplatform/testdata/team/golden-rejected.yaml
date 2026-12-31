@@ -35,6 +35,7 @@ spec:
   providerConfigRef:
     kind: ClusterProviderConfig
     name: kubernetes-provider
+  watch: true
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
 kind: Object
@@ -75,6 +76,7 @@ spec:
   providerConfigRef:
     kind: ClusterProviderConfig
     name: kubernetes-provider
+  watch: true
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
 kind: Object
@@ -177,6 +179,7 @@ spec:
   providerConfigRef:
     kind: ClusterProviderConfig
     name: kubernetes-provider
+  watch: true
 ---
 apiVersion: meta.gotemplating.fn.crossplane.io/v1alpha1
 conditions:

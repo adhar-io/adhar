@@ -142,6 +142,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: {{ $res }}
                 gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $done | quote }}
             spec:
+              watch: true
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:

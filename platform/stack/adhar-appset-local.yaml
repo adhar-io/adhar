@@ -379,6 +379,12 @@ spec:
             namespace: "adhar-system"
             category: "application"
             manifestPath: "application/coder/manifests"
+          # APISIX disabled locally by choice: the production API gateway; the local edge is adhar-gateway alone.
+          - name: "apisix"
+            enabled: "false"
+            namespace: "adhar-system"
+            category: "application"
+            manifestPath: "application/apisix/manifests"
           - name: "n8n"
             enabled: "false"
             namespace: "adhar-system"

@@ -803,7 +803,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: config
-          image: alpine/k8s:1.37.4
+          image: alpine/k8s:1.38.0
           env:
             - {name: NEXUS, value: "http://nexus.adhar-system.svc.cluster.local:8081"}
             - {name: NAMESPACE, value: adhar-system}
@@ -880,7 +880,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: config
-              image: alpine/k8s:1.37.4
+              image: alpine/k8s:1.38.0
               # Same env as the bootstrap Job above (keep them in step). This
               # schedule is also what keeps Nexus's admin on the CURRENT
               # platform admin password after keycloak-config is rotated.

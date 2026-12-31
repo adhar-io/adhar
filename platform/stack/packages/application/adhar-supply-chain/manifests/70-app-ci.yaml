@@ -96,6 +96,9 @@ spec:
     - {name: revision, type: string}
     - {name: organisation, type: string, default: adhar}
     - {name: image-project, type: string, default: library}
+    # The Gitea organisation that holds the repository: the organisation's own,
+    # or a project's (a Project created from 2026-12-31 has one of its name).
+    - {name: repo-owner, type: string, default: adhar}
   stepTemplate:
     # Params reach the scripts as ENVIRONMENT, never pasted into them: Tekton
     # substitutes $(params.x) into a script's text before the shell parses
@@ -104,6 +107,7 @@ spec:
     env:
       - {name: PARAM_IMAGE_PROJECT, value: "$(params.image-project)"}
       - {name: PARAM_ORGANISATION, value: "$(params.organisation)"}
+      - {name: PARAM_REPO_OWNER, value: "$(params.repo-owner)"}
       - {name: PARAM_REPO_NAME, value: "$(params.repo-name)"}
       - {name: PARAM_REVISION, value: "$(params.revision)"}
   steps:
@@ -121,7 +125,7 @@ spec:
         # any byte, and alpine/git has nothing to URL-encode it with.
         AUTH=$(printf '%s:%s' "$GIT_USER" "$GIT_PASS" | base64 | tr -d '\n')
         git config --global http.extraHeader "Authorization: Basic ${AUTH}"
-        URL="http://gitea-http.adhar-system.svc.cluster.local:3000/${PARAM_ORGANISATION}/${REPO}.git"
+        URL="http://gitea-http.adhar-system.svc.cluster.local:3000/${PARAM_REPO_OWNER}/${REPO}.git"
         REGISTRY="harbor-core.adhar-system.svc.cluster.local/${PARAM_IMAGE_PROJECT}"
         cd /tmp
         rm -rf work && git clone --depth 1 "$URL" work
@@ -165,7 +169,7 @@ spec:
         git config user.email "adhar-ci@adhar.localtest.me"
         git commit -aqm "ci: deploy ${REV} [skip ci]"
         git push -q origin HEAD:main
-        echo "wrote back revision ${REV} to ${PARAM_ORGANISATION}/${REPO} → ArgoCD will roll the deployment"
+        echo "wrote back revision ${REV} to ${PARAM_REPO_OWNER}/${REPO} → ArgoCD will roll the deployment"
 ---
 # Give a signed, verified build the names things deploy. app-ci's build pushes
 # only <image>:ci-<revision>; this tags that exact digest <revision> and, for a
@@ -199,7 +203,7 @@ spec:
       volumeMounts:
         - {name: tools, mountPath: /tools}
     - name: publish
-      image: alpine/k8s:1.37.4
+      image: alpine/k8s:1.38.0
       computeResources:
         requests: {cpu: 50m, memory: 64Mi}
       env:
@@ -250,6 +254,9 @@ spec:
     # (the platform's: these defaults; a tenant's: its Organisation).
     - {name: organisation, type: string, default: adhar}
     - {name: image-project, type: string, default: library}
+    # Where the repository lives in Gitea: the organisation's own Gitea
+    # organisation, or its project's (every trigger names it).
+    - {name: repo-owner, type: string, default: adhar}
     # What the BUILD step authenticates with: that step runs the repository's own
     # build scripts. The platform's repositories use the platform's logins; a
     # tenant build gets a robot that may push to its own project only, and a
@@ -295,7 +302,7 @@ spec:
       retries: 2
       taskRef: {name: git-clone}
       params:
-        - {name: url, value: "http://gitea-http.adhar-system.svc.cluster.local:3000/$(params.organisation)/$(params.repo-name)"}
+        - {name: url, value: "http://gitea-http.adhar-system.svc.cluster.local:3000/$(params.repo-owner)/$(params.repo-name)"}
         - {name: revision, value: "$(params.git-ref)"}
       workspaces: [{name: output, workspace: shared}]
 
@@ -514,6 +521,7 @@ spec:
         - {name: revision, value: "$(params.revision)"}
         - {name: organisation, value: "$(params.organisation)"}
         - {name: image-project, value: "$(params.image-project)"}
+        - {name: repo-owner, value: "$(params.repo-owner)"}
   finally:
     - name: summary
       taskRef: {name: ci-summary}
@@ -539,6 +547,9 @@ spec:
   params:
     - {name: repo-name}
     - {name: revision}
+    # A platform project's own Gitea organisation names itself (its Trigger);
+    # the static app-push trigger leaves it at the platform's.
+    - {name: repo-owner, default: adhar}
   resourcetemplates:
     - apiVersion: tekton.dev/v1
       kind: PipelineRun
@@ -548,6 +559,7 @@ spec:
         labels:
           adhar.io/app: $(tt.params.repo-name)
           adhar.io/organisation: adhar
+          adhar.io/repo-owner: $(tt.params.repo-owner)
           tekton.dev/pipeline: app-ci
       spec:
         pipelineRef: {name: app-ci}
@@ -567,6 +579,7 @@ spec:
           # body.after — the pushed commit. Built, tagged, scanned, signed and
           # written back under this SHA.
           - {name: revision, value: $(tt.params.revision)}
+          - {name: repo-owner, value: $(tt.params.repo-owner)}
         workspaces:
           - name: shared
             volumeClaimTemplate:
@@ -626,6 +639,7 @@ spec:
     - {name: repo-name}
     - {name: revision}
     - {name: git-ref}
+    - {name: repo-owner, default: adhar}
   resourcetemplates:
     - apiVersion: tekton.dev/v1
       kind: PipelineRun
@@ -635,6 +649,7 @@ spec:
         labels:
           adhar.io/app: $(tt.params.repo-name)
           adhar.io/organisation: adhar
+          adhar.io/repo-owner: $(tt.params.repo-owner)
           adhar.io/preview: "true"
           tekton.dev/pipeline: app-ci
       spec:
@@ -657,6 +672,7 @@ spec:
           - {name: writeback, value: "false"}
           # Unmerged code must not become :latest.
           - {name: tag-latest, value: "false"}
+          - {name: repo-owner, value: $(tt.params.repo-owner)}
         workspaces:
           - name: shared
             volumeClaimTemplate:

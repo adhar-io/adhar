@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -24,6 +26,11 @@ import (
 //
 // Values are NOT compared — placeholders differ from real values by design. Only
 // the set of key paths.
+//
+// An OPTIONAL block the example documents commented out (`smtp:` — shipping it
+// live with placeholders would point a platform at a mail server that does not
+// exist and turn on verification nobody can complete) counts as present when the
+// live file sets it; it never counts as an extra the live file lacks.
 //
 // Skipped per-pair when the live file is absent, which is the normal case in CI and
 // for any cloud an operator does not use. This catches drift where the live file
@@ -46,8 +53,9 @@ func TestExamplesMatchTheLiveConfigShape(t *testing.T) {
 			}
 			live := keyPaths(t, livePath)
 			example := keyPaths(t, filepath.Join(root, p.example))
+			documented := documentedKeyPaths(t, filepath.Join(root, p.example))
 
-			if missing := difference(live, example); len(missing) > 0 {
+			if missing := difference(live, documented); len(missing) > 0 {
 				t.Errorf("%s has keys the shipped example lacks — the example is what people copy, so add them (with placeholder values):\n  %v",
 					p.live, missing)
 			}
@@ -69,6 +77,56 @@ func keyPaths(t *testing.T, path string) map[string]bool {
 	var doc interface{}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("parsing %s: %v", path, err)
+	}
+	applyTemplatesToShape(doc)
+	out := map[string]bool{}
+	walk(doc, "", out)
+	return out
+}
+
+// commentedLine splits a comment line into the comment's own indent and its
+// content (one space after `#` dropped); commentedHeader is a commented-out
+// mapping key with no value right after the `#` — the start of a documented
+// optional block at the indent the comment sits at (a header indented further,
+// like `#   source:` under a commented-out `# - name: coder`, belongs to a
+// commented list item and is left alone).
+var (
+	commentedLine   = regexp.MustCompile(`^(\s*)# ?(.*)$`)
+	commentedHeader = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*:\s*$`)
+	commentedEntry  = regexp.MustCompile(`^(\s*)(?:[A-Za-z_][A-Za-z0-9_-]*:(?:\s|$)|- )`)
+)
+
+// documentedKeyPaths is every key path of the example with its commented-out
+// BLOCKS uncommented in place: a `# key:` header with no value and the
+// commented lines indented under it (`#   host: …`), so an optional block the
+// example documents has the shape it would have if someone filled it in.
+// Prose comments — even ones that read like `word: text` — stay comments.
+func documentedKeyPaths(t *testing.T, path string) map[string]bool {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading %s: %v", path, err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	for i := 0; i < len(lines); i++ {
+		m := commentedLine.FindStringSubmatch(lines[i])
+		if m == nil || !commentedHeader.MatchString(m[2]) {
+			continue
+		}
+		indent := m[1]
+		lines[i] = indent + m[2]
+		for i+1 < len(lines) {
+			c := commentedLine.FindStringSubmatch(lines[i+1])
+			if c == nil || c[1] != indent || !commentedEntry.MatchString(c[2]) || !strings.HasPrefix(c[2], " ") {
+				break
+			}
+			i++
+			lines[i] = indent + c[2]
+		}
+	}
+	var doc interface{}
+	if err := yaml.Unmarshal([]byte(strings.Join(lines, "\n")), &doc); err != nil {
+		t.Fatalf("%s: its commented-out keys do not form valid YAML once uncommented, so they no longer document a block someone can fill in: %v", path, err)
 	}
 	applyTemplatesToShape(doc)
 	out := map[string]bool{}

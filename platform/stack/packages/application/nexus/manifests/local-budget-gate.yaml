@@ -83,7 +83,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: gate
-          image: alpine/k8s:1.37.4
+          image: alpine/k8s:1.38.0
           env:
             - {name: HOME, value: /tmp}
             - {name: NS, value: adhar-system}

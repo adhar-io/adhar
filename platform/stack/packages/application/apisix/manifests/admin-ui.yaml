@@ -1,0 +1,162 @@
+# The APISIX admin UI at apisix.<host>, behind Keycloak SSO.
+#
+#   browser → adhar-gateway → apisix-oauth2-proxy (sso.yaml: Keycloak sign-in,
+#   platform-admin / platform-engineer only) → apisix-admin-ui (this nginx) →
+#   apisix-admin:9180 (/ui/ and /apisix/admin/)
+#
+# APISIX ships its admin UI embedded in the Admin API server (/ui/,
+# apisix.admin.enable_admin_ui), and the UI authenticates every call with the
+# admin key in an X-API-KEY header that it asks the PERSON to paste. Nobody
+# should hold that key: it is the whole gateway. So this proxy adds it on the
+# server side, from apisix-admin-credentials, overriding anything the browser
+# sends, and the person's identity is what the oauth2-proxy checked. The key is
+# placed into the nginx configuration by the image's own envsubst step
+# (/etc/nginx/templates → /etc/nginx/conf.d) and never appears in Git or in a
+# ConfigMap.
+#
+# Only the oauth2-proxy may reach this proxy (CiliumNetworkPolicy below):
+# anything that could call it directly would act as the gateway's administrator.
+#
+# Wave 4: after APISIX (wave 2), before the oauth2-proxy (wave 5) that
+# forwards here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: apisix-admin-ui
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: apisix-admin-ui
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+data:
+  default.conf.template: |
+    server {
+      listen 8080;
+      server_tokens off;
+      client_max_body_size 16m;
+
+      location = /healthz { access_log off; return 200 "ok\n"; }
+
+      location = / { return 302 /ui/; }
+
+      location / {
+        proxy_set_header X-API-KEY "${APISIX_ADMIN_KEY}";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_pass http://apisix-admin.adhar-system.svc.cluster.local:9180;
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: apisix-admin-ui
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: apisix-admin-ui
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apisix-admin-ui
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apisix-admin-ui
+        app.kubernetes.io/part-of: apisix
+      annotations:
+        # Roll the pod when the nginx template changes.
+        adhar.io/config-revision: "1"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nginx
+          image: docker.io/nginxinc/nginx-unprivileged:1.29-alpine
+          env:
+            - name: APISIX_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: apisix-admin-credentials
+                  key: admin
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 3
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: templates, mountPath: /etc/nginx/templates, readOnly: true}
+            - {name: confd, mountPath: /etc/nginx/conf.d}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: templates
+          configMap:
+            name: apisix-admin-ui
+        - name: confd
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apisix-admin-ui
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: apisix-admin-ui
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  selector:
+    app.kubernetes.io/name: apisix-admin-ui
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+# Only the SSO proxy may reach the key-injecting proxy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: apisix-admin-ui
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: apisix-admin-ui
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app: apisix-oauth2-proxy}
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+    # The kubelet's probes.
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}

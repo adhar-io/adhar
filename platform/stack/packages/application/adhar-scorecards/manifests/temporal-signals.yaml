@@ -325,7 +325,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: temporal-signals
-              image: alpine/k8s:1.37.4
+              image: alpine/k8s:1.38.0
               imagePullPolicy: IfNotPresent
               command: ["bash", "/scripts/temporal.sh"]
               env:

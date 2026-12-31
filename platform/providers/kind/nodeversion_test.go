@@ -8,19 +8,25 @@ import (
 	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"adhar-io/adhar/globals"
 	"adhar-io/adhar/platform/types"
+
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/tools/clientcmd"
+	kindcluster "sigs.k8s.io/kind/pkg/cluster"
 )
 
 // fakeCatalog serves a fixed set of published tags.
 type fakeCatalog struct {
-	tags   map[string]bool
-	newest string
-	err    error
-	asked  []string
+	tags  map[string]bool
+	err   error
+	asked []string
 }
 
 func (f *fakeCatalog) Published(_ context.Context, tag string) (bool, error) {
@@ -31,20 +37,26 @@ func (f *fakeCatalog) Published(_ context.Context, tag string) (bool, error) {
 	return f.tags[tag], nil
 }
 
-func (f *fakeCatalog) Newest(context.Context) (string, error) {
-	if f.err != nil || f.newest == "" {
-		return "", errors.New("cannot list")
-	}
-	return f.newest, nil
-}
-
-// stubNodeImages swaps the catalog and the local-image probe for the test.
+// stubNodeImages swaps the catalog, the local-image probe and the builder for
+// the test. built records every version the builder was asked for; buildErr is
+// what it returns.
 func stubNodeImages(t *testing.T, c *fakeCatalog, local bool) {
 	t.Helper()
-	prevC, prevL := nodeImages, localNodeImage
+	stubNodeImageBuild(t, c, local, nil)
+}
+
+func stubNodeImageBuild(t *testing.T, c *fakeCatalog, local bool, buildErr error) *[]string {
+	t.Helper()
+	prevC, prevL, prevB := nodeImages, localNodeImage, buildNodeImage
 	nodeImages = c
 	localNodeImage = func(context.Context, string) bool { return local }
-	t.Cleanup(func() { nodeImages, localNodeImage = prevC, prevL })
+	var built []string
+	buildNodeImage = func(_ context.Context, v string) error {
+		built = append(built, v)
+		return buildErr
+	}
+	t.Cleanup(func() { nodeImages, localNodeImage, buildNodeImage = prevC, prevL, prevB })
+	return &built
 }
 
 func TestNodeVersion(t *testing.T) {
@@ -72,50 +84,56 @@ func TestNodeVersion(t *testing.T) {
 	}
 }
 
-// The default moved to a Kubernetes minor Kind had no node image for yet
-// (v1.38.0 on 2026-12-17). Creating a cluster must fail FIRST, saying which
-// version does work, not as a pull error inside `kind create cluster`.
-func TestEnsureNodeImageRefusesAnUnpublishedImage(t *testing.T) {
-	stubNodeImages(t, &fakeCatalog{tags: map[string]bool{"v1.37.0": true}, newest: "v1.37.0"}, false)
+// The platform runs Kubernetes v1.38 everywhere, and Kind had no v1.38 node
+// image (2026-12-31). An unpublished image is BUILT from the Kubernetes
+// release, for that exact version, and never swapped for another.
+func TestEnsureNodeImageBuildsAnUnpublishedImage(t *testing.T) {
+	built := stubNodeImageBuild(t, &fakeCatalog{tags: map[string]bool{"v1.37.0": true}}, false, nil)
+	v, err := EnsureNodeImage(t.Context(), "1.38.0")
+	if err != nil || v != "v1.38.0" {
+		t.Fatalf("got %q, %v; want v1.38.0, built", v, err)
+	}
+	if len(*built) != 1 || (*built)[0] != "v1.38.0" {
+		t.Errorf("built %v; want exactly v1.38.0", *built)
+	}
+}
+
+// A build that fails is a refusal that says why and how to build by hand,
+// and suggests no other Kubernetes version.
+func TestEnsureNodeImageRefusesWhenTheBuildFails(t *testing.T) {
+	stubNodeImageBuild(t, &fakeCatalog{tags: map[string]bool{"v1.37.0": true}}, false, errors.New("dl.k8s.io unreachable"))
 	_, err := EnsureNodeImage(t.Context(), "v1.38.0")
 	if err == nil {
-		t.Fatal("an unpublished kindest/node:v1.38.0 was accepted")
+		t.Fatal("a failed build was accepted")
 	}
-	for _, want := range []string{"kindest/node:v1.38.0", "not published", "--kube-version v1.37.0"} {
+	for _, want := range []string{"kindest/node:v1.38.0", "dl.k8s.io unreachable", "kind build node-image --type release v1.38.0"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q does not mention %q", err, want)
 		}
 	}
-}
-
-// When Docker Hub cannot list the tags, the suggestion falls back to the
-// vendored Kind release's own node image, which exists by construction.
-func TestEnsureNodeImageSuggestsTheVendoredImageWhenHubCannotList(t *testing.T) {
-	stubNodeImages(t, &fakeCatalog{tags: map[string]bool{}}, false)
-	_, err := EnsureNodeImage(t.Context(), "v9.0.0")
-	if err == nil || !strings.Contains(err.Error(), "--kube-version "+vendoredKindNodeVersion()) {
-		t.Fatalf("refusal %v does not suggest the vendored node image %s", err, vendoredKindNodeVersion())
-	}
-	if !strings.HasPrefix(vendoredKindNodeVersion(), "v1.") {
-		t.Errorf("vendored node image tag %q does not parse", vendoredKindNodeVersion())
+	if strings.Contains(err.Error(), "v1.37") {
+		t.Errorf("refusal %q suggests another Kubernetes version", err)
 	}
 }
 
 func TestEnsureNodeImageAcceptsWhatCanRun(t *testing.T) {
 	t.Run("published", func(t *testing.T) {
-		stubNodeImages(t, &fakeCatalog{tags: map[string]bool{"v1.38.0": true}}, false)
+		built := stubNodeImageBuild(t, &fakeCatalog{tags: map[string]bool{"v1.38.0": true}}, false, nil)
 		if v, err := EnsureNodeImage(t.Context(), "1.38.0"); err != nil || v != "v1.38.0" {
 			t.Fatalf("got %q, %v", v, err)
+		}
+		if len(*built) != 0 {
+			t.Errorf("built %v although Kind publishes it", *built)
 		}
 	})
 	t.Run("already in the local runtime", func(t *testing.T) {
 		c := &fakeCatalog{tags: map[string]bool{}}
-		stubNodeImages(t, c, true)
+		built := stubNodeImageBuild(t, c, true, nil)
 		if v, err := EnsureNodeImage(t.Context(), "v1.38.0"); err != nil || v != "v1.38.0" {
 			t.Fatalf("got %q, %v", v, err)
 		}
-		if len(c.asked) != 0 {
-			t.Errorf("asked Docker Hub %v for an image the runtime holds", c.asked)
+		if len(c.asked) != 0 || len(*built) != 0 {
+			t.Errorf("asked Docker Hub %v / built %v for an image the runtime holds (built once already)", c.asked, *built)
 		}
 	})
 	t.Run("digest pinned", func(t *testing.T) {
@@ -126,9 +144,12 @@ func TestEnsureNodeImageAcceptsWhatCanRun(t *testing.T) {
 		}
 	})
 	t.Run("hub unreachable", func(t *testing.T) {
-		stubNodeImages(t, &fakeCatalog{err: errors.New("offline")}, false)
+		built := stubNodeImageBuild(t, &fakeCatalog{err: errors.New("offline")}, false, nil)
 		if v, err := EnsureNodeImage(t.Context(), "v1.38.0"); err != nil || v != "v1.38.0" {
 			t.Fatalf("an unanswerable check refused the version: %q, %v", v, err)
+		}
+		if len(*built) != 0 {
+			t.Errorf("built %v on an unanswered question; only a KNOWN-missing image is built", *built)
 		}
 	})
 }
@@ -138,11 +159,11 @@ func TestEnsureNodeImageAcceptsWhatCanRun(t *testing.T) {
 // directly; Cluster.Reconcile (the local `adhar up`) cannot be without a
 // container runtime and a real create, so the order of its calls is read from
 // the source: the check must come before the first thing creation does.
-func TestKindEntryPointsRefuseAnUnpublishedNodeImage(t *testing.T) {
-	stubNodeImages(t, &fakeCatalog{tags: map[string]bool{}, newest: "v1.37.0"}, false)
+func TestKindEntryPointsSettleTheNodeImageFirst(t *testing.T) {
+	stubNodeImageBuild(t, &fakeCatalog{tags: map[string]bool{}}, false, errors.New("no docker"))
 	p := &Provider{}
-	if _, err := p.CreateCluster(t.Context(), &types.ClusterSpec{Provider: "kind", Version: "v1.38.0"}); err == nil || !strings.Contains(err.Error(), "not published") {
-		t.Errorf("Provider.CreateCluster accepted an unpublished image: %v", err)
+	if _, err := p.CreateCluster(t.Context(), &types.ClusterSpec{Provider: "kind", Version: "v1.38.0"}); err == nil || !strings.Contains(err.Error(), "building it from the Kubernetes v1.38.0 release failed") {
+		t.Errorf("Provider.CreateCluster went ahead without a node image it could run: %v", err)
 	}
 
 	fset := token.NewFileSet()
@@ -191,8 +212,6 @@ func TestDockerHubNodeImages(t *testing.T) {
 			http.NotFound(w, r)
 		case "/v2/repositories/kindest/node/tags/v1.39.0":
 			w.WriteHeader(http.StatusTooManyRequests)
-		case "/v2/repositories/kindest/node/tags":
-			_, _ = w.Write([]byte(`{"results":[{"name":"v1.36.4"},{"name":"v1.38.0-rc.1"},{"name":"v1.37.0"},{"name":"v1.9.0"},{"name":"junk"}]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -209,7 +228,63 @@ func TestDockerHubNodeImages(t *testing.T) {
 	if _, err := hub.Published(t.Context(), "v1.39.0"); err == nil {
 		t.Error("a 429 was read as an answer; it must be an error so the check lets the version through")
 	}
-	if v, err := hub.Newest(t.Context()); err != nil || v != "v1.37.0" {
-		t.Errorf("Newest = %q, %v; want v1.37.0 (released, highest by number)", v, err)
+}
+
+// The real build, through the vendored Kind library: opt-in, because it
+// downloads the Kubernetes release (~500 MB) and needs Docker.
+//
+//	ADHAR_KIND_BUILD_TEST=v1.38.0 go test ./platform/providers/kind/ -run TestBuildNodeImageLive -v -timeout 30m
+func TestBuildNodeImageLive(t *testing.T) {
+	v := os.Getenv("ADHAR_KIND_BUILD_TEST")
+	if v == "" {
+		t.Skip("set ADHAR_KIND_BUILD_TEST=<version> to build a real node image")
 	}
+	if err := buildNodeImage(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+	if !runtimeHasImage(t.Context(), nodeImageRepo+":"+v) {
+		t.Fatalf("the build reported success and Docker holds no %s:%s", nodeImageRepo, v)
+	}
+}
+
+// Boots a real cluster on the node image through the vendored Kind library
+// (what Provider.CreateCluster and the local `adhar up` use) and reads the API
+// server's version back, then deletes it. Opt-in; needs Docker and the image
+// (TestBuildNodeImageLive builds it).
+//
+//	ADHAR_KIND_BOOT_TEST=v1.38.0 go test ./platform/providers/kind/ -run TestNodeImageBootsLive -v -timeout 20m
+func TestNodeImageBootsLive(t *testing.T) {
+	v := os.Getenv("ADHAR_KIND_BOOT_TEST")
+	if v == "" {
+		t.Skip("set ADHAR_KIND_BOOT_TEST=<version> to boot a throwaway Kind cluster")
+	}
+	kp, err := kindLibraryProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "adhar-boot-probe"
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	t.Cleanup(func() { _ = kp.Delete(name, kubeconfig) })
+	if err := kp.Create(name,
+		kindcluster.CreateWithNodeImage(nodeImageRepo+":"+v),
+		kindcluster.CreateWithKubeconfigPath(kubeconfig),
+		kindcluster.CreateWithWaitForReady(3*time.Minute)); err != nil {
+		t.Fatalf("creating a Kind cluster on %s:%s: %v", nodeImageRepo, v, err)
+	}
+	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dc, err := discovery.NewDiscoveryClientForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := dc.ServerVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.GitVersion != v {
+		t.Errorf("the API server is %s; want %s", info.GitVersion, v)
+	}
+	t.Logf("Kind cluster on %s:%s serves Kubernetes %s", nodeImageRepo, v, info.GitVersion)
 }

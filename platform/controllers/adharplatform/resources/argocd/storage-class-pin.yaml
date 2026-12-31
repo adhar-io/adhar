@@ -229,7 +229,7 @@ spec:
               emptyDir: {}
           containers:
             - name: pin
-              image: docker.io/alpine/k8s:1.37.4
+              image: docker.io/alpine/k8s:1.38.0
               command: ["/bin/bash", "/var/script/pin.sh"]
               env:
                 - { name: HOME, value: /tmp }

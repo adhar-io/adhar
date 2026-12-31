@@ -977,11 +977,19 @@ func scaffoldContext(t *backstageTemplate, valueSpec map[string]yaml.Node, gitea
 // repository was created first), which the next attempt then adopted only to
 // fail the same way.
 func renderScaffold(ctx context.Context, gc *gitea.Client, t *backstageTemplate, giteaURL, org, templateID, appName, env string, overrides map[string]string) (*renderedScaffold, error) {
+	return renderScaffoldFor(ctx, gc, t, giteaURL, org, org, templateID, appName, env, overrides)
+}
+
+// renderScaffoldFor renders into Gitea organisation owner for an application
+// of organisation org. They differ for a project with a Gitea organisation of
+// its own: the repository (and every link to it) is the project's, while the
+// image is still the organisation's Harbor project, which app-ci publishes to.
+func renderScaffoldFor(ctx context.Context, gc *gitea.Client, t *backstageTemplate, giteaURL, owner, org, templateID, appName, env string, overrides map[string]string) (*renderedScaffold, error) {
 	skeleton, valueSpec, ok := t.fetchTemplateStep()
 	if !ok {
 		return nil, fmt.Errorf("template %q has no fetch:template step, so there is no skeleton to render", templateID)
 	}
-	ctxVals, err := scaffoldContext(t, valueSpec, giteaURL, org, appName, env, overrides)
+	ctxVals, err := scaffoldContext(t, valueSpec, giteaURL, owner, appName, env, overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -1004,7 +1012,7 @@ func renderScaffold(ctx context.Context, gc *gitea.Client, t *backstageTemplate,
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	params, _ := ctxVals["parameters"].(map[string]any)
 	description, _ := params["description"].(string)
-	r := &renderedScaffold{template: t, org: org, templateID: templateID, description: description}
+	r := &renderedScaffold{template: t, org: owner, templateID: templateID, description: description}
 	for _, e := range entries {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -1022,7 +1030,7 @@ func renderScaffold(ctx context.Context, gc *gitea.Client, t *backstageTemplate,
 		}
 		r.add(rel, content)
 	}
-	repoURL := fmt.Sprintf("%s/%s/%s", scaffoldGiteaBase(giteaURL), org, appName)
+	repoURL := fmt.Sprintf("%s/%s/%s", scaffoldGiteaBase(giteaURL), owner, appName)
 	for _, f := range consoleFallbacks(t, r.paths, appName, repoURL, params) {
 		r.add(f.path, []byte(f.content))
 	}

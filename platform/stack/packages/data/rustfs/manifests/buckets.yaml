@@ -41,7 +41,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: buckets
-          image: docker.io/alpine/k8s:1.37.4
+          image: docker.io/alpine/k8s:1.38.0
           env:
             - name: S3_ENDPOINT
               value: http://rustfs.adhar-system.svc.cluster.local:9000

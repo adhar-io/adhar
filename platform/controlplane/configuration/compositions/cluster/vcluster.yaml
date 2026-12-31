@@ -50,7 +50,12 @@ spec:
             {{- $ns := $xr.metadata.namespace -}}
             {{- $params := dig "spec" "parameters" dict $xr -}}
             {{- $type := dig "environmentType" "development" $params -}}
-            {{- $version := dig "version" "" $params -}}
+            {{- /* The Kubernetes inside the vcluster: the team's request, else the
+                   newest ghcr.io/loft-sh/kubernetes image there is. Chart 0.38.1
+                   defaults to v1.36.8 while the platform runs v1.38, and loft
+                   publishes no v1.38 image yet (2026-12-31). Keep in step with
+                   vclusterKubernetesImageTag (platform/controllers/dataplane). */}}
+            {{- $version := dig "version" "v1.37.4" $params | default "v1.37.4" -}}
             {{- $settings := dig "providerSettings" "vcluster" dict $params -}}
             {{- $storage := dig "storageSize" "10Gi" $settings -}}
             {{- $storageClass := dig "storageClass" "" $settings -}}

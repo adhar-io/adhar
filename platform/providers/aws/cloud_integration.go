@@ -19,8 +19,17 @@ import (
 // spelled for AWS. Versions are pinned; bump them deliberately and re-run the
 // AWS bring-up, exactly as the DigitalOcean CCM/CSI pins are handled.
 const (
-	awsCCMChartVersion    = "0.0.9"  // chart aws-cloud-controller-manager (kubernetes/cloud-provider-aws)
+	awsCCMChartVersion    = "0.0.12" // chart aws-cloud-controller-manager (kubernetes/cloud-provider-aws)
 	awsEBSCSIChartVersion = "2.40.0" // chart aws-ebs-csi-driver (kubernetes-sigs/aws-ebs-csi-driver)
+
+	// awsCCMImageTag is set explicitly because the chart lags the controller:
+	// chart 0.0.12 still defaults to v1.35.0, and 0.0.9 (pinned until
+	// 2026-12-31) shipped v1.33.0 — five minors behind a v1.38 cluster, where
+	// the version-skew policy allows a controller manager one minor behind the
+	// API server. cloud-provider-aws publishes no v1.38 yet; v1.37.1 is the
+	// newest release and the closest the skew policy admits. Move it to
+	// v1.38.x as soon as it is released.
+	awsCCMImageTag = "v1.37.1"
 )
 
 // cloudIntegrationSteps lists the idempotent steps run on the control plane
@@ -61,6 +70,8 @@ func (p *Provider) cloudIntegrationSteps(clusterName, installID string) []provid
 		// ClusterFirstWithHostNet the CCM tries to resolve ec2.<region>.amazonaws.com
 		// through a cluster DNS that cannot exist yet.)
 		"hostNetworking": "true",
+		// The controller release, not the chart's default (see awsCCMImageTag).
+		"image.tag": awsCCMImageTag,
 	}
 	csiSets := map[string]string{
 		"controller.replicaCount": "1",

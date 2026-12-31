@@ -1,0 +1,76 @@
+# Who may connect to APISIX and its etcd member.
+#
+# Cilium policies, because the Gateway's Envoy carries the reserved `ingress`
+# identity that no namespaceSelector matches. Once an endpoint is selected by an
+# ingress policy, everything not admitted is refused.
+#
+#   9080 / 9443  the data plane: every API call. Reached through adhar-gateway
+#                (api.<host>) and, inside the cluster, by any workload calling an
+#                API through the gateway's Service.
+#   9180         the Admin API: full control of every route. adhar-system ONLY —
+#                the ingress controller (the single writer of routes), the
+#                admin-UI proxy and the console BFF (reads with the viewer key).
+#                No tenant namespace: a team publishes with an ApisixRoute (Git,
+#                the console, adhar-kit-apisix) and the controller applies it.
+#                APISIX's own
+#                allow-list (values.yaml apisix.admin.allow) is open precisely
+#                because THIS is the boundary. Pinned by
+#                TestAPISIXAdminAPIIsFencedToThePlatformNamespace.
+#   9091         Prometheus metrics, for the platform Prometheus.
+#   2379         etcd, for the APISIX pods only.
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: apisix-gateway
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: apisix
+      app.kubernetes.io/instance: apisix
+  ingress:
+    - fromEntities: [ingress, cluster, host, remote-node]
+      toPorts:
+        - ports:
+            - {port: "9080", protocol: TCP}
+            - {port: "9443", protocol: TCP}
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system}
+      toPorts:
+        - ports:
+            - {port: "9180", protocol: TCP}
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: prometheus}
+      toPorts:
+        - ports:
+            - {port: "9091", protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: apisix-etcd
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: apisix-etcd
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: adhar-system, app.kubernetes.io/name: apisix, app.kubernetes.io/instance: apisix}
+      toPorts:
+        - ports:
+            - {port: "2379", protocol: TCP}
+    # The kubelet's probes (/readyz, /livez on the metrics listener).
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: "2381", protocol: TCP}

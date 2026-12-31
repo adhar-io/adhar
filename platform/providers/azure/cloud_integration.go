@@ -17,8 +17,8 @@ import (
 // a default StandardSSD StorageClass and the CSI-startup-taint toleration.
 // Pinned like the DigitalOcean CCM/CSI; bump deliberately with a bring-up.
 const (
-	azureCCMChartVersion = "1.32.0"  // chart cloud-provider-azure
-	azureCSIChartVersion = "v1.32.0" // chart azuredisk-csi-driver
+	azureCCMChartVersion = "1.37.6"  // chart cloud-provider-azure
+	azureCSIChartVersion = "v1.36.0" // chart azuredisk-csi-driver
 
 	// azureCCMImageTag must be set EXPLICITLY. The chart leaves `imageTag`
 	// commented out in its defaults, so an install that does not supply one
@@ -31,8 +31,19 @@ const (
 	//
 	// That failed a live bring-up AFTER kubeadm had succeeded and both VMs were
 	// running (2026-09-26), which is the most expensive place to discover it.
-	// Kept in step with the chart's own 1.32 line (newest patch there).
-	azureCCMImageTag = "v1.32.9"
+	//
+	// cloud-provider-azure releases one line per Kubernetes minor, and the
+	// version-skew policy allows a controller manager one minor behind the API
+	// server. It was v1.32.9 against v1.38 clusters until 2026-12-31; no v1.38
+	// line is published yet, so this is the newest v1.37 patch. Move it to
+	// v1.38.x as soon as it is released.
+	azureCCMImageTag = "v1.37.8"
+
+	// azureCCMImageRepository: since the v1.35 line the controller and node
+	// manager images are published under oss/v2 only — the old
+	// mcr.microsoft.com/oss/kubernetes path stops at v1.34.3, which chart
+	// 1.37.6 still defaults to, so a v1.37 tag there is ImagePullBackOff.
+	azureCCMImageRepository = "mcr.microsoft.com/oss/v2/kubernetes"
 )
 
 // azureCloudConfig is the `azure.json` both cloud-provider-azure and the disk
@@ -105,8 +116,10 @@ func (p *Provider) cloudIntegrationSteps(clusterName, resourceGroup, vnet, subne
 				"cloudControllerManager.cloudConfigSecretName": "azure-cloud-provider",
 				"cloudControllerManager.replicas":              "1",
 				// REQUIRED: the chart ships no default tag — see azureCCMImageTag.
-				"cloudControllerManager.imageTag": azureCCMImageTag,
-				"cloudNodeManager.imageTag":       azureCCMImageTag,
+				"cloudControllerManager.imageTag":        azureCCMImageTag,
+				"cloudNodeManager.imageTag":              azureCCMImageTag,
+				"cloudControllerManager.imageRepository": azureCCMImageRepository,
+				"cloudNodeManager.imageRepository":       azureCCMImageRepository,
 				// No Windows nodes on this platform, and the Windows DaemonSet is
 				// the third object that fails for a missing image when enabled.
 				"cloudNodeManager.enableWindows": "false",

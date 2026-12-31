@@ -18,7 +18,7 @@ func projectRepoJob(t *testing.T, docs []map[string]any) map[string]any {
 			t.Errorf("a Job is composed directly (%v): it lands in the XR's namespace, not adhar-system", dig(d, "metadata", "name"))
 		}
 		m, _ := dig(d, "spec", "forProvider", "manifest").(map[string]any)
-		if d["kind"] == "Object" && m != nil && m["kind"] == "Job" && strings.HasPrefix(toString(dig(m, "metadata", "name")), "project-repo-") {
+		if d["kind"] == "Object" && m != nil && m["kind"] == "Job" && (strings.HasPrefix(toString(dig(m, "metadata", "name")), "project-repo-") || strings.HasPrefix(toString(dig(m, "metadata", "name")), "project-gitea-")) {
 			found = d
 		}
 	}
@@ -28,8 +28,32 @@ func projectRepoJob(t *testing.T, docs []map[string]any) map[string]any {
 	return found
 }
 
+// withLegacyRepository gives the Project XR the status of one created before
+// projects had Gitea organisations of their own: its repository sits in the
+// organisation's, and stays there.
+func withLegacyRepository(req map[string]any) map[string]any {
+	req["observed"].(map[string]any)["composite"].(map[string]any)["resource"].(map[string]any)["status"] = map[string]any{
+		"repository": "http://gitea-http.adhar-system.svc.cluster.local:3000/acme/shop.git"}
+	return req
+}
+
+// Both the job of a new project (project-gitea-…, which also creates the
+// project's Gitea organisation) and the job of an existing one (project-repo-…)
+// run in adhar-system.
 func TestTheProjectRepoJobRunsInThePlatformNamespace(t *testing.T) {
-	req := workflowProjectRequest(false)
+	for _, legacy := range []bool{false, true} {
+		fresh := func() map[string]any {
+			if legacy {
+				return withLegacyRepository(workflowProjectRequest(false))
+			}
+			return workflowProjectRequest(false)
+		}
+		t.Run(map[bool]string{false: "new", true: "existing"}[legacy], func(t *testing.T) { projectRepoJobRunsInThePlatformNamespace(t, fresh) })
+	}
+}
+
+func projectRepoJobRunsInThePlatformNamespace(t *testing.T, fresh func() map[string]any) {
+	req := fresh()
 	obj := projectRepoJob(t, renderGoTemplate(t, req, "compositions", "project", "local.yaml"))
 	job := dig(obj, "spec", "forProvider", "manifest").(map[string]any)
 	if ns := dig(job, "metadata", "namespace"); ns != "adhar-system" {
@@ -49,7 +73,7 @@ func TestTheProjectRepoJobRunsInThePlatformNamespace(t *testing.T) {
 		t.Errorf("the repo Object is %v after its Job succeeded; want True", got)
 	}
 	// A changed declaration is a new Job (a hash-named Job never runs twice).
-	other := workflowProjectRequest(false)
+	other := fresh()
 	other["observed"].(map[string]any)["composite"].(map[string]any)["resource"].(map[string]any)["spec"].(map[string]any)["parameters"].(map[string]any)["description"] = "changed"
 	if dig(projectRepoJob(t, renderGoTemplate(t, other, "compositions", "project", "local.yaml")), "spec", "forProvider", "manifest", "metadata", "name") == dig(job, "metadata", "name") {
 		t.Error("a changed declaration keeps the same Job name; the hash-named Job would never run again")

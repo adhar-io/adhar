@@ -93,7 +93,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: app-ci-catchup-7f3b3400
+  name: app-ci-catchup-ac47f06a
   namespace: adhar-system
   labels:
     app.kubernetes.io/name: app-ci-catchup
@@ -316,7 +316,10 @@ data:
             params = {x.get("name"): x.get("value") for x in (r.get("spec") or {}).get("params") or []}
             repo, rev = labels.get("adhar.io/app") or params.get("repo-name"), params.get("revision")
             if repo and rev:
-                seen.add((labels.get("adhar.io/organisation") or OWNER, repo, rev, labels.get("adhar.io/preview") == "true"))
+                # Keyed by the Gitea OWNER (a project's own Gitea organisation, 2026-12-31),
+                # which is what candidates() pages; a run from before carries none.
+                owner = labels.get("adhar.io/repo-owner") or labels.get("adhar.io/organisation") or OWNER
+                seen.add((owner, repo, rev, labels.get("adhar.io/preview") == "true"))
         return seen
 
 
@@ -331,9 +334,12 @@ data:
         pushes, previews = set(), set()
         for t in json.loads(p.stdout).get("items", []):
             labels = (t.get("metadata") or {}).get("labels") or {}
-            org = labels.get("adhar.io/organisation")
-            if org and org != OWNER:
-                (previews if labels.get("adhar.io/app-ci-previews") == "true" else pushes).add(org)
+            # The Gitea owner the Trigger takes pushes from: the organisation's own, or
+            # (adhar.io/repo-owner) one of its projects' Gitea organisations — the
+            # platform organisation's projects included.
+            owner = labels.get("adhar.io/repo-owner") or labels.get("adhar.io/organisation")
+            if owner and owner != OWNER:
+                (previews if labels.get("adhar.io/app-ci-previews") == "true" else pushes).add(owner)
         return frozenset(pushes), frozenset(previews)
 
 
@@ -636,12 +642,12 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           volumes:
             - name: script
-              configMap: {name: app-ci-catchup-7f3b3400}
+              configMap: {name: app-ci-catchup-ac47f06a}
             - name: tmp
               emptyDir: {}
           containers:
             - name: catchup
-              image: docker.io/alpine/k8s:1.37.4
+              image: docker.io/alpine/k8s:1.38.0
               command: [python3, -I, /scripts/catchup.py]
               env:
                 - {name: HOME, value: /tmp}

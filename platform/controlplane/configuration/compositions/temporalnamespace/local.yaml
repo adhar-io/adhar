@@ -273,6 +273,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: provisioner
                 gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $provisioned | quote }}
             spec:
+              watch: true
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:
@@ -983,6 +984,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "interp-drained-%s" $b8 }}
                 gotemplating.fn.crossplane.io/ready: "True"
             spec:
+              watch: true
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:
@@ -1146,6 +1148,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: interp-drain
                 gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $drained | quote }}
             spec:
+              watch: true
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:

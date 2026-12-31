@@ -114,7 +114,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: kubectl
-          image: docker.io/alpine/k8s:1.37.4
+          image: docker.io/alpine/k8s:1.38.0
           command: ["/bin/bash", "-c"]
           args:
             - |

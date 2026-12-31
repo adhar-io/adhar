@@ -1,7 +1,12 @@
 version: "2"
 
 run:
-  timeout: 5m
+  # The analysis covers the whole module whatever `new-from-rev` later filters,
+  # and on a 4-core GitHub runner with a cold linter cache it takes 6-7 minutes
+  # (136 s on 12 cores). At 5m every run that missed the cache timed out, which
+  # read as a lint failure on commits that changed only the README (2026-12-31).
+  # Pinned by TestTheLintTimeoutFitsAColdRunner.
+  timeout: 20m
   allow-parallel-runners: true
 
 linters:

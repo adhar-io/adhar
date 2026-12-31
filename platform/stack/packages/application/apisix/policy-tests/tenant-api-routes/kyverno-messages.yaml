@@ -1,0 +1,24 @@
+# The refusal each `fail` row must carry (hack/policy-test.sh): which validation fired.
+adhar-tenant-api-routes:
+  takes-another-teams-path: Path(s) outside /shop-dev/ in orders (/orders/*)
+  prefix-without-slash: Path(s) outside /shop/ in all (/shop*)
+  catch-all: Path(s) outside /shop-dev/ in all (/*)
+  one-foreign-path-among-own: Path(s) outside /shop-dev/ in sneaky (/shop-dev/a/*, /payments/*)
+  traversal: Path(s) outside /shop-dev/ in up
+  double-slash: Path(s) outside /shop-dev/ in dbl
+  no-paths: Path(s) outside /shop-dev/ in hosts-only ()
+  stream-route: An ApisixRoute outside adhar-system may not declare stream (TCP/UDP) routes
+  filter-func: An ApisixRoute outside adhar-system may not declare stream (TCP/UDP) routes
+  serverless-plugin: Plugin(s) serverless-pre-function are not available to namespace shop-dev
+  disabled-but-present-traffic-split: Plugin(s) traffic-split are not available
+  redis-limit: Plugin(s) limit-count are not available
+  limit-from-secret: Plugin(s) limit-req are not available
+  externalname-backend: Backend Service(s) platform-etcd in namespace shop-dev are of type ExternalName
+  forward-auth-config: Plugin(s) forward-auth are not available
+  consumer-with-code: Plugin(s) serverless-post-function are not available
+  external-nodes: An ApisixUpstream outside adhar-system may not name externalNodes or use discovery
+  discovery: An ApisixUpstream outside adhar-system may not name externalNodes or use discovery
+  ingress-takes-another-path: Path(s) outside /shop-dev/ in api.adhar.localtest.me (/payments)
+  ingress-annotation-class: Path(s) outside /shop-dev/ in * (/)
+  ingress-default-backend: An Ingress of class apisix outside adhar-system may not name a defaultBackend
+  ingress-regex: An Ingress of class apisix outside adhar-system may not name a defaultBackend

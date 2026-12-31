@@ -21,7 +21,7 @@ CILIUM_NAMESPACE="adhar-system"
 # rendered the pre-1.30 AppArmor ANNOTATIONS under Helm 3 and the field under
 # Helm 4. Pinned to the version the platform provisions
 # (globals.DefaultKubernetesVersion); the result applies to Kubernetes >= 1.30.
-KUBE_VERSION="1.37.0"
+KUBE_VERSION="1.38.0"
 
 # The rendering also depends on the Helm MAJOR version, through how a null is
 # coalesced: the chart tests `debug.verbose`, `nodePort.addresses` and

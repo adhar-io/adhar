@@ -177,6 +177,7 @@ spec:
                 adhar.io/organisation: {{ $org | quote }}
                 adhar.io/team: {{ $name | quote }}
             spec:
+              watch: true
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:
@@ -390,6 +391,7 @@ spec:
                 adhar.io/organisation: {{ $org | quote }}
                 adhar.io/team: {{ $name | quote }}
             spec:
+              watch: true
               managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
               providerConfigRef:
                 name: kubernetes-provider

@@ -9,6 +9,7 @@ jobs:
   lint:
     name: Run on Ubuntu
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - name: Clone the code
         uses: actions/checkout@v5
@@ -31,7 +32,24 @@ jobs:
       # version always matches the module's go directive; the prebuilt binaries
       # from golangci-lint-action can lag behind new Go releases.
       - name: Run linter
-        run: make lint
+        run: |
+          set -o pipefail
+          make lint 2>&1 | tee /tmp/lint.log
+
+      # Job logs need a signed-in GitHub account; annotations and the run
+      # summary do not. So a failure says WHAT failed where anyone can read it:
+      # the findings (file:line), a timeout, or the contract validator's FAILs.
+      - name: Surface lint failure
+        if: failure()
+        run: |
+          grep -E '\.go:[0-9]+:[0-9]+|level=error|^Error|timeout|FAIL' /tmp/lint.log | tail -40 \
+            | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | while IFS= read -r line; do echo "::error::${line}"; done
+          {
+            echo '### make lint (tail)'
+            echo '```'
+            tail -80 /tmp/lint.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   policy-test:
     name: Kyverno policy fixtures

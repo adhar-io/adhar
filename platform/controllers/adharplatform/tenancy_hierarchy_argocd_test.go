@@ -247,12 +247,14 @@ func TestAppProjectAdmitsThisClustersPublicGitea(t *testing.T) {
 		}
 		return toStrings(dig(composedAppProject(t, docs, "shop"), "spec", "sourceRepos"))
 	}
+	// A new project admits its own Gitea organisation (shop) beside its organisation's (acme).
 	internal := "http://gitea-http.adhar-system.svc.cluster.local:3000/acme/*"
+	own := "http://gitea-http.adhar-system.svc.cluster.local:3000/shop/*"
 	for url, want := range map[string]string{
-		"https://argocd.adhar.localtest.me:8443": internal + "," + "https://gitea.adhar.localtest.me:8443/acme/*",
-		"https://argocd.example.com":             internal + "," + "https://gitea.example.com/acme/*",
-		"https://argocd.dev.example.com:443/":    internal + "," + "https://gitea.dev.example.com:443/acme/*",
-		"":                                       internal, // not published yet: no guess
+		"https://argocd.adhar.localtest.me:8443": internal + "," + own + ",https://gitea.adhar.localtest.me:8443/acme/*,https://gitea.adhar.localtest.me:8443/shop/*",
+		"https://argocd.example.com":             internal + "," + own + ",https://gitea.example.com/acme/*,https://gitea.example.com/shop/*",
+		"https://argocd.dev.example.com:443/":    internal + "," + own + ",https://gitea.dev.example.com:443/acme/*,https://gitea.dev.example.com:443/shop/*",
+		"":                                       internal + "," + own, // not published yet: no guess
 	} {
 		if got := strings.Join(sources(url), ","); got != want {
 			t.Errorf("argocd-cm url %q: sourceRepos %s; want %s", url, got, want)

@@ -144,7 +144,7 @@ jobs:
       - name: Build Volcano and rehearse
         run: make e2e-volcano-rehearsal
 
-  # A2.9: the batch suite and the canary (A2.1-A2.7, A2.10) on Kind v1.37
+  # A2.9: the batch suite and the canary (A2.1-A2.7, A2.10) on Kind v1.38
   # with Volcano. The harness stages a copy of platform/stack with Volcano
   # switched on; the shipped profile is never edited.
   batch-volcano:

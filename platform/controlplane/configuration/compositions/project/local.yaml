@@ -65,6 +65,30 @@ spec:
             {{- $mem := dig "memoryQuota" "32Gi" $p -}}
             {{- $pods := dig "podQuota" 100 $p -}}
             {{- $repo := dig "createRepository" true $p -}}
+            {{- /* The project's own Gitea organisation (2026-12-31): a new Project gets a
+                   Gitea organisation of its own NAME, which holds its repository and every
+                   application created in it; the tenancy organisation stays `$org` (images,
+                   credentials, sandbox and quota are still the organisation's). The owner is
+                   STICKY, read back from this XR's status: once a project has a repository,
+                   it stays where it is, so a project created before this keeps
+                   `<org>/<project>` (its status.repository names that) and moves nothing.
+                   A name Gitea reserves for its own routes, or one Gitea cannot hold (over
+                   40 characters), keeps the organisation's, as does a project named after
+                   its own organisation. The setup Job below refuses a Gitea name that a
+                   user account, or another organisation's project, already holds. */ -}}
+            {{- $giteaReserved := list "admin" "api" "assets" "attachments" "avatar" "avatars" "captcha" "commits" "debug" "error" "explore" "favicon.ico" "ghost" "issues" "login" "manifest.json" "metrics" "milestones" "new" "notifications" "org" "pulls" "raw" "repo" "repo-avatars" "robots.txt" "search" "serviceworker.js" "ssh_info" "swagger.v1.json" "user" "v2" "gitea-actions" -}}
+            {{- $giteaOwner := toString (dig "status" "giteaOrganisation" "" $xr) -}}
+            {{- if not $giteaOwner -}}
+            {{-   $prevRepo := toString (dig "status" "repository" "" $xr) -}}
+            {{-   if $prevRepo -}}
+            {{-     $giteaOwner = index (splitList "/" (regexReplaceAll "^[a-z]+://[^/]+/" $prevRepo "")) 0 -}}
+            {{-   else if or (has $name $giteaReserved) (gt (len $name) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name)) -}}
+            {{-     $giteaOwner = $org -}}
+            {{-   else -}}
+            {{-     $giteaOwner = $name -}}
+            {{-   end -}}
+            {{- end -}}
+            {{- $ownGitea := ne $giteaOwner $org -}}
             {{- /* Where app-ci publishes: a tenant's images go to its organisation's Harbor
                    project, the platform's to `library` (70- and 78-app-ci-tenants.yaml).
                    `library` on a tenant's project is read as unset: until 2026-12-18 it
@@ -804,6 +828,12 @@ spec:
                 kind: ConfigMap
                 matchName: adhar-temporal
                 namespace: adhar-system
+              # Whether Tekton Triggers runs here: the project's own Gitea organisation
+              # gets the app-ci webhook and a Trigger only then.
+              tektonTriggersCRD:
+                apiVersion: apiextensions.k8s.io/v1
+                kind: CustomResourceDefinition
+                matchName: triggers.triggers.tekton.dev
               # Whether Argo Workflows runs here (the executor identity above).
               argoWorkflowsCRD:
                 apiVersion: apiextensions.k8s.io/v1
@@ -954,7 +984,7 @@ spec:
                           # `repoURLPattern` key of 0.x is ignored silently, so every
                           # promotion push failed with "could not read Username"
                           # while a credential sat right beside it (2026-10-17).
-                          repoURL: {{ printf "^http://%s/%s/.*$" $giteaHost $org | quote }}
+                          repoURL: {{ printf "^http://%s/%s/.*$" $giteaHost (ternary (printf "(%s|%s)" $org $giteaOwner) $org $ownGitea) | quote }}
                           repoURLIsRegex: "true"
                           username: {{ `{{ .username }}` | quote }}
                           password: {{ `{{ .password }}` | quote }}
@@ -1210,6 +1240,9 @@ spec:
                     description: {{ printf "%s / %s / %s%s" $org $team $name (ternary (printf " — %s" $desc) "" (ne $desc "")) | quote }}
                     sourceRepos:
                       - {{ printf "http://%s/%s/*" $giteaHost $org | quote }}
+                      {{- if $ownGitea }}
+                      - {{ printf "http://%s/%s/*" $giteaHost $giteaOwner | quote }}
+                      {{- end }}
                       {{- /* The same repositories by their PUBLIC URL, which the console
                              hands the single-environment Application compositions (the
                              multi-environment one rewrites it to the in-cluster host).
@@ -1220,6 +1253,9 @@ spec:
                              host. Derived from argocd-cm's url above; none if unknown. */}}
                       {{- if $publicGitea }}
                       - {{ printf "%s/%s/*" $publicGitea $org | quote }}
+                      {{- if $ownGitea }}
+                      - {{ printf "%s/%s/*" $publicGitea $giteaOwner | quote }}
+                      {{- end }}
                       {{- end }}
                       {{- range $extraRepos }}
                       - {{ . | quote }}
@@ -1727,7 +1763,7 @@ spec:
                                   securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
                                   containers:
                                     - name: gate
-                                      image: alpine/k8s:1.37.4
+                                      image: alpine/k8s:1.38.0
                                       env:
                                         - {name: APP, value: {{ quote $app }}}
                                         - {name: GATE_NAMESPACE, value: {{ quote $ens }}}
@@ -1813,7 +1849,7 @@ spec:
                                     # gate fails closed and says so, rather than passing a build
                                     # whose smoke run never ran.
                                     - name: smoke
-                                      image: alpine/k8s:1.37.4
+                                      image: alpine/k8s:1.38.0
                                       command: ["sh", "-c"]
                                       args: [{{ quote (printf "echo 'the smoke run of %s cannot start: no adhar-system/adhar-controller-manager Deployment to take the adhar CLI image from'; exit 1" (get $s "name")) }}]
                                       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
@@ -1952,7 +1988,219 @@ spec:
             {{- $prevEnv = $en -}}
             {{- end }}
             {{- end }}
+            {{- if $ownGitea }}
+            {{- /* THE PROJECT'S OWN GITEA ORGANISATION (2026-12-31). One Job, as the
+                   organisation's setup does it, in adhar-system through an Object (the
+                   Gitea admin credential lives only there), hash-named by its declaration
+                   and Ready only once it succeeded:
+                     • the Gitea organisation `$giteaOwner`, refused when the name is held by
+                       a user account, or by an organisation that is not this project's (a
+                       deleted project of ANOTHER organisation left it behind: its code must
+                       not be handed over). Its description names the tenancy organisation,
+                       which is what that check reads;
+                     • team `$team` (write, every repository of the project), `members` (the
+                       organisation's people, no repositories) and `delivery` (the
+                       organisation's delivery bot; each Repository grants its own repository,
+                       as in the organisation's Gitea organisation), so Kargo promotes
+                       exactly as before. People reach the teams through Keycloak groups
+                       (keycloak gitea-team-map.yaml reads this project's status);
+                     • the app-ci webhook, so a push builds from the first commit;
+                     • the project's repository and its automation home, when it has one.
+                   An older project keeps `<org>/<project>` and the Job further down. */ -}}
+            {{- $bot := printf "delivery-%s" $org | trunc 40 | trimSuffix "-" -}}
+            {{- $giteaDesc := printf "Adhar project %s of organisation %s" $name $org -}}
+            {{- $teamPayload := dict "name" $team "description" (printf "Team %s: every repository of project %s" $team $name) "permission" "write" "units_map" (dict "repo.code" "write" "repo.issues" "write" "repo.pulls" "write" "repo.releases" "write" "repo.wiki" "write" "repo.projects" "write" "repo.actions" "write" "repo.packages" "write") "includes_all_repositories" true "can_create_org_repo" true -}}
+            {{- $ciHook := gt (len (default (list) (getExtraResources . "tektonTriggersCRD"))) 0 -}}
+            {{- $ciListener := "http://el-app-ci.adhar-system.svc.cluster.local:8080" -}}
+            {{- $giteaDecl := dict "owner" $giteaOwner "org" $org "name" $name "team" $team "description" $desc "repo" $repo "bot" $bot "ci" $ciHook "v" 1 -}}
+            {{- $giteaHash := trunc 8 (sha256sum (toJson $giteaDecl)) -}}
+            {{- $giteaRes := printf "gitea-org-job-%s" $giteaHash -}}
+            {{- $giteaJob := printf "%s-%s" (printf "project-gitea-%s" $name | trunc 53 | trimSuffix "-") $giteaHash -}}
+            {{- $giteaObs := dig "resources" $giteaRes "resource" "status" "atProvider" "manifest" "status" (dict) .observed -}}
+            {{- $giteaDone := gt (int (default 0 (get $giteaObs "succeeded"))) 0 }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ $giteaRes }}
+                gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $giteaDone | quote }}
+            spec:
+              watch: true
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: batch/v1
+                  kind: Job
+                  metadata:
+                    name: {{ quote $giteaJob }}
+                    namespace: adhar-system
+                    labels:
+                      {{- range $k, $v := $labels }}
+                      {{ $k }}: {{ $v | quote }}
+                      {{- end }}
+                  spec:
+                    # OnFailure restarts count against this (see repository/local.yaml).
+                    backoffLimit: 1000
+                    template:
+                      spec:
+                        restartPolicy: OnFailure
+                        enableServiceLinks: false
+                        containers:
+                          - name: gitea-organisation
+                            image: docker.io/alpine/k8s:1.38.0
+                            env:
+                              - name: GITEA_USER
+                                valueFrom: { secretKeyRef: { name: gitea-credential, key: username } }
+                              - name: GITEA_PASSWORD
+                                valueFrom: { secretKeyRef: { name: gitea-credential, key: password } }
+                              # Every value as environment, never spliced into the script.
+                              - { name: OWNER, value: {{ quote $giteaOwner }} }
+                              - { name: ORG, value: {{ quote $org }} }
+                              - { name: PROJECT, value: {{ quote $name }} }
+                              - { name: TEAM, value: {{ quote $team }} }
+                              - { name: BOT, value: {{ quote $bot }} }
+                              - { name: GITEA_DESCRIPTION, value: {{ quote $giteaDesc }} }
+                              - { name: REPO_ON, value: {{ ternary "true" "false" $repo | quote }} }
+                              - { name: CI_ON, value: {{ ternary "true" "false" $ciHook | quote }} }
+                              - { name: CI_LISTENER, value: {{ quote $ciListener }} }
+                              - name: ORG_PAYLOAD
+                                value: {{ dict "username" $giteaOwner "full_name" $name "description" $giteaDesc "visibility" "private" | toJson | quote }}
+                              - name: TEAM_PAYLOAD
+                                value: {{ $teamPayload | toJson | quote }}
+                              - name: HOOK_PAYLOAD
+                                value: {{ dict "type" "gitea" "active" true "events" (list "push" "pull_request") "config" (dict "url" $ciListener "content_type" "json") | toJson | quote }}
+                              - name: REPO_PAYLOAD
+                                value: {{ dict "name" $name "auto_init" true "default_branch" "main" "private" false "description" (printf "Adhar project %s (%s/%s)%s" $name $org $team (ternary (printf " — %s" $desc) "" (ne $desc ""))) | toJson | quote }}
+                              - name: SEED_PAYLOAD
+                                value: {{ dict "branch" "main" "message" "Add the project's automation home (automation/README.md) [skip ci]" "content" (b64enc (printf "# Automation for project %s\n\nEverything under `automation/` that ends in `.yaml` is applied to the\nproject's home namespace `%s` by the Argo CD Application `%s-automation`.\nMerging to `main` IS deploying: there is no promotion for project automation.\n\n- `automation/workflows/` — Argo Workflows `WorkflowTemplate`, `CronWorkflow`\n  and `WorkflowEventBinding` objects. Publish them from the console's workflow\n  designer or with `adhar workflow template publish -f FILE --home project:%s`.\n- `automation/gamedays/` — `GameDay` plans (docs/GAMEDAYS.md).\n\nWorkflows here run as the ServiceAccount `adhar-workflow` in `%s`. Templates that\nbelong to one application and move through its environments live in that\napplication's repository under `deploy/base/workflows/` instead (docs/WORKFLOWS.md).\n\nThis file is not applied (only `*.yaml` is).\n" $name $name $name $name $name)) | toJson | quote }}
+                            command: ["/bin/sh", "-c"]
+                            args:
+                              - |
+                                set -eu
+                                API="http://{{ $giteaHost }}/api/v1"
+                                status() { curl -s -o /tmp/out -w "%{http_code}" "$@"; }
+                                gadmin() { status -u "$GITEA_USER:$GITEA_PASSWORD" -H Content-Type:application/json "$@"; }
+                                fail() { cat /tmp/out 2>/dev/null || true; echo; echo "$*"; exit 1; }
+
+                                # ── the organisation: created, or adopted only when it is this project's ──
+                                code=$(gadmin "$API/orgs/$OWNER")
+                                if [ "$code" = 404 ]; then
+                                  code=$(gadmin -X POST "$API/orgs" -d "$ORG_PAYLOAD")
+                                  case "$code" in
+                                    201) echo "gitea org $OWNER created for project $PROJECT" ;;
+                                    409|422)
+                                      # Users and organisations share one name space in Gitea.
+                                      [ "$(gadmin "$API/orgs/$OWNER")" = 200 ] || fail "the name $OWNER is held in Gitea by a user account; a platform admin must rename that account before project $PROJECT gets its Gitea organisation" ;;
+                                    *) fail "gitea org create -> $code" ;;
+                                  esac
+                                elif [ "$code" != 200 ]; then fail "gitea org lookup -> $code"
+                                fi
+                                gadmin "$API/orgs/$OWNER" >/dev/null
+                                if [ "$(jq -r '.description // ""' /tmp/out)" != "$GITEA_DESCRIPTION" ]; then
+                                  echo "Gitea organisation $OWNER exists and is not project $PROJECT of organisation $ORG (its description: $(jq -r '.description // ""' /tmp/out))."
+                                  echo "refusing to hand its repositories to this project. A platform admin must remove or rename it before the name can be used."
+                                  exit 1
+                                fi
+
+                                # ── teams ──
+                                team_id() { gadmin "$API/orgs/$OWNER/teams/search?q=$1&limit=50" >/dev/null; jq -r --arg t "$1" '.data[]? | select((.name|ascii_downcase)==($t|ascii_downcase)) | .id' /tmp/out | head -n1; }
+                                if [ -z "$(team_id "$TEAM")" ]; then
+                                  code=$(gadmin -X POST "$API/orgs/$OWNER/teams" -d "$TEAM_PAYLOAD")
+                                  case "$code" in 201|409|422) echo "gitea team $OWNER/$TEAM ready" ;; *) fail "gitea team create -> $code" ;; esac
+                                fi
+                                if [ -z "$(team_id members)" ]; then
+                                  code=$(gadmin -X POST "$API/orgs/$OWNER/teams" -d '{"name":"members","description":"Every member of the organisation; holds no repositories","permission":"read","units_map":{"repo.code":"read","repo.issues":"read","repo.pulls":"read"},"includes_all_repositories":false,"can_create_org_repo":false}')
+                                  case "$code" in 201|409|422) echo "gitea team $OWNER/members ready" ;; *) fail "gitea members team create -> $code" ;; esac
+                                fi
+                                DELIVERY=$(team_id delivery)
+                                if [ -z "$DELIVERY" ]; then
+                                  code=$(gadmin -X POST "$API/orgs/$OWNER/teams" -d '{"name":"delivery","description":"Delivery automation (Kargo); each Repository adds its own repository","permission":"write","units_map":{"repo.code":"write"},"includes_all_repositories":false,"can_create_org_repo":false}')
+                                  case "$code" in 201) DELIVERY=$(jq -r '.id' /tmp/out) ;; *) fail "gitea delivery team create -> $code" ;; esac
+                                fi
+                                # The organisation's setup Job creates the bot; until it has, wait.
+                                [ "$(gadmin "$API/users/$BOT")" = 200 ] || fail "delivery bot $BOT does not exist yet (organisation $ORG's setup creates it); retrying"
+                                code=$(gadmin -X PUT "$API/teams/$DELIVERY/members/$BOT")
+                                case "$code" in 204|200) echo "$BOT is in $OWNER/delivery" ;; *) fail "gitea team member -> $code" ;; esac
+
+                                # ── the webhook that starts app-ci on a push ──
+                                if [ "$CI_ON" = true ]; then
+                                  code=$(gadmin "$API/orgs/$OWNER/hooks?limit=50")
+                                  [ "$code" = 200 ] || fail "gitea hooks lookup -> $code"
+                                  if grep -q "$CI_LISTENER" /tmp/out; then echo "app-ci webhook on $OWNER exists"
+                                  else
+                                    code=$(gadmin -X POST "$API/orgs/$OWNER/hooks" -d "$HOOK_PAYLOAD")
+                                    case "$code" in 201) echo "app-ci webhook on $OWNER created" ;; *) fail "gitea hook create -> $code" ;; esac
+                                  fi
+                                fi
+
+                                # ── the project's repository and its automation home ──
+                                [ "$REPO_ON" = true ] || { echo "project $PROJECT has no repository of its own"; exit 0; }
+                                code=$(gadmin -X POST "$API/orgs/$OWNER/repos" -d "$REPO_PAYLOAD")
+                                case "$code" in 201|409) echo "repository $OWNER/$PROJECT ready" ;; *) fail "unexpected repo status $code" ;; esac
+                                code=$(gadmin "$API/repos/$OWNER/$PROJECT/contents/automation?ref=main")
+                                case "$code" in
+                                  200) echo "automation/ already present"; exit 0 ;;
+                                  404) : ;;
+                                  *) fail "cannot read automation/ ($code)" ;;
+                                esac
+                                code=$(gadmin -X POST "$API/repos/$OWNER/$PROJECT/contents/automation/README.md" -d "$SEED_PAYLOAD")
+                                case "$code" in 201|422) echo "automation home of $OWNER/$PROJECT ready" ;; *) fail "unexpected seed status $code" ;; esac
+                            resources:
+                              requests: { cpu: 10m, memory: 32Mi }
+                              limits: { memory: 128Mi }
+            {{- if $ciHook }}
+            {{- $ciTrigger := printf "app-push-project-%s" $name -}}
+            {{- if gt (len $ciTrigger) 63 }}{{ $ciTrigger = printf "%s-%s" (trunc 54 $ciTrigger | trimSuffix "-") (trunc 8 (sha256sum $name)) }}{{ end }}
+            ---
+            # The project organisation's pushes build: el-app-ci selects this Trigger by
+            # its label, as it does each Organisation's. The Gitea owner is this
+            # project's organisation; what is built, signed and pushed is the TENANCY
+            # organisation's (its Harbor project, robot, sandbox), written here from
+            # this object so no payload can name another. The platform organisation's
+            # projects build with the platform's template, like `adhar` itself.
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: app-ci-trigger
+            spec:
+              providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
+              forProvider:
+                manifest:
+                  apiVersion: triggers.tekton.dev/v1beta1
+                  kind: Trigger
+                  metadata:
+                    name: {{ quote $ciTrigger }}
+                    namespace: adhar-system
+                    labels:
+                      adhar.io/app-ci: tenant
+                      adhar.io/organisation: {{ quote $org }}
+                      adhar.io/repo-owner: {{ quote $giteaOwner }}
+                      adhar.io/project: {{ quote $name }}
+                  spec:
+                    interceptors:
+                      - ref: { name: cel, kind: ClusterInterceptor }
+                        params:
+                          - name: filter
+                            value: >-
+                              body.ref == 'refs/heads/main' &&
+                              body.after.matches('^([0-9a-f]{40}|[0-9a-f]{64})$') &&
+                              body.repository.name.matches('^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$') &&
+                              !body.repository.name.contains('..') &&
+                              body.repository.owner.login == '{{ $giteaOwner }}' &&
+                              (!has(body.head_commit) || !body.head_commit.message.contains('[skip ci]'))
+                    bindings:
+                      - { ref: app-ci-push, kind: TriggerBinding }
+                      {{- if ne $org "adhar" }}
+                      - { name: organisation, value: {{ quote $org }} }
+                      {{- end }}
+                      - { name: repo-owner, value: {{ quote $giteaOwner }} }
+                    template: { ref: {{ ternary "run-app-ci" "run-app-ci-tenant" (eq $org "adhar") }} }
+            {{- end }}
+            {{- end }}
             {{- if $repo }}
+            {{- if not $ownGitea }}
             {{- /* The project's Gitea repository, in the organisation (idempotent).
                    A namespaced XR puts every resource it composes DIRECTLY in its own
                    namespace, whatever metadata.namespace says, so a tenant Project
@@ -1976,6 +2224,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: {{ $repoRes }}
                 gotemplating.fn.crossplane.io/ready: {{ ternary "True" "False" $repoDone | quote }}
             spec:
+              watch: true
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:
@@ -2047,6 +2296,7 @@ spec:
                             resources:
                               requests: { cpu: 10m, memory: 32Mi }
                               limits: { memory: 64Mi }
+            {{- end }}
             {{- if $argoInstalled }}
             ---
             # The project's automation home (docs/design/0026 §4.5, W3): what the
@@ -2084,7 +2334,7 @@ spec:
                   spec:
                     project: {{ $name | quote }}
                     source:
-                      repoURL: {{ printf "http://%s/%s/%s.git" $giteaHost $org $name | quote }}
+                      repoURL: {{ printf "http://%s/%s/%s.git" $giteaHost $giteaOwner $name | quote }}
                       targetRevision: main
                       path: automation
                       directory:
@@ -2336,8 +2586,12 @@ spec:
               organisation: {{ $org }}
               team: {{ $team }}
               imageRegistry: {{ $registry }}
+              # Where the project's repositories live in Gitea (read back above, so it
+              # never moves): the console and `adhar application deploy` scaffold
+              # into it.
+              giteaOrganisation: {{ $giteaOwner | quote }}
               {{- if $repo }}
-              repository: "http://{{ $giteaHost }}/{{ $org }}/{{ $name }}.git"
+              repository: "http://{{ $giteaHost }}/{{ $giteaOwner }}/{{ $name }}.git"
               {{- end }}
               environments:
                 {{- range $resolved }}

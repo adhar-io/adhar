@@ -1,0 +1,15 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: values
+namespaceSelector:
+- name: shop-dev
+  labels:
+    adhar.io/plane: workload
+    adhar.io/environment: dev
+- name: shop
+  labels:
+    adhar.io/plane: workload
+- name: adhar-system
+  labels:
+    adhar.io/plane: control

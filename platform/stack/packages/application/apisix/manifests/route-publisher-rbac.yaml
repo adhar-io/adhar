@@ -1,0 +1,44 @@
+# Who may publish an API on the gateway.
+#
+# The APISIX Ingress Controller is the single writer of the gateway's
+# configuration (since controller 2.0 a full sync overwrites anything written to
+# the Admin API directly), so publishing an API means writing an ApisixRoute —
+# in Git, through the console, or at startup by a service using adhar-kit-apisix
+# (kubernetes mode, the kit's default). This role is what that takes, in ONE
+# namespace:
+#
+#   * people: aggregated into the built-in `admin` and `edit` roles, so a team
+#     member who can edit their namespace can publish its APIs;
+#   * a service that registers itself: bind this ClusterRole to its
+#     ServiceAccount with a RoleBinding in its own namespace (adhar-kit-apisix's
+#     README has the manifest). Never a ClusterRoleBinding.
+#
+# No Admin API key leaves adhar-system for any of this.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-apisix-route-publisher
+  labels:
+    app.kubernetes.io/part-of: apisix
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+rules:
+  - apiGroups: ["apisix.apache.org"]
+    resources: ["apisixroutes", "apisixupstreams", "apisixpluginconfigs", "apisixconsumers"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apisix.apache.org"]
+    resources: ["apisixroutes/status", "apisixupstreams/status", "apisixpluginconfigs/status", "apisixconsumers/status"]
+    verbs: ["get"]
+---
+# Read-only, for viewers.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-apisix-route-viewer
+  labels:
+    app.kubernetes.io/part-of: apisix
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+  - apiGroups: ["apisix.apache.org"]
+    resources: ["apisixroutes", "apisixupstreams", "apisixpluginconfigs", "apisixconsumers"]
+    verbs: ["get", "list", "watch"]

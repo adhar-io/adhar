@@ -889,7 +889,7 @@ func TestAffinityRelocatorIsDeployedWithTheLeastItNeeds(t *testing.T) {
 		t.Fatal("exactly one loop may run: two would race to move the same assistant")
 	}
 	c := sgDig(pod, "containers", 0).(map[string]any)
-	if img := c["image"]; img != "docker.io/alpine/k8s:1.37.4" {
+	if img := c["image"]; img != "docker.io/alpine/k8s:1.38.0" {
 		t.Errorf("image %v: use the tekton-pipelinerun-pruner's image, which already runs here", img)
 	}
 	if cmd := fmt.Sprint(c["command"]); cmd != "[python3 -I /scripts/relocate.py]" {

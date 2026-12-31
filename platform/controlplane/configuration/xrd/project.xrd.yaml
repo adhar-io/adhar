@@ -172,6 +172,11 @@ spec:
                 type: string
               repository:
                 type: string
+              giteaOrganisation:
+                type: string
+                description: The Gitea organisation that holds the project's repository and its applications'
+                  repositories. A project created from 2026-12-31 has one of its own name; an older one keeps
+                  its organisation's. Set once and never moved.
               appProject:
                 type: string
               phase:

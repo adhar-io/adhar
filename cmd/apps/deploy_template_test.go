@@ -104,6 +104,17 @@ func applyRecorder(t *testing.T, refuse func(obj map[string]any) error) (*dynami
 	}}, &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "platform.adhar.io/v1alpha1", "kind": "Project",
 		"metadata": map[string]interface{}{"name": "ownerless", "namespace": "adhar-system"},
+	}}, &unstructured.Unstructured{Object: map[string]interface{}{
+		// Projects with a Gitea organisation of their own (since 2026-12-31).
+		"apiVersion": "platform.adhar.io/v1alpha1", "kind": "Project",
+		"metadata": map[string]interface{}{"name": "acme-shop", "namespace": "adhar-system"},
+		"spec":     map[string]interface{}{"parameters": map[string]interface{}{"organisation": "acme"}},
+		"status":   map[string]interface{}{"giteaOrganisation": "acme-shop"},
+	}}, &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "platform.adhar.io/v1alpha1", "kind": "Project",
+		"metadata": map[string]interface{}{"name": "tools", "namespace": "adhar-system"},
+		"spec":     map[string]interface{}{"parameters": map[string]interface{}{"organisation": "adhar"}},
+		"status":   map[string]interface{}{"giteaOrganisation": "tools"},
 	}})
 	var applies []k8stesting.PatchActionImpl
 	dc.PrependReactor("patch", "applications", func(a k8stesting.Action) (bool, runtime.Object, error) {
@@ -280,9 +291,14 @@ func TestATemplateDeployGoesToTheOrganisationOfItsProject(t *testing.T) {
 			skeleton[k] = v
 		}
 	}
+	// org is the Gitea organisation the repository goes to: the project's own
+	// when it has one (status.giteaOrganisation), else its organisation's. The
+	// image is always the organisation's Harbor project.
 	for _, tc := range []struct{ project, org, images string }{
 		{"storefront", "acme", "acme"},
 		{"payments", "adhar", "library"},
+		{"acme-shop", "acme-shop", "acme"},
+		{"tools", "tools", "library"},
 	} {
 		withDeployFlags(t, tc.project, nil, "")
 		gc, f := newTemplateGitea(t, "go-web-service", serviceTemplateYAML, skeleton)

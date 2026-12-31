@@ -37,7 +37,7 @@
 # Gitea pod to manage this auth source (`gitea admin auth update-oauth` is the
 # only interface Gitea offers; it has no auth-source API). A separate identity
 # would have been a SECOND holder of pods/exec in adhar-system; this Role adds
-# only `list` on the two kinds it reads. `update-oauth --group-team-map` changes
+# only `list` on the three kinds it reads. `update-oauth --group-team-map` changes
 # that one field and keeps the client id, secret and discovery URL (verified on
 # Gitea 1.27.3). The account stage below (2026-12-03) uses the Gitea admin
 # credential, injected as env from Secret gitea-credential and passed to curl on
@@ -54,7 +54,7 @@ metadata:
   namespace: adhar-system
 rules:
   - apiGroups: ["platform.adhar.io"]
-    resources: ["organisations", "teams"]
+    resources: ["organisations", "teams", "projects"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -86,9 +86,19 @@ data:
     PLATFORM_MAP='{"platform-admin":{"adhar":["Owners"]},"platform-developer":{"adhar":["developers"]},"platform-viewer":{"adhar":["viewers"]}}'
 
     # >>> team-map (exercised by gitea_team_map_test.go; keep it self-contained)
-    # team_map <organisations.json> <teams.json>: the full group -> team map.
+    # team_map <organisations.json> <teams.json> [projects.json]: the full group -> team map.
+    #
+    # A project created since 2026-12-31 has a Gitea organisation of its own,
+    # named after it (Project status.giteaOrganisation), holding its repository
+    # and its applications'. Its people are the organisation's: platform admins
+    # and the organisation's admins own it, the organisation's members (for the
+    # platform organisation, its developers and viewers) are `members`, and the
+    # project's team is its team. A project whose Gitea organisation is still the
+    # organisation's own adds nothing. Two refusals keep one tenant out of
+    # another's: an owner that is an organisation's Gitea organisation, and an
+    # owner two organisations' projects claim, map nobody.
     team_map() {
-      jq -cn --argjson base "${PLATFORM_MAP}" --slurpfile o "$1" --slurpfile t "$2" '
+      jq -cn --argjson base "${PLATFORM_MAP}" --slurpfile o "$1" --slurpfile t "$2" --slurpfile p "${3:-/dev/null}" '
         # Organisations that have a Gitea organisation, except the platform one.
         # (`!= false`, not `// true`: jq `//` treats an explicit false as absent.)
         ([$o[0].items[]?
@@ -107,13 +117,39 @@ data:
                   | select(.team | test("^[a-z]([-a-z0-9]*[a-z0-9])?$"))
                   | select((.team | ascii_downcase) as $n | ["owners", "delivery", "members"] | index($n) | not)
                   | select(.org as $x | $giteaOrgs | index($x))) as $tm (.;
-            .["ws-team-\($tm.org).\($tm.team)"] = {($tm.org): [$tm.team]})'
+            .["ws-team-\($tm.org).\($tm.team)"] = {($tm.org): [$tm.team]})
+        | ([$p[0].items[]?
+            | {org: (.spec.parameters.organisation // "adhar"),
+               team: (.spec.parameters.team // ""),
+               owner: (.status.giteaOrganisation // "")}
+            | select(.owner != "" and .owner != .org)
+            | select(.owner | test("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"))
+            | select(.owner as $x | $giteaOrgs | index($x) | not)
+            | select(.org as $x | $giteaOrgs | index($x))]) as $projects
+        | ($projects | group_by(.owner) | map(select(map(.org) | unique | length == 1)) | map(.[])) as $owned
+        | reduce $owned[] as $pr (.;
+            .["platform-admin"][$pr.owner] = ["Owners"]
+            | if $pr.org == "adhar" then
+                .["platform-developer"][$pr.owner] = ["members"]
+                | .["platform-viewer"][$pr.owner] = ["members"]
+              else
+                .["org-\($pr.org)-admin"][$pr.owner] = ["Owners"]
+                | .["org-\($pr.org)"][$pr.owner] = ["members"]
+              end
+            | if ($pr.team | test("^[a-z]([-a-z0-9]*[a-z0-9])?$"))
+                 and ((($pr.team | ascii_downcase) as $n | ["owners", "delivery", "members"] | index($n)) | not)
+              then .["ws-team-\($pr.org).\($pr.team)"][$pr.owner] =
+                     (((.["ws-team-\($pr.org).\($pr.team)"][$pr.owner]) // []) + [$pr.team] | unique)
+              else . end)'
     }
     # <<< team-map
 
     kubectl -n adhar-system get organisations.platform.adhar.io -o json > /tmp/orgs.json
     kubectl -n adhar-system get teams.platform.adhar.io -o json > /tmp/teams.json
-    MAP=$(team_map /tmp/orgs.json /tmp/teams.json)
+    # Projects are declared in adhar-system (the console's tenancy namespace and
+    # the stack's Project/adhar), like Organisations and Teams.
+    kubectl -n adhar-system get projects.platform.adhar.io -o json > /tmp/projects.json
+    MAP=$(team_map /tmp/orgs.json /tmp/teams.json /tmp/projects.json)
 
     POD=$(kubectl -n adhar-system get pods -l app=gitea --field-selector=status.phase=Running \
       -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
@@ -332,7 +368,7 @@ spec:
               configMap: { name: keycloak-directory, optional: true }
           containers:
             - name: sync
-              image: docker.io/alpine/k8s:1.37.4
+              image: docker.io/alpine/k8s:1.38.0
               command: ["/bin/bash", "/var/script/sync.sh"]
               env:
                 - { name: HOME, value: /tmp }

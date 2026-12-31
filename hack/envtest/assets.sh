@@ -3,14 +3,12 @@
 #
 #   hack/envtest/assets.sh <setup-envtest> <bin-dir> <wanted minor, e.g. 1.38>
 #
-# The wanted minor is the one k8s.io/api targets (Makefile ENVTEST_K8S_VERSION).
-# envtest assets (kube-apiserver + etcd) are published days to weeks AFTER a
-# Kubernetes release, so the day the client libraries move to a new minor
-# `setup-envtest use <minor>` has nothing to fetch and `make test` would fail
-# for a reason that has nothing to do with the code. This uses the wanted minor
-# when setup-envtest can provide it, otherwise the newest of the three minors
-# below it that it can, and says on stderr which one it used — so the suite
-# stays green now and moves to the new minor by itself once it is published.
+# The wanted minor is the one k8s.io/api targets (Makefile ENVTEST_K8S_VERSION),
+# and the suite runs on exactly that minor: the platform runs one Kubernetes
+# minor everywhere. Until 2026-12-31 this fell back to the newest of the three
+# minors below it while the wanted one was unpublished, so `make test` ran on
+# v1.37 assets for two weeks after the platform moved to v1.38. A missing
+# minor now fails with the reason instead.
 set -euo pipefail
 
 envtest=${1:?setup-envtest binary}
@@ -24,17 +22,10 @@ case "$major$minor" in
   *[!0-9]* | "") echo "envtest: '$want' is not a Kubernetes MAJOR.MINOR" >&2; exit 2 ;;
 esac
 
-for m in $(seq "$minor" -1 $((minor > 3 ? minor - 3 : 0))); do
-  v="$major.$m"
-  if path=$("$envtest" use "$v" --bin-dir "$bindir" -p path 2>/dev/null) && [ -n "$path" ]; then
-    if [ "$v" = "$want" ]; then
-      echo "envtest: Kubernetes $v assets" >&2
-    else
-      echo "envtest: no Kubernetes $want assets published yet; using $v (the newest available)" >&2
-    fi
-    echo "$path"
-    exit 0
-  fi
-done
-echo "envtest: setup-envtest has no assets for Kubernetes $want or the three minors below it" >&2
+if path=$("$envtest" use "$want" --bin-dir "$bindir" -p path 2>/dev/null) && [ -n "$path" ]; then
+  echo "envtest: Kubernetes $want assets" >&2
+  echo "$path"
+  exit 0
+fi
+echo "envtest: setup-envtest has no assets for Kubernetes $want (k8s.io/api's minor); they are published some days after a Kubernetes release" >&2
 exit 1

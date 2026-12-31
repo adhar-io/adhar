@@ -140,7 +140,7 @@ operator:
 
 ### Prerequisites
 
-- Kubernetes cluster v1.30+ (the embedded manifest is rendered with `--kube-version 1.37.0` and sets `securityContext.appArmorProfile`, a field older API servers reject)
+- Kubernetes cluster v1.30+ (the embedded manifest is rendered with `--kube-version 1.38.0` and sets `securityContext.appArmorProfile`, a field older API servers reject)
 - Helm 4 for the generators (`make helm`, then `export PATH=$PWD/bin:$PATH`); they refuse Helm 3, which renders empty settings from the same `values.yaml`
 - `kubectl` configured to access your cluster
 - **Note**: Cilium should be installed before other CNI plugins

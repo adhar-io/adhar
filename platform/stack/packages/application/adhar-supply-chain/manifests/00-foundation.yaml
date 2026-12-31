@@ -131,7 +131,7 @@ spec:
           volumeMounts: [{name: shared, mountPath: /shared}]
       containers:
         - name: create-secret
-          image: alpine/k8s:1.37.4
+          image: alpine/k8s:1.38.0
           command: [bash, -c]
           args:
             - |

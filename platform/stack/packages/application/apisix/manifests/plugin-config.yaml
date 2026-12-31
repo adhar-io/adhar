@@ -1,0 +1,66 @@
+# Reusable plugin sets for routes on the `apisix` IngressClass.
+#
+#   keycloak-jwt   the platform's default API authentication: a Keycloak-issued
+#                  bearer token (realm `adhar`) is required and validated
+#                  against Keycloak's signing keys; the caller's identity reaches
+#                  the upstream as X-Userinfo / X-Access-Token, and the service
+#                  re-validates the token itself (adhar-kit-security's resource
+#                  server). Every value comes from APISIX's environment
+#                  ($env://APISIX_OIDC_*, values.yaml extraEnvVars), so nothing
+#                  secret is written to etcd and the discovery URL follows the
+#                  platform's domain.
+#   api-defaults   what every published API gets: CORS for the console (API Specs'
+#                  try-it) and the gateway's own origin.
+#
+# A route uses one with `plugin_config_name: keycloak-jwt` and
+# `plugin_config_namespace: adhar-system` (README.md has a
+# complete ApisixRoute). Wave 3: the CRD arrives at -5 and the controller at 2.
+apiVersion: apisix.apache.org/v2
+kind: ApisixPluginConfig
+metadata:
+  name: keycloak-jwt
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  ingressClassName: apisix
+  plugins:
+    - name: openid-connect
+      enable: true
+      config:
+        client_id: "$env://APISIX_OIDC_CLIENT_ID"
+        client_secret: "$env://APISIX_OIDC_CLIENT_SECRET"
+        discovery: "$env://APISIX_OIDC_DISCOVERY"
+        bearer_only: true
+        use_jwks: true
+        realm: adhar
+        set_access_token_header: true
+        access_token_in_authorization_header: true
+        set_userinfo_header: true
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixPluginConfig
+metadata:
+  name: api-defaults
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  ingressClassName: apisix
+  plugins:
+    - name: cors
+      enable: true
+      config:
+        # Literal hosts, rewritten to the platform's domain when the stack is
+        # staged (a regex would escape the dots and escape the rewrite too).
+        allow_origins: "https://console.adhar.localtest.me:8443,https://api.adhar.localtest.me:8443"
+        allow_methods: "GET,POST,PUT,PATCH,DELETE,OPTIONS"
+        allow_headers: "Authorization,Content-Type,X-Request-Id"
+        allow_credential: false
+        max_age: 3600

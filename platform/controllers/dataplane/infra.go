@@ -361,6 +361,15 @@ const (
 	vclusterChartRepo    = "https://charts.loft.sh"
 	vclusterChartName    = "vcluster"
 	vclusterChartVersion = "0.38.1"
+
+	// vclusterKubernetesImageTag is the Kubernetes INSIDE a vcluster plane
+	// (ghcr.io/loft-sh/kubernetes). Chart 0.38.1 defaults to v1.36.8; the
+	// platform runs v1.38 and loft publishes no v1.38 image yet (2026-12-31),
+	// so this is the newest there is. Move it to v1.38.x as soon as it is
+	// published. Keep in step with platform/stack/packages/core/vcluster
+	// values.yaml and compositions/cluster/vcluster.yaml
+	// (TestVclusterKubernetesIsPinnedEverywhere).
+	vclusterKubernetesImageTag = "v1.37.4"
 )
 
 // vclusterNamespace is the host namespace a mode=vcluster plane runs in.
@@ -391,6 +400,11 @@ func (r *DataPlaneReconciler) vclusterFor(dp *v1alpha1.DataPlane) *unstructured.
 			"metricsServer": map[string]interface{}{"enabled": true, "nodes": true, "pods": true},
 		},
 		"controlPlane": map[string]interface{}{
+			"distro": map[string]interface{}{
+				"k8s": map[string]interface{}{
+					"image": map[string]interface{}{"tag": vclusterKubernetesImageTag},
+				},
+			},
 			"ingress": map[string]interface{}{"enabled": false},
 			"proxy": map[string]interface{}{
 				"extraSANs": []interface{}{

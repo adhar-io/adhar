@@ -100,6 +100,7 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: promotion-job
             spec:
+              watch: true
               providerConfigRef: { name: kubernetes-provider, kind: ClusterProviderConfig }
               forProvider:
                 manifest:
@@ -124,7 +125,7 @@ spec:
                         restartPolicy: OnFailure
                         containers:
                           - name: promote
-                            image: docker.io/alpine/k8s:1.37.4
+                            image: docker.io/alpine/k8s:1.38.0
                             env:
                               - { name: NS, value: {{ $project | quote }} }
                               - { name: RELEASE, value: {{ $xr.metadata.name | quote }} }

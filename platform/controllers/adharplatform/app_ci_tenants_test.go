@@ -106,9 +106,29 @@ func TestTheListenerBuildsEveryOrganisationThePlatformComposed(t *testing.T) {
 	if literal != "acme" {
 		t.Errorf("binding organisation = %q; it must be the literal name, never a field of the payload", literal)
 	}
+	// The Gitea owner is bound as a literal too: an organisation's own repositories
+	// live under its name, a project's under the project's Gitea organisation.
+	owner := ""
+	for _, raw := range sgList(sgDig(tr, "spec", "bindings")) {
+		if b := raw.(map[string]any); b["name"] == "repo-owner" {
+			owner = fmt.Sprint(b["value"])
+		}
+	}
+	if owner != "acme" {
+		t.Errorf("binding repo-owner = %q; the run would clone from another owner's repositories", owner)
+	}
 	tt := findDoc(t, docsOf(t, tenantsManifest), "TriggerTemplate", fmt.Sprint(sgDig(tr, "spec", "template", "ref")))
-	if len(sgList(sgDig(tt, "spec", "params"))) != 3 {
-		t.Errorf("TriggerTemplate params %v; the Trigger binds repo-name, revision and organisation", sgDig(tt, "spec", "params"))
+	params := map[string]bool{}
+	for _, raw := range sgList(sgDig(tt, "spec", "params")) {
+		params[fmt.Sprint(raw.(map[string]any)["name"])] = true
+	}
+	for _, want := range []string{"repo-name", "revision", "organisation", "repo-owner"} {
+		if !params[want] {
+			t.Errorf("TriggerTemplate params %v lack %s, which the Trigger binds", sgDig(tt, "spec", "params"), want)
+		}
+	}
+	if len(params) != 4 {
+		t.Errorf("TriggerTemplate params %v; the Trigger binds repo-name, revision, organisation and repo-owner", sgDig(tt, "spec", "params"))
 	}
 
 	// No Tekton Triggers, or the platform's own organisation: no Trigger.

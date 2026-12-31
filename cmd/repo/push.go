@@ -177,9 +177,9 @@ Examples:
 		case !res.Changed:
 			fmt.Println(helpers.CreateSuccess(fmt.Sprintf("%s is already up to date", plan.Destination)))
 		case pushDryRun:
-			fmt.Printf("would commit %d change(s) to %s (%s):\n", len(res.Changes), plan.Destination, plan.Branch)
+			helpers.Printf("would commit %d change(s) to %s (%s):\n", len(res.Changes), plan.Destination, plan.Branch)
 			for _, l := range res.Changes {
-				fmt.Println("  " + l)
+				helpers.Println("  " + l)
 			}
 		default:
 			fmt.Println(helpers.CreateSuccess(fmt.Sprintf("Pushed %s to %s (%s): %d change(s)", res.Commit, plan.Destination, plan.Branch, len(res.Changes))))

@@ -1,0 +1,220 @@
+# What a team may publish on the shared API gateway (2027-01-01).
+#
+# api.<host> is ONE APISIX for every team, and any member who can edit a
+# namespace can write the objects that program it (adhar-apisix-route-publisher
+# is aggregated into `admin` and `edit`). Nothing in APISIX scopes those objects
+# to their namespace, so without this policy a team could:
+#
+#   * claim another team's API: an ApisixRoute matching `/orders/*` takes the
+#     path from whoever published it first, and a higher `priority` takes it
+#     from them outright;
+#   * run code INSIDE the gateway, which is a pod in adhar-system: `filter_func`
+#     and the serverless-*, ext-plugin-* and body-transformer plugins (both in
+#     APISIX's default plugin set) execute Lua the route supplies;
+#   * make the gateway a proxy into the cluster: an ApisixUpstream with
+#     `externalNodes` or `discovery`, a backend Service of type ExternalName, or
+#     plugins that send requests to an address of the route's choosing
+#     (traffic-split, proxy-mirror, forward-auth, the loggers, limit-* on a redis
+#     policy). APISIX sits in adhar-system, so that address could be anything an
+#     adhar-system pod can reach — the gateway's own etcd (no client auth; a
+#     write there is a route with code in it), Prometheus behind its SSO proxy —
+#     now served on the internet;
+#   * take the gateway's TCP/UDP ports with a `stream` route.
+#
+# THE RULES, outside adhar-system:
+#
+#   1. Every path an ApisixRoute matches is `/<namespace>` or starts with
+#      `/<namespace>/` (no `//`, no `.` or `..` segment). Namespaces are unique,
+#      the slash keeps `/shop` from covering `/shop-dev`, and APISIX paths are
+#      not regular expressions, so a route can match nothing outside its prefix.
+#      An Ingress of class `apisix` follows the same rule, may not name a
+#      defaultBackend (it would answer every unmatched path), and may not turn on
+#      the controller's regex paths (`k8s.apisix.apache.org/use-regex`), which
+#      could alternate their way out of the prefix.
+#   2. No `stream` routes and no `filter_func`.
+#   3. Plugins on an ApisixRoute, ApisixPluginConfig or ApisixConsumer come from
+#      the allow-list below: authentication, request/response shaping, limits on
+#      the gateway's own memory, and observability whose collector is set by the
+#      platform. An allow-list, not a deny-list, so a plugin a future APISIX adds
+#      is refused until someone has read it. (Consumers are in scope because a
+#      consumer's plugins run on every request it authenticates.)
+#   4. An ApisixUpstream may not name externalNodes or use discovery, and an
+#      ApisixRoute backend may not be an ExternalName Service. A route proxies to
+#      the Services of its own namespace — which is all `backends` can name.
+#
+# Gateway API routes do not reach APISIX: the platform ships no GatewayClass for
+# its controller, and a team cannot create one (cluster-scoped). An HTTPRoute
+# claiming api.<host> on adhar-gateway is refused by adhar-tenant-route-hostnames.
+#
+# NOT COVERED: an openid-connect / authz-keycloak `discovery` URL is the route's
+# choice and is fetched by the gateway (a GET whose response is parsed as OIDC
+# metadata, not returned to the caller). Platform routes reference
+# adhar-system/keycloak-jwt instead. A DNS name outside the cluster that resolves
+# to a cluster address cannot be told apart by name, which is why rule 4 refuses
+# externalNodes altogether rather than checking their names.
+#
+# Enforced (Deny) and fail-OPEN like every platform policy but the batch ones
+# (DEC-4, kyverno_failure_policy_test.go); background scanning reports what an
+# outage let through, and every object admitted before this policy existed (the
+# reports controller's read access is tenant-api-routes-reports-rbac.yaml).
+# adhar-system is excluded by a matchCondition. The ExternalName check reads the
+# namespace's Services with resource.List; a route written before its Service
+# exists is admitted and judged again by the background scan.
+# Proven by policy-tests/tenant-api-routes; guarded by apisix_package_test.go.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: adhar-tenant-api-routes
+  annotations:
+    # After the apisix.apache.org CRDs (wave -5) and the reports RBAC (-4).
+    argocd.argoproj.io/sync-wave: "-3"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    policies.kyverno.io/title: Tenant APIs claim only their own paths on the gateway
+    policies.kyverno.io/category: Adhar Tenancy
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: ApisixRoute, ApisixPluginConfig, ApisixConsumer, ApisixUpstream, Ingress
+    policies.kyverno.io/description: >-
+      Outside adhar-system an API on the shared APISIX gateway may match only
+      paths under /<namespace>/, may use only allow-listed plugins, and may
+      proxy only to its own namespace's Services: no stream routes, no
+      filter_func, no external nodes, discovery or ExternalName backends.
+spec:
+  failurePolicy: Ignore
+  validationActions: [Deny]
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apisix.apache.org"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["apisixroutes", "apisixpluginconfigs", "apisixconsumers", "apisixupstreams"]
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["ingresses"]
+  matchConditions:
+    - name: not-the-platform-namespace
+      expression: >-
+        object.metadata.?namespace.orValue('') != 'adhar-system'
+    # Only Ingresses the APISIX controller serves (its class is not the default).
+    - name: apisix-ingresses-only
+      expression: >-
+        object.kind != 'Ingress' ||
+        object.spec.?ingressClassName.orValue('') == 'apisix' ||
+        object.metadata.?annotations.orValue({})[?'kubernetes.io/ingress.class'].orValue('') == 'apisix'
+  variables:
+    - name: namespace
+      expression: "object.metadata.?namespace.orValue('')"
+    - name: prefix
+      expression: "'/' + variables.namespace"
+    - name: allowedPlugins
+      expression: >-
+        ['key-auth', 'jwt-auth', 'basic-auth', 'hmac-auth', 'openid-connect',
+         'authz-keycloak', 'multi-auth', 'consumer-restriction', 'ip-restriction',
+         'ua-restriction', 'referer-restriction', 'uri-blocker', 'csrf', 'cors',
+         'request-validation', 'limit-count', 'limit-req', 'limit-conn',
+         'api-breaker', 'proxy-rewrite', 'response-rewrite', 'redirect', 'gzip',
+         'brotli', 'real-ip', 'request-id', 'client-control', 'proxy-control',
+         'fault-injection', 'mocking', 'grpc-transcode', 'grpc-web', 'degraphql',
+         'echo', 'prometheus', 'opentelemetry']
+    # The limit plugins count in the gateway's own memory only: a redis policy
+    # (or a secretRef that could set one) sends the gateway to a host of the
+    # route's choosing.
+    - name: limitPlugins
+      expression: "['limit-count', 'limit-req', 'limit-conn']"
+    # One list of plugins per place plugins are declared.
+    - name: pluginSets
+      expression: >-
+        object.kind == 'ApisixRoute'
+          ? object.spec.?http.orValue([]).map(r, r.?plugins.orValue([]))
+          : object.kind == 'ApisixPluginConfig' || object.kind == 'ApisixConsumer'
+            ? [object.spec.?plugins.orValue([])]
+            : []
+    - name: refusedPlugins
+      expression: >-
+        variables.pluginSets
+          .filter(s, s.exists(p,
+            !(p.?name.orValue('') in variables.allowedPlugins) ||
+            (p.?name.orValue('') in variables.limitPlugins &&
+              (p.?config.?policy.orValue('local') != 'local' || p.?secretRef.orValue('') != ''))))
+          .map(s, s.filter(p,
+            !(p.?name.orValue('') in variables.allowedPlugins) ||
+            (p.?name.orValue('') in variables.limitPlugins &&
+              (p.?config.?policy.orValue('local') != 'local' || p.?secretRef.orValue('') != '')))
+            .map(p, p.?name.orValue('<unnamed>')).join(', '))
+    # Rules of an ApisixRoute with a path outside the namespace's prefix.
+    - name: foreignRoutePaths
+      expression: >-
+        object.kind != 'ApisixRoute' ? [] :
+        object.spec.?http.orValue([])
+          .filter(r, size(r.?match.?paths.orValue([])) == 0 || r.match.paths.exists(p,
+            !((p == variables.prefix || p.startsWith(variables.prefix + '/')) &&
+              !p.contains('//') && !p.contains('/./') && !p.contains('/../') &&
+              !p.endsWith('/.') && !p.endsWith('/..'))))
+          .map(r, r.?name.orValue('<unnamed>') + ' (' + r.?match.?paths.orValue([]).join(', ') + ')')
+    - name: foreignIngressPaths
+      expression: >-
+        object.kind != 'Ingress' ? [] :
+        object.spec.?rules.orValue([])
+          .filter(r, r.?http.?paths.orValue([]).exists(p,
+            !((p.?path.orValue('') == variables.prefix || p.?path.orValue('').startsWith(variables.prefix + '/')) &&
+              !p.?path.orValue('').contains('//') && !p.?path.orValue('').contains('/./') &&
+              !p.?path.orValue('').contains('/../') &&
+              !p.?path.orValue('').endsWith('/.') && !p.?path.orValue('').endsWith('/..'))))
+          .map(r, r.?host.orValue('*') + ' (' + r.http.paths.map(p, p.?path.orValue('<none>')).join(', ') + ')')
+    # Lazily evaluated: only an ApisixRoute's validation reads it.
+    - name: externalNameServices
+      expression: >-
+        dyn(resource.List('v1', 'services', variables.namespace).items)
+          .filter(s, s.?spec.?type.orValue('') == 'ExternalName')
+          .map(s, s.metadata.name)
+    - name: routeBackends
+      expression: >-
+        object.kind != 'ApisixRoute' ? [] :
+        object.spec.?http.orValue([])
+          .filter(r, r.?backends.orValue([]).size() > 0)
+          .map(r, r.backends.map(b, b.?serviceName.orValue('')).join(','))
+          .join(',').split(',').filter(n, n != '')
+  validations:
+    - expression: "size(variables.foreignRoutePaths) == 0 && size(variables.foreignIngressPaths) == 0"
+      messageExpression: >-
+        'Path(s) outside ' + variables.prefix + '/ in ' + (variables.foreignRoutePaths + variables.foreignIngressPaths).join('; ') +
+        '. On the shared API gateway a route in namespace ' + variables.namespace + ' may match only ' + variables.prefix +
+        ' and paths below ' + variables.prefix + '/, so no team can take another team\'s API.'
+    - expression: >-
+        object.kind != 'Ingress' ||
+        (!has(object.spec.defaultBackend) &&
+         object.metadata.?annotations.orValue({})[?'k8s.apisix.apache.org/use-regex'].orValue('false') != 'true')
+      message: >-
+        An Ingress of class apisix outside adhar-system may not name a defaultBackend (it would answer every
+        unmatched path on the shared API gateway) or use regex paths (k8s.apisix.apache.org/use-regex).
+    - expression: >-
+        object.kind != 'ApisixRoute' ||
+        (size(object.spec.?stream.orValue([])) == 0 &&
+         !object.spec.?http.orValue([]).exists(r, r.?match.?filter_func.orValue('') != ''))
+      message: >-
+        An ApisixRoute outside adhar-system may not declare stream (TCP/UDP) routes, which take the shared
+        gateway's ports, or a filter_func, which runs its Lua inside the gateway.
+    - expression: "size(variables.refusedPlugins) == 0"
+      messageExpression: >-
+        'Plugin(s) ' + variables.refusedPlugins.join('; ') + ' are not available to namespace ' + variables.namespace +
+        ' on the shared API gateway: they run code in the gateway or send requests to an address of the route\'s choosing' +
+        ' (limit-count, limit-req and limit-conn only with the local policy and no secretRef). Allowed: ' +
+        variables.allowedPlugins.join(', ') + '.'
+    - expression: >-
+        object.kind != 'ApisixUpstream' ||
+        (size(object.spec.?externalNodes.orValue([])) == 0 && !has(object.spec.discovery))
+      message: >-
+        An ApisixUpstream outside adhar-system may not name externalNodes or use discovery: the shared gateway
+        runs in adhar-system, and would proxy from there to any address. Route to your namespace's Services.
+    - expression: >-
+        object.kind != 'ApisixRoute' ||
+        !variables.routeBackends.exists(n, n in variables.externalNameServices)
+      messageExpression: >-
+        'Backend Service(s) ' + variables.routeBackends.filter(n, n in variables.externalNameServices).join(', ') +
+        ' in namespace ' + variables.namespace + ' are of type ExternalName: the shared gateway runs in adhar-system,' +
+        ' and would proxy from there to whatever name they point at. Route to Services that select your pods.'

@@ -271,7 +271,7 @@ spec:
           # bash 5.2. NOTE: it does NOT ship kubectx/kubens (an earlier version
           # of this comment claimed it did) — the rc file's `kns` function
           # covers that need without another download.
-          image: alpine/k8s:1.37.4
+          image: alpine/k8s:1.38.0
           env:
             # /shared first so k9s (init container 1) is on PATH.
             - name: PATH

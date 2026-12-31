@@ -357,6 +357,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: collections
               labels: {feature: vector, managed-by: adhar}
             spec:
+              watch: true
               managementPolicies: {{ $mgmt }}
               providerConfigRef: {name: {{ quote $k8sProvider }}, kind: ClusterProviderConfig}
               forProvider:

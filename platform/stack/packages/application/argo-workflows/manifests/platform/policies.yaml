@@ -762,7 +762,7 @@ spec:
         || (variables.pod.?serviceAccountName.orValue('') == 'adhar-resilience-runner'
           && variables.pod.?containers.orValue([]).size() == 1
           && variables.pod.?initContainers.orValue([]).size() == 0
-          && variables.runner.?image.orValue('') == 'alpine/k8s:1.37.4'
+          && variables.runner.?image.orValue('') == 'alpine/k8s:1.38.0'
           && variables.runner.?command.orValue([]).join(' ') == 'bash /scripts/run.sh'
           && variables.runner.?args.orValue([]).size() == 0
           && variables.runner.?env.orValue([]).all(e, !e.?name.hasValue()

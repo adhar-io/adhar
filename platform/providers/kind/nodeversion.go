@@ -2,7 +2,6 @@ package kind
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,8 +12,7 @@ import (
 	"time"
 
 	"adhar-io/adhar/globals"
-
-	kinddefaults "sigs.k8s.io/kind/pkg/apis/config/defaults"
+	"adhar-io/adhar/platform/logger"
 )
 
 // NodeVersion normalises the Kubernetes version a Kind cluster boots into the
@@ -42,21 +40,21 @@ func NodeVersion(requested string) (string, error) {
 	return v, nil
 }
 
-// EnsureNodeImage is NodeVersion plus a check that `kindest/node:<version>`
-// can actually be pulled, run BEFORE a Kind cluster is created.
-//
-// Kind publishes node images some time after a Kubernetes release: on
-// 2026-12-17 Kubernetes v1.38.0 was out (and the platform default) while the
-// newest kindest/node was v1.37.0. Without this check `adhar up` started the
-// registry caches and the certificate trust and then failed inside
-// `kind create cluster` on an image pull. It now fails first, naming the
-// newest image that IS published.
+// EnsureNodeImage is NodeVersion plus a guarantee that `kindest/node:<version>`
+// can run, settled BEFORE a Kind cluster is created.
 //
 // The image counts as available when the container runtime already holds it
-// (pulled earlier, or built with `kind build node-image`) or Docker Hub lists
-// the tag. A digest-pinned reference is taken as written. When Docker Hub
-// cannot be asked (offline, rate-limited) the version is let through, exactly
-// as before: the check refuses only what it KNOWS is missing.
+// (pulled earlier, or built here or with `kind build node-image`) or Docker
+// Hub lists the tag. A digest-pinned reference is taken as written. When
+// Docker Hub cannot be asked (offline, rate-limited) the version is let
+// through: the check acts only on what it KNOWS is missing.
+//
+// A tag Docker Hub does not list is BUILT locally from the Kubernetes release
+// (buildNodeImage), never swapped for another version: the platform runs the
+// Kubernetes it was asked for — v1.38 by default — on Kind as on every cloud.
+// Kind publishes node images weeks after a Kubernetes release, and until
+// 2026-12-31 this refused the default and `adhar up` quietly created the
+// cluster on the newest published image, v1.37.0, instead.
 func EnsureNodeImage(ctx context.Context, requested string) (string, error) {
 	v, err := NodeVersion(requested)
 	if err != nil {
@@ -72,41 +70,19 @@ func EnsureNodeImage(ctx context.Context, requested string) (string, error) {
 	if err != nil || published {
 		return v, nil
 	}
-	newest := newestPublishedNodeVersion(ctx)
-	return "", fmt.Errorf("Kind cannot run Kubernetes %[1]s yet: the %[2]s:%[1]s node image is not published "+
-		"(Kind publishes node images some time after a Kubernetes release). "+
-		"Pass --kube-version %[3]s to run the newest published node image, or pin kubeVersion: %[3]s for the environment",
-		v, nodeImageRepo, newest)
+	logger.Infof("Kind publishes no %s:%s node image yet; building it once from the Kubernetes %s release (a few minutes, kept for every later run)",
+		nodeImageRepo, v, v)
+	if berr := buildNodeImage(ctx, v); berr != nil {
+		return "", buildNodeImageError(v, berr)
+	}
+	return v, nil
 }
 
 const nodeImageRepo = "kindest/node"
 
-// NewestPublishedNodeVersion is the newest released kindest/node tag: what
-// `adhar up` creates a Kind cluster on when the platform's DEFAULT Kubernetes
-// version has no node image yet (cmd/up localKindVersion).
-func NewestPublishedNodeVersion(ctx context.Context) string { return newestPublishedNodeVersion(ctx) }
-
-// newestPublishedNodeVersion is the newest released kindest/node tag Docker
-// Hub lists, or — when it cannot be asked — the node image of the vendored
-// Kind release, which is published by construction.
-func newestPublishedNodeVersion(ctx context.Context) string {
-	if v, err := nodeImages.Newest(ctx); err == nil && v != "" {
-		return v
-	}
-	return vendoredKindNodeVersion()
-}
-
-// vendoredKindNodeVersion is the tag of sigs.k8s.io/kind's default node image.
-func vendoredKindNodeVersion() string {
-	ref := strings.TrimPrefix(kinddefaults.Image, nodeImageRepo+":")
-	tag, _, _ := strings.Cut(ref, "@")
-	return tag
-}
-
 // nodeImageCatalog answers what kindest/node tags are published.
 type nodeImageCatalog interface {
 	Published(ctx context.Context, tag string) (bool, error)
-	Newest(ctx context.Context) (string, error)
 }
 
 // nodeImages and localNodeImage are variables so tests never reach Docker Hub
@@ -141,43 +117,6 @@ func (d dockerHubNodeImages) Published(ctx context.Context, tag string) (bool, e
 	default:
 		return false, fmt.Errorf("docker hub answered %s for %s:%s", resp.Status, nodeImageRepo, tag)
 	}
-}
-
-func (d dockerHubNodeImages) Newest(ctx context.Context) (string, error) {
-	u := d.base + "/v2/repositories/" + nodeImageRepo + "/tags?page_size=100&ordering=last_updated"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("docker hub answered %s listing %s tags", resp.Status, nodeImageRepo)
-	}
-	var page struct {
-		Results []struct {
-			Name string `json:"name"`
-		} `json:"results"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
-		return "", err
-	}
-	best, bestV := "", [3]int{}
-	for _, r := range page.Results {
-		if strings.Contains(r.Name, "-") { // a pre-release is never the suggestion
-			continue
-		}
-		if v, ok := parseNodeVersion(r.Name); ok && (best == "" || compareNodeVersions(v, bestV) > 0) {
-			best, bestV = r.Name, v
-		}
-	}
-	if best == "" {
-		return "", fmt.Errorf("docker hub lists no released %s tag", nodeImageRepo)
-	}
-	return best, nil
 }
 
 // runtimeHasImage reports whether the local container runtime (the one Kind

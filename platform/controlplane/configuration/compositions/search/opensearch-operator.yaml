@@ -343,6 +343,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: cluster
               labels: {feature: search, managed-by: adhar}
             spec:
+              watch: true
               managementPolicies: {{ $mgmt }}
               providerConfigRef: {name: {{ quote $providerConfig }}, kind: ClusterProviderConfig}
               forProvider:

@@ -16,8 +16,11 @@ import (
 	"adhar-io/adhar/platform/domain"
 	provider "adhar-io/adhar/platform/providers"
 	"adhar-io/adhar/platform/types"
+	"adhar-io/adhar/platform/utils"
 
+	"github.com/go-logr/logr"
 	"gopkg.in/yaml.v3"
+	kindcluster "sigs.k8s.io/kind/pkg/cluster"
 )
 
 // File-based storage for Kind clusters
@@ -237,16 +240,16 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 		progress.StartStep(0, fmt.Sprintf("Creating Kubernetes cluster '%s' with %d node(s)...", spec.Name, totalNodes))
 	}
 
-	// Build the command args
-	args := []string{"create", "cluster", "--name", spec.Name}
-
-	// Add Kubernetes version if specified
+	// Created through the vendored Kind library (sigs.k8s.io/kind), the same
+	// code the local `adhar up` uses, never the `kind` binary on PATH: the
+	// binary is whatever the operator installed, and Kind v0.31 writes a
+	// kubeadm v1beta3 config that kubeadm 1.38 refuses outright ("uses an old
+	// API spec"), so a v1.38 cluster could not be created through it
+	// (2026-12-31). The vendored release writes v1beta4 for v1.36 and newer.
+	createOpts := []kindcluster.CreateOption{kindcluster.CreateWithWaitForReady(120 * time.Second)}
 	if spec.Version != "" {
-		args = append(args, "--image", fmt.Sprintf("kindest/node:%s", spec.Version))
+		createOpts = append(createOpts, kindcluster.CreateWithNodeImage(fmt.Sprintf("%s:%s", nodeImageRepo, spec.Version)))
 	}
-
-	// Add wait time (reduced for faster feedback)
-	args = append(args, "--wait", "120s")
 
 	// Add config file if we have custom node configuration or port mappings
 	nodes := kindConfig["nodes"].([]map[string]interface{})
@@ -262,15 +265,17 @@ func (p *Provider) CreateCluster(ctx context.Context, spec *types.ClusterSpec) (
 
 	// Use config file for multi-node clusters or when port mappings are present
 	if len(nodes) > 1 || hasPortMappings {
-		args = append(args, "--config", configFile)
+		createOpts = append(createOpts, kindcluster.CreateWithConfigFile(configFile))
 	}
 
-	// Execute the kind create cluster command
-	cmd := exec.CommandContext(ctx, p.config.KindPath, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-
-	if err := cmd.Run(); err != nil {
+	kp, err := kindLibraryProvider()
+	if err != nil {
+		if progress != nil {
+			progress.FailStep(0, err)
+		}
+		return nil, fmt.Errorf("failed to create Kind cluster: %w", err)
+	}
+	if err := kp.Create(spec.Name, createOpts...); err != nil {
 		if progress != nil {
 			progress.FailStep(0, err)
 		}
@@ -385,13 +390,14 @@ func (p *Provider) DeleteCluster(ctx context.Context, clusterID string) error {
 
 	// Delete the actual Kind cluster
 	log.Printf("Deleting Kind cluster '%s'...\n", clusterName)
-	cmd := exec.CommandContext(ctx, p.config.KindPath, "delete", "cluster", "--name", clusterName)
-	output, err := cmd.CombinedOutput()
+	// The vendored Kind library, like CreateCluster: deleting a cluster that
+	// does not exist is not an error there.
+	kp, err := kindLibraryProvider()
 	if err != nil {
-		// Don't fail if cluster doesn't exist
-		if !strings.Contains(string(output), "not found") && !strings.Contains(string(output), "No kind cluster") {
-			return fmt.Errorf("failed to delete Kind cluster: %w\nOutput: %s", err, string(output))
-		}
+		return fmt.Errorf("failed to delete Kind cluster: %w", err)
+	}
+	if err := kp.Delete(clusterName, ""); err != nil {
+		return fmt.Errorf("failed to delete Kind cluster: %w", err)
 	}
 
 	log.Printf("● Kind cluster '%s' deleted successfully!\n", clusterName)
@@ -844,9 +850,11 @@ func (p *Provider) handlePortConflictError(clusterName, output string) error {
 	}
 
 	// Check for existing Kind clusters
-	cmd := exec.Command("kind", "get", "clusters")
-	existingClusters, _ := cmd.Output()
-	clusterList := strings.TrimSpace(string(existingClusters))
+	var existingClusters []string
+	if kp, err := kindLibraryProvider(); err == nil {
+		existingClusters, _ = kp.List()
+	}
+	clusterList := strings.TrimSpace(strings.Join(existingClusters, "\n"))
 
 	errorMsg := fmt.Sprintf("✖ Port Conflict Error: Cannot create cluster '%s'\n\n", clusterName)
 	errorMsg += fmt.Sprintf("✖ Problem: Port(s) %s are already in use by another service\n\n", strings.Join(conflictingPorts, ", "))
@@ -893,4 +901,16 @@ var _ provider.Provider = (*Provider)(nil)
 func (p *Provider) InvestigateCluster(ctx context.Context, clusterID string) error {
 	// TODO: Implement Kind-specific cluster investigation
 	return fmt.Errorf("cluster investigation not yet implemented for Kind provider")
+}
+
+// kindLibraryProvider is the vendored Kind library's cluster provider on the
+// container runtime Kind would pick (KIND_EXPERIMENTAL_PROVIDER, else Docker,
+// else Podman), quiet: progress is the checklist's to show.
+func kindLibraryProvider() (*kindcluster.Provider, error) {
+	detectOpt, err := utils.DetectKindNodeProvider()
+	if err != nil {
+		return nil, err
+	}
+	discard := logr.Discard()
+	return kindcluster.NewProvider(kindcluster.ProviderWithLogger(KindLoggerFromLogr(&discard)), detectOpt), nil
 }

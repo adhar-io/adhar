@@ -331,6 +331,7 @@ spec:
                 gotemplating.fn.crossplane.io/ready: "True"
               labels: {feature: apps, managed-by: adhar}
             spec:
+              watch: true
               providerConfigRef: {name: {{ quote $pc }}, kind: ClusterProviderConfig}
               forProvider:
                 manifest:
@@ -361,7 +362,7 @@ spec:
                           seccompProfile: {type: RuntimeDefault}
                         containers:
                           - name: provision
-                            image: docker.io/alpine/k8s:1.37.4
+                            image: docker.io/alpine/k8s:1.38.0
                             env:
                               - {name: HOME, value: /tmp}
                               - {name: TOLGEE_URL, value: "http://tolgee.adhar-system.svc.cluster.local:8080"}

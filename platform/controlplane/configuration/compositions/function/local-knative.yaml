@@ -339,6 +339,7 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: knative-service
             spec:
+              watch: true
               providerConfigRef:
                 name: {{ $provider }}
                 kind: ClusterProviderConfig
@@ -474,6 +475,7 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: domain-claim
             spec:
+              watch: true
               providerConfigRef:
                 name: {{ $provider }}
                 kind: ClusterProviderConfig
@@ -501,6 +503,7 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: domain-mapping
             spec:
+              watch: true
               providerConfigRef:
                 name: {{ $provider }}
                 kind: ClusterProviderConfig
@@ -533,6 +536,7 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: route
             spec:
+              watch: true
               providerConfigRef:
                 name: {{ $provider }}
                 kind: ClusterProviderConfig
@@ -697,6 +701,7 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: {{ $res }}
             spec:
+              watch: true
               providerConfigRef:
                 name: {{ $provider }}
                 kind: ClusterProviderConfig

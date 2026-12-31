@@ -996,20 +996,16 @@ func behindProxy() bool {
 
 // localKindVersion is the Kubernetes version the local Kind cluster boots
 // (--kube-version, default globals.DefaultKubernetesVersion) as a kindest/node
-// tag. When the cluster is about to be CREATED (none exists, or --recreate) a
-// version with no published node image is handled here, before the
-// certificate trust, the registry caches or the checklist start. An existing
-// cluster keeps running whatever it runs.
+// tag. When the cluster is about to be CREATED (none exists, or --recreate) its
+// node image is settled here, before the certificate trust, the registry caches
+// or the checklist start: pulled if Kind publishes it, BUILT from the
+// Kubernetes release if not (kind.EnsureNodeImage). An existing cluster keeps
+// running whatever it runs.
 //
-// An EXPLICIT --kube-version with no node image is refused: the operator asked
-// for that version. The DEFAULT is different. It moves to a new Kubernetes
-// minor the day it ships, and Kind publishes the node image some time later,
-// so refusing it made every plain `adhar up` fail — CI's e2e included, on
-// every commit after the 1.38 default landed (2026-12-17). The default
-// therefore runs the newest node image Kind HAS published and moves to the
-// default itself as soon as its image appears, with nothing to change. Only
-// at debug level: nothing is for the operator to do, and a warning on every
-// local `adhar up` until Kind publishes was noise (removed 2026-12-24).
+// The version is never swapped for another. From 2026-12-17 to 2026-12-31 the
+// default fell back to the newest image Kind had published (v1.37.0) while
+// every other provider ran v1.38; the platform now runs one Kubernetes minor
+// everywhere, and a build that cannot be done is a refusal saying why.
 func localKindVersion(ctx context.Context, name string) (string, error) {
 	v, err := kind.NodeVersion(kubeVersion)
 	if err != nil {
@@ -1020,24 +1016,16 @@ func localKindVersion(ctx context.Context, name string) (string, error) {
 			return v, nil
 		}
 	}
-	resolved, err := ensureKindNodeImage(ctx, v)
-	if err == nil || kubeVersionExplicit {
-		return resolved, err
-	}
-	newest := newestKindNodeVersion(ctx)
-	if newest == "" || newest == v {
-		return "", err
-	}
-	logger.Debugf("Kind has no node image for Kubernetes %s (the default) yet; using %s, the newest it has", v, newest)
-	return newest, nil
+	// Strict: the cluster runs the version asked for (the platform default,
+	// v1.38, unless --kube-version says otherwise). An image Kind has not
+	// published is built from the Kubernetes release; until 2026-12-31 the
+	// default fell back to the newest published image (v1.37.0) instead.
+	return ensureKindNodeImage(ctx, v)
 }
 
-// ensureKindNodeImage, newestKindNodeVersion and kindClusterExists are
-// variables so tests need neither Docker Hub nor a container runtime.
-var (
-	ensureKindNodeImage   = kind.EnsureNodeImage
-	newestKindNodeVersion = kind.NewestPublishedNodeVersion
-)
+// ensureKindNodeImage and kindClusterExists are variables so tests need
+// neither Docker Hub nor a container runtime.
+var ensureKindNodeImage = kind.EnsureNodeImage
 
 // kindClusterExists reports whether the named Kind cluster exists.
 var kindClusterExists = func(name string) (bool, error) {

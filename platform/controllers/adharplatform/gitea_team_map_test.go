@@ -2,6 +2,7 @@ package adharplatform
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +51,13 @@ func giteaTeamMapScript(t *testing.T) string {
 
 func runTeamMap(t *testing.T, orgs, teams string) map[string]map[string][]string {
 	t.Helper()
+	return runTeamMapWithProjects(t, orgs, teams, "")
+}
+
+// runTeamMapWithProjects runs team_map with a third, projects, argument (none
+// when projects is empty: the two-argument call the map started with).
+func runTeamMapWithProjects(t *testing.T, orgs, teams, projects string) map[string]map[string][]string {
+	t.Helper()
 	for _, bin := range []string{"bash", "jq"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skipf("%s not available", bin)
@@ -67,7 +75,12 @@ func runTeamMap(t *testing.T, orgs, teams string) map[string]map[string][]string
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "o.json"), []byte(orgs), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "t.json"), []byte(teams), 0o600)
-	script := "PLATFORM_MAP='" + pm[1] + "'\n" + s[start:end] + "\nteam_map \"$DIR/o.json\" \"$DIR/t.json\"\n"
+	call := "\nteam_map \"$DIR/o.json\" \"$DIR/t.json\"\n"
+	if projects != "" {
+		_ = os.WriteFile(filepath.Join(dir, "p.json"), []byte(projects), 0o600)
+		call = "\nteam_map \"$DIR/o.json\" \"$DIR/t.json\" \"$DIR/p.json\"\n"
+	}
+	script := "PLATFORM_MAP='" + pm[1] + "'\n" + s[start:end] + call
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Env = append(os.Environ(), "DIR="+dir)
 	out, err := cmd.CombinedOutput()
@@ -257,5 +270,97 @@ func TestTheTeamMapRunsWithTheExistingIdentityAndNarrowRights(t *testing.T) {
 	}
 	if strings.Contains(s, "set -x") {
 		t.Error("sync.sh turns on xtrace")
+	}
+}
+
+// ── A project's own Gitea organisation ──
+//
+// Since 2026-12-31 a new project has a Gitea organisation named after it,
+// holding its repository and its applications'. Nobody would be in it without
+// the map: Gitea applies the map at sign-in, and the project Job creates the
+// teams but adds only the delivery bot.
+func TestAProjectsGiteaOrganisationTakesItsOrganisationsPeople(t *testing.T) {
+	orgs := `{"items":[{"metadata":{"name":"acme"},"spec":{"parameters":{"name":"acme"}}},{"metadata":{"name":"globex"},"spec":{"parameters":{"name":"globex"}}}]}`
+	teams := `{"items":[{"metadata":{"name":"acme-payments"},"spec":{"parameters":{"name":"payments","organisation":"acme"}}}]}`
+	project := func(name, org, team, owner string) string {
+		st := ""
+		if owner != "" {
+			st = `,"status":{"giteaOrganisation":"` + owner + `"}`
+		}
+		return `{"metadata":{"name":"` + name + `"},"spec":{"parameters":{"name":"` + name + `","organisation":"` + org + `","team":"` + team + `"}}` + st + `}`
+	}
+	projects := `{"items":[` + strings.Join([]string{
+		project("acme-shop", "acme", "payments", "acme-shop"), // a new project: its own Gitea organisation
+		project("acme-legacy", "acme", "payments", "acme"),    // an existing one: still the organisation's
+		project("acme-pending", "acme", "payments", ""),       // not composed yet
+		project("tools", "adhar", "platform", "tools"),        // a platform project
+		project("acme-grab", "acme", "payments", "globex"),    // claims another organisation's Gitea organisation
+		project("acme-twin", "acme", "payments", "twin"),      // claimed by two organisations
+		project("globex-twin", "globex", "ops", "twin"),
+		project("acme-owners", "acme", "owners", "acme-owners"), // a team name the map never maps
+	}, ",") + `]}`
+	m := runTeamMapWithProjects(t, orgs, teams, projects)
+
+	want := map[string]map[string][]string{
+		"platform-admin":         {"acme-shop": {"Owners"}, "tools": {"Owners"}},
+		"org-acme-admin":         {"acme-shop": {"Owners"}},
+		"org-acme":               {"acme-shop": {"members"}},
+		"ws-team-acme.payments":  {"acme-shop": {"payments"}},
+		"platform-developer":     {"tools": {"members"}},
+		"platform-viewer":        {"tools": {"members"}},
+		"ws-team-adhar.platform": {"tools": {"platform"}},
+	}
+	for group, owners := range want {
+		for owner, teams := range owners {
+			if got := m[group][owner]; !reflect.DeepEqual(got, teams) {
+				t.Errorf("%s in Gitea organisation %s: %v; want %v", group, owner, got, teams)
+			}
+		}
+	}
+	// The organisation's own mapping is kept beside the project's, not replaced.
+	if got := m["org-acme"]["acme"]; !reflect.DeepEqual(got, []string{"members"}) {
+		t.Errorf("org-acme in acme: %v; the project's entry replaced the organisation's", got)
+	}
+	if got := m["ws-team-acme.payments"]["acme"]; !reflect.DeepEqual(got, []string{"payments"}) {
+		t.Errorf("ws-team-acme.payments in acme: %v; the project's entry replaced the team's", got)
+	}
+	if got := m["platform-admin"]["acme"]; !reflect.DeepEqual(got, []string{"Owners"}) {
+		t.Errorf("platform-admin in acme: %v", got)
+	}
+	if got := m["platform-developer"]["adhar"]; !reflect.DeepEqual(got, []string{"developers"}) {
+		t.Errorf("platform-developer in adhar: %v; the platform mapping was replaced", got)
+	}
+	// Refusals: nobody gains another organisation's Gitea organisation, an
+	// ambiguous one, or one that is no project's.
+	for group, owners := range m {
+		for owner, teams := range owners {
+			switch {
+			case owner == "globex" && group != "platform-admin" && !strings.HasPrefix(group, "org-globex") && !strings.HasPrefix(group, "ws-team-globex."):
+				t.Errorf("%s gained %v in globex, another organisation's Gitea organisation", group, teams)
+			case owner == "twin":
+				t.Errorf("%s gained %v in twin, which two organisations' projects claim", group, teams)
+			case owner == "acme-legacy" || owner == "acme-pending":
+				t.Errorf("%s gained %v in %s, which no project owns", group, teams, owner)
+			case owner == "acme-owners" && group == "ws-team-acme.owners":
+				t.Errorf("the reserved team name owners was mapped in %s", owner)
+			}
+		}
+	}
+	// Without the third argument the map is what it was.
+	if !reflect.DeepEqual(runTeamMap(t, orgs, teams), runTeamMapWithProjects(t, orgs, teams, `{"items":[]}`)) {
+		t.Error("an empty project list changes the map")
+	}
+	// The script reads Projects, and the Role lets it.
+	s := giteaTeamMapScript(t)
+	if !strings.Contains(s, "get projects.platform.adhar.io -o json > /tmp/projects.json") || !strings.Contains(s, "team_map /tmp/orgs.json /tmp/teams.json /tmp/projects.json") {
+		t.Error("sync.sh does not hand the Projects to team_map")
+	}
+	for _, d := range giteaTeamMapDocs(t) {
+		if d["kind"] == "Role" {
+			r := d["rules"].([]any)[0].(map[string]any)
+			if !strings.Contains(fmt.Sprint(r["resources"]), "projects") {
+				t.Errorf("the Role lists %v; it cannot list projects", r["resources"])
+			}
+		}
 	}
 }

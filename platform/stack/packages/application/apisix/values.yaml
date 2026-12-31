@@ -1,0 +1,251 @@
+# Apache APISIX — the platform's API gateway for team APIs (apache/apisix chart).
+# Rendered by generate-manifests.sh into manifests/install.yaml; edit THIS file
+# (or the generator), never the output.
+#
+# WHERE IT SITS. The Cilium Gateway (adhar-gateway) stays the platform's edge:
+# it terminates TLS for every hostname and routes `api.<host>` to APISIX's
+# gateway Service (manifests/httproute.yaml.tmpl). APISIX is the API layer
+# behind it — per-route authentication (Keycloak OIDC), rate limits, request
+# transformation, API analytics — for the APIs teams publish. It never takes a
+# node port or a load balancer of its own (service.type ClusterIP), so it cannot
+# compete with the Cilium Gateway for the edge.
+#
+# CONFIGURATION STORE: etcd (traditional mode), not standalone. Standalone
+# (file- or API-driven) replaces the WHOLE configuration on every write, so the
+# APISIX ingress controller (Git-declared ApisixRoute/HTTPRoute objects) and
+# adhar-kit's runtime registration (services announcing their own routes through
+# the Admin API) would overwrite each other. With etcd each writer owns its own
+# objects. The etcd member is this package's own StatefulSet (manifests/etcd.yaml,
+# the upstream etcd image): the chart's Bitnami subchart points at images
+# Bitnami no longer publishes.
+#
+# Admin credentials come from manifests/admin-credentials.yaml (ESO Password
+# generators, minted once); the chart's own generated keys cannot survive a
+# `helm template`.
+
+service:
+  type: ClusterIP
+
+replicaCount: 1
+
+# One APISIX pod, like every platform workload (HA is the cluster's choice);
+# a PodDisruptionBudget on one replica would block every drain.
+podDisruptionBudget:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+
+# The Keycloak client every APISIX openid-connect route uses by default
+# (manifests/keycloak-api-client.yaml). Plugin configuration refers to these as
+# $env://APISIX_OIDC_* (listed in apisix.nginx.envs below), so no route — neither
+# a Git-declared ApisixPluginConfig nor one adhar-kit registers — ever carries the
+# client secret in etcd. The discovery URL's literal host is rewritten to the
+# platform's own domain when the stack is staged. The secret is optional so the
+# gateway starts before Keycloak has published it; until then only routes that
+# need OIDC fail, with 503.
+extraEnvVars:
+  - name: APISIX_OIDC_CLIENT_ID
+    value: apisix-api
+  - name: APISIX_OIDC_DISCOVERY
+    value: https://keycloak.adhar.localtest.me:8443/realms/adhar/.well-known/openid-configuration
+  - name: APISIX_OIDC_CLIENT_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: apisix-oidc
+        key: clientSecret
+        optional: true
+
+apisix:
+  # Cilium's data path is IPv4 on every provider the platform builds.
+  enableIPv6: false
+  enableServerTokens: false
+
+  deployment:
+    mode: traditional
+    role: traditional
+    role_traditional:
+      config_provider: etcd
+
+  admin:
+    enabled: true
+    # The embedded admin UI (/ui/) is served on the Admin API port; people reach
+    # it only through manifests/sso.yaml + manifests/admin-ui.yaml.
+    enable_admin_ui: true
+    type: ClusterIP
+    port: 9180
+    servicePort: 9180
+    cors: false
+    credentials:
+      secretName: apisix-admin-credentials
+      secretAdminKey: admin
+      secretViewerKey: viewer
+    allow:
+      # The Admin API is fenced by NETWORK, not by this list: manifests/network-policy.yaml
+      # admits port 9180 only from adhar-system (the ingress controller, the admin-UI
+      # proxy, platform services that register through adhar-kit). APISIX's own
+      # allow-list sees pod addresses that change on every restart, so it is opened
+      # here and the CiliumNetworkPolicy is the boundary.
+      ipList:
+        - 0.0.0.0/0
+      ingressControllerExtraIpList: []
+
+  nginx:
+    # Exposes these variables to the worker processes, so plugin configuration can
+    # reference them as $env://NAME (the openid-connect client secret, below).
+    envs:
+      - APISIX_OIDC_CLIENT_SECRET
+      - APISIX_OIDC_CLIENT_ID
+      - APISIX_OIDC_DISCOVERY
+    http:
+      # Requests arrive from the Cilium Gateway's Envoy: trust its
+      # X-Forwarded-For so limits and logs see the real client.
+      realIpHeader: X-Forwarded-For
+      realIpRecursive: "on"
+      realIpFrom:
+        - 127.0.0.1
+        - "unix:"
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+    logs:
+      errorLogLevel: warn
+      enableAccessLog: true
+      accessLog: /dev/stdout
+      # One JSON object per request on stdout, which Alloy already ships to Loki
+      # with every pod's logs. trace_id/span_id are the opentelemetry plugin's
+      # nginx variables (declared for every request, filled when the request is
+      # traced), so a log line opens its trace in Tempo; request_id is the
+      # X-Request-Id the request-id plugin sets and returns to the caller.
+      # (No route field: route ids are not nginx variables; the upstream address
+      # and the host/uri identify the API.)
+      accessLogFormatEscape: json
+      accessLogFormat: '{"time":"$time_iso8601","client":"$remote_addr","host":"$host","method":"$request_method","uri":"$request_uri","status":$status,"bytes_sent":$body_bytes_sent,"request_time":$request_time,"upstream_addr":"$upstream_addr","upstream_status":"$upstream_status","upstream_response_time":"$upstream_response_time","request_id":"$http_x_request_id","trace_id":"$opentelemetry_trace_id","span_id":"$opentelemetry_span_id","user_agent":"$http_user_agent"}'
+
+  # Prometheus export server on its own port (9091), scraped through the chart's
+  # ServiceMonitor (metrics.serviceMonitor below); the global prometheus plugin is
+  # enabled by the ingress controller's GatewayProxy (ingress-controller below).
+  prometheus:
+    enabled: true
+    path: /apisix/prometheus/metrics
+    metricPrefix: apisix_
+    containerPort: 9091
+
+  # plugins: [] keeps APISIX's default plugin set, which includes openid-connect,
+  # jwt-auth, key-auth, limit-count, limit-req, proxy-rewrite, cors, prometheus
+  # and opentelemetry.
+  plugins: []
+
+  # (prometheus's export address comes from apisix.prometheus above, merged in by
+  # the chart's basePluginAttrs.) The opentelemetry collector is NOT a plugin
+  # attribute in APISIX 3.21: the plugin reads it from PLUGIN METADATA in etcd
+  # (apisix/plugins/opentelemetry.lua, _M.rewrite: "plugin_metadata is required"),
+  # so it is set through the ingress controller's GatewayProxy below. Set here it
+  # would be accepted and ignored, and no span would ever leave the gateway.
+  pluginAttrs: {}
+
+externalEtcd:
+  host:
+    - http://apisix-etcd.adhar-system.svc.cluster.local:2379
+  # The member runs without client auth: it is reachable only from APISIX
+  # (manifests/network-policy.yaml), and it holds nothing APISIX does not serve.
+  user: ""
+  password: ""
+
+etcd:
+  enabled: false
+  prefix: /apisix
+  timeout: 30
+
+metrics:
+  serviceMonitor:
+    enabled: true
+    namespace: adhar-system
+    interval: 30s
+    labels:
+      app.kubernetes.io/part-of: apisix
+
+# APISIX Ingress Controller (bundled subchart): teams declare routes in Git as
+# Gateway API HTTPRoutes on the `apisix` GatewayClass, or as ApisixRoute /
+# ApisixPluginConfig / ApisixConsumer objects. Its GatewayClass controllerName
+# (apisix.apache.org/apisix-ingress-controller) is not Cilium's, so the two never
+# claim each other's Gateways or routes.
+ingress-controller:
+  enabled: true
+  # No admission webhook: the chart would generate a self-signed certificate at
+  # render time, committing its private key into install.yaml and replacing it on
+  # every regeneration (and adhar-system already has a `webhook-certs` owner, see
+  # CONFLICTS.md). The webhook only validates; the controller reports invalid
+  # objects in their status.
+  webhook:
+    enabled: false
+  crds:
+    # Gateway API CRDs belong to the bootstrap (Cilium's version); the
+    # controller's own apisix.apache.org CRDs are rendered with --include-crds.
+    gatewayAPI:
+      enabled: false
+  config:
+    logLevel: info
+    leaderElection:
+      id: apisix-ingress-controller-leader
+    provider:
+      type: apisix
+      syncPeriod: 1m
+      # Upstream waits 20 minutes before its first full sync; on a fresh cluster
+      # that is 20 minutes of every Git-declared API answering 404.
+      initSyncDelay: 30s
+    kubernetes:
+      ingressClass: apisix
+      defaultIngressClass: false
+  # The controller's own metrics (controller-runtime + apisix_ingress_adc_*),
+  # plain HTTP on :8080 (config.secureMetrics false).
+  serviceMonitor:
+    enabled: true
+    namespace: adhar-system
+    interval: 30s
+  gatewayProxy:
+    name: apisix-config
+    # Plugin metadata, shared by every instance of a plugin. opentelemetry's
+    # collector lives here, not in plugin_attr (see apisix.pluginAttrs).
+    pluginMetadata:
+      opentelemetry:
+        trace_id_source: random
+        resource:
+          service.name: apisix
+        collector:
+          address: alloy.adhar-system.svc.cluster.local:4318
+          request_timeout: 3
+        batch_span_processor:
+          drop_on_queue_full: true
+          max_queue_size: 2048
+          batch_timeout: 2
+          max_export_batch_size: 256
+          inactive_timeout: 1
+        set_ngx_var: true
+    # Global plugins, applied to every route the gateway serves.
+    plugins:
+      - name: prometheus
+        enabled: true
+        config:
+          prefer_name: true
+      - name: opentelemetry
+        enabled: true
+        config:
+          sampler:
+            name: parent_base
+            options:
+              root:
+                name: trace_id_ratio
+                options:
+                  fraction: 0.1
+      - name: request-id
+        enabled: true
+        config:
+          header_name: X-Request-Id
+          include_in_response: true
+  deployment:
+    replicas: 1

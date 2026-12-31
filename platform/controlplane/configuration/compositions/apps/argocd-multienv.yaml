@@ -167,6 +167,7 @@ spec:
               annotations:
                 gotemplating.fn.crossplane.io/composition-resource-name: project
             spec:
+              watch: true
               managementPolicies: ["Observe"]
               providerConfigRef: {name: {{ quote $providerConfig }}, kind: ClusterProviderConfig}
               forProvider:
@@ -1078,7 +1079,7 @@ spec:
                   securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
                   containers:
                     - name: seed
-                      image: alpine/k8s:1.37.4
+                      image: alpine/k8s:1.38.0
                       env:
                         - {name: REPO, value: {{ quote $repoURL }}}
                         - {name: REVISION, value: {{ quote $revision }}}
@@ -1213,6 +1214,7 @@ spec:
                 gotemplating.fn.crossplane.io/composition-resource-name: app-{{ $envName }}
               labels: {feature: apps, managed-by: adhar, adhar.io/environment: {{ quote $envName }}}
             spec:
+              watch: true
               providerConfigRef: {name: {{ quote $providerConfig }}, kind: ClusterProviderConfig}
               forProvider:
                 manifest:
@@ -1531,6 +1533,7 @@ spec:
                 gotemplating.fn.crossplane.io/ready: "True"
               labels: {feature: apps, managed-by: adhar}
             spec:
+              watch: true
               providerConfigRef: {name: {{ quote $pc }}, kind: ClusterProviderConfig}
               forProvider:
                 manifest:
@@ -1561,7 +1564,7 @@ spec:
                           seccompProfile: {type: RuntimeDefault}
                         containers:
                           - name: provision
-                            image: docker.io/alpine/k8s:1.37.4
+                            image: docker.io/alpine/k8s:1.38.0
                             env:
                               - {name: HOME, value: /tmp}
                               - {name: TOLGEE_URL, value: "http://tolgee.adhar-system.svc.cluster.local:8080"}

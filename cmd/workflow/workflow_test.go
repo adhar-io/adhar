@@ -1031,6 +1031,8 @@ func TestEveryConsoleBFFRouteHasACLIVerb(t *testing.T) {
 		"t.capabilities":     "the console's own module gate, not an action",
 		"t.runs.count":       "the run list's total, a header number; `list --engine temporal` lists the runs",
 		"t.engine":           "the platform-staff Engine page; operators use Grafana and the Temporal UI",
+		"t.failures":         "the dashboard's failure panel (failed, timed-out and terminated runs with their close reason); from a terminal `list --engine temporal --status Failed`, then `history` for the reason",
+		"t.worker.metrics":   "a worker's Prometheus charts on its page; operators use Grafana",
 	}
 	have := map[string]bool{}
 	for _, c := range allCommands(WorkflowCmd) {

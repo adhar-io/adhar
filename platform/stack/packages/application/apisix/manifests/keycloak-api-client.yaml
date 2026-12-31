@@ -1,0 +1,81 @@
+# The Keycloak client APISIX uses to authenticate API CALLS (openid-connect
+# plugin), separate from `apisix`, the client of the admin UI's oauth2-proxy
+# (sso.yaml): a token minted for one must not be accepted as the other.
+#
+# An API published at api.<host> with the `keycloak-jwt` plugin config
+# (manifests/plugin-config.yaml), or registered by a service through
+# adhar-kit-apisix with OIDC on, is validated by APISIX against Keycloak's
+# signing keys (bearer_only + use_jwks: no per-request call to Keycloak). The
+# confidential secret is still required by the plugin's schema and is used for
+# the authorization-code flow a browser-facing route may opt into
+# (bearer_only: false, redirect to Keycloak).
+#
+# Generic client contract (see application/coder/manifests/keycloak-client.yaml):
+# the keycloak package provisions every labelled ConfigMap and exports the
+# secret into keycloak-clients as APISIX_API_CLIENT_SECRET. The ExternalSecret
+# republishes it as `apisix-oidc` (key clientSecret); APISIX reads it as an
+# OPTIONAL env var (APISIX_OIDC_CLIENT_SECRET, values.yaml extraEnvVars) and
+# every route refers to it as $env://APISIX_OIDC_CLIENT_SECRET — the secret is
+# never written into a route, so it is never stored in etcd.
+#
+# Host convention: https://api.adhar.localtest.me:8443 is rewritten to the real
+# domain when the stack is staged.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: apisix-api-keycloak-client
+  namespace: adhar-system
+  labels:
+    adhar.io/keycloak-client: "true"
+    app.kubernetes.io/name: apisix-api-keycloak-client
+    app.kubernetes.io/part-of: apisix
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+data:
+  # Keep "description" under 255 chars (Keycloak varchar; longer fails with 500).
+  client.json: |
+    {
+      "protocol": "openid-connect",
+      "clientId": "apisix-api",
+      "name": "APISIX API Gateway",
+      "description": "Used by the APISIX openid-connect plugin to authenticate API calls at api.<host> (confidential client)",
+      "publicClient": false,
+      "authorizationServicesEnabled": false,
+      "serviceAccountsEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "standardFlowEnabled": true,
+      "frontchannelLogout": true,
+      "redirectUris": ["https://api.adhar.localtest.me:8443/*"],
+      "webOrigins": ["https://api.adhar.localtest.me:8443"]
+    }
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: apisix-oidc
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/part-of: apisix
+  # Wave 0 with its client ConfigMap (never before it: an ExternalSecret that
+  # waits for a client nobody has declared yet deadlocks the app).
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  secretStoreRef:
+    name: keycloak
+    kind: ClusterSecretStore
+  # 10s: the RETRY cadence until keycloak-clients carries the key (see
+  # application/coder/manifests/keycloak-client.yaml).
+  refreshInterval: 10s
+  target:
+    name: apisix-oidc
+    template:
+      engineVersion: v2
+      data:
+        clientID: apisix-api
+        clientSecret: "{{ .APISIX_API_CLIENT_SECRET }}"
+  data:
+    - secretKey: APISIX_API_CLIENT_SECRET
+      remoteRef:
+        key: keycloak-clients
+        property: APISIX_API_CLIENT_SECRET

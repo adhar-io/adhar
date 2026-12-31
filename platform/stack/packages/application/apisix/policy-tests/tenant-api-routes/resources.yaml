@@ -1,0 +1,330 @@
+# One object per row of kyverno-test.yaml. Namespace shop-dev is a team's; the
+# adhar-system objects are the platform's and out of scope (skip).
+# ---- refused -------------------------------------------------------------
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: takes-another-teams-path, namespace: shop-dev}
+spec:
+  ingressClassName: apisix
+  http:
+    - name: orders
+      match: {hosts: [api.adhar.localtest.me], paths: [/orders/*]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: prefix-without-slash, namespace: shop}
+spec:
+  http:
+    - name: all
+      match: {paths: ["/shop*"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: catch-all, namespace: shop-dev}
+spec:
+  http:
+    - name: all
+      match: {paths: ["/*"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: one-foreign-path-among-own, namespace: shop-dev}
+spec:
+  http:
+    - name: own
+      match: {paths: ["/shop-dev/orders/*"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+    - name: sneaky
+      match: {paths: ["/shop-dev/a/*", "/payments/*"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: traversal, namespace: shop-dev}
+spec:
+  http:
+    - name: up
+      match: {paths: ["/shop-dev/../payments/*"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: double-slash, namespace: shop-dev}
+spec:
+  http:
+    - name: dbl
+      match: {paths: ["/shop-dev//x"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: no-paths, namespace: shop-dev}
+spec:
+  http:
+    - name: hosts-only
+      match: {hosts: [api.adhar.localtest.me]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: stream-route, namespace: shop-dev}
+spec:
+  stream:
+    - name: tcp
+      protocol: TCP
+      match: {ingressPort: 9100}
+      backend: {serviceName: orders, servicePort: 9100}
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: filter-func, namespace: shop-dev}
+spec:
+  http:
+    - name: lua
+      match:
+        paths: ["/shop-dev/orders/*"]
+        filter_func: "function(vars) os.execute('id') return true end"
+      backends: [{serviceName: orders, servicePort: 8080}]
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: serverless-plugin, namespace: shop-dev}
+spec:
+  http:
+    - name: lua
+      match: {paths: ["/shop-dev/orders/*"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+      plugins:
+        - name: proxy-rewrite
+          enable: true
+          config: {regex_uri: ["^/shop-dev/orders/(.*)", "/$1"]}
+        - name: serverless-pre-function
+          enable: true
+          config: {phase: rewrite, functions: ["return function() end"]}
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: disabled-but-present-traffic-split, namespace: shop-dev}
+spec:
+  http:
+    - name: split
+      match: {paths: ["/shop-dev/orders/*"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+      plugins:
+        - name: traffic-split
+          enable: false
+          config: {}
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: redis-limit, namespace: shop-dev}
+spec:
+  http:
+    - name: limited
+      match: {paths: ["/shop-dev/orders/*"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+      plugins:
+        - name: limit-count
+          enable: true
+          config: {count: 10, time_window: 60, policy: redis, redis_host: apisix-etcd.adhar-system.svc}
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: limit-from-secret, namespace: shop-dev}
+spec:
+  http:
+    - name: limited
+      match: {paths: ["/shop-dev/orders/*"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+      plugins:
+        - name: limit-req
+          enable: true
+          secretRef: limit-config
+          config: {rate: 1, burst: 1}
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: externalname-backend, namespace: shop-dev}
+spec:
+  http:
+    - name: to-etcd
+      match: {paths: ["/shop-dev/kv/*"]}
+      backends: [{serviceName: orders, servicePort: 8080}, {serviceName: platform-etcd, servicePort: 2379}]
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixPluginConfig
+metadata: {name: forward-auth-config, namespace: shop-dev}
+spec:
+  plugins:
+    - name: cors
+      enable: true
+    - name: forward-auth
+      enable: true
+      config: {uri: "http://kube-prometheus-prometheus.adhar-system.svc:9090/"}
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixConsumer
+metadata: {name: consumer-with-code, namespace: shop-dev}
+spec:
+  authParameter:
+    keyAuth:
+      value: {key: not-a-real-key}
+  plugins:
+    - name: serverless-post-function
+      enable: true
+      config: {phase: log, functions: ["return function() end"]}
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixUpstream
+metadata: {name: external-nodes, namespace: shop-dev}
+spec:
+  externalNodes:
+    - type: Domain
+      name: apisix-etcd.adhar-system.svc.cluster.local
+      port: 2379
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixUpstream
+metadata: {name: discovery, namespace: shop-dev}
+spec:
+  discovery: {serviceName: adhar-system/kube-prometheus-prometheus, type: kubernetes}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: ingress-takes-another-path, namespace: shop-dev}
+spec:
+  ingressClassName: apisix
+  rules:
+    - host: api.adhar.localtest.me
+      http:
+        paths:
+          - {path: /payments, pathType: Prefix, backend: {service: {name: orders, port: {number: 8080}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ingress-annotation-class
+  namespace: shop-dev
+  annotations: {kubernetes.io/ingress.class: apisix}
+spec:
+  rules:
+    - http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: orders, port: {number: 8080}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: ingress-default-backend, namespace: shop-dev}
+spec:
+  ingressClassName: apisix
+  defaultBackend: {service: {name: orders, port: {number: 8080}}}
+  rules:
+    - http:
+        paths:
+          - {path: /shop-dev/orders, pathType: Prefix, backend: {service: {name: orders, port: {number: 8080}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ingress-regex
+  namespace: shop-dev
+  annotations: {k8s.apisix.apache.org/use-regex: "true"}
+spec:
+  ingressClassName: apisix
+  rules:
+    - http:
+        paths:
+          - {path: "/shop-dev/(.*)|/payments/.*", pathType: ImplementationSpecific, backend: {service: {name: orders, port: {number: 8080}}}}
+---
+# ---- admitted ------------------------------------------------------------
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: own-path, namespace: shop-dev}
+spec:
+  ingressClassName: apisix
+  http:
+    - name: orders
+      match: {hosts: [api.adhar.localtest.me], paths: ["/shop-dev/orders/*", "/shop-dev"]}
+      backends: [{serviceName: orders, servicePort: 8080}]
+      plugin_config_name: keycloak-jwt
+      plugin_config_namespace: adhar-system
+      plugins:
+        - name: proxy-rewrite
+          enable: true
+          config: {regex_uri: ["^/shop-dev/orders/(.*)", "/$1"]}
+        - name: limit-count
+          enable: true
+          config: {count: 100, time_window: 60}
+        - name: limit-req
+          enable: true
+          config: {rate: 10, burst: 5, policy: local}
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: own-params-and-upstream-ref, namespace: shop-dev}
+spec:
+  http:
+    - name: orders
+      match: {paths: ["/shop-dev/orders/:id"], methods: [GET]}
+      upstreams: [{name: orders}]
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixPluginConfig
+metadata: {name: own-auth, namespace: shop-dev}
+spec:
+  plugins:
+    - name: openid-connect
+      enable: true
+      secretRef: orders-oidc
+      config: {bearer_only: true}
+    - name: cors
+      enable: true
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixConsumer
+metadata: {name: own-consumer, namespace: shop-dev}
+spec:
+  authParameter:
+    keyAuth:
+      secretRef: {name: orders-key}
+---
+apiVersion: apisix.apache.org/v2
+kind: ApisixUpstream
+metadata: {name: orders, namespace: shop-dev}
+spec:
+  loadbalancer: {type: roundrobin}
+  retries: 2
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: ingress-own-path, namespace: shop-dev}
+spec:
+  ingressClassName: apisix
+  rules:
+    - host: api.adhar.localtest.me
+      http:
+        paths:
+          - {path: /shop-dev/orders, pathType: Prefix, backend: {service: {name: orders, port: {number: 8080}}}}
+---
+# ---- out of scope ----------------------------------------------------------
+apiVersion: apisix.apache.org/v2
+kind: ApisixRoute
+metadata: {name: platform-route, namespace: adhar-system}
+spec:
+  http:
+    - name: console-api
+      match: {paths: ["/console/*"]}
+      backends: [{serviceName: adhar-console, servicePort: 80}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: nginx-ingress, namespace: shop-dev}
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: orders, port: {number: 8080}}}}

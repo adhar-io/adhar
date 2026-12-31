@@ -19,4 +19,4 @@ echo "# This file is auto-generated with 'platform/stack/packages/security/openb
 
 helm repo add openbao https://openbao.github.io/openbao-helm --force-update
 helm repo update openbao
-helm template --include-crds --kube-version 1.32.0 --namespace adhar-system openbao openbao/openbao -f values.yaml --version ${CHART_VERSION} >>${INSTALL_YAML}
+helm template --include-crds --kube-version 1.38.0 --namespace adhar-system openbao openbao/openbao -f values.yaml --version ${CHART_VERSION} >>${INSTALL_YAML}

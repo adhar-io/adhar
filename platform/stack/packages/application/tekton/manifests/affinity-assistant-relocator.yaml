@@ -935,7 +935,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: relocate
-          image: docker.io/alpine/k8s:1.37.4
+          image: docker.io/alpine/k8s:1.38.0
           command: [python3, -I, /scripts/relocate.py]
           env:
             - {name: NAMESPACE, value: adhar-system}

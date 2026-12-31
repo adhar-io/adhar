@@ -29,6 +29,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	schedulingv1 "k8s.io/api/scheduling/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -513,9 +514,13 @@ func TestBatchJobXRDRulesForChunkedOnARealAPIServer(t *testing.T) {
 	}
 	create := func(obj map[string]any) error {
 		var err error
-		for i := 0; i < 50; i++ { // the CRD is served once it is Established
+		for i := 0; i < 100; i++ { // the CRD is served some time after it is created
 			_, err = dyn.Resource(gvr).Namespace("dev").Create(ctx, &unstructured.Unstructured{Object: obj}, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}, FieldValidation: "Strict"})
-			if err == nil || !strings.Contains(err.Error(), "the server could not find the requested resource") {
+			// Until its handler is up the API server answers 404, as a Status
+			// ("the server could not find the requested resource") or, under
+			// load, as its mux's bare "404 page not found". A refusal of the
+			// object itself is a 422, so any 404 here means "not served yet".
+			if err == nil || !apierrors.IsNotFound(err) && !strings.Contains(err.Error(), "404 page not found") {
 				return err
 			}
 			time.Sleep(200 * time.Millisecond)

@@ -80,6 +80,22 @@ spec:
                    adhar.io/tenant instead; both name the organisation as surely. */ -}}
             {{- $nsOrg := toString (get $nsLabels "adhar.io/organisation" | default (get $nsLabels "adhar.io/org") | default (get $nsLabels "adhar.io/tenant")) -}}
             {{- $org := toString (dig "organisation" "adhar" $p) -}}
+            {{- /* A PROJECT'S OWN GITEA ORGANISATION (2026-12-31): a Project created from
+                   then holds its repositories in a Gitea organisation of its own name, so an
+                   Application's source there names THAT as its organisation. It is accepted
+                   only when the Project of that name says so itself (status.giteaOrganisation)
+                   and belongs to another, tenancy, organisation: the tenancy organisation is
+                   then the one everything else here is judged against (the namespace's,
+                   Harbor, Nexus, the delivery store), and only the Gitea paths take the
+                   project's. A tenant therefore cannot reach another organisation's
+                   project through it: the namespace check below still compares tenancy
+                   organisations. */ -}}
+            {{- $giteaProject := dict -}}
+            {{- range (default (list) (getExtraResources . "giteaProject")) }}{{ $giteaProject = dig "resource" (dict) . }}{{ end -}}
+            {{- $gpOwner := toString (dig "status" "giteaOrganisation" "" $giteaProject) -}}
+            {{- $gpOrg := toString (dig "status" "organisation" (dig "spec" "parameters" "organisation" "adhar" $giteaProject) $giteaProject) -}}
+            {{- $inProjectGitea := and (hasKey $p "organisation") (ne $gpOwner "") (eq $gpOwner $org) (ne $gpOrg $org) -}}
+            {{- if $inProjectGitea }}{{ $org = $gpOrg }}{{ end -}}
             {{- /* A namespace with NO organisation is no reason to trust the parameter: with
                    the Gitea and Harbor admin credentials behind it, `organisation: globex`
                    (or the omitted default, the platform's `adhar`) would create in, and grant
@@ -94,6 +110,9 @@ spec:
             {{-   end -}}
             {{-   $org = $nsOrg -}}
             {{- end -}}
+            {{- /* Gitea paths: the project's Gitea organisation when the Repository is in
+                   one (above), else the (tenancy) organisation just settled. */ -}}
+            {{- $giteaOwner := ternary $gpOwner $org $inProjectGitea -}}
             {{- $desc := dig "description" "" $p -}}
             {{- $private := dig "private" true $p -}}
             {{- $branch := dig "defaultBranch" "main" $p -}}
@@ -166,7 +185,8 @@ spec:
                   "adhar.io/team" (toString (dig "team" "platform" $p))
                   "adhar.io/plane" "workload" -}}
             {{- if dig "project" "" $p }}{{ $_ := set $labels "adhar.io/project" (toString (dig "project" "" $p)) }}{{ end -}}
-            {{- $decl := dict "namespace" $ns "name" $name "repo" $repo "org" $org "description" $desc "private" $private "branch" $branch "autoInit" $autoInit "git" $gitOn "hook" $hookOn "container" $containerOn "public" $containerPublic "harborProject" $harborProject "quota" $quota "packages" (ternary $packageBase false $packagesOn) "formats" $formats "deliveryGrant" true "teamGrant" $team -}}
+            {{- $decl := dict "namespace" $ns "name" $name "repo" $repo "org" $giteaOwner "description" $desc "private" $private "branch" $branch "autoInit" $autoInit "git" $gitOn "hook" $hookOn "container" $containerOn "public" $containerPublic "harborProject" $harborProject "quota" $quota "packages" (ternary $packageBase false $packagesOn) "formats" $formats "deliveryGrant" true "teamGrant" $team -}}
+            {{- if $inProjectGitea }}{{ $_ := set $decl "tenancy" $org }}{{ end -}}
             {{- $hash := trunc 8 (sha256sum (toJson $decl)) -}}
             {{- $job := printf "%s-%s" (printf "repo-%s-%s" $ns $name | trunc 53 | trimSuffix "-") $hash -}}
             {{- $res := printf "repository-job-%s" $hash -}}
@@ -176,8 +196,8 @@ spec:
             {{- $gaveUp := false -}}
             {{- range $c := default (list) (get $obsJob "conditions") }}{{ if and (eq (get $c "type") "Failed") (eq (get $c "status") "True") }}{{ $gaveUp = true }}{{ end }}{{ end -}}
             {{- $what := list -}}
-            {{- if $gitOn }}{{ $what = append $what (printf "Gitea %s/%s" $org $repo) }}{{ end -}}
-            {{- if $hookOn }}{{ $what = append $what (printf "app-ci webhook on %s" $org) }}{{ end -}}
+            {{- if $gitOn }}{{ $what = append $what (printf "Gitea %s/%s" $giteaOwner $repo) }}{{ end -}}
+            {{- if $hookOn }}{{ $what = append $what (printf "app-ci webhook on %s" $giteaOwner) }}{{ end -}}
             {{- if $containerOn }}{{ $what = append $what (printf "Harbor project %s" $harborProject) }}{{ end -}}
             {{- if $packagesOn }}{{ $what = append $what (printf "Nexus %s" (join "," $formats)) }}{{ end }}
             ---
@@ -188,6 +208,14 @@ spec:
                 apiVersion: v1
                 kind: Namespace
                 matchName: {{ $ns | quote }}
+              {{- if hasKey $p "organisation" }}
+              # Whether the organisation named is a project's own Gitea organisation.
+              giteaProject:
+                apiVersion: platform.adhar.io/v1alpha1
+                kind: Project
+                matchName: {{ dig "organisation" "" $p | toString | quote }}
+                namespace: adhar-system
+              {{- end }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object
@@ -200,6 +228,7 @@ spec:
                 {{ $k }}: {{ $v | quote }}
                 {{- end }}
             spec:
+              watch: true
               providerConfigRef: {name: {{ quote $pc }}, kind: ClusterProviderConfig}
               forProvider:
                 manifest:
@@ -252,14 +281,19 @@ spec:
                               # Names and payloads as environment variables, never
                               # spliced into the shell string: an apostrophe in a
                               # description is an unterminated quote.
-                              - {name: ORG, value: {{ quote $org }}}
+                              - {name: ORG, value: {{ quote $giteaOwner }}}
+                              {{- if $inProjectGitea }}
+                              # The Gitea organisation is a project's: its setup Job creates it
+                              # (and marks it as that project's); this one only waits for it.
+                              - {name: ORG_IS_PROJECT, value: "true"}
+                              {{- end }}
                               - {name: REPO, value: {{ quote $repo }}}
                               - {name: TEAM, value: {{ quote $team }}}
                               - {name: HARBOR_PROJECT, value: {{ quote $harborProject }}}
                               - {name: PACKAGES, value: {{ quote $packageBase }}}
                               - {name: CI_LISTENER, value: {{ quote $ciListener }}}
                               - name: ORG_PAYLOAD
-                                value: {{ dict "username" $org "full_name" $org "visibility" "private" | toJson | quote }}
+                                value: {{ dict "username" $giteaOwner "full_name" $giteaOwner "visibility" "private" | toJson | quote }}
                               - name: REPO_PAYLOAD
                                 value: {{ dict "name" $repo "description" $desc "private" $private "auto_init" $autoInit "default_branch" $branch | toJson | quote }}
                               - name: HOOK_PAYLOAD
@@ -278,6 +312,8 @@ spec:
                                 # ── Gitea: the organisation, then the repository — each only if absent ──
                                 code=$(status $GAUTH "$API/orgs/$ORG")
                                 if [ "$code" = 200 ]; then echo "gitea org $ORG exists"
+                                elif [ "$code" = 404 ] && [ "${ORG_IS_PROJECT:-}" = true ]; then
+                                  echo "gitea org $ORG is a project's and not there yet (its Project's setup Job creates it); will retry"; exit 1
                                 elif [ "$code" = 404 ]; then
                                   code=$(status $GAUTH -X POST "$API/orgs" -d "$ORG_PAYLOAD")
                                   echo "gitea org $ORG created -> $code"
@@ -396,7 +432,7 @@ spec:
                 platform.adhar.io/repository: {{ $name }}
             stringData:
               {{- if $gitOn }}
-              cloneURL: "http://{{ $giteaHost }}/{{ $org }}/{{ $repo }}.git"
+              cloneURL: "http://{{ $giteaHost }}/{{ $giteaOwner }}/{{ $repo }}.git"
               defaultBranch: {{ $branch | quote }}
               {{- end }}
               {{- if $containerOn }}
@@ -461,8 +497,8 @@ spec:
             kind: Repository
             status:
               {{- if $gitOn }}
-              cloneURL: "http://{{ $giteaHost }}/{{ $org }}/{{ $repo }}.git"
-              webURL: "http://{{ $giteaHost }}/{{ $org }}/{{ $repo }}"
+              cloneURL: "http://{{ $giteaHost }}/{{ $giteaOwner }}/{{ $repo }}.git"
+              webURL: "http://{{ $giteaHost }}/{{ $giteaOwner }}/{{ $repo }}"
               {{- end }}
               {{- if $containerOn }}
               imageRepository: {{ printf "%s/%s/%s" $registry $harborProject $imageName | quote }}

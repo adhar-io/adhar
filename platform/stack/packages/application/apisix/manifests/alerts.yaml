@@ -1,0 +1,105 @@
+# APISIX alerts. Routed, like every platform alert, to the Console's
+# Notification Center through the platform Alertmanager (evaluated by
+# Prometheus: no `adhar.io/rules-target: mimir` label).
+#
+# Availability is read from kube-state-metrics, NOT from APISIX's own metrics: a
+# pod that is down publishes nothing, and an alert on a series that has stopped
+# existing never fires. Traffic alerts read the series the prometheus plugin
+# exports (apisix/plugins/prometheus/exporter.lua, APISIX 3.21.0):
+# apisix_http_status{code,route,…}, apisix_http_latency_bucket{type,route,…} in
+# MILLISECONDS, apisix_upstream_status{name,ip,port}, apisix_etcd_reachable; and
+# the controller's apisix_ingress_adc_sync_total{status=success|failure}
+# (pkg/metrics/metrics.go, controller 2.2.0). Pinned by TestAPISIXAlerts.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: apisix
+  namespace: adhar-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+  labels:
+    adhar.io/component: apisix
+    app.kubernetes.io/name: apisix
+    app.kubernetes.io/part-of: adhar
+spec:
+  groups:
+    - name: adhar.apisix.availability
+      rules:
+        - alert: ApisixGatewayUnavailable
+          expr: max(kube_deployment_status_replicas_available{namespace="adhar-system", deployment="apisix"}) < 1
+          for: 5m
+          labels: {severity: critical, source: apisix}
+          annotations:
+            summary: "The APISIX API gateway has no ready pod"
+            description: "Every API published at api.<host> answers 503 from the platform edge until it is back. `kubectl -n adhar-system describe deploy apisix`; a pod that cannot reach etcd at startup exits, so check `apisix-etcd` too."
+        - alert: ApisixIngressControllerUnavailable
+          expr: max(kube_deployment_status_replicas_available{namespace="adhar-system", deployment="apisix-ingress-controller"}) < 1
+          for: 10m
+          labels: {severity: warning, source: apisix}
+          annotations:
+            summary: "The APISIX ingress controller is down"
+            description: "Published APIs keep serving from APISIX, but no ApisixRoute or HTTPRoute change (Git, adhar-kit, the console's publish) reaches the gateway until it is back. `kubectl -n adhar-system logs deploy/apisix-ingress-controller -c manager`."
+        - alert: ApisixEtcdUnavailable
+          expr: max(kube_statefulset_status_replicas_ready{namespace="adhar-system", statefulset="apisix-etcd"}) < 1
+          for: 10m
+          labels: {severity: warning, source: apisix}
+          annotations:
+            summary: "APISIX's etcd member is not ready"
+            description: "APISIX keeps serving the configuration it holds in memory, but no route change is stored, and a restarted APISIX pod cannot start. `kubectl -n adhar-system describe statefulset apisix-etcd`."
+        - alert: ApisixEtcdUnreachable
+          expr: min by (pod) (apisix_etcd_reachable{namespace="adhar-system"}) == 0
+          for: 5m
+          labels: {severity: warning, source: apisix}
+          annotations:
+            summary: "APISIX pod {{ $labels.pod }} cannot reach etcd"
+            description: "The pod serves a configuration that no longer follows changes. With apisix-etcd Ready, look at the CiliumNetworkPolicy apisix-etcd and the pod's DNS."
+        - alert: ApisixMetricsDown
+          expr: max(up{namespace="adhar-system", service="apisix-prometheus-metrics"}) == 0
+          for: 10m
+          labels: {severity: warning, source: apisix}
+          annotations:
+            summary: "Prometheus cannot scrape APISIX"
+            description: "Every APISIX traffic alert and dashboard is blind while this lasts. Check port 9091 on the apisix pod and the CiliumNetworkPolicy apisix-gateway."
+        - alert: ApisixRouteSyncFailing
+          expr: sum(increase(apisix_ingress_adc_sync_total{namespace="adhar-system", status="failure"}[15m])) > 0
+          for: 15m
+          labels: {severity: warning, source: apisix}
+          annotations:
+            summary: "The APISIX ingress controller keeps failing to sync routes"
+            description: "Route changes are not reaching the gateway. The controller reports the offending object in its status and its log: `kubectl -n adhar-system logs deploy/apisix-ingress-controller -c manager | grep -i error`, and `kubectl get apisixroutes -A` for objects whose status is not Synced."
+    - name: adhar.apisix.traffic
+      rules:
+        - alert: ApisixRouteHigh5xxRatio
+          # At least 1 request/s, so one failed call on an idle route is not an incident.
+          expr: |
+            (
+              sum by (route) (rate(apisix_http_status{code=~"5.."}[5m]))
+              /
+              sum by (route) (rate(apisix_http_status[5m]))
+            ) > 0.05
+            and
+            sum by (route) (rate(apisix_http_status[5m])) > 1
+          for: 10m
+          labels: {severity: warning, source: apisix}
+          annotations:
+            summary: "Route {{ $labels.route }} answers more than 5% 5xx"
+            description: "{{ $value | humanizePercentage }} of its requests failed over 5 minutes. 502/504 come from the upstream (the service, its pods, its network policy); 503 with no upstream call is APISIX itself (a missing OIDC secret, a limit). Dashboard: Networking → APISIX API Routes."
+        - alert: ApisixRouteHighP99Latency
+          expr: |
+            histogram_quantile(0.99, sum by (le, route) (rate(apisix_http_latency_bucket{type="request"}[5m]))) > 2000
+            and
+            sum by (route) (rate(apisix_http_latency_count{type="request"}[5m])) > 1
+          for: 15m
+          labels: {severity: warning, source: apisix}
+          annotations:
+            summary: "Route {{ $labels.route }} p99 latency is {{ $value | humanize }} ms"
+            description: "Above 2 s for 15 minutes. Compare type=upstream with type=apisix on the APISIX API Routes dashboard: upstream time is the service, APISIX time is plugins (an OIDC discovery or JWKS fetch that is slow, a remote limit store)."
+        - alert: ApisixUpstreamUnhealthy
+          # Published only for upstreams with health checks configured.
+          expr: min by (name, ip, port) (apisix_upstream_status) == 0
+          for: 5m
+          labels: {severity: warning, source: apisix}
+          annotations:
+            summary: "APISIX marks upstream {{ $labels.name }} node {{ $labels.ip }}:{{ $labels.port }} unhealthy"
+            description: "Its health check has failed for 5 minutes and APISIX sends it no traffic. Check the pod behind that address."

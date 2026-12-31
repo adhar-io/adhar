@@ -95,7 +95,7 @@ spec:
       image: quay.io/argoproj/argoexec:v4.1.7
   containers:
     - name: main
-      image: docker.io/alpine/k8s:1.37.4
+      image: docker.io/alpine/k8s:1.38.0
     - name: wait
       image: quay.io/argoproj/argoexec:v4.1.7
 ---

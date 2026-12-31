@@ -43,7 +43,7 @@ const (
 	recreateClusterUsage           = "✖ Delete existing cluster before creating new one"
 	clusterNameUsage               = "◈ Name for the cluster (default \"" + globals.DefaultClusterName + "\"); 'adhar down --name' must match"
 	devPasswordUsage               = "⛨ Set password 'developer' for admin users (ArgoCD & Gitea)"
-	kubeVersionUsage               = "⎔ Kubernetes version to provision (any provider, e.g. v1.37.0); defaults to the platform version"
+	kubeVersionUsage               = "⎔ Kubernetes version to provision (any provider, e.g. v1.38.0); defaults to the platform version"
 	extraPortsMappingUsage         = "⇄ Extra ports to expose (e.g., '22:32222,9090:39090')"
 	registryConfigUsage            = "▣ Container registry config paths (uses first existing one)"
 	kindConfigPathUsage            = "⎔ Custom Kind configuration file path or URL"

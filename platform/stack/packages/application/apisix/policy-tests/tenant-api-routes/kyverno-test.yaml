@@ -1,0 +1,29 @@
+# adhar-tenant-api-routes: outside adhar-system an API on the shared APISIX
+# gateway matches only paths under /<namespace>/, uses only allow-listed
+# plugins, and proxies only to its own namespace's Services. adhar-system and
+# Ingresses of another class are out of scope (`skip`: matchConditions).
+# kyverno-messages.yaml pins WHICH validation refused each `fail` row; the
+# Services the ExternalName check lists are in cluster.yaml.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-api-routes
+policies:
+  - ../../manifests/tenant-api-routes.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+context: cluster.yaml
+results:
+  - { policy: adhar-tenant-api-routes, kind: ApisixRoute, resources: [takes-another-teams-path, prefix-without-slash, catch-all, one-foreign-path-among-own, traversal, double-slash, no-paths, stream-route, filter-func, serverless-plugin, disabled-but-present-traffic-split, redis-limit, limit-from-secret, externalname-backend], result: fail }
+  - { policy: adhar-tenant-api-routes, kind: ApisixPluginConfig, resources: [forward-auth-config], result: fail }
+  - { policy: adhar-tenant-api-routes, kind: ApisixConsumer, resources: [consumer-with-code], result: fail }
+  - { policy: adhar-tenant-api-routes, kind: ApisixUpstream, resources: [external-nodes, discovery], result: fail }
+  - { policy: adhar-tenant-api-routes, kind: Ingress, resources: [ingress-takes-another-path, ingress-annotation-class, ingress-default-backend, ingress-regex], result: fail }
+  - { policy: adhar-tenant-api-routes, kind: ApisixRoute, resources: [own-path, own-params-and-upstream-ref], result: pass }
+  - { policy: adhar-tenant-api-routes, kind: ApisixPluginConfig, resources: [own-auth], result: pass }
+  - { policy: adhar-tenant-api-routes, kind: ApisixConsumer, resources: [own-consumer], result: pass }
+  - { policy: adhar-tenant-api-routes, kind: ApisixUpstream, resources: [orders], result: pass }
+  - { policy: adhar-tenant-api-routes, kind: Ingress, resources: [ingress-own-path], result: pass }
+  - { policy: adhar-tenant-api-routes, kind: ApisixRoute, resources: [platform-route], result: skip }
+  - { policy: adhar-tenant-api-routes, kind: Ingress, resources: [nginx-ingress], result: skip }

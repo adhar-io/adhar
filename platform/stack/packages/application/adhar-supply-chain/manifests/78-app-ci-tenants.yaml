@@ -69,6 +69,9 @@ spec:
     - {name: revision}
     # A literal in the organisation's own Trigger, not read from the payload.
     - {name: organisation}
+    # Where the repository lives in Gitea: the organisation's own Gitea
+    # organisation, or one of its projects'. Also a literal of the Trigger.
+    - {name: repo-owner}
   resourcetemplates:
     - apiVersion: tekton.dev/v1
       kind: PipelineRun
@@ -78,6 +81,7 @@ spec:
         labels:
           adhar.io/app: $(tt.params.repo-name)
           adhar.io/organisation: $(tt.params.organisation)
+          adhar.io/repo-owner: $(tt.params.repo-owner)
           adhar.io/app-ci: tenant
           tekton.dev/pipeline: app-ci
       spec:
@@ -101,6 +105,7 @@ spec:
           - {name: repo-name, value: $(tt.params.repo-name)}
           - {name: revision, value: $(tt.params.revision)}
           - {name: organisation, value: $(tt.params.organisation)}
+          - {name: repo-owner, value: $(tt.params.repo-owner)}
           # An organisation's Harbor project carries its name.
           - {name: image-project, value: $(tt.params.organisation)}
           - {name: registry-secret, value: app-ci-$(tt.params.organisation)-registry}
@@ -134,6 +139,9 @@ spec:
     - {name: git-ref}
     # A literal in the organisation's own Trigger, not read from the payload.
     - {name: organisation}
+    # Where the repository lives in Gitea: the organisation's own Gitea
+    # organisation, or one of its projects'. Also a literal of the Trigger.
+    - {name: repo-owner}
   resourcetemplates:
     - apiVersion: tekton.dev/v1
       kind: PipelineRun
@@ -143,6 +151,7 @@ spec:
         labels:
           adhar.io/app: $(tt.params.repo-name)
           adhar.io/organisation: $(tt.params.organisation)
+          adhar.io/repo-owner: $(tt.params.repo-owner)
           adhar.io/app-ci: tenant
           adhar.io/preview: "true"
           tekton.dev/pipeline: app-ci
@@ -170,6 +179,7 @@ spec:
           - {name: writeback, value: "false"}
           - {name: tag-latest, value: "false"}
           - {name: organisation, value: $(tt.params.organisation)}
+          - {name: repo-owner, value: $(tt.params.repo-owner)}
           # An organisation's Harbor project carries its name.
           - {name: image-project, value: $(tt.params.organisation)}
           - {name: registry-secret, value: app-ci-$(tt.params.organisation)-registry}

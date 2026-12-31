@@ -48,21 +48,21 @@ func TestAssetsUseTheWantedMinorWhenPublished(t *testing.T) {
 	}
 }
 
-// The day k8s.io/api moves to a new minor its envtest assets do not exist yet;
-// `make test` falls back to the newest published minor and SAYS so, instead of
-// failing for a reason that has nothing to do with the code.
-func TestAssetsFallBackToTheNewestPublishedMinor(t *testing.T) {
+// Strict: the suite runs on k8s.io/api's minor or not at all. Until
+// 2026-12-31 an unpublished minor fell back to the one below it, and `make
+// test` ran on v1.37 while the platform ran v1.38.
+func TestAssetsNeverFallBackToAnOlderMinor(t *testing.T) {
 	bin, log := fakeSetupEnvtest(t, "1.36", "1.37")
 	out, stderr, err := runAssets(t, bin, "1.38")
-	if err != nil || out != "/assets/k8s/1.37" {
-		t.Fatalf("got %q, %v; want the 1.37 assets", out, err)
+	if err == nil || out != "" {
+		t.Fatalf("got %q, %v; want a failure, not the 1.37 assets", out, err)
 	}
-	if !strings.Contains(stderr, "no Kubernetes 1.38 assets") || !strings.Contains(stderr, "using 1.37") {
-		t.Errorf("the fallback is silent: stderr %q", stderr)
+	if !strings.Contains(stderr, "no assets for Kubernetes 1.38") {
+		t.Errorf("the refusal does not say which minor is missing: %q", stderr)
 	}
 	asked, _ := os.ReadFile(log)
-	if got := strings.Fields(string(asked)); len(got) != 2 || got[0] != "1.38" || got[1] != "1.37" {
-		t.Errorf("asked for %v; want 1.38 first, then 1.37", got)
+	if got := strings.Fields(string(asked)); len(got) != 1 || got[0] != "1.38" {
+		t.Errorf("asked for %v; want 1.38 only", got)
 	}
 }
 

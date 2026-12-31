@@ -319,9 +319,9 @@ func TestShippedConfigsBuildTheSameMachinesAsBefore(t *testing.T) {
 		// The AWS control plane moved from r6i.large (2 vCPU) to m6i.xlarge on
 		// 2026-10-30, deliberately: it was the one shipped config below
 		// MinControlPlaneVCPU.
-		"config.aws.yaml":                   {map[string]int{"dev": 2, "test": 2, "prod": 2}, want{"r6i.xlarge", "r6i.xlarge"}},
+		"config.aws.yaml":                   {map[string]int{"dev": 2, "test": 2, "prod": 2}, want{"r6i.xlarge", "r6i.4xlarge"}}, // operator's file since 2026-12-18
 		"examples/aws-config.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"r6i.xlarge", "r6i.2xlarge"}},
-		"config.azure.yaml":                 {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"Standard_E4bds_v5", "Standard_E8bds_v5"}},
+		"config.azure.yaml":                 {map[string]int{"dev": 4, "test": 2, "prod": 3}, want{"Standard_E4bds_v5", "Standard_E8bds_v5"}}, // dev: 4 since 2026-12-18
 		"examples/azure-config.yaml":        {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"Standard_E4bds_v5", "Standard_E8bds_v5"}},
 		"config.gcp.yaml":                   {map[string]int{"dev": 4, "test": 2, "prod": 3}, want{"", "n2-standard-8"}}, // managed GKE: no control-plane VM
 		"examples/gcp-config.yaml":          {map[string]int{"dev": 2, "test": 2, "prod": 3}, want{"e2-highmem-8", "e2-highmem-8"}},

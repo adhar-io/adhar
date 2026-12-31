@@ -127,6 +127,11 @@ func TestAWSShippedConfigsBuildTheSameMachines(t *testing.T) {
 				// not depend on the size, and RustFS, Harbor's registry and Loki
 				// are gp3 volumes of their own (adhar-block), not on the root.
 				want := []interface{}{"r6i.xlarge", worker, workers, int32(128), "gp3", "10.0.0.0/16", "10.0.1.0/24", "10.0.2.0/24", 0, "ap-southeast-1"}
+				if file == "config.aws.yaml" {
+					// The operator's file since 2026-12-18: the account's SCP allows
+					// only ap-southeast-2, r6i.4xlarge workers and /20 subnets.
+					want = []interface{}{"r6i.xlarge", "r6i.4xlarge", 2, int32(128), "gp3", "10.0.0.0/16", "10.0.0.0/20", "10.0.16.0/20", 0, "ap-southeast-2"}
+				}
 				for i := range want {
 					if got[i] != want[i] {
 						t.Errorf("resolved %v, built %v before", got, want)

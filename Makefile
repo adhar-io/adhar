@@ -140,7 +140,7 @@ e2e-batch: build ## Batch suite on Kind (design 0025 A1.1-A1.3, A1.7, A1.9). Cre
 # with volcano, adhar-batch-volcano and what they need switched on and runs
 # `adhar up -p <copy>`; the shipped profile is never edited.
 .PHONY: e2e-batch-volcano
-e2e-batch-volcano: build ## Batch suite + Volcano canary on Kind v1.37 with Volcano (design 0025 A2.1-A2.10). Creates (and destroys) the local 'adhar' Kind cluster.
+e2e-batch-volcano: build ## Batch suite + Volcano canary on Kind v1.38 with Volcano (design 0025 A2.1-A2.10). Creates (and destroys) the local 'adhar' Kind cluster.
 	@$(E2E_ENGINE); echo "e2e-batch-volcano: container engine = $$engine"; \
 	KIND_EXPERIMENTAL_PROVIDER=$$engine ADHAR_E2E_ENGINE=$$engine ADHAR_E2E_BATCH=1 ADHAR_E2E_VOLCANO=1 \
 		go test -v -p 1 -timeout 340m --tags=e2e ./tests/e2e/batch/...
@@ -397,10 +397,8 @@ CONTROLLER_TOOLS_VERSION ?= v0.23.0
 #ENVTEST_VERSION is the version of controller-runtime release branch to fetch the envtest setup script (i.e. release-0.20)
 ENVTEST_VERSION ?= $(shell go list -m -f "{{ .Version }}" sigs.k8s.io/controller-runtime | awk -F'[v.]' '{printf "release-%d.%d", $$2, $$3}')
 #ENVTEST_K8S_VERSION is the version of Kubernetes to use for setting up ENVTEST binaries (i.e. 1.31):
-# the minor k8s.io/api targets. Its assets are published days to weeks after a
-# Kubernetes release, so ENVTEST_ASSETS (hack/envtest/assets.sh) uses it when
-# setup-envtest can fetch it and otherwise the newest published minor below it,
-# printing which one it used.
+# the minor k8s.io/api targets, and exactly that one: ENVTEST_ASSETS
+# (hack/envtest/assets.sh) fails rather than run the suite on an older minor.
 ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -F'[v.]' '{printf "1.%d", $$3}')
 ENVTEST_ASSETS = ./hack/envtest/assets.sh $(ENVTEST) $(LOCALBIN) $(ENVTEST_K8S_VERSION)
 GOLANGCI_LINT_VERSION ?= latest
@@ -423,7 +421,7 @@ $(CONTROLLER_GEN): $(LOCALBIN)
 
 .PHONY: setup-envtest
 setup-envtest: envtest ## Download the binaries required for ENVTEST in the local bin directory.
-	@echo "Setting up envtest binaries for Kubernetes version $(ENVTEST_K8S_VERSION) (or the newest published below it)..."
+	@echo "Setting up envtest binaries for Kubernetes version $(ENVTEST_K8S_VERSION) (exactly; no older minor is used)..."
 	@$(ENVTEST_ASSETS) || { \
 		echo "Error: Failed to set up envtest binaries for version $(ENVTEST_K8S_VERSION)."; \
 		exit 1; \

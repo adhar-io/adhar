@@ -11,7 +11,7 @@ OUT="$HACK_DIR/../../platform/controllers/adharplatform/resources/cilium/cluster
 # Keep in step with generate-manifests.sh (TestCiliumVersionIsPinnedConsistently).
 CILIUM_VERSION="1.20.5"
 # Same pin, same reason, as generate-manifests.sh.
-KUBE_VERSION="1.37.0"
+KUBE_VERSION="1.38.0"
 
 # Same check, same reason, as generate-manifests.sh: the two manifests are one
 # rendering split in two, and Helm 3 and Helm 4 coalesce a null differently.

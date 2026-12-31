@@ -1,0 +1,65 @@
+# Two hostnames through the platform Gateway (adhar-gateway; TLS terminates
+# there with adhar-cert). Templated (.yaml.tmpl, rendered when the stack is
+# staged) so each is the platform's own domain on every cloud.
+#
+#   api.<host>     the API gateway's data plane: every path goes to APISIX
+#                  (apisix-gateway:80 → container 9080), which routes by the
+#                  routes the ingress controller and adhar-kit-apisix registered.
+#                  Authentication is per route (openid-connect, key-auth, …), so
+#                  this door is not behind the SSO proxy — machines call APIs
+#                  with tokens, not browser sessions.
+#   apisix.<host>  the admin UI, ONLY through the oauth2-proxy (sso.yaml), which
+#                  admits platform-admin and platform-engineer. The Admin API
+#                  itself (apisix-admin:9180) is never routed from the edge.
+#
+# Wave 6: after the proxy (wave 5) — a route whose backend Service does not
+# exist yet is Degraded and deadlocks the sync.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: apisix-api
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: apisix
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  parentRefs:
+    - name: adhar-gateway
+      namespace: adhar-system
+  hostnames:
+    - api.{{ .Host }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: apisix-gateway
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: apisix
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: apisix
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  parentRefs:
+    - name: adhar-gateway
+      namespace: adhar-system
+  hostnames:
+    - apisix.{{ .Host }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: apisix-oauth2-proxy
+          port: 4180

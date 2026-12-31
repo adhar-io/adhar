@@ -10,7 +10,7 @@ echo "# This file is auto-generated with 'platform/stack/packages/observability/
 
 helm repo add grafana https://grafana.github.io/helm-charts --force-update
 helm repo update
-helm template --kube-version 1.32.0 --namespace adhar-system mimir grafana/mimir-distributed -f values.yaml --version ${CHART_VERSION} >>${INSTALL_YAML}
+helm template --kube-version 1.38.0 --namespace adhar-system mimir grafana/mimir-distributed -f values.yaml --version ${CHART_VERSION} >>${INSTALL_YAML}
 
 # Post-render: one Mimir tenant per organisation (design 0030 D3). The chart's
 # gateway nginx config is a template string with no hook for either change, so

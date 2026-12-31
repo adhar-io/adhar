@@ -46,7 +46,7 @@ func automationProjectRequest(argo bool, params map[string]any) map[string]any {
 func repoJob(docs []map[string]any) map[string]any {
 	for _, d := range docs {
 		m, _ := dig(d, "spec", "forProvider", "manifest").(map[string]any)
-		if d["kind"] == "Object" && m != nil && m["kind"] == "Job" && strings.HasPrefix(fmt.Sprint(dig(m, "metadata", "name")), "project-repo-shop-") {
+		if d["kind"] == "Object" && m != nil && m["kind"] == "Job" && (strings.HasPrefix(fmt.Sprint(dig(m, "metadata", "name")), "project-repo-shop-") || strings.HasPrefix(fmt.Sprint(dig(m, "metadata", "name")), "project-gitea-shop-")) {
 			return m
 		}
 	}
@@ -66,7 +66,7 @@ func TestTheProjectComposesItsAutomationHome(t *testing.T) {
 	}
 	want := map[string]any{
 		"project":              "shop",
-		"repoURL":              "http://gitea-http.adhar-system.svc.cluster.local:3000/acme/shop.git",
+		"repoURL":              "http://gitea-http.adhar-system.svc.cluster.local:3000/shop/shop.git", // a new project's own Gitea organisation
 		"targetRevision":       "main",
 		"path":                 "automation",
 		"recurse":              true,
@@ -106,6 +106,12 @@ func TestTheProjectComposesItsAutomationHome(t *testing.T) {
 		t.Error("AppProject shop does not admit the home namespace shop; the automation Application would be refused")
 	}
 
+	// An existing project's repository stays in the organisation's Gitea organisation.
+	legacy := renderGoTemplate(t, withLegacyRepository(automationProjectRequest(true, nil)), "compositions", "project", "local.yaml")
+	if got := dig(composedManifest(legacy, "Application", "shop-automation"), "spec", "source", "repoURL"); got != "http://gitea-http.adhar-system.svc.cluster.local:3000/acme/shop.git" {
+		t.Errorf("an existing project's shop-automation reads %v; its repository is acme/shop and was never moved", got)
+	}
+
 	// No repository, no automation home.
 	norepo := renderGoTemplate(t, automationProjectRequest(true, map[string]any{"createRepository": false}), "compositions", "project", "local.yaml")
 	if composedManifest(norepo, "Application", "shop-automation") != nil {
@@ -114,7 +120,16 @@ func TestTheProjectComposesItsAutomationHome(t *testing.T) {
 }
 
 func TestTheRepositoryJobSeedsTheAutomationHomeOnce(t *testing.T) {
-	docs := renderGoTemplate(t, automationProjectRequest(true, nil), "compositions", "project", "local.yaml")
+	t.Run("new", func(t *testing.T) {
+		repositoryJobSeedsTheAutomationHomeOnce(t, automationProjectRequest(true, nil), `"$API/orgs/$OWNER/repos"`)
+	})
+	t.Run("existing", func(t *testing.T) {
+		repositoryJobSeedsTheAutomationHomeOnce(t, withLegacyRepository(automationProjectRequest(true, nil)), "/orgs/acme/repos")
+	})
+}
+
+func repositoryJobSeedsTheAutomationHomeOnce(t *testing.T, req map[string]any, createsRepo string) {
+	docs := renderGoTemplate(t, req, "compositions", "project", "local.yaml")
 	job := repoJob(docs)
 	if job == nil {
 		t.Fatal("no project-repo-shop Job rendered")
@@ -162,7 +177,10 @@ func TestTheRepositoryJobSeedsTheAutomationHomeOnce(t *testing.T) {
 			t.Errorf("the repository Job script lacks %q; the seed must run only while automation/ is absent and must never overwrite a team's file", s)
 		}
 	}
-	if strings.Index(script, "/contents/automation?ref=main") < strings.Index(script, "/orgs/acme/repos") {
+	if !strings.Contains(script, createsRepo) {
+		t.Fatalf("the repository Job never creates the repository (%s)", createsRepo)
+	}
+	if strings.Index(script, "/contents/automation?ref=main") < strings.Index(script, createsRepo) {
 		t.Error("the seed runs before the repository exists")
 	}
 	if strings.Contains(script, `case "$rcode" in 201|409) echo "repository acme/shop ready"; exit 0`) {

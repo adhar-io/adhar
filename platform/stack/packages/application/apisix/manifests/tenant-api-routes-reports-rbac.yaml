@@ -1,0 +1,20 @@
+# Kyverno's reports controller reads the objects adhar-tenant-api-routes scans in
+# the background (apisix.apache.org kinds are not in the built-in `view` role the
+# chart binds it to; Ingresses and Services are). Kyverno 1.20 marks a
+# background-scanning policy Ready only once the reports controller may
+# get/list/watch everything it matches, and checks that when it reconciles the
+# POLICY, so this role is at wave -4, before the policy's -3 (see
+# security/adhar-kyverno-policies/manifests/tenant-route-hostnames-reports-rbac.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: adhar-tenant-api-routes-reports
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+    app.kubernetes.io/part-of: apisix
+rules:
+  - apiGroups: ["apisix.apache.org"]
+    resources: ["apisixroutes", "apisixpluginconfigs", "apisixconsumers", "apisixupstreams"]
+    verbs: ["get", "list", "watch"]

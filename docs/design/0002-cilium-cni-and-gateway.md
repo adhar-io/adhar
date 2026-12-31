@@ -19,7 +19,7 @@ The conventional stack composes CNI + kube-proxy + an Ingress controller + a flo
 The embedded install manifest is generated, not hand-written. [`hack/cilium/generate-manifests.sh`](../../hack/cilium/generate-manifests.sh) Helm-templates the upstream chart into the embedded file:
 
 ```bash
-CILIUM_VERSION="1.20.5"; CILIUM_NAMESPACE="adhar-system"; KUBE_VERSION="1.37.0"
+CILIUM_VERSION="1.20.5"; CILIUM_NAMESPACE="adhar-system"; KUBE_VERSION="1.38.0"
 helm template cilium cilium/cilium --namespace $CILIUM_NAMESPACE \
   --version "$CILIUM_VERSION" --kube-version "$KUBE_VERSION" --include-crds \
   -f hack/cilium/values.yaml --set tls.ca.cert=… --set tls.ca.key=… \

@@ -324,7 +324,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: reconcile
-          image: docker.io/alpine/k8s:1.37.4
+          image: docker.io/alpine/k8s:1.38.0
           command: ["/bin/bash", "/scripts/reconcile.sh"]
           env:
             - {name: GITEA_URL, value: "http://gitea-http.adhar-system.svc.cluster.local:3000"}
@@ -395,7 +395,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           containers:
             - name: reconcile
-              image: docker.io/alpine/k8s:1.37.4
+              image: docker.io/alpine/k8s:1.38.0
               command: ["/bin/bash", "/scripts/reconcile.sh"]
               env:
                 - {name: GITEA_URL, value: "http://gitea-http.adhar-system.svc.cluster.local:3000"}

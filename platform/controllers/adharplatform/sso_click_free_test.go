@@ -28,6 +28,7 @@ func TestEveryExposedUIHasAKeycloakSignInPath(t *testing.T) {
 		"adhar-ai-runtime":   "agent runtime API; every call carries a Keycloak bearer (no UI)",
 		"adhar-sso-start":    "the same-origin page that STARTS an app's own Keycloak login (Kargo PKCE, Penpot POST); serves only /adhar-sso/",
 		"adhar-ai-gateway":   "agentgateway; JWT-validated LLM/MCP API (no UI)",
+		"apisix-gateway":     "APISIX API gateway data plane at api.<host>; authentication is per route (openid-connect against Keycloak, bearer tokens), no UI — the admin UI is apisix-oauth2-proxy",
 		"argo-server":        "Argo Workflows native SSO, platform staff only; the route sends the UI's GET /login into /oauth2/redirect",
 		"coder":              "Coder native OIDC; the route sends a session-less GET / into its OIDC start",
 		"coder-sso":          "Coder's sign-in edge: page loads only; asks Coder whether the session is live, starts Coder's own Keycloak OIDC when it is not",

@@ -24,8 +24,9 @@ spec:
     displayName: "Payments — staging"
     provider: DIGITALOCEAN_DOKS
     region: blr1
-    # The cloud's own version slug, not a bare semver: DOKS wants 1.31.1-do.3.
-    version: "1.31.1-do.3"
+    # The cloud's own version slug, not a bare semver. DOKS offers no 1.38 yet
+    # (newest 1.37.2-do.4, 2026-12-22); move to 1.38.x-do.N once it does.
+    version: "1.37.2-do.4"
     environmentType: staging
     controlPlane:
       highAvailability: false

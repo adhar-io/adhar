@@ -147,3 +147,23 @@ func scaffoldOrganisation(ctx context.Context, dc dynamic.Interface, project str
 	}
 	return org, nil
 }
+
+// scaffoldGiteaOwner is the Gitea organisation a template scaffold's repository
+// is created in. Since 2026-12-31 a new project has a Gitea organisation of its
+// own, named after it and published as status.giteaOrganisation, which holds
+// its repository and its applications'; a project created before keeps its
+// repositories in its organisation's, and so does one whose status is not
+// written yet. org is the project's organisation (scaffoldOrganisation).
+func scaffoldGiteaOwner(ctx context.Context, dc dynamic.Interface, project, org string) (string, error) {
+	obj, err := dc.Resource(projectGVR).Namespace(globals.AdharSystemNamespace).Get(ctx, project, metav1.GetOptions{})
+	if err != nil {
+		if project == globals.GiteaPlatformOrg {
+			return org, nil
+		}
+		return "", fmt.Errorf("reading which Gitea organisation holds project %q: %w", project, err)
+	}
+	if owner, _, _ := unstructured.NestedString(obj.Object, "status", "giteaOrganisation"); owner != "" {
+		return owner, nil
+	}
+	return org, nil
+}

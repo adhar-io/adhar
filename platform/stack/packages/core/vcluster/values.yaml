@@ -1,6 +1,16 @@
 # vCluster control plane. Ingress is disabled; external access (if needed) is
 # routed through the Cilium Gateway API, never nginx.
 controlPlane:
+  # The Kubernetes INSIDE the virtual cluster. The chart's default is v1.36.8;
+  # the platform runs v1.38, and loft publishes no v1.38
+  # ghcr.io/loft-sh/kubernetes image yet (2026-12-31), so this is the newest
+  # there is. Keep in step with vclusterKubernetesImageTag
+  # (platform/controllers/dataplane/infra.go) and the Cluster composition
+  # (compositions/cluster/vcluster.yaml); TestVclusterKubernetesIsPinnedEverywhere.
+  distro:
+    k8s:
+      image:
+        tag: "v1.37.4"
   ingress:
     enabled: false
   # cpu request 200m -> 80m: the syncer measured max 50m on the AWS cluster

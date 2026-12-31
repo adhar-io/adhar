@@ -1,0 +1,158 @@
+# APISIX's configuration store: one etcd member, owned by this package.
+#
+# Why not the chart's etcd subchart: it is Bitnami's, and Bitnami stopped
+# publishing those images (the chart now points at `bitnamilegacy/etcd:latest`,
+# an unpinned, unmaintained image). This is the upstream etcd image, pinned.
+#
+# Why one member: APISIX keeps serving from its in-memory copy of the
+# configuration while etcd is away; only WRITES (route changes) wait for etcd
+# to return. Three members would be three more volumes on a platform whose real
+# wall is the per-node volume budget (CLAUDE.md, "node-local default class").
+#
+# No client auth: the member is reachable only from the APISIX pods
+# (manifests/network-policy.yaml), and holds nothing APISIX does not already
+# serve to anyone who can reach the Admin API — which is the boundary that
+# matters, and is fenced the same way.
+#
+# Wave -3: before the gateway (wave 2), which retries etcd at startup but
+# crash-loops if it never appears.
+apiVersion: v1
+kind: Service
+metadata:
+  name: apisix-etcd
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: apisix-etcd
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: apisix-etcd
+  ports:
+    - name: client
+      port: 2379
+      targetPort: 2379
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apisix-etcd-headless
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: apisix-etcd
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: apisix-etcd
+  ports:
+    - name: client
+      port: 2379
+      targetPort: 2379
+    - name: peer
+      port: 2380
+      targetPort: 2380
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: apisix-etcd
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: apisix-etcd
+    app.kubernetes.io/part-of: apisix
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  serviceName: apisix-etcd-headless
+  replicas: 1
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apisix-etcd
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apisix-etcd
+        app.kubernetes.io/part-of: apisix
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: etcd
+          image: quay.io/coreos/etcd:v3.6.18
+          command:
+            - etcd
+            - --name=apisix-etcd-0
+            - --data-dir=/var/lib/etcd/data
+            - --listen-client-urls=http://0.0.0.0:2379
+            - --advertise-client-urls=http://apisix-etcd.adhar-system.svc.cluster.local:2379
+            - --listen-peer-urls=http://0.0.0.0:2380
+            - --initial-advertise-peer-urls=http://apisix-etcd-0.apisix-etcd-headless.adhar-system.svc.cluster.local:2380
+            - --initial-cluster=apisix-etcd-0=http://apisix-etcd-0.apisix-etcd-headless.adhar-system.svc.cluster.local:2380
+            - --initial-cluster-state=new
+            - --listen-metrics-urls=http://0.0.0.0:2381
+            # APISIX writes a revision per route change; without compaction the
+            # keyspace grows until the 2 GiB quota alarms and etcd goes read-only.
+            - --auto-compaction-mode=periodic
+            - --auto-compaction-retention=1h
+            - --quota-backend-bytes=2147483648
+          ports:
+            - name: client
+              containerPort: 2379
+            - name: peer
+              containerPort: 2380
+            - name: metrics
+              containerPort: 2381
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 2381
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: 2381
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/etcd
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: apisix-etcd
+          app.kubernetes.io/part-of: apisix
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi
