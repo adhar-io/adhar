@@ -7,7 +7,7 @@ metadata:
   name: argocd-application-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
@@ -24,7 +24,7 @@ metadata:
   name: argocd-applicationset-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: applicationset-controller
@@ -41,7 +41,7 @@ metadata:
   name: argocd-notifications-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
@@ -58,7 +58,7 @@ metadata:
   name: argo-cd-argocd-repo-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: repo-server
@@ -75,7 +75,7 @@ metadata:
   name: argocd-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -92,7 +92,7 @@ metadata:
   name: argocd-dex-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: dex-server
@@ -108,7 +108,7 @@ metadata:
   name: argocd-notifications-secret
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
@@ -126,7 +126,7 @@ metadata:
   name: argocd-secret
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-secret
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -143,7 +143,7 @@ metadata:
   name: argocd-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -983,7 +983,7 @@ metadata:
   name: argocd-cmd-params-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-cmd-params-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -1044,7 +1044,7 @@ metadata:
   name: argocd-gpg-keys-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-gpg-keys-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/managed-by: Helm
@@ -1059,7 +1059,7 @@ metadata:
   name: argocd-notifications-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
@@ -1078,7 +1078,7 @@ metadata:
   name: argocd-rbac-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-rbac-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -1109,7 +1109,7 @@ metadata:
   name: argocd-ssh-known-hosts-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-ssh-known-hosts-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/managed-by: Helm
@@ -1144,7 +1144,7 @@ metadata:
   name: argocd-tls-certs-cm
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-tls-certs-cm
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/managed-by: Helm
@@ -1159,7 +1159,7 @@ metadata:
   name: argo-cd-argocd-redis-health-configmap
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-redis
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis
@@ -35134,7 +35134,7 @@ kind: ClusterRole
 metadata:
   name: argo-cd-argocd-application-controller
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
@@ -35160,7 +35160,7 @@ kind: ClusterRole
 metadata:
   name: argo-cd-argocd-server
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -35228,7 +35228,7 @@ kind: ClusterRoleBinding
 metadata:
   name: argo-cd-argocd-application-controller
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
@@ -35251,7 +35251,7 @@ kind: ClusterRoleBinding
 metadata:
   name: argo-cd-argocd-server
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -35275,7 +35275,7 @@ metadata:
   name: argo-cd-argocd-application-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
@@ -35330,7 +35330,7 @@ metadata:
   name: argo-cd-argocd-applicationset-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: applicationset-controller
@@ -35435,7 +35435,7 @@ metadata:
   name: argo-cd-argocd-notifications-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
@@ -35487,7 +35487,7 @@ metadata:
   name: argo-cd-argocd-repo-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: repo-server
@@ -35504,7 +35504,7 @@ metadata:
   name: argo-cd-argocd-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -35555,7 +35555,7 @@ metadata:
   name: argo-cd-argocd-dex-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: dex-server
@@ -35581,7 +35581,7 @@ metadata:
   name: argo-cd-argocd-application-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
@@ -35605,7 +35605,7 @@ metadata:
   name: argo-cd-argocd-applicationset-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: applicationset-controller
@@ -35629,7 +35629,7 @@ metadata:
   name: argo-cd-argocd-notifications-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
@@ -35653,7 +35653,7 @@ metadata:
   name: argo-cd-argocd-repo-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: repo-server
@@ -35677,7 +35677,7 @@ metadata:
   name: argo-cd-argocd-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -35701,7 +35701,7 @@ metadata:
   name: argo-cd-argocd-dex-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: dex-server
@@ -35725,7 +35725,7 @@ metadata:
   name: argo-cd-argocd-application-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
@@ -35746,7 +35746,7 @@ metadata:
   name: argo-cd-argocd-applicationset-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: applicationset-controller
@@ -35769,7 +35769,7 @@ apiVersion: v1
 kind: Service
 metadata:
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: repo-server
@@ -35796,7 +35796,7 @@ metadata:
   name: argo-cd-argocd-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -35828,7 +35828,7 @@ metadata:
   name: argo-cd-argocd-dex-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: dex-server
@@ -35857,7 +35857,7 @@ metadata:
   name: argo-cd-argocd-redis
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-redis
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis
@@ -35881,7 +35881,7 @@ metadata:
   name: argo-cd-argocd-applicationset-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-applicationset-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: applicationset-controller
@@ -36221,7 +36221,7 @@ metadata:
   name: argo-cd-argocd-notifications-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-notifications-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: notifications-controller
@@ -36360,7 +36360,7 @@ metadata:
   name: argo-cd-argocd-repo-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-repo-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: repo-server
@@ -36831,7 +36831,7 @@ metadata:
   name: argo-cd-argocd-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: server
@@ -37340,7 +37340,7 @@ metadata:
   name: argo-cd-argocd-dex-server
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-dex-server
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: dex-server
@@ -37497,7 +37497,7 @@ metadata:
   name: argo-cd-argocd-redis
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-redis
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis
@@ -37585,7 +37585,7 @@ metadata:
   name: argo-cd-argocd-application-controller
   namespace: adhar-system
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-application-controller
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: application-controller
@@ -38059,7 +38059,7 @@ metadata:
     "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-redis-secret-init
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis-secret-init
@@ -38076,7 +38076,7 @@ metadata:
     "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-redis-secret-init
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis-secret-init
@@ -38110,7 +38110,7 @@ metadata:
     "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-redis-secret-init
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis-secret-init
@@ -38139,7 +38139,7 @@ metadata:
     "helm.sh/hook": pre-install,pre-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
   labels:
-    helm.sh/chart: argo-cd-10.20.12
+    helm.sh/chart: argo-cd-10.21.2
     app.kubernetes.io/name: argocd-redis-secret-init
     app.kubernetes.io/instance: argo-cd
     app.kubernetes.io/component: redis-secret-init
@@ -38151,7 +38151,7 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: argo-cd-10.20.12
+        helm.sh/chart: argo-cd-10.21.2
         app.kubernetes.io/name: argocd-redis-secret-init
         app.kubernetes.io/instance: argo-cd
         app.kubernetes.io/component: redis-secret-init

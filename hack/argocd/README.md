@@ -2,9 +2,23 @@
 
 This directory contains Helm values files for deploying ArgoCD (GitOps Continuous Delivery) in different environments, optimized for both local development and production use cases.
 
-## 🔼 Version: Argo CD v3.6.7 (argo-cd chart 10.20.12)
+## 🔼 Version: Argo CD v3.6.7 (argo-cd chart 10.21.2)
 
-**v3.6.7 on chart 10.20.12 (2026-12-17).** The newest chart packages v3.6.6, so
+**v3.6.7 on chart 10.21.2 (2027-01-01).** v3.6.7 is still the newest stable
+release (3.7.0 is at rc1), and chart 10.21.2 packages it as its appVersion, so
+`global.image.tag` is `""` again in both values files. Chart 10.20.12 → 10.21.2
+renamed or removed no values; it adds VPA `additionalContainerPolicies` (VPA is
+off here), scopes the standalone Redis PodDisruptionBudget to its release,
+moves `redis_exporter` to v1.101.1 and the extension installer to v1.1.1 (both
+pinned in the values, neither rendered), and takes the `redis-ha` subchart from
+4.38.0 to 4.48.0. That last one is the only rendered change, and only in
+`install-ha.yaml`: HAProxy 3.3.10 → 3.5.0, and the sentinel scripts now ask
+every sentinel through its announce Service and take the most common answer
+(the headless Service lists only ready pods, and a replica that lost its master
+is not ready), and try a failover on each sentinel in turn. The non-HA
+`install.yaml` differs only in its chart labels and config checksums.
+
+**Previously: v3.6.7 on chart 10.20.12 (2026-12-17).** The newest chart packages v3.6.6, so
 `global.image.tag: v3.6.7` is pinned ahead of it in BOTH values files: v3.6.7
 is the only 3.6 release with the fixes for two critical repo-server
 command-execution advisories (GHSA-32j2-vqvw-hj3m — symlinks into `.git`;

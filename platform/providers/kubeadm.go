@@ -75,9 +75,9 @@ const (
 // platform/controllers/adharplatform/resources/cilium/install.yaml
 // (TestCiliumVersionIsPinnedConsistently fails when they drift).
 var CriticalPathImages = []string{
-	"quay.io/cilium/cilium:v1.20.5",
-	"quay.io/cilium/cilium-envoy:v1.39.6-1794557904-dee711ff0e84b106edd0abcdd71961af1b870359",
-	"quay.io/cilium/operator-generic:v1.20.5",
+	"quay.io/cilium/cilium:v1.20.6",
+	"quay.io/cilium/cilium-envoy:v1.39.6-1797429936-be3ad306cce229ce1db92133f22896ce20ebaae8",
+	"quay.io/cilium/operator-generic:v1.20.6",
 }
 
 const (

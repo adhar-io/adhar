@@ -60,7 +60,7 @@ image:
   # Gitea migrates its database forward on start and cannot run on it again
   # at an older version: going back means restoring a backup. Set back to ""
   # once a chart whose appVersion is at least this is taken.
-  tag: "28.4.0"
+  tag: "29.0.0"
   digest: ""
   pullPolicy: IfNotPresent
   rootless: true
@@ -450,22 +450,36 @@ gitea:
     #  RUN_MODE: dev
     # Webhooks are how the platform's CI starts: an org-level hook posts every
     # push to the Tekton EventListeners (el-app-ci / el-adhar-ci, adhar-controlplane
-    # Service names). Before Gitea 28 the default ALLOWED_HOST_LIST was `external`, which
-    # refuses private and cluster-internal targets — every delivery failed with
-    # "webhook can only call allowed HTTP servers" and no scaffolded app was
-    # ever built by CI (2026-09-15 DO bring-up).
+    # Service names, `<svc>.adhar-system.svc.cluster.local`). Gitea refuses an
+    # outgoing request to a non-public target unless a rule allows it — every
+    # delivery then fails with "webhook can only call allowed HTTP servers" and
+    # no scaffolded app is ever built by CI (2026-09-15 DO bring-up).
     #
-    # Gitea 28 moved the list to [security] (`[webhook] ALLOWED_HOST_LIST` is
-    # deprecated, and when set it still overrides this one) and removed the
-    # `external` preset — an entry Gitea now drops with a startup error. In
-    # EGRESS_MODE `lax` (stated so Gitea does not warn about relying on the
-    # default) public targets are always allowed, and this list only admits
-    # non-public ones: `private` covers the RFC 1918 + CGNAT ranges every
-    # ClusterIP sits in, on every port (a portless entry in lax mode). Pull
-    # mirrors and migrations are governed by [migrations], not by this.
+    # Gitea 29 replaced the host LISTS with the [egress] rule engine (#41079).
+    # MODE lax allows public targets (the adhar-templates pull mirror from
+    # github.com) and admits non-public ones only through an allow rule. Rule
+    # `cluster` is exactly what Gitea derives from the 28.x value
+    # `private,*.svc.cluster.local`: CIDRS `private` (RFC 1918 + CGNAT, every
+    # ClusterIP, every port — a portless rule in lax mode) OR a name at ANY depth
+    # under svc.cluster.local. `**.` and not `*.`: in the new syntax `*.` matches
+    # ONE label, and every Service name sits two below it.
+    egress:
+      MODE: lax
+    egress.allow.cluster:
+      CIDRS: private
+      DOMAINS: "**.svc.cluster.local"
+    # The legacy keys are BLANKED, not merely left out. The chart's
+    # `config edit-ini --apply-env` never deletes a key, so a cluster upgraded
+    # from 28.x still has `[security] EGRESS_MODE/ALLOWED_HOST_LIST` (and one
+    # from 1.27 `[webhook] ALLOWED_HOST_LIST`) in app.ini, and Gitea 29 REFUSES TO
+    # START when a non-empty legacy egress key sits beside an [egress] section
+    # ("legacy egress keys can not be combined with [egress]"). An empty value is
+    # skipped without a warning, on a fresh install and an upgraded one alike.
     security:
-      EGRESS_MODE: lax
-      ALLOWED_HOST_LIST: private,*.svc.cluster.local
+      EGRESS_MODE: ""
+      ALLOWED_HOST_LIST: ""
+    webhook:
+      ALLOWED_HOST_LIST: ""
     # Nothing in Gitea is visible without signing in: no anonymous browsing,
     # API reads, raw files or git clone (2026-10-21 — anonymous visitors could
     # list and read every repository). Every platform reader authenticates:

@@ -9,7 +9,7 @@ set -e
 HACK_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HACK_DIR/../../platform/controllers/adharplatform/resources/cilium/clustermesh.yaml"
 # Keep in step with generate-manifests.sh (TestCiliumVersionIsPinnedConsistently).
-CILIUM_VERSION="1.20.5"
+CILIUM_VERSION="1.20.6"
 # Same pin, same reason, as generate-manifests.sh.
 KUBE_VERSION="1.38.0"
 

@@ -186,13 +186,15 @@ func rel(t *testing.T, path string) string {
 // restart, locking out everything that reads Secret/gitea-credential. Both are
 // bootstrap values, so guard them here.
 //
-// From Gitea 28 the list is `[security] ALLOWED_HOST_LIST` under an
-// EGRESS_MODE: `[webhook] ALLOWED_HOST_LIST` is deprecated and, when present,
-// OVERRIDES the security list, and the `external` preset no longer exists — an
-// entry naming it is dropped with a startup error. So the rendered config must
-// carry the list in [security], in lax mode (public targets allowed, the list
-// admits the non-public ones), name `private` (every ClusterIP), and carry no
-// webhook-level list or `external` preset that would quietly shadow it.
+// From Gitea 29 an [egress] rule engine decides it (#41079): MODE lax admits
+// public targets, and a non-public one only through an allow rule. The rule
+// must name CIDRS `private` (every ClusterIP) and `**.svc.cluster.local` —
+// `*.` matches ONE label in the new syntax, and every Service name sits two
+// below it. The legacy keys ([security] EGRESS_MODE / ALLOWED_HOST_LIST,
+// [webhook] and [migrations] lists) must render PRESENT AND EMPTY: the chart
+// never deletes a key from app.ini, so an upgraded cluster still holds the
+// 28.x values, and Gitea 29 refuses to start when a non-empty legacy egress
+// key sits beside [egress]. An empty one is skipped.
 func TestGiteaBootstrapValuesKeepCIAndRotationWorking(t *testing.T) {
 	for _, name := range []string{"values.yaml", "values-ha.yaml"} {
 		path := filepath.Join(stackRoot(t), "..", "..", "hack", "gitea", name)
@@ -224,27 +226,36 @@ func TestGiteaBootstrapValuesKeepCIAndRotationWorking(t *testing.T) {
 		if cfg == nil {
 			t.Fatalf("resources/gitea/%s: no Secret gitea-inline-config — regenerate it", name)
 		}
-		security := strings.Split(cfg["security"], "\n")
-		if !slices.Contains(security, "ALLOWED_HOST_LIST=private,*.svc.cluster.local") {
-			t.Errorf("resources/gitea/%s: [security] is %q; it must allow the adhar-controlplane webhook targets "+
-				"(el-app-ci / el-adhar-ci) with ALLOWED_HOST_LIST=private,*.svc.cluster.local", name, cfg["security"])
+		lines := func(section string) []string { return strings.Split(cfg[section], "\n") }
+		if !slices.Contains(lines("egress"), "MODE=lax") {
+			t.Errorf("resources/gitea/%s: [egress] is %q; it must state MODE=lax (strict refuses every webhook target not "+
+				"listed, and with no [egress] Gitea falls back to the deprecated keys)", name, cfg["egress"])
 		}
-		if !slices.Contains(security, "EGRESS_MODE=lax") {
-			t.Errorf("resources/gitea/%s: [security] does not state EGRESS_MODE=lax; strict mode would refuse every "+
-				"public webhook target and the list would no longer mean what the values say", name)
+		rule := lines("egress.allow.cluster")
+		if !slices.Contains(rule, "CIDRS=private") || !slices.Contains(rule, "DOMAINS=**.svc.cluster.local") {
+			t.Errorf("resources/gitea/%s: [egress.allow.cluster] is %q; it must allow the adhar-controlplane webhook targets "+
+				"(el-app-ci / el-adhar-ci) with CIDRS=private and DOMAINS=**.svc.cluster.local", name, cfg["egress.allow.cluster"])
 		}
-		if strings.Contains(cfg["webhook"], "ALLOWED_HOST_LIST") {
-			t.Errorf("resources/gitea/%s: [webhook] ALLOWED_HOST_LIST is set (%q); from Gitea 28 it is deprecated and "+
-				"overrides [security]", name, cfg["webhook"])
+		for _, want := range []struct{ section, line string }{
+			{"security", "EGRESS_MODE="}, {"security", "ALLOWED_HOST_LIST="}, {"webhook", "ALLOWED_HOST_LIST="},
+		} {
+			if !slices.Contains(lines(want.section), want.line) {
+				t.Errorf("resources/gitea/%s: [%s] must carry %q (blanked): an upgraded app.ini keeps the 28.x value, and "+
+					"Gitea 29 will not start with a non-empty legacy egress key beside [egress]", name, want.section, want.line)
+			}
 		}
-		for section, body := range cfg {
-			for _, line := range strings.Split(body, "\n") {
+		legacy := map[string][]string{"security": {"EGRESS_MODE", "ALLOWED_HOST_LIST"}, "webhook": {"ALLOWED_HOST_LIST"},
+			"migrations": {"EGRESS_MODE", "ALLOWED_HOST_LIST", "BLOCKED_HOST_LIST", "ALLOWED_DOMAINS", "BLOCKED_DOMAINS", "ALLOW_LOCALNETWORKS"}}
+		for section, keys := range legacy {
+			for _, line := range lines(section) {
 				k, v, _ := strings.Cut(line, "=")
-				if strings.HasSuffix(k, "HOST_LIST") && slices.Contains(strings.Split(v, ","), "external") {
-					t.Errorf("resources/gitea/%s: [%s] %s names the `external` preset, which Gitea 28 removed", name, section, k)
+				if slices.Contains(keys, strings.TrimSpace(k)) && strings.TrimSpace(v) != "" {
+					t.Errorf("resources/gitea/%s: [%s] %s=%s is a legacy egress key with a value; beside [egress] Gitea 29 "+
+						"refuses to start", name, section, k, v)
 				}
 			}
 		}
+
 	}
 }
 

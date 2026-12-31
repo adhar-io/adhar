@@ -119,7 +119,7 @@ Four properties of the render are pinned by
   file as a present key, which renders `debug-verbose: ""`,
   `nodeport-addresses: ""` and an empty `--k8s-api-server-urls=` flag.
 - **The Envoy xDS mode is the chart's default.** Chart 1.20.0 defaulted new
-  installs to `ads`; 1.20.5 leaves `envoy-xds-mode` unset, which the agent reads
+  installs to `ads`; 1.20.5 and 1.20.6 leave `envoy-xds-mode` unset, which the agent reads
   as the per-resource-type `split` mode, and renders the Envoy bootstrap to
   match. The agent's mode and the bootstrap must agree, or Envoy receives no
   listeners and the Gateway serves nothing. Do not pin `envoy.xdsMode: ads` to

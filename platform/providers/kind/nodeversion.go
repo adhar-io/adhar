@@ -70,10 +70,25 @@ func EnsureNodeImage(ctx context.Context, requested string) (string, error) {
 	if err != nil || published {
 		return v, nil
 	}
-	logger.Infof("Kind publishes no %s:%s node image yet; building it once from the Kubernetes %s release (a few minutes, kept for every later run)",
-		nodeImageRepo, v, v)
-	if berr := buildNodeImage(ctx, v); berr != nil {
-		return "", buildNodeImageError(v, berr)
+	ref := nodeImageRepo + ":" + v
+	// Kind's builder runs `docker` and commits the image into DOCKER's store,
+	// whatever engine the cluster runs on. On Podman or nerdctl Kind then looks
+	// in its own store, finds nothing, and asks Docker Hub for a tag that does not
+	// exist — the E2E Podman job's failure on v0.1.108 (2026-12-31). So: build in
+	// Docker unless Docker already has it, then hand the image to the engine Kind
+	// actually uses.
+	if !dockerHasImage(ctx, ref) {
+		logger.Infof("Kind publishes no %s node image yet; building it once from the Kubernetes %s release (a few minutes, kept for every later run)",
+			ref, v)
+		if berr := buildNodeImage(ctx, v); berr != nil {
+			return "", buildNodeImageError(v, berr)
+		}
+	}
+	if engine := kindEngine(); engine != "docker" {
+		if lerr := loadNodeImage(ctx, engine, ref); lerr != nil {
+			return "", fmt.Errorf("built %s in Docker, but could not load it into %s, which Kind runs on: %w. "+
+				"Load it by hand with `docker save %s | %s load`", ref, engine, lerr, ref, engine)
+		}
 	}
 	return v, nil
 }
@@ -90,7 +105,65 @@ type nodeImageCatalog interface {
 var (
 	nodeImages     nodeImageCatalog = dockerHubNodeImages{base: "https://hub.docker.com", client: &http.Client{Timeout: 10 * time.Second}}
 	localNodeImage                  = runtimeHasImage
+	dockerHasImage                  = func(ctx context.Context, ref string) bool { return engineHasImage(ctx, "docker", ref) }
+	loadNodeImage                   = loadFromDocker
+	kindEngine                      = detectKindEngine
 )
+
+// detectKindEngine names the container engine Kind will run the cluster on: the
+// one KIND_EXPERIMENTAL_PROVIDER names (as utils.DetectKindNodeProvider reads
+// it), otherwise the first of docker, podman, nerdctl on PATH, which is the
+// order Kind's own detection prefers.
+func detectKindEngine() string {
+	if p := strings.TrimSpace(os.Getenv("KIND_EXPERIMENTAL_PROVIDER")); p != "" {
+		return p
+	}
+	for _, rt := range []string{"docker", "podman", "nerdctl"} {
+		if _, err := exec.LookPath(rt); err == nil {
+			return rt
+		}
+	}
+	return "docker"
+}
+
+func engineHasImage(ctx context.Context, engine, ref string) bool {
+	bin, err := exec.LookPath(engine)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, bin, "image", "inspect", ref).Run() == nil
+}
+
+// loadFromDocker streams `docker save <ref>` into `<engine> load`.
+func loadFromDocker(ctx context.Context, engine, ref string) error {
+	bin, err := exec.LookPath(engine)
+	if err != nil {
+		return err
+	}
+	save := exec.CommandContext(ctx, "docker", "save", ref)
+	load := exec.CommandContext(ctx, bin, "load")
+	pipe, err := save.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	load.Stdin = pipe
+	var loadOut strings.Builder
+	load.Stdout, load.Stderr = &loadOut, &loadOut
+	if err := save.Start(); err != nil {
+		return fmt.Errorf("docker save: %w", err)
+	}
+	lerr := load.Run()
+	serr := save.Wait()
+	if serr != nil {
+		return fmt.Errorf("docker save: %w", serr)
+	}
+	if lerr != nil {
+		return fmt.Errorf("%s load: %w: %s", engine, lerr, strings.TrimSpace(loadOut.String()))
+	}
+	return nil
+}
 
 // dockerHubNodeImages reads kindest/node's tags from the Docker Hub API.
 type dockerHubNodeImages struct {

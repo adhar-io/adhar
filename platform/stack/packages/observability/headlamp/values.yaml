@@ -117,7 +117,7 @@ volumes:
 # since 0.4x Headlamp ships them inside its image as static plugins
 # (`config.staticPlugins`), and their old ArtifactHub packages no longer exist,
 # so listing them only made every boot try (and fail) three installs.
-# Every source below was checked against the ArtifactHub API (2026-10-20).
+# Every source and version below was checked against the ArtifactHub API (2026-12-31).
 #
 # NOTE: this npm-installs at boot, so it needs egress to ArtifactHub/npm — for an
 # air-gapped install set `pluginsManager.enabled: false` (the bundled static
@@ -125,44 +125,65 @@ volumes:
 pluginsManager:
   enabled: true
   baseImage: node:lts-alpine
-  version: latest
+  # pluginctl itself, pinned: `latest` let every pod start run whatever npm had
+  # published that morning.
+  version: "0.2.0"
   # The pod runs as non-root (user 100); npx/npm need a writable HOME + cache or
   # the sidecar crash-loops with EACCES (headlamp issue #3999). Point them at the
   # writable shared plugins volume.
   env:
     - {name: HOME, value: /headlamp/plugins}
     - {name: NPM_CONFIG_CACHE, value: /headlamp/plugins/.npm}
-  configContent: |
+  # The chart's STRUCTURED config (0.47.0; configContent is legacy): values.schema.json
+  # validates each entry at render time, so a malformed source or version fails
+  # generate-manifests.sh instead of the sidecar. Every plugin is PINNED to the
+  # newest release on ArtifactHub (checked 2026-12-31, all compatible with
+  # Headlamp 0.47): without a version pluginctl installs whatever is newest when
+  # the pod starts, so two pods of one release could run different plugins.
+  # Bump them here, deliberately.
+  config:
     plugins:
       - name: headlamp_argocd
         source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_argocd
+        version: 0.1.0-alpha
       - name: headlamp_kyverno
         source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_kyverno
+        version: 0.2.0-alpha
       - name: headlamp_opencost
         source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_opencost
+        version: 0.1.3
       - name: headlamp_keda
         source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_keda
+        version: 0.1.2
       - name: headlamp_strimzi
         source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_strimzi
+        version: 0.5.0-beta
       - name: headlamp_cert-manager
         source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_cert-manager
+        version: 0.1.1
       - name: headlamp_knative
         source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_knative
+        version: 0.4.0-beta
       - name: headlamp_kubeflow
         source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_kubeflow
+        version: 0.2.0-alpha
       # CloudNativePG's OWN plugin (official on ArtifactHub): Clusters, Poolers,
       # Backups and ScheduledBackups for every platform database.
       - name: cnpg-headlamp-plugin
         source: https://artifacthub.io/packages/headlamp/cnpg-headlamp-plugin/cnpg-headlamp-plugin
+        version: 1.0.0
       # The control plane: Providers, XRDs, Compositions, composite resources.
       - name: crossplane
         source: https://artifacthub.io/packages/headlamp/headlamp-plugin-crossplane/crossplane
+        version: 0.1.0-rc4
       # Every platform secret arrives through External Secrets.
       - name: external-secrets-operator
         source: https://artifacthub.io/packages/headlamp/external-secrets-operator-headlamp-plugin/external-secrets-operator
+        version: 0.1.0-beta7
       # Vulnerability and compliance reports from the platform's trivy package.
       - name: headlamp_trivy
         source: https://artifacthub.io/packages/headlamp/headlamp-trivy/headlamp_trivy
+        version: 0.3.2
     installOptions:
       parallel: true
       maxConcurrent: 2
@@ -175,3 +196,13 @@ probes:
     timeoutSeconds: 5
   readinessProbe:
     timeoutSeconds: 5
+
+# No ClusterRoleBinding for Headlamp's ServiceAccount. Every cluster call is made
+# with the signed-in user's own Keycloak token (see the top of this file), so the
+# pod never needed cluster-admin, and the binding the chart created until 0.47.0
+# handed cluster-admin to anything that could read the pod's token. 0.47.0 creates
+# none on a fresh install (`null`); `helm template` always renders a fresh install,
+# so this says it outright, and a regeneration cannot bring the binding back by
+# accident.
+clusterRoleBinding:
+  create: false

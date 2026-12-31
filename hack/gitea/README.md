@@ -2,7 +2,51 @@
 
 This directory contains Helm values files for deploying Gitea (Git hosting platform) in different environments, optimized for both local development and production use cases.
 
-## 🔼 Version: Gitea v28.4.0 (gitea chart 12.7.0)
+## 🔼 Version: Gitea v29.0.0 (gitea chart 12.7.0)
+
+**App 29.0.0 on chart 12.7.0 (2027-01-01).** The newest stable chart is still
+12.7.0 (13.0.0 is at rc8), so the app moves through `image.tag` in BOTH values
+files, as it did for 28. 29 is a major release with 26 items marked breaking;
+these are the ones this platform touches, each checked against the v29.0.0
+source:
+
+- **Egress is a rule engine (#41079).** `[security] EGRESS_MODE` /
+  `ALLOWED_HOST_LIST` (and `[webhook]`/`[migrations]` lists) are deprecated in
+  favour of `[egress] MODE` plus named `[egress.allow.<name>]` rules. The values
+  set `egress.MODE: lax` and rule `cluster` = `CIDRS: private` OR
+  `DOMAINS: "**.svc.cluster.local"`, which is exactly what Gitea derives from
+  the 28.x value. Mind `**.`: `*.` now matches ONE label and every Service name
+  (`el-app-ci.adhar-system.svc.cluster.local`) sits two below. **The legacy
+  keys are rendered EMPTY, not omitted**: the chart's `config edit-ini
+  --apply-env` never deletes a key, so an upgraded `app.ini` still holds the
+  28.x values, and Gitea 29 `log.Fatal`s on a NON-empty legacy egress key
+  beside `[egress]` ("legacy egress keys can not be combined with [egress]");
+  `EnvironmentToConfig` writes an empty value over the old one and the loader
+  skips empty keys silently. `generate-manifests.sh` and
+  `TestGiteaBootstrapValuesKeepCIAndRotationWorking` hold all of it.
+- **Query-string tokens are ignored (#40297)** — `?token=` / `?access_token=`
+  is treated as anonymous. Nothing on the platform, the Console or the
+  templates sends one (checked 2027-01-01); use `Authorization: token …`.
+- **Pushes must go through Gitea's HTTP or SSH interface (#41068).** The
+  bootstrap seeding pushes to `http://localhost:3000/…` inside the pod, so it
+  is unaffected.
+- **`GET …/pulls` without `state` lists only open PRs (#40078).** Every caller
+  here passes `state` (app-ci-catchup, the Console's Gitea client).
+- `git_gc_repos` cron is replaced by `repo_maintenance` (#39745; never
+  configured here — the first run repacks every active repository, expect a
+  CPU burst after the upgrade), git ≥ 2.43 (in the image), go-git and Git dumb
+  HTTP removed, OpenID 2.0 and SSH DSA keys removed, repository adopt and
+  local-path migrations removed — none used.
+- **No downgrade.** Gitea migrates the database forward on first start; going
+  back to 28.x means restoring a backup of the Gitea database and `/data`.
+
+**Not yet proven on a cluster.** The first bring-up on 29.0.0 must show org +
+repo creation, the seeding push, the `adhar-templates` pull mirror, the app-ci
+webhook delivery, and Keycloak sign-in — and an UPGRADE from 28.4.0 must start
+(the blanked legacy keys).
+
+### History: 28.4.0 on chart 12.7.0
+
 
 **App 28.4.0 on chart 12.7.0 (2026-12-17).** Upstream dropped the `1.` prefix:
 28.0.0 is what 1.28.0 would have been, and 28.1–28.4 are its maintenance

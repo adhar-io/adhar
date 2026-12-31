@@ -1,6 +1,6 @@
 # Low-Level Design — Cilium as CNI, kube-proxy replacement, and Gateway API
 
-Detailed design for [ADR-0002](../adr/0002-cilium-cni-and-gateway.md). This is the authoritative as-built description of the platform network layer: one component (Cilium 1.20.5) supplies the CNI data path, the kube-proxy replacement, north-south routing through the Cilium Gateway API, and flow observability via Hubble. It maps the real embedded manifests, the Helm value decisions baked into them, the two `AdharPlatform` reconcilers that install them, the node-port pinning that makes Kind's static host mapping survive reconciliation, and the per-package `HTTPRoute` seam.
+Detailed design for [ADR-0002](../adr/0002-cilium-cni-and-gateway.md). This is the authoritative as-built description of the platform network layer: one component (Cilium 1.20.6) supplies the CNI data path, the kube-proxy replacement, north-south routing through the Cilium Gateway API, and flow observability via Hubble. It maps the real embedded manifests, the Helm value decisions baked into them, the two `AdharPlatform` reconcilers that install them, the node-port pinning that makes Kind's static host mapping survive reconciliation, and the per-package `HTTPRoute` seam.
 
 ## 0. Context recap
 
@@ -19,7 +19,7 @@ The conventional stack composes CNI + kube-proxy + an Ingress controller + a flo
 The embedded install manifest is generated, not hand-written. [`hack/cilium/generate-manifests.sh`](../../hack/cilium/generate-manifests.sh) Helm-templates the upstream chart into the embedded file:
 
 ```bash
-CILIUM_VERSION="1.20.5"; CILIUM_NAMESPACE="adhar-system"; KUBE_VERSION="1.38.0"
+CILIUM_VERSION="1.20.6"; CILIUM_NAMESPACE="adhar-system"; KUBE_VERSION="1.38.0"
 helm template cilium cilium/cilium --namespace $CILIUM_NAMESPACE \
   --version "$CILIUM_VERSION" --kube-version "$KUBE_VERSION" --include-crds \
   -f hack/cilium/values.yaml --set tls.ca.cert=… --set tls.ca.key=… \
@@ -150,7 +150,7 @@ var cloudPrivateNIC = map[v1alpha1.EnvironmentProvider]string{
 }
 ```
 
-> **As built (found 2026-11-28): this pin has never been applied.** The replacement is anchored on the unquoted text `routing-mode: tunnel`, and the chart has rendered `routing-mode: "tunnel"` in every embedded manifest from Cilium 1.17.4 to 1.20.5, so nothing matches — every live-verified cloud cluster runs Cilium's own device detection, and the "Pinned Cilium network device" log line is not evidence of a pin. It is left dormant on purpose until someone decides it on a live cluster: making it match adds `direct-routing-device` and a second `devices` key to `cilium-config` on every cloud cluster's next upgrade. `TestCiliumCloudDevicePinDoesNotActivateSilently` fails if a chart or Helm bump (or an edit to the anchor) would switch it on.
+> **As built (found 2026-11-28): this pin has never been applied.** The replacement is anchored on the unquoted text `routing-mode: tunnel`, and the chart has rendered `routing-mode: "tunnel"` in every embedded manifest from Cilium 1.17.4 to 1.20.6, so nothing matches — every live-verified cloud cluster runs Cilium's own device detection, and the "Pinned Cilium network device" log line is not evidence of a pin. It is left dormant on purpose until someone decides it on a live cluster: making it match adds `direct-routing-device` and a second `devices` key to `cilium-config` on every cloud cluster's next upgrade. `TestCiliumCloudDevicePinDoesNotActivateSilently` fails if a chart or Helm bump (or an edit to the anchor) would switch it on.
 
 ## 6. The routing seam — per-package `HTTPRoute`
 
@@ -192,7 +192,7 @@ TLS terminates at the Gateway (`adhar-cert`); backends serve plain HTTP. The Gat
 
 | Path | Responsibility |
 |---|---|
-| [`hack/cilium/generate-manifests.sh`](../../hack/cilium/generate-manifests.sh) | Helm-templates Cilium 1.20.5 → embedded install.yaml |
+| [`hack/cilium/generate-manifests.sh`](../../hack/cilium/generate-manifests.sh) | Helm-templates Cilium 1.20.6 → embedded install.yaml |
 | [`hack/cilium/values.yaml`](../../hack/cilium/values.yaml) | kube-proxy replacement, Gateway API, IPAM, Hubble, NodePort range |
 | [`resources/cilium/install.yaml`](../../platform/controllers/adharplatform/resources/cilium/install.yaml) | Embedded generated Cilium manifest (CRDs + agent + operator + Hubble + Envoy) |
 | [`resources/cilium/post-install.yaml`](../../platform/controllers/adharplatform/resources/cilium/post-install.yaml) | Hubble UI access note |

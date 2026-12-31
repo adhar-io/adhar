@@ -281,7 +281,7 @@ func TestSplitImageRefFollowsTheDockerNamingRules(t *testing.T) {
 		{"airbyte/server:2.0.1", "registry-1.docker.io", "airbyte/server", "2.0.1"},
 		{"docker.io/bitnami/valkey:latest", "registry-1.docker.io", "bitnami/valkey", "latest"},
 		{"docker.io/busybox:1.36", "registry-1.docker.io", "library/busybox", "1.36"},
-		{"quay.io/cilium/cilium:v1.20.5", "quay.io", "cilium/cilium", "v1.20.5"},
+		{"quay.io/cilium/cilium:v1.20.6", "quay.io", "cilium/cilium", "v1.20.6"},
 		{"ghcr.io/a/b/c:v1@sha256:abc", "ghcr.io", "a/b/c", "sha256:abc"},
 		{"registry.k8s.io/pause:3.10", "registry.k8s.io", "pause", "3.10"},
 		{"localhost:5000/x:1", "localhost:5000", "x", "1"},

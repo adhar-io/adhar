@@ -8,10 +8,10 @@ metadata:
   name: headlamp
   namespace: adhar-system
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
 ---
 # Source: headlamp/templates/plugin-configmap.yaml
@@ -21,66 +21,53 @@ metadata:
   name: headlamp-plugin-config
   namespace: adhar-system
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
 data:
   plugin.yml: |
-    plugins:
-      - name: headlamp_argocd
-        source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_argocd
-      - name: headlamp_kyverno
-        source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_kyverno
-      - name: headlamp_opencost
-        source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_opencost
-      - name: headlamp_keda
-        source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_keda
-      - name: headlamp_strimzi
-        source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_strimzi
-      - name: headlamp_cert-manager
-        source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_cert-manager
-      - name: headlamp_knative
-        source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_knative
-      - name: headlamp_kubeflow
-        source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_kubeflow
-      # CloudNativePG's OWN plugin (official on ArtifactHub): Clusters, Poolers,
-      # Backups and ScheduledBackups for every platform database.
-      - name: cnpg-headlamp-plugin
-        source: https://artifacthub.io/packages/headlamp/cnpg-headlamp-plugin/cnpg-headlamp-plugin
-      # The control plane: Providers, XRDs, Compositions, composite resources.
-      - name: crossplane
-        source: https://artifacthub.io/packages/headlamp/headlamp-plugin-crossplane/crossplane
-      # Every platform secret arrives through External Secrets.
-      - name: external-secrets-operator
-        source: https://artifacthub.io/packages/headlamp/external-secrets-operator-headlamp-plugin/external-secrets-operator
-      # Vulnerability and compliance reports from the platform's trivy package.
-      - name: headlamp_trivy
-        source: https://artifacthub.io/packages/headlamp/headlamp-trivy/headlamp_trivy
     installOptions:
-      parallel: true
       maxConcurrent: 2
----
-# Source: headlamp/templates/clusterrolebinding.yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: headlamp-admin
-  labels:
-    helm.sh/chart: headlamp-0.46.0
-    app.kubernetes.io/name: headlamp
-    app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
-    app.kubernetes.io/managed-by: Helm
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: cluster-admin
-subjects:
-- kind: ServiceAccount
-  name: headlamp
-  namespace: adhar-system
+      parallel: true
+    plugins:
+    - name: headlamp_argocd
+      source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_argocd
+      version: 0.1.0-alpha
+    - name: headlamp_kyverno
+      source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_kyverno
+      version: 0.2.0-alpha
+    - name: headlamp_opencost
+      source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_opencost
+      version: 0.1.3
+    - name: headlamp_keda
+      source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_keda
+      version: 0.1.2
+    - name: headlamp_strimzi
+      source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_strimzi
+      version: 0.5.0-beta
+    - name: headlamp_cert-manager
+      source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_cert-manager
+      version: 0.1.1
+    - name: headlamp_knative
+      source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_knative
+      version: 0.4.0-beta
+    - name: headlamp_kubeflow
+      source: https://artifacthub.io/packages/headlamp/headlamp-plugins/headlamp_kubeflow
+      version: 0.2.0-alpha
+    - name: cnpg-headlamp-plugin
+      source: https://artifacthub.io/packages/headlamp/cnpg-headlamp-plugin/cnpg-headlamp-plugin
+      version: 1.0.0
+    - name: crossplane
+      source: https://artifacthub.io/packages/headlamp/headlamp-plugin-crossplane/crossplane
+      version: 0.1.0-rc4
+    - name: external-secrets-operator
+      source: https://artifacthub.io/packages/headlamp/external-secrets-operator-headlamp-plugin/external-secrets-operator
+      version: 0.1.0-beta7
+    - name: headlamp_trivy
+      source: https://artifacthub.io/packages/headlamp/headlamp-trivy/headlamp_trivy
+      version: 0.3.2
 ---
 # Source: headlamp/templates/service.yaml
 apiVersion: v1
@@ -89,14 +76,13 @@ metadata:
   name: headlamp
   namespace: adhar-system
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
-  
   ports:
     - port: 80
       targetPort: http
@@ -116,11 +102,13 @@ metadata:
   name: headlamp
   namespace: adhar-system
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
+  annotations:
+    headlamp.dev/cluster-role-binding-managed: "false"
 spec:
   replicas: 1
   selector:
@@ -141,14 +129,26 @@ spec:
       containers:
         - name: headlamp
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
             privileged: false
+            readOnlyRootFilesystem: true
             runAsGroup: 101
             runAsNonRoot: true
             runAsUser: 100
-          image: "ghcr.io/headlamp-k8s/headlamp:v0.46.0"
+            seccompProfile:
+              type: RuntimeDefault
+          image: "ghcr.io/headlamp-k8s/headlamp:v0.47.0"
           imagePullPolicy: IfNotPresent
-          
           env:
+            - name: XDG_CONFIG_HOME
+              value: /tmp/.config
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: XDG_DATA_HOME
+              value: /tmp/.local/share
             - name: HEADLAMP_OIDC_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
@@ -202,6 +202,8 @@ spec:
             - mountPath: /platform-ca
               name: platform-ca
               readOnly: true
+            - name: headlamp-tmp
+              mountPath: /tmp
         - name: headlamp-plugin
           image: node:lts-alpine
           command: ["/bin/sh", "-c"]
@@ -220,26 +222,39 @@ spec:
                 # Use a writable config directory
                 export NPM_CONFIG_USERCONFIG=/tmp/npm-userconfig
                 mkdir -p /tmp/npm-cache /tmp/npm-userconfig
-                npx --yes @headlamp-k8s/pluginctl@latest install --config /config/plugin.yml --folderName /headlamp/plugins --watch
+                npx --yes @headlamp-k8s/pluginctl@0.2.0 install --config /config/plugin.yml --folderName /headlamp/plugins --watch
               fi
           volumeMounts:
             - name: plugins-dir
               mountPath: /headlamp/plugins
             - name: plugin-config
               mountPath: /config
+            - name: headlamp-plugins-tmp
+              mountPath: /tmp
           resources:
             null
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
             privileged: false
+            readOnlyRootFilesystem: true
             runAsGroup: 101
             runAsNonRoot: true
             runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
       volumes:
         - name: plugins-dir
           emptyDir: {}
         - name: plugin-config
           configMap:
             name: headlamp-plugin-config
+        - name: headlamp-plugins-tmp
+          emptyDir: {}
+        - name: headlamp-tmp
+          emptyDir: {}
         - name: platform-ca
           secret:
             items:

@@ -48,15 +48,78 @@ func stubNodeImages(t *testing.T, c *fakeCatalog, local bool) {
 func stubNodeImageBuild(t *testing.T, c *fakeCatalog, local bool, buildErr error) *[]string {
 	t.Helper()
 	prevC, prevL, prevB := nodeImages, localNodeImage, buildNodeImage
+	prevD, prevLoad, prevE := dockerHasImage, loadNodeImage, kindEngine
 	nodeImages = c
 	localNodeImage = func(context.Context, string) bool { return local }
+	dockerHasImage = func(context.Context, string) bool { return local }
+	kindEngine = func() string { return "docker" }
+	loadNodeImage = func(_ context.Context, engine, ref string) error {
+		t.Errorf("loaded %s into %s on a Docker engine", ref, engine)
+		return nil
+	}
 	var built []string
 	buildNodeImage = func(_ context.Context, v string) error {
 		built = append(built, v)
 		return buildErr
 	}
-	t.Cleanup(func() { nodeImages, localNodeImage, buildNodeImage = prevC, prevL, prevB })
+	t.Cleanup(func() {
+		nodeImages, localNodeImage, buildNodeImage = prevC, prevL, prevB
+		dockerHasImage, loadNodeImage, kindEngine = prevD, prevLoad, prevE
+	})
 	return &built
+}
+
+// On Podman (or nerdctl) Kind looks in ITS store, while Kind's builder commits
+// into Docker's: the image must be built (or found) in Docker and then loaded
+// into the engine Kind runs on. Without that the E2E Podman job failed on
+// v0.1.108: the build succeeded and Kind then tried to pull an unpublished tag.
+func TestEnsureNodeImageHandsTheImageToTheEngineKindRunsOn(t *testing.T) {
+	c := &fakeCatalog{tags: map[string]bool{}}
+	for _, tc := range []struct {
+		name         string
+		engine       string
+		inDocker     bool
+		wantBuilt    int
+		wantLoadedTo string
+	}{
+		{"podman, nothing anywhere: build, then load", "podman", false, 1, "podman"},
+		{"podman, already built in docker: load only", "podman", true, 0, "podman"},
+		{"nerdctl: load into nerdctl", "nerdctl", false, 1, "nerdctl"},
+		{"docker: build, no load", "docker", false, 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			built := stubNodeImageBuild(t, c, false, nil)
+			dockerHasImage = func(context.Context, string) bool { return tc.inDocker }
+			kindEngine = func() string { return tc.engine }
+			var loadedTo, loadedRef string
+			loadNodeImage = func(_ context.Context, engine, ref string) error {
+				loadedTo, loadedRef = engine, ref
+				return nil
+			}
+			v, err := EnsureNodeImage(t.Context(), "v1.38.0")
+			if err != nil || v != "v1.38.0" {
+				t.Fatalf("EnsureNodeImage = %q, %v", v, err)
+			}
+			if len(*built) != tc.wantBuilt {
+				t.Errorf("built %v, want %d build(s)", *built, tc.wantBuilt)
+			}
+			if loadedTo != tc.wantLoadedTo {
+				t.Errorf("loaded into %q, want %q", loadedTo, tc.wantLoadedTo)
+			}
+			if tc.wantLoadedTo != "" && loadedRef != "kindest/node:v1.38.0" {
+				t.Errorf("loaded %q", loadedRef)
+			}
+		})
+	}
+	t.Run("a failed load is a refusal that says how to load it", func(t *testing.T) {
+		stubNodeImageBuild(t, c, false, nil)
+		kindEngine = func() string { return "podman" }
+		loadNodeImage = func(context.Context, string, string) error { return errors.New("no space") }
+		_, err := EnsureNodeImage(t.Context(), "v1.38.0")
+		if err == nil || !strings.Contains(err.Error(), "docker save kindest/node:v1.38.0 | podman load") {
+			t.Fatalf("err = %v", err)
+		}
+	})
 }
 
 func TestNodeVersion(t *testing.T) {

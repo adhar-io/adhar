@@ -99,17 +99,26 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: rustfs
-          # 1.0.7 (from 1.0.1 on 2026-12-17), the newest GA patch of the 1.0
-          # line; 1.1.0 exists only as a preview. 1.0.1 was the first GA
-          # (1.0.0 was 2026-09-16, 1.0.1 2026-10-03); the platform ran the
-          # 1.0.0-rc.6 prerelease until 2026-10-08. Verified multi-arch
-          # (amd64 + arm64) on Docker Hub before pinning. 1.0.2–1.0.7 are
-          # storage/scanner/heal fixes; their only upgrade note (1.0.5) is for
-          # MULTI-node pools — finish upgrading every node before adding or
-          # removing a pool; DELETEs may 503 while versions are mixed. This
-          # store is one node. 1.0.2 stopped failing an OIDC login over a
-          # group with no matching policy (it now ignores that group), which
-          # the per-group policies in oidc.yaml made moot already.
+          # 1.1.0 (2026-12-18; from 1.0.7 on 2027-01-01), the newest GA. Its
+          # one upgrade stop — it refuses to start when POOLS use different
+          # erasure set widths — cannot apply to this store: one node, one
+          # volume (RUSTFS_VOLUMES=/data). What 1.1 changed that this package
+          # touches, each read in the upstream PR: forwarded headers are
+          # trusted only from a trusted-proxy list that defaults to loopback
+          # (#9682) — harmless here because the OIDC callback and the browser
+          # redirect are STATIC (REDIRECT_URI_DYNAMIC=off below), never derived
+          # from X-Forwarded-*; RUSTFS_OUTBOUND_ALLOW_ORIGINS stays the knob
+          # for the adhar-controlplane Keycloak origin (#9709); and the Iceberg
+          # REST catalog now accepts SigV4 requests that OMIT
+          # x-amz-content-sha256 by hashing the body (#10316), while the
+          # explicit `UNSIGNED-PAYLOAD` header our PyIceberg clients send still
+          # works. Upstream measured +2% / -6.6% on small/large GETs and a
+          # higher peak memory (186 → 308 MiB) against 1.0.7 — within this
+          # pod's limits. Verified multi-arch (amd64 + arm64) on Docker Hub.
+          # 1.0.1 was the first GA (1.0.0 was 2026-09-16); the platform ran the
+          # 1.0.0-rc.6 prerelease until 2026-10-08. 1.0.2 stopped failing an
+          # OIDC login over a group with no matching policy (it now ignores
+          # that group), which the per-group policies in oidc.yaml made moot.
           #
           # NOTE on upgrading an EXISTING store: the GA line runs an IAM
           # migration at start-up (upstream `retry IAM migration quorum failures
@@ -118,7 +127,7 @@ spec:
           # unready rather than serving on a half-migrated store, which is the
           # right behaviour and also means a failed migration shows up as a
           # readiness failure, not as data loss.
-          image: docker.io/rustfs/rustfs:1.0.7
+          image: docker.io/rustfs/rustfs:1.1.0
           env:
             - name: RUSTFS_VOLUMES
               value: "/data"

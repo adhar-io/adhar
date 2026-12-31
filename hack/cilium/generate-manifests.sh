@@ -13,7 +13,7 @@ HACK_DIR="$(cd "$(dirname "$0")" && pwd)"
 # of the directory the script is invoked from.
 INSTALL_YAML="$HACK_DIR/../../platform/controllers/adharplatform/resources/cilium/install.yaml"
 # Keep in step with generate-clustermesh.sh (TestCiliumVersionIsPinnedConsistently).
-CILIUM_VERSION="1.20.5"
+CILIUM_VERSION="1.20.6"
 CILIUM_NAMESPACE="adhar-system"
 # The chart branches on .Capabilities.KubeVersion (AppArmor as a securityContext
 # field from 1.30, `hostUsers` from 1.33), and without this flag the answer is

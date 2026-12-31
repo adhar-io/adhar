@@ -13,7 +13,7 @@ HACK_DIR="$(cd "$(dirname "$0")" && pwd)" # Ensure HACK_DIR is an absolute path
 OUT_DIR="$HACK_DIR/../../platform/controllers/adharplatform/resources/gitea"
 INSTALL_YAML="$OUT_DIR/install.yaml"
 INSTALL_HA_YAML="$OUT_DIR/install-ha.yaml"
-GITEA_VERSION=${1:-"12.7.0"} # gitea chart 12.7.0 runs Gitea app v28.4.0 (image.tag in both values files; the chart's own appVersion is 1.27.0)
+GITEA_VERSION=${1:-"12.7.0"} # gitea chart 12.7.0 runs Gitea app v29.0.0 (image.tag in both values files; the chart's own appVersion is 1.27.0)
 
 echo "Using Gitea as the Git provider."
 helm repo add gitea-charts https://dl.gitea.com/charts/
@@ -65,11 +65,17 @@ for f in "$TMP_DIR/install.yaml" "$TMP_DIR/install-ha.yaml"; do
     # piece of platform state nothing else records.
     require "$f" 'backup.velero.io/backup-volumes: data' "the data volume must opt in to backup (values: gitea.podAnnotations)"
     # CI starts from org webhooks to the in-cluster Tekton EventListeners. From
-    # Gitea 28 the allow list lives in [security] (a [webhook] list is
-    # deprecated and overrides it) and the `external` preset is gone.
-    require_line "$f" 'ALLOWED_HOST_LIST=private,*.svc.cluster.local' "webhooks must reach the EventListeners (values: gitea.config.security.ALLOWED_HOST_LIST)"
-    forbid "$f" 'webhook: ALLOWED_HOST_LIST' "Gitea 28 reads the list from [security]; a [webhook] list overrides it"
-    forbid "$f" 'ALLOWED_HOST_LIST=external' "Gitea 28 removed the external preset"
+    # Gitea 29 the [egress] rule engine decides it (#41079): lax mode plus an
+    # allow rule for every ClusterIP and every Service name. The legacy keys
+    # must render EMPTY: an upgraded app.ini still carries them, and a non-empty
+    # one beside [egress] stops Gitea from starting.
+    require "$f" 'egress: MODE=lax' "webhooks need lax egress (values: gitea.config.egress.MODE)"
+    require_line "$f" 'CIDRS=private' "webhooks must reach every ClusterIP (values: gitea.config.egress.allow.cluster.CIDRS)"
+    require_line "$f" 'DOMAINS=**.svc.cluster.local' "webhooks must reach Service names at any depth (values: gitea.config.egress.allow.cluster.DOMAINS)"
+    require_line "$f" 'ALLOWED_HOST_LIST=' "blank the legacy host list so an upgraded app.ini cannot keep Gitea 29 from starting"
+    require_line "$f" 'EGRESS_MODE=' "blank the legacy egress mode so an upgraded app.ini cannot keep Gitea 29 from starting"
+    forbid "$f" 'ALLOWED_HOST_LIST=private' "Gitea 29 refuses to start with a legacy list beside [egress]"
+    forbid "$f" 'ALLOWED_HOST_LIST=external' "the external preset is gone"
 done
 
 # One Gitea in both renderings. The app is pinned through image.tag, which is

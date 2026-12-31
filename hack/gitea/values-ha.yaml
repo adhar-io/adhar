@@ -60,7 +60,7 @@ image:
   # Gitea migrates its database forward on start and cannot run on it again
   # at an older version: going back means restoring a backup. Set back to ""
   # once a chart whose appVersion is at least this is taken.
-  tag: "28.4.0"
+  tag: "29.0.0"
   digest: ""
   pullPolicy: IfNotPresent
   rootless: true
@@ -451,11 +451,18 @@ gitea:
   config:
     #  APP_NAME: "Gitea: Git with a cup of tea"
     #  RUN_MODE: dev
-    # See values.yaml: adhar-controlplane webhook targets (the Tekton EventListeners),
-    # and why the list lives in [security] from Gitea 28.
+    # See values.yaml: the [egress] rule that lets webhooks reach the in-cluster
+    # Tekton EventListeners, and why the legacy keys are blanked, not omitted.
+    egress:
+      MODE: lax
+    egress.allow.cluster:
+      CIDRS: private
+      DOMAINS: "**.svc.cluster.local"
     security:
-      EGRESS_MODE: lax
-      ALLOWED_HOST_LIST: private,*.svc.cluster.local
+      EGRESS_MODE: ""
+      ALLOWED_HOST_LIST: ""
+    webhook:
+      ALLOWED_HOST_LIST: ""
     # Nothing in Gitea is visible without signing in: no anonymous browsing,
     # API reads, raw files or git clone (2026-10-21 — anonymous visitors could
     # list and read every repository). Every platform reader authenticates:
