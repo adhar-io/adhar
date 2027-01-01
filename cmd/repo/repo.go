@@ -30,6 +30,7 @@ import (
 	"adhar-io/adhar/globals"
 	"adhar-io/adhar/platform/logger"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/duration"
@@ -162,6 +163,51 @@ func repoSpec(inNamespace string) (map[string]interface{}, error) {
 	return map[string]interface{}{"parameters": p}, nil
 }
 
+// projectGiteaOrganisation reads the Gitea organisation a project holds its
+// repositories in (Project status.giteaOrganisation): its own, named after it,
+// for a project created since 2026-12-31; "" for an older one, whose
+// repositories stay in its organisation's, and for one whose status is not
+// written yet. A variable so tests need no cluster.
+var projectGiteaOrganisation = func(c context.Context, project string) (string, error) {
+	client, err := helpers.DynamicClient()
+	if err != nil {
+		return "", err
+	}
+	obj, err := client.Resource(helpers.XRGVR("projects")).Namespace(globals.AdharSystemNamespace).Get(c, project, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading which Gitea organisation holds project %q: %w", project, err)
+	}
+	owner, _, _ := unstructured.NestedString(obj.Object, "status", "giteaOrganisation")
+	return owner, nil
+}
+
+// placeInProjectGitea: a repository of a project that has a Gitea organisation
+// of its own goes there unless --organisation names another. Without it the
+// Repository took the platform's `adhar` (the composition's default in
+// adhar-system), beside every other project's repositories. The composition
+// accepts a project's Gitea organisation as the owner and keeps the Harbor
+// project, Nexus and the delivery store its (tenancy) organisation's.
+// Only in adhar-system: a team namespace's repositories are its organisation's.
+func placeInProjectGitea(c context.Context, spec map[string]interface{}, inNamespace string) error {
+	p, _ := spec["parameters"].(map[string]interface{})
+	if p == nil || inNamespace != globals.AdharSystemNamespace {
+		return nil
+	}
+	proj, _ := p["project"].(string)
+	if _, named := p["organisation"]; named || proj == "" {
+		return nil
+	}
+	owner, err := projectGiteaOrganisation(c, proj)
+	if err != nil || owner == "" {
+		return err
+	}
+	p["organisation"] = owner
+	return nil
+}
+
 func validateName(name string) error {
 	if name == "" || len(name) > 63 {
 		return fmt.Errorf("a repository name is 1 to 63 characters")
@@ -188,6 +234,9 @@ var createCmd = &cobra.Command{
 		}
 		spec, err := repoSpec(ns())
 		if err != nil {
+			return err
+		}
+		if err := placeInProjectGitea(ctx(cmd), spec, ns()); err != nil {
 			return err
 		}
 		obj := helpers.NewDefaultXR(xrKind, name, ns(), spec)

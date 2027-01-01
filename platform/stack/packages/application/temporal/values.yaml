@@ -411,6 +411,15 @@ web:
       value: "true"
     - name: TEMPORAL_DISABLE_WRITE_ACTIONS
       value: "true"
+    # The UI opens Temporal namespace `default` unless told otherwise, and this
+    # platform never creates one (namespaces come only from the TemporalNamespace
+    # composition, `namespaces.create: false` above): every page opened on
+    # "Unable to fetch namespace" with 404s for /api/v1/namespaces/default/*.
+    # `adhar` is the code namespace of the stack's own Project/adhar
+    # (adhar-supply-chain 95-default-tenancy.yaml), composed wherever this
+    # package runs. TestTemporalUIOpensANamespaceThePlatformCreates.
+    - name: TEMPORAL_DEFAULT_NAMESPACE
+      value: adhar
     - name: TEMPORAL_CODEC_ENDPOINT
       value: ""
   # The image's user is NAMED (`temporal`, uid 1000): runAsNonRoot alone cannot

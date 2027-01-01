@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"testing"
 
 	"adhar-io/adhar/cmd/helpers"
@@ -44,5 +45,38 @@ func TestARepoRequestIsAPrivateRepositoryOfItsTeam(t *testing.T) {
 	organisation, packages = "", []string{"cargo"}
 	if _, err := repoSpec("shop-dev"); err == nil {
 		t.Error("an unknown package format was accepted")
+	}
+}
+
+// `adhar repo create x --project pariksha` requested x in `adhar` although
+// pariksha has a Gitea organisation of its own (2027-01-01).
+func TestARepositoryOfAProjectGoesInItsGiteaOrganisation(t *testing.T) {
+	saved := projectGiteaOrganisation
+	defer func() { projectGiteaOrganisation = saved }()
+	projectGiteaOrganisation = func(_ context.Context, p string) (string, error) {
+		return map[string]string{"pariksha": "pariksha"}[p], nil
+	}
+	spec := func(params map[string]interface{}) map[string]interface{} {
+		return map[string]interface{}{"parameters": params}
+	}
+	for _, c := range []struct {
+		name   string
+		params map[string]interface{}
+		ns     string
+		want   interface{}
+	}{
+		{"project with its own organisation", map[string]interface{}{"project": "pariksha"}, "adhar-system", "pariksha"},
+		{"--organisation wins", map[string]interface{}{"project": "pariksha", "organisation": "adhar"}, "adhar-system", "adhar"},
+		{"an older project keeps the default", map[string]interface{}{"project": "legacy"}, "adhar-system", nil},
+		{"no project", map[string]interface{}{}, "adhar-system", nil},
+		{"a team namespace is its organisation's", map[string]interface{}{"project": "pariksha"}, "shop-dev", nil},
+	} {
+		s := spec(c.params)
+		if err := placeInProjectGitea(context.Background(), s, c.ns); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := c.params["organisation"]; got != c.want {
+			t.Errorf("%s: organisation = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

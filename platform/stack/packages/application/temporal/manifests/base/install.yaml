@@ -1450,6 +1450,8 @@ spec:
           value: 'true'
         - name: TEMPORAL_DISABLE_WRITE_ACTIONS
           value: 'true'
+        - name: TEMPORAL_DEFAULT_NAMESPACE
+          value: adhar
         - name: TEMPORAL_CODEC_ENDPOINT
           value: ''
         livenessProbe:

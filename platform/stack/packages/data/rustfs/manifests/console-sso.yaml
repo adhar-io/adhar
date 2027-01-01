@@ -37,6 +37,72 @@ spec:
       key: adhar-sso-cookie
       property: COOKIE_SECRET
 ---
+# RustFS 1.1.0 sets its OIDC state cookie (`rustfs_oidc_state`) on the authorize
+# redirect and its callback refuses any login that does not bring it back, but
+# the release strips its own Set-Cookie from admin responses before they leave
+# the server, on both listeners. Every console sign-in therefore ended in
+# "OIDC login was not started by this browser" (rustfs/rustfs#10666, #10808).
+# Fixed upstream by #10670 (78e86a873), which is on main and in no release yet.
+#
+# This nginx, between the edge proxy and the console, restores exactly the
+# cookie RustFS meant to send: the value is the `state` of the authorize
+# redirect, the attributes are RustFS's own (build_oidc_state_cookie). The
+# state check itself stays in RustFS. Remove it (and point --upstream back at
+# rustfs-console:9001) with the first release that carries #10670:
+# TestRustFSConsoleRestoresTheOIDCStateCookie fails on the bump until then.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rustfs-console-oidc-cookie
+  namespace: adhar-system
+  labels:
+    app.kubernetes.io/name: rustfs-oauth2-proxy
+    app.kubernetes.io/part-of: rustfs
+  annotations:
+    argocd.argoproj.io/sync-wave: '5'
+data:
+  default.conf: |
+    # The state RustFS put in the authorize redirect, which is exactly the value
+    # its callback expects back in the cookie (oidc_state_cookie_matches).
+    map $upstream_http_location $rustfs_oidc_state {
+      default "";
+      "~[?&]state=(?<s>[A-Za-z0-9._~-]+)" $s;
+    }
+    map $rustfs_oidc_state $rustfs_oidc_state_cookie {
+      "" "";
+      default "rustfs_oidc_state=$rustfs_oidc_state; Path=/rustfs/admin/v3/oidc/callback/$rustfs_oidc_provider; Max-Age=300; HttpOnly; SameSite=Lax; Secure";
+    }
+    server {
+      listen 127.0.0.1:8081;
+      # Object uploads from the console go through here: no size cap, no buffering.
+      client_max_body_size 0;
+      large_client_header_buffers 8 32k;
+      proxy_http_version 1.1;
+      proxy_request_buffering off;
+      proxy_buffering off;
+      proxy_buffer_size 32k;
+      proxy_buffers 8 32k;
+      proxy_read_timeout 3600s;
+      proxy_send_timeout 3600s;
+      # SigV4 signs the Host header: pass it through as the browser sent it.
+      proxy_set_header Host $http_host;
+      proxy_set_header Connection "";
+      set $rustfs_oidc_provider "";
+      location = /healthz { access_log off; return 200 "ok\n"; }
+      location ~ ^/rustfs/admin/v3/oidc/authorize/(?<provider>[A-Za-z0-9_-]+)$ {
+        set $rustfs_oidc_provider $provider;
+        proxy_pass http://rustfs-console.adhar-system.svc.cluster.local:9001;
+        add_header Set-Cookie $rustfs_oidc_state_cookie;
+      }
+      location ~ ^/rustfs/admin/v3/oidc/callback/(?<provider>[A-Za-z0-9_-]+)$ {
+        proxy_pass http://rustfs-console.adhar-system.svc.cluster.local:9001;
+        add_header Set-Cookie "rustfs_oidc_state=; Path=/rustfs/admin/v3/oidc/callback/$provider; Max-Age=0; HttpOnly; SameSite=Lax; Secure";
+      }
+      location / {
+        proxy_pass http://rustfs-console.adhar-system.svc.cluster.local:9001;
+      }
+    }
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -71,7 +137,8 @@ spec:
         - --ssl-insecure-skip-verify=true
         - --client-id=rustfs
         - --redirect-url=https://rustfs.adhar.localtest.me:8443/oauth2/callback
-        - --upstream=http://rustfs-console.adhar-system.svc.cluster.local:9001
+        # Through the state-cookie sidecar below (rustfs-console-oidc-cookie).
+        - --upstream=http://127.0.0.1:8081
         - --email-domain=*
         - --scope=openid profile email groups
         - --cookie-secure=true
@@ -104,6 +171,24 @@ spec:
             memory: 32Mi
           limits:
             memory: 128Mi
+      - name: oidc-cookie
+        image: docker.io/nginxinc/nginx-unprivileged:1.30-alpine
+        # An exec probe: the port is on loopback, where the kubelet cannot go.
+        readinessProbe:
+          exec: {command: [wget, -q, -O, /dev/null, "http://127.0.0.1:8081/healthz"]}
+          periodSeconds: 10
+          timeoutSeconds: 5
+        resources:
+          requests: {cpu: 5m, memory: 16Mi}
+          limits: {memory: 64Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: oidc-cookie, mountPath: /etc/nginx/conf.d, readOnly: true}
+      volumes:
+      - name: oidc-cookie
+        configMap: {name: rustfs-console-oidc-cookie}
 ---
 apiVersion: v1
 kind: Service

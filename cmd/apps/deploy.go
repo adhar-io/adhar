@@ -717,11 +717,28 @@ func deployFromRepo(ctx context.Context, kubeconfigPath, appName, namespace stri
 			},
 		})
 
+	if err := placeSourceInProjectGitea(ctx, kubeconfigPath, appObj); err != nil {
+		return "", "", err
+	}
 	if err := applyApplication(ctx, kubeconfigPath, appObj); err != nil {
 		return "", "", err
 	}
 
 	return appObj.GetName(), appObj.GetNamespace(), nil
+}
+
+// placeSourceInProjectGitea is placeInProjectGitea with the cluster's clients:
+// a --repo or --file source on the platform Gitea goes in its project's own
+// Gitea organisation when the repository does not exist yet.
+func placeSourceInProjectGitea(ctx context.Context, kubeconfigPath string, app *unstructured.Unstructured) error {
+	if project, _, _ := unstructured.NestedString(app.Object, "spec", "parameters", "project"); project == "" {
+		return nil
+	}
+	dc, err := dynamicClientFor(kubeconfigPath)
+	if err != nil {
+		return err
+	}
+	return placeInProjectGitea(ctx, dc, giteaRepoExists(ctx), app)
 }
 
 // fileOverrides are the command-line flags a --file deploy applies on top of
@@ -738,6 +755,9 @@ func deployFromFile(ctx context.Context, kubeconfigPath, appName string, over fi
 		return "", "", err
 	}
 	fileApplication(appObj, appName, over)
+	if err := placeSourceInProjectGitea(ctx, kubeconfigPath, appObj); err != nil {
+		return "", "", err
+	}
 	if err := applyApplication(ctx, kubeconfigPath, appObj); err != nil {
 		return "", "", err
 	}
