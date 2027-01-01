@@ -59,6 +59,13 @@ data:
       # Loopback ONLY: whoever reaches this port is believed to be whom they say.
       listen 127.0.0.1:8082;
       client_max_body_size 0;
+      # The header NAME is a fixed prefix + 40 random characters (52 bytes, see
+      # sso-header.yaml), and nginx's default 64-byte bucket cannot hold it: the
+      # sidecar died on
+      # "could not build proxy_headers_hash" at every start, so Nexus never
+      # opened (2027-01-01, Civo: 37 restarts). Reproduced and fixed with
+      # `nginx -t` on this image; TestNexusIdentitySidecarFitsItsHeaderName.
+      proxy_headers_hash_bucket_size 128;
       location = /healthz { access_log off; return 200 "ok"; }
       location / {
         # nexus's cluster name is resolved at start-up; its ClusterIP is stable.

@@ -35,6 +35,10 @@ data:
       listen 8080;
       server_tokens off;
       client_max_body_size 16m;
+      # Keep redirects relative. nginx would otherwise build an absolute
+      # Location from its own scheme and listen port, sending the browser to
+      # http://<host>:8080/ui/ — an address that exists only inside the pod.
+      absolute_redirect off;
 
       location = /healthz { access_log off; return 200 "ok\n"; }
 
@@ -72,7 +76,7 @@ spec:
         app.kubernetes.io/part-of: apisix
       annotations:
         # Roll the pod when the nginx template changes.
-        adhar.io/config-revision: "1"
+        adhar.io/config-revision: "2"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

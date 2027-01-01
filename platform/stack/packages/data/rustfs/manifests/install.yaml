@@ -108,7 +108,9 @@ spec:
           # (#9682) — harmless here because the OIDC callback and the browser
           # redirect are STATIC (REDIRECT_URI_DYNAMIC=off below), never derived
           # from X-Forwarded-*; RUSTFS_OUTBOUND_ALLOW_ORIGINS stays the knob
-          # for the adhar-controlplane Keycloak origin (#9709); and the Iceberg
+          # for the Keycloak origins (#9709); 1.1 REFUSES plaintext http:// OIDC
+          # URLs, which dropped the console login on the first 1.1 cluster
+          # (RUSTFS_IDENTITY_OPENID_ALLOW_INSECURE_TRANSPORT below); and the Iceberg
           # REST catalog now accepts SigV4 requests that OMIT
           # x-amz-content-sha256 by hashing the body (#10316), while the
           # explicit `UNSIGNED-PAYLOAD` header our PyIceberg clients send still
@@ -150,24 +152,38 @@ spec:
             # differ — the same split Plane's provider needs.
             - name: RUSTFS_IDENTITY_OPENID_CONFIG_URL
               value: http://keycloak.adhar-system.svc.cluster.local:8080/realms/adhar
+            # RustFS 1.1 REFUSES a plaintext http:// OIDC URL to any non-loopback
+            # host ("OIDC provider discovery blocked by outbound policy:
+            # plaintext http:// OIDC URLs are forbidden"), drops the provider at
+            # start-up, and every console sign-in then ends on a 400 XML page
+            # "authorize failed: provider not discovered: default" — the Gateway
+            # sends every browser navigation of `/` straight to that authorize
+            # endpoint (2027-01-01, Civo, right after the 1.0.7 → 1.1.0 bump).
+            # The discovery hop above is the in-cluster Service, which is plain
+            # HTTP like every other app's backchannel; this opt-in restores the
+            # 1.0.x behaviour for it. Every other OIDC URL (issuer, token, JWKS,
+            # userinfo) is the public https:// origin Keycloak advertises.
+            - name: RUSTFS_IDENTITY_OPENID_ALLOW_INSECURE_TRANSPORT
+              value: "true"
             - name: RUSTFS_IDENTITY_OPENID_ISSUER
               value: https://keycloak.adhar.localtest.me:8443/realms/adhar
-            # RustFS 1.0 refuses outbound calls to loopback, RFC1918 and
-            # reserved addresses as an SSRF guard — which is every ClusterIP.
-            # Without this allow-list, discovery is blocked at start-up and the
-            # provider is dropped with nothing in the API to explain it.
+            # RustFS refuses outbound calls to loopback, RFC1918 and reserved
+            # addresses as an SSRF guard — which is every ClusterIP. An origin
+            # listed here is exempt.
             #
-            # Only discovery and the JWKS are fetched from this origin. The code
-            # exchange goes to the token_endpoint Keycloak advertises, which is
-            # its PUBLIC hostname; that works wherever the public name resolves
-            # to a public address in-cluster (the cloud load balancer). Where it
-            # resolves privately — kind's CoreDNS rewrite to the Gateway, a
-            # host-network Gateway — that origin must be listed here too, or the
-            # callback fails "blocked by outbound policy"; on kind RustFS would
-            # also have to trust the self-signed edge certificate. Neither is
-            # set here, so this login is verified on the cloud profiles only.
+            # TWO origins, because Keycloak's discovery document advertises its
+            # token, JWKS and userinfo endpoints on its PUBLIC origin, and inside
+            # the cluster that name resolves to a PRIVATE address wherever
+            # CoreDNS points `*.<host>` at the edge (kind's rewrite, the
+            # host-network Gateway's shim Service — Civo, custom). Listing only
+            # the backchannel discovered the provider and then refused the code
+            # exchange and the JWKS fetch. Without either origin, discovery is
+            # blocked at start-up and the provider is dropped with nothing in the
+            # API to explain it. (On kind the code exchange still needs RustFS
+            # to trust the local edge CA, which is not wired: login there is
+            # unverified.)
             - name: RUSTFS_OUTBOUND_ALLOW_ORIGINS
-              value: http://keycloak.adhar-system.svc.cluster.local:8080
+              value: http://keycloak.adhar-system.svc.cluster.local:8080,https://keycloak.adhar.localtest.me:8443
             - name: RUSTFS_IDENTITY_OPENID_CLIENT_ID
               value: rustfs-app
             - name: RUSTFS_IDENTITY_OPENID_SCOPES

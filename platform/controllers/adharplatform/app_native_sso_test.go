@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -852,9 +853,33 @@ func TestRustFSConsoleOffersTheKeycloakLogin(t *testing.T) {
 	}
 	// A public issuer is required alongside the adhar-controlplane discovery URL: the ID
 	// token's `iss` is the public one.
-	if iss := env["RUSTFS_IDENTITY_OPENID_ISSUER"]; !strings.HasPrefix(iss, "https://keycloak.") {
+	iss := env["RUSTFS_IDENTITY_OPENID_ISSUER"]
+	if !strings.HasPrefix(iss, "https://keycloak.") {
 		t.Errorf("RUSTFS_IDENTITY_OPENID_ISSUER = %q; it must be the PUBLIC issuer, which is what the "+
 			"ID token carries, while CONFIG_URL stays the adhar-controlplane backchannel", iss)
+	}
+	// RustFS 1.1 refuses a plaintext http:// OIDC URL to a non-loopback host
+	// unless the operator opts in, and drops the provider: every sign-in then
+	// ends on "authorize failed: provider not discovered: default" (2027-01-01).
+	if strings.HasPrefix(cfgURL, "http://") && env["RUSTFS_IDENTITY_OPENID_ALLOW_INSECURE_TRANSPORT"] != "true" {
+		t.Errorf("RUSTFS_IDENTITY_OPENID_CONFIG_URL is plaintext (%q) but RUSTFS_IDENTITY_OPENID_ALLOW_INSECURE_TRANSPORT "+
+			"is %q; RustFS 1.1 refuses the discovery and the console login answers 400", cfgURL,
+			env["RUSTFS_IDENTITY_OPENID_ALLOW_INSECURE_TRANSPORT"])
+	}
+	// Keycloak advertises token, JWKS and userinfo on the ISSUER's origin, which
+	// resolves to a private address in-cluster wherever CoreDNS points the host
+	// at the edge: it must be allowed too, or the code exchange is refused.
+	if u := strings.TrimPrefix(iss, "https://"); iss != u {
+		issuerOrigin := "https://" + strings.SplitN(u, "/", 2)[0]
+		allowed := strings.Split(env["RUSTFS_OUTBOUND_ALLOW_ORIGINS"], ",")
+		for i := range allowed {
+			allowed[i] = strings.TrimSpace(allowed[i])
+		}
+		if !slices.Contains(allowed, issuerOrigin) {
+			t.Errorf("RUSTFS_OUTBOUND_ALLOW_ORIGINS = %q does not list the issuer origin %q; Keycloak's token and "+
+				"JWKS endpoints live there and resolve privately in-cluster, so the code exchange is refused",
+				env["RUSTFS_OUTBOUND_ALLOW_ORIGINS"], issuerOrigin)
+		}
 	}
 
 	// Keycloak must have registered exactly the callback the server sends.
