@@ -312,6 +312,32 @@ func TestPushToAnEmptyRepositoryCreatesTheBranch(t *testing.T) {
 	}
 }
 
+// A push git reports as refused although the branch is at the commit it made
+// (HTTPS sent it twice) is a push that landed; one the branch moved past is not.
+func TestAPushThatLandedIsNotAFailure(t *testing.T) {
+	isolateGit(t)
+	remote := bareRepo(t, map[string]string{"README.md": "old\n"})
+	work := t.TempDir()
+	run(t, work, "git", "clone", "-q", "file://"+remote, ".")
+	write(t, work, map[string]string{"README.md": "new\n"})
+	run(t, work, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-am", "ours")
+	g := gitRunner{secret: "p", config: filepath.Join(t.TempDir(), "gitconfig")}
+	if err := os.WriteFile(g.config, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if pushLanded(context.Background(), g, work, "main") {
+		t.Fatal("not pushed yet, yet it counts as landed")
+	}
+	run(t, work, "git", "push", "-q", "origin", "HEAD:refs/heads/main")
+	if !pushLanded(context.Background(), g, work, "main") {
+		t.Error("the branch is at our commit: the push landed")
+	}
+	run(t, work, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "not pushed")
+	if pushLanded(context.Background(), g, work, "main") {
+		t.Error("the branch is at another commit than ours: not landed")
+	}
+}
+
 func TestAFailedPushNamesNoSecret(t *testing.T) {
 	isolateGit(t)
 	src := t.TempDir()

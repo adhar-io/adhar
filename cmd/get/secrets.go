@@ -100,7 +100,6 @@ func hideAbsentSeedUsers(clientset kubernetes.Interface, entries []SecretEntry) 
 			out = append(out, e)
 		}
 	}
-	logger.Info("Keycloak test users (user1/user2) exist only on the local profile; sign in with a real account, or as the Keycloak admin to create one")
 	return out
 }
 

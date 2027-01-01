@@ -515,7 +515,7 @@ func runPush(c context.Context, p pushPlan) (pushResult, error) {
 	if _, err := g.run(c, work, "-c", "user.name="+name, "-c", "user.email="+email, "commit", "-q", "--allow-empty", "-m", msg); err != nil {
 		return pushResult{}, err
 	}
-	if _, err := g.run(c, work, "push", "-q", "origin", "HEAD:refs/heads/"+p.Branch); err != nil {
+	if _, err := g.run(c, work, "push", "-q", "origin", "HEAD:refs/heads/"+p.Branch); err != nil && !pushLanded(c, g, work, p.Branch) {
 		return pushResult{}, fmt.Errorf("pushing to %s (someone pushed meanwhile? run it again; nothing is force-pushed): %w", p.Destination, err)
 	}
 	sha, err := g.run(c, work, "rev-parse", "--short", "HEAD")
@@ -524,6 +524,25 @@ func runPush(c context.Context, p pushPlan) (pushResult, error) {
 	}
 	res.Commit = strings.TrimSpace(sha)
 	return res, nil
+}
+
+// pushLanded reports whether the branch on the remote is the commit just made.
+// Over HTTPS git can send one push twice (the first request is retried when
+// its answer is lost or challenged): the first updates the branch, the second
+// is refused with "cannot lock ref ... is at <our commit> but expected <the
+// old one>", and git exits 1 although the push is there. A push that really
+// lost a race leaves the branch at someone else's commit, and stays an error.
+func pushLanded(c context.Context, g gitRunner, work, branch string) bool {
+	head, err := g.run(c, work, "rev-parse", "HEAD")
+	if err != nil {
+		return false
+	}
+	remote, err := g.run(c, work, "ls-remote", "origin", "refs/heads/"+branch)
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(remote)
+	return len(fields) > 0 && fields[0] == strings.TrimSpace(head)
 }
 
 // gitConfig is the private config every git command of the push includes.
