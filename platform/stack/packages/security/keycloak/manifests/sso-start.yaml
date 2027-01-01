@@ -96,19 +96,28 @@ data:
       }
     })();
     </script></body></html>
-  # Penpot (2.17.2): the same POST its "OpenID" button makes. The route sends
+  # Penpot (2.20.0): the same POST its "OpenID" button makes. The route sends
   # every load of `/` here unless it carries this page's `adhar_sso_penpot`
   # marker — NOT on Penpot's own `auth-token`, which outlives the session it
   # names (rebuilt cluster, new PENPOT_SECRET_KEY, session GC): Penpot answers
-  # such a cookie as the anonymous user and never clears it. So the page:
-  #   1. a fragment under #/auth/ is the end of a sign-in (Penpot's callback
-  #      only ever redirects to /#/auth/login?error=…, /#/auth/register/validate
-  #      or /#/auth/verify-token, and the browser keeps the fragment through
-  #      the route's 302): hand it to Penpot (10-min marker). On a first
-  #      sign-in started by THIS tab within 15 min, submit Penpot's "Create
-  #      account" step (register-profile) for the identity Keycloak returned;
-  #      the tab check is what stops a link carrying someone else's token from
-  #      signing this browser in as them;
+  # such a cookie as the anonymous user and never clears it.
+  #
+  # ROUTES. Since 2.20 Penpot routes in the QUERY STRING, `/?screen=<name>&…`
+  # (frontend app.main.router), and its OIDC callback ends every sign-in at
+  # /?screen=auth-login&error=…, /?screen=auth-register-validate&token=… or
+  # /?screen=auth-verify-token&token=… (backend app.auth.oidc). The route's 302
+  # keeps the query string, so it arrives here as location.search. 2.20 still
+  # translates the old fragment routes (#/auth/…, #/workspace?…, #/view?…) for
+  # a compatibility window, and links people saved still use them, so both
+  # shapes are read. Reading only the fragment, as this page did for 2.17, saw
+  # no sign-in result, asked Keycloak again and never let anyone in
+  # (2027-01-01). The page:
+  #   1. a route whose screen is auth-* (or #/auth/…) is the end of a sign-in:
+  #      hand it to Penpot (10-min marker). On a first sign-in started by THIS
+  #      tab within 15 min, submit Penpot's "Create account" step
+  #      (register-profile) for the identity Keycloak returned; the tab check
+  #      is what stops a link carrying someone else's token from signing this
+  #      browser in as them;
   #   2. ask Penpot whether the session is live (get-profile); if so go in with
   #      a 1-hour marker, deep link and all;
   #   3. a share link (share-id=) opens as it is, for people without accounts;
@@ -117,7 +126,7 @@ data:
   # Any failure: Penpot's login screen (or the deep link) with a 5-min marker.
   # Where cookies are blocked the marker cannot stick and every road leads back
   # here, so the page stops and says so instead of looping.
-  # /#/auth/login stays the break-glass (password) sign-in.
+  # /?screen=auth-login stays the break-glass (password) sign-in.
   penpot.html: |
     <!doctype html><html><head><meta charset="utf-8"><title>Signing in to Penpot…</title>
     <meta name="viewport" content="width=device-width, initial-scale=1"></head>
@@ -127,7 +136,15 @@ data:
     (async () => {
       const ZERO = '00000000-0000-0000-0000-000000000000';
       const STARTED = 'adhar_sso_penpot_started', REDIRECT = 'penpot:/login-redirect';
-      const hash = location.hash;
+      // Penpot's route: the query string since 2.20 (?screen=<name>&…), the
+      // fragment before it (#/<path>?…). `here` is that route on Penpot's root.
+      const search = location.search.length > 1 ? location.search : '';
+      const hash = location.hash.length > 1 ? location.hash : '';
+      const route = search + hash;
+      const here = '/' + route;
+      const query = new URLSearchParams(search);
+      const screen = query.get('screen') || '';
+      const legacyAuth = hash.startsWith('#/auth/');
       const mark = (age) => {
         document.cookie = 'adhar_sso_penpot=1; path=/; max-age=' + age + '; secure; samesite=lax';
         if (/(?:^|;\s*)adhar_sso_penpot=1/.test(document.cookie)) return true;
@@ -143,44 +160,48 @@ data:
         if (!res.ok) throw new Error(path + ' answered ' + res.status);
         return res.json();
       };
-      if (location.hash.length > 1) {
-        // The end of a sign-in. Restarting the login here looped forever
-        // (2026-10-24): hand the route to Penpot.
-        if (hash.startsWith('#/auth/')) {
-          const started = Number(sessionStorage.getItem(STARTED) || 0);
-          sessionStorage.removeItem(STARTED);
-          if (hash.startsWith('#/auth/register/validate?') && started > 0 && Date.now() - started < 15 * 60 * 1000) {
-            try {
-              const token = new URLSearchParams(hash.slice(hash.indexOf('?') + 1)).get('token');
-              const p = token ? await call('/api/main/methods/register-profile', { token }) : null;
-              if (p && p.isActive === true) {
-                let to = '/';
-                try {
-                  const r = JSON.parse(sessionStorage.getItem(REDIRECT) || 'null');
-                  if (Array.isArray(r) && typeof r[1] === 'string' && r[1].startsWith(location.origin + '/#/')) to = r[1].slice(location.origin.length);
-                } catch (e) { /* no deep link */ }
-                sessionStorage.removeItem(REDIRECT);
-                if (mark(3600)) location.replace(to);
-                return;
-              }
-            } catch (e) { /* Penpot draws the step itself below */ }
-          }
-          if (!mark(600)) return;
-          location.replace('/' + location.hash);
-          return;
+      // The end of a sign-in. Restarting the login here looped forever
+      // (2026-10-24, and again when 2.20 moved the result into the query
+      // string): hand the route to Penpot.
+      if (screen.startsWith('auth-') || legacyAuth) {
+        const started = Number(sessionStorage.getItem(STARTED) || 0);
+        sessionStorage.removeItem(STARTED);
+        const register = screen === 'auth-register-validate'
+          ? query
+          : (hash.startsWith('#/auth/register/validate?') ? new URLSearchParams(hash.slice(hash.indexOf('?') + 1)) : null);
+        if (register && started > 0 && Date.now() - started < 15 * 60 * 1000) {
+          try {
+            const token = register.get('token');
+            const p = token ? await call('/api/main/methods/register-profile', { token }) : null;
+            if (p && p.isActive === true) {
+              let to = '/';
+              try {
+                const r = JSON.parse(sessionStorage.getItem(REDIRECT) || 'null');
+                if (Array.isArray(r) && typeof r[1] === 'string' &&
+                    (r[1].startsWith(location.origin + '/?') || r[1].startsWith(location.origin + '/#/'))) {
+                  to = r[1].slice(location.origin.length);
+                }
+              } catch (e) { /* no deep link */ }
+              sessionStorage.removeItem(REDIRECT);
+              if (mark(3600)) location.replace(to);
+              return;
+            }
+          } catch (e) { /* Penpot draws the step itself below */ }
         }
+        if (mark(600)) location.replace(here);
+        return;
       }
       try {
         const me = await call('/api/main/methods/get-profile');
         if (me && typeof me.id === 'string' && me.id !== ZERO) {
-          if (mark(3600)) location.replace('/' + hash);
+          if (mark(3600)) location.replace(here);
           return;
         }
-        if (/[?&]share-id=/.test(hash)) {
-          if (mark(600)) location.replace('/' + hash);
+        if (/[?&]share-id=/.test(route)) {
+          if (mark(600)) location.replace(here);
           return;
         }
-        if (hash.length > 1) sessionStorage.setItem(REDIRECT, JSON.stringify(["~#'", location.origin + '/' + hash]));
+        if (route) sessionStorage.setItem(REDIRECT, JSON.stringify(["~#'", location.origin + here]));
         else sessionStorage.removeItem(REDIRECT);
         const res = await fetch('/api/auth/oidc', {
           method: 'POST', credentials: 'include',
@@ -192,7 +213,7 @@ data:
         sessionStorage.setItem(STARTED, String(Date.now()));
         location.replace(u);
       } catch (e) {
-        if (mark(300)) location.replace(hash.length > 1 ? '/' + hash : '/#/auth/login');
+        if (mark(300)) location.replace(route ? here : '/?screen=auth-login');
       }
     })();
     </script></body></html>

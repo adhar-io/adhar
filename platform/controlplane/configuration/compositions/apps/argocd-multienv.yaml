@@ -1106,14 +1106,19 @@ spec:
                           # environment is the only one with direct freight.
                           set -- $ENVS
                           first="$1"
-                          # A rendered Rollout on :latest, or on no tag at all: the
-                          # placeholder, not a build. One object at a time, because a
-                          # sidecar Deployment's image says nothing about the Rollout.
+                          # The rendered workload on :latest, or on no tag at all: the
+                          # placeholder, not a build. The workload is the Rollout
+                          # (canary, blue/green) or the Deployment carrying the
+                          # template's adhar.io/workload label (rolling update,
+                          # recreate). One object at a time, because a sidecar
+                          # Deployment's image says nothing about the workload.
                           placeholder() {
                             awk '
-                              function object() { if (rollout && latest) found = 1; rollout = latest = 0 }
+                              function object() { if ((rollout || (deployment && workload)) && latest) found = 1; rollout = deployment = workload = latest = 0 }
                               /^---/ { object() }
                               /^kind: Rollout$/ { rollout = 1 }
+                              /^kind: Deployment$/ { deployment = 1 }
+                              /^    adhar\.io\/workload: / { workload = 1 }
                               /^ +(- )?image: / {
                                 image = $NF; gsub(/["\047]/, "", image); sub(/^.*\//, "", image)
                                 if (image ~ /:latest$/ || image !~ /[:@]/) latest = 1
@@ -1275,14 +1280,19 @@ spec:
                         kind: HTTPRoute
                         jsonPointers: ['/status']
                       # A HorizontalPodAutoscaler owns the replica count once it
-                      # has scaled the Rollout. Without this Argo CD put Git's
+                      # has scaled the workload. Without this Argo CD put Git's
                       # count back after every HPA decision, a new pod booted,
                       # the Rollout went Progressing and Kargo's verification
                       # failed the freight (GCP, 2026-10-21). Only fields the HPA
                       # actually wrote are ignored, so a service without one
-                      # still takes its replicas from Git.
+                      # still takes its replicas from Git. The workload is a
+                      # Rollout (canary, blue/green) or a Deployment (rolling
+                      # update, recreate — deploymentStrategy in the templates).
                       - group: argoproj.io
                         kind: Rollout
+                        managedFieldsManagers: [kube-controller-manager]
+                      - group: apps
+                        kind: Deployment
                         managedFieldsManagers: [kube-controller-manager]
             {{- end }}
             {{- end }}

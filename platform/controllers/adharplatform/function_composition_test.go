@@ -34,7 +34,7 @@ const (
 	fnFixtureDir    = "testdata/function"
 	fnPlatformCM    = "https://argocd.cloud.example.com"
 	fnOTLPEndpoint  = "http://alloy.adhar-system.svc.cluster.local:4318"
-	fnKnativeNS     = "knative-serving"
+	fnKnativeNS     = knativeServingNS
 	fnServiceObject = "knative-service"
 )
 
@@ -416,7 +416,7 @@ func TestJavaFunctionsFitTheEnvironmentsDefaultMemoryLimit(t *testing.T) {
 
 // Nothing reaches a function except through the platform Gateway: an
 // HTTPRoute on adhar-gateway sends its host to Kourier, a ReferenceGrant in
-// knative-serving admits that cross-namespace backend, and a DomainMapping
+// adhar-serving admits that cross-namespace backend, and a DomainMapping
 // (with its ClusterDomainClaim) gives Kourier the host.
 func TestFunctionIsPublishedThroughThePlatformGateway(t *testing.T) {
 	docs := fnMustRender(t, fnXR(t, "xr-http.yaml"), fnCluster(t, ""), nil)

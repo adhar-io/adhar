@@ -20,27 +20,56 @@ import (
 // console's order field for field. The env list follows the console's
 // Object.assign: the catalogue knobs in order (empty defaults skipped), then
 // overrides (an existing key keeps its place, a new one is appended in the
-// order given), then PODS_AFFECTED_PERC or TARGET_NODES.
+// order given), then TARGET_PODS or PODS_AFFECTED_PERC — or, for a node fault,
+// the node in the variable that fault reads (NodeTargetEnv).
 
 // NewChaosEngine is the console's request type (same JSON field names).
 type NewChaosEngine struct {
-	Fault           string            `json:"fault"`
-	Name            string            `json:"name"`
-	TargetNamespace string            `json:"targetNamespace"`
-	Label           string            `json:"label,omitempty"`
-	AppKind         string            `json:"appKind,omitempty"` // deployment|statefulset|daemonset|rollout; empty = deployment
-	Mode            string            `json:"mode"`              // one|all|percent
-	Percent         string            `json:"percent,omitempty"`
-	Env             OrderedEnv        `json:"env,omitempty"`
-	Node            string            `json:"node,omitempty"`
-	SteadyState     *SteadyStateProbe `json:"steadyState,omitempty"`
+	Fault           string     `json:"fault"`
+	Name            string     `json:"name"`
+	TargetNamespace string     `json:"targetNamespace"`
+	Label           string     `json:"label,omitempty"`
+	AppKind         string     `json:"appKind,omitempty"` // deployment|statefulset|daemonset|rollout; empty = deployment
+	Mode            string     `json:"mode"`              // one|all|percent
+	Percent         string     `json:"percent,omitempty"`
+	Env             OrderedEnv `json:"env,omitempty"`
+	Node            string     `json:"node,omitempty"`
+	// Pods are exact pod names in TargetNamespace (Litmus TARGET_PODS); they
+	// replace the share of matching pods.
+	Pods        []string          `json:"pods,omitempty"`
+	SteadyState *SteadyStateProbe `json:"steadyState,omitempty"`
 }
 
-// SteadyStateProbe is the hypothesis as an HTTP probe.
+// SteadyStateProbe is the hypothesis: an HTTP check (Kind "" or "http") or a
+// Prometheus query that must keep satisfying Criteria Value (Kind "prom").
 type SteadyStateProbe struct {
-	URL             string `json:"url"`
-	StatusCode      int    `json:"statusCode"`
+	Kind            string `json:"kind,omitempty"`
+	URL             string `json:"url,omitempty"`
+	StatusCode      int    `json:"statusCode,omitempty"`
+	Endpoint        string `json:"endpoint,omitempty"`
+	Query           string `json:"query,omitempty"`
+	Criteria        string `json:"criteria,omitempty"`
+	Value           string `json:"value,omitempty"`
 	IntervalSeconds int    `json:"intervalSeconds"`
+}
+
+// singleNodeFaults read their target from TARGET_NODE (one node); every other
+// node fault reads TARGET_NODES (a comma list). From the installed definitions
+// in platform/stack/packages/application/litmus/manifests/experiments.yaml,
+// pinned there by TestNodeTargetEnvMatchesTheInstalledDefinitions. The wrong
+// variable is ignored and Litmus picks a node itself: until 2027-01-01 every
+// node fault was sent TARGET_NODES, so a node-drain aimed at one worker
+// drained whichever node Litmus chose.
+var singleNodeFaults = map[string]bool{
+	"node-drain": true, "node-taint": true, "kubelet-service-kill": true, "docker-service-kill": true,
+}
+
+// NodeTargetEnv is the env var carrying a node fault's target.
+func NodeTargetEnv(fault string) string {
+	if singleNodeFaults[fault] {
+		return "TARGET_NODE"
+	}
+	return "TARGET_NODES"
 }
 
 // EnvVar is one name/value pair, in order.
@@ -159,16 +188,28 @@ type adHocProbe struct {
 		Retry         int    `json:"retry"`
 		StopOnFailure bool   `json:"stopOnFailure"`
 	} `json:"runProperties"`
-	Inputs struct {
-		URL                string `json:"url"`
-		InsecureSkipVerify bool   `json:"insecureSkipVerify"`
-		Method             struct {
-			Get struct {
-				Criteria     string `json:"criteria"`
-				ResponseCode string `json:"responseCode"`
-			} `json:"get"`
-		} `json:"method"`
-	} `json:"httpProbe/inputs"`
+	Inputs     *adHocHTTPInputs `json:"httpProbe/inputs,omitempty"`
+	PromInputs *adHocPromInputs `json:"promProbe/inputs,omitempty"`
+}
+
+type adHocHTTPInputs struct {
+	URL                string `json:"url"`
+	InsecureSkipVerify bool   `json:"insecureSkipVerify"`
+	Method             struct {
+		Get struct {
+			Criteria     string `json:"criteria"`
+			ResponseCode string `json:"responseCode"`
+		} `json:"get"`
+	} `json:"method"`
+}
+
+type adHocPromInputs struct {
+	Endpoint   string `json:"endpoint"`
+	Query      string `json:"query"`
+	Comparator struct {
+		Criteria string `json:"criteria"`
+		Value    string `json:"value"`
+	} `json:"comparator"`
 }
 
 // PodsAffected is the console's podsAffected: all → 100, percent → the
@@ -202,12 +243,20 @@ func AdHocEngine(cat *Catalogue, in NewChaosEngine) ([]byte, error) {
 	for _, v := range in.Env {
 		env.set(v.Name, v.Value)
 	}
+	var pods []string
+	for _, p := range in.Pods {
+		if p = strings.TrimSpace(p); p != "" {
+			pods = append(pods, p)
+		}
+	}
 	if !fault.Node {
-		if pct := PodsAffected(in.Mode, in.Percent); pct != "" {
+		if len(pods) > 0 {
+			env.set("TARGET_PODS", strings.Join(pods, ","))
+		} else if pct := PodsAffected(in.Mode, in.Percent); pct != "" {
 			env.set("PODS_AFFECTED_PERC", pct)
 		}
 	} else if in.Node != "" {
-		env.set("TARGET_NODES", in.Node)
+		env.set(NodeTargetEnv(in.Fault), in.Node)
 	}
 
 	e := adHocEngine{APIVersion: "litmuschaos.io/v1alpha1", Kind: "ChaosEngine"}
@@ -230,10 +279,16 @@ func AdHocEngine(cat *Catalogue, in NewChaosEngine) ([]byte, error) {
 		p.RunProperties.Interval = fmt.Sprintf("%ds", s.IntervalSeconds)
 		p.RunProperties.Retry = 1
 		p.RunProperties.StopOnFailure = true
-		p.Inputs.URL = s.URL
-		p.Inputs.InsecureSkipVerify = true
-		p.Inputs.Method.Get.Criteria = "=="
-		p.Inputs.Method.Get.ResponseCode = fmt.Sprint(s.StatusCode)
+		if s.Kind == "prom" {
+			p.Type = "promProbe"
+			p.PromInputs = &adHocPromInputs{Endpoint: s.Endpoint, Query: s.Query}
+			p.PromInputs.Comparator.Criteria = s.Criteria
+			p.PromInputs.Comparator.Value = s.Value
+		} else {
+			p.Inputs = &adHocHTTPInputs{URL: s.URL, InsecureSkipVerify: true}
+			p.Inputs.Method.Get.Criteria = "=="
+			p.Inputs.Method.Get.ResponseCode = fmt.Sprint(s.StatusCode)
+		}
 		x.Spec.Probe = []adHocProbe{p}
 	}
 	e.Spec.Experiments = []adHocExperiment{x}

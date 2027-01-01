@@ -11,8 +11,8 @@ set -e
 #
 # Placement (ADR-0011 exception, see packages/CONFLICTS.md): the OPERATOR runs in
 # adhar-system like every other platform controller, but it installs Serving and
-# Eventing into the namespace of their CRs, and those CRs live in knative-serving
-# and knative-eventing (manifests/serving.yaml, eventing.yaml). Knative's data
+# Eventing into the namespace of their CRs, and those CRs live in adhar-serving
+# and adhar-eventing (manifests/serving.yaml, eventing.yaml). Knative's data
 # plane cannot share adhar-system: its webhook's leases and Secret/webhook-certs
 # are compiled into kpack's webhook too, its config-* ConfigMaps are Tekton's
 # names, and its Service/webhook injects WEBHOOK_PORT into every platform pod.

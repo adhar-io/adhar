@@ -21,8 +21,8 @@ import (
 
 const (
 	knativePackageDir = "application/knative"
-	knativeServingNS  = "knative-serving"
-	knativeEventingNS = "knative-eventing"
+	knativeServingNS  = "adhar-serving"
+	knativeEventingNS = "adhar-eventing"
 )
 
 // knativeObject is one parsed document of the knative package, with the file it

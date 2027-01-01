@@ -377,6 +377,7 @@ func TestPenpotStartPageSignsInWithoutAClick(t *testing.T) {
 	const now = 1800000000000
 	recent, stale := "1799999990000", "1790000000000"
 	deep := `["~#'","https://penpot.example.test/#/workspace?team-id=t&file-id=f"]`
+	qdeep := `["~#'","https://penpot.example.test/?screen=workspace&team-id=t&file-id=f"]`
 	scenarios := map[string]any{
 		"anonymous":    map[string]any{"fetch": json.RawMessage(`{"GET /api/main/methods/get-profile":` + anon + `,"POST /api/auth/oidc":` + oidc + `}`)},
 		"stale-cookie": map[string]any{"cookies": "auth-token=from-a-rebuilt-cluster", "fetch": json.RawMessage(`{"GET /api/main/methods/get-profile":` + anon + `,"POST /api/auth/oidc":` + oidc + `}`)},
@@ -397,6 +398,18 @@ func TestPenpotStartPageSignsInWithoutAClick(t *testing.T) {
 		"backend-down":    map[string]any{"fetch": json.RawMessage(`{}`)},
 		"bad-redirect":    map[string]any{"fetch": json.RawMessage(`{"GET /api/main/methods/get-profile":` + anon + `,"POST /api/auth/oidc":{"status":200,"json":{"redirectUri":"javascript:alert(1)"}}}`)},
 		"cookies-blocked": map[string]any{"cookiesBlocked": true, "hash": "#/auth/login?error=unable-to-auth"},
+		// Penpot 2.20 routes in the query string, and its OIDC callback ends
+		// every sign-in there (?screen=auth-…). The route's 302 keeps it.
+		"q-signed-in":   map[string]any{"search": "?screen=dashboard-recent&team-id=t", "fetch": json.RawMessage(`{"GET /api/main/methods/get-profile":{"status":200,"json":{"id":"6f1d2c1e-0000-4000-8000-000000000001"}}}`)},
+		"q-deep-link":   map[string]any{"search": "?screen=workspace&team-id=t&file-id=f", "fetch": json.RawMessage(`{"GET /api/main/methods/get-profile":` + anon + `,"POST /api/auth/oidc":` + oidc + `}`)},
+		"q-share-link":  map[string]any{"search": "?screen=view&file-id=f&share-id=s", "fetch": json.RawMessage(`{"GET /api/main/methods/get-profile":` + anon + `}`)},
+		"q-auth-return": map[string]any{"search": "?screen=auth-verify-token&token=abc", "session": map[string]string{"adhar_sso_penpot_started": recent}},
+		"q-auth-error":  map[string]any{"search": "?screen=auth-login&error=unable-to-auth"},
+		"q-register-own": map[string]any{"search": "?screen=auth-register-validate&token=REG&provider=oidc&fullname=A", "now": now,
+			"session": map[string]string{"adhar_sso_penpot_started": recent, "penpot:/login-redirect": qdeep},
+			"fetch":   json.RawMessage(`{"POST /api/main/methods/register-profile":{"status":200,"json":{"id":"p","isActive":true}}}`)},
+		"q-register-foreign": map[string]any{"search": "?screen=auth-register-validate&token=REG&provider=oidc", "now": now,
+			"fetch": json.RawMessage(`{"POST /api/main/methods/register-profile":{"status":200,"json":{"id":"p","isActive":true}}}`)},
 	}
 
 	dir := t.TempDir()
@@ -450,7 +463,7 @@ func TestPenpotStartPageSignsInWithoutAClick(t *testing.T) {
 	}
 	const keycloak = "https://keycloak.example.test/realms/adhar/protocol/openid-connect/auth?client_id=penpot&state=s"
 
-	for _, name := range []string{"anonymous", "stale-cookie", "deep-link"} {
+	for _, name := range []string{"anonymous", "stale-cookie", "deep-link", "q-deep-link"} {
 		if called(name, "GET /api/main/methods/get-profile") == nil {
 			t.Errorf("%s: the page did not ask Penpot whether the session is live", name)
 		}
@@ -496,9 +509,32 @@ func TestPenpotStartPageSignsInWithoutAClick(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"oidc-down", "backend-down", "bad-redirect"} {
-		if went(name) != "/#/auth/login" || marked(name) != "300" {
+		if went(name) != "/?screen=auth-login" || marked(name) != "300" {
 			t.Errorf("%s: went %q (marker %q); a failure must land on Penpot's login with the 5-minute marker", name, went(name), marked(name))
 		}
+	}
+	if got := res["q-deep-link"].Session["penpot:/login-redirect"]; got != qdeep {
+		t.Errorf("2.20 deep link: login-redirect = %q, want %q", got, qdeep)
+	}
+	if went("q-signed-in") != "/?screen=dashboard-recent&team-id=t" || marked("q-signed-in") != "3600" || called("q-signed-in", "POST /api/auth/oidc") != nil {
+		t.Errorf("2.20 signed in: went %q with marker %q; want straight in with the route kept", went("q-signed-in"), marked("q-signed-in"))
+	}
+	if went("q-share-link") != "/?screen=view&file-id=f&share-id=s" || called("q-share-link", "POST /api/auth/oidc") != nil {
+		t.Errorf("2.20 share link: went %q; a share link must open without an account", went("q-share-link"))
+	}
+	for name, want := range map[string]string{"q-auth-return": "/?screen=auth-verify-token&token=abc", "q-auth-error": "/?screen=auth-login&error=unable-to-auth"} {
+		if went(name) != want || marked(name) != "600" || len(res[name].Fetches) != 0 {
+			t.Errorf("%s: went %q (marker %q, %d calls); Penpot 2.20 ends a sign-in in the query string, and restarting it there never let anyone in", name, went(name), marked(name), len(res[name].Fetches))
+		}
+	}
+	if f := called("q-register-own", "POST /api/main/methods/register-profile"); f == nil || !strings.Contains(f.Body, `"token":"REG"`) {
+		t.Error("2.20 first sign-in: the page did not submit the Create-account step with the token from the query string")
+	}
+	if went("q-register-own") != "/?screen=workspace&team-id=t&file-id=f" || res["q-register-own"].Session["penpot:/login-redirect"] != "" {
+		t.Errorf("2.20 first sign-in: went %q; want the remembered deep link, consumed", went("q-register-own"))
+	}
+	if called("q-register-foreign", "POST /api/main/methods/register-profile") != nil || !strings.HasPrefix(went("q-register-foreign"), "/?screen=auth-register-validate&") {
+		t.Errorf("2.20 foreign registration link: went %q; must not register, must show Penpot's own page", went("q-register-foreign"))
 	}
 	if went("cookies-blocked") != "" || res["cookies-blocked"].Text == "" {
 		t.Errorf("cookies blocked: went %q; without the marker every way back to / returns here, so the page must stop and say why", went("cookies-blocked"))
@@ -542,7 +578,7 @@ const scenarios = JSON.parse(fs.readFileSync(scenariosPath, 'utf8'));
     };
     const location = {
       origin: 'https://penpot.example.test', host: 'penpot.example.test',
-      pathname: '/adhar-sso/penpot.html', search: '', hash: sc.hash || '',
+      pathname: '/adhar-sso/penpot.html', search: sc.search || '', hash: sc.hash || '',
       replace: (u) => { if (replaced === null) replaced = String(u); },
     };
     const fetch = async (path, opts = {}) => {

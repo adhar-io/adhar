@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"adhar-io/adhar/cmd/helpers"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -83,6 +85,42 @@ func TestThePushIsTheOrganisationsDeliveryBot(t *testing.T) {
 	empty := deliverySecret("acme", "", "x")
 	if _, _, err := deliveryCredential(context.Background(), fakeClient(empty), "acme", "shop"); err == nil {
 		t.Error("a secret without gitUsername was accepted")
+	}
+}
+
+// A project's own Gitea organisation is pushed to by its tenancy organisation's
+// bot, which the project composition put in that organisation's delivery team:
+// it has no bot of its own (pariksha/<repo> of organisation adhar, 2027-01-01).
+func TestAProjectsGiteaOrganisationIsPushedByItsOrganisationsBot(t *testing.T) {
+	project := func(name, gitea, org string) *unstructured.Unstructured {
+		obj := &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": "platform.adhar.io/v1alpha1", "kind": "Project",
+			"metadata": map[string]interface{}{"name": name, "namespace": "adhar-system"},
+			"spec":     map[string]interface{}{"parameters": map[string]interface{}{"organisation": org}},
+		}}
+		if gitea != "" {
+			_ = unstructured.SetNestedField(obj.Object, gitea, "status", "giteaOrganisation")
+		}
+		return obj
+	}
+	client := fakeClient(
+		project("pariksha", "pariksha", "adhar"), // its own Gitea organisation
+		project("legacy", "adhar", "adhar"),      // created before 2026-12-31: repositories in adhar
+		project("acme", "acme", "acme"),          // named after its organisation
+		project("pending", "", "globex"),         // status not written yet
+		deliverySecret("adhar", "delivery-adhar", "p4ss"),
+	)
+	for owner, want := range map[string]string{
+		"pariksha": "adhar", "legacy": "legacy", "acme": "acme", "pending": "pending", "anvita": "anvita", "adhar": "adhar",
+	} {
+		got, err := deliveryOrganisation(context.Background(), client, owner)
+		if err != nil || got != want {
+			t.Errorf("owner %s: bot of %q (%v), want %q", owner, got, err, want)
+		}
+	}
+	bot, _ := deliveryOrganisation(context.Background(), client, "pariksha")
+	if user, _, err := deliveryCredential(context.Background(), client, bot, "question-bank"); err != nil || user != "delivery-adhar" {
+		t.Errorf("pariksha/question-bank: %q, %v", user, err)
 	}
 }
 
@@ -313,9 +351,10 @@ func deliverySecret(org, user, pass string) *unstructured.Unstructured {
 
 func fakeClient(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		adharPlatformGVR: "AdharPlatformList",
-		servicesGVR:      "ServiceList",
-		secretsGVR:       "SecretList",
+		adharPlatformGVR:          "AdharPlatformList",
+		servicesGVR:               "ServiceList",
+		secretsGVR:                "SecretList",
+		helpers.XRGVR("projects"): "ProjectList",
 	}, objs...)
 }
 

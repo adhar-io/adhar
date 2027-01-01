@@ -1,0 +1,67 @@
+{
+  "name": "pod-delete-named-pods",
+  "input": {
+    "fault": "pod-delete",
+    "name": "pod-delete-named-pods",
+    "targetNamespace": "shop-test",
+    "label": "app=cart",
+    "mode": "percent",
+    "percent": "50",
+    "pods": [
+      " cart-7d9f-a ",
+      "",
+      "cart-7d9f-b"
+    ]
+  },
+  "engine": {
+    "apiVersion": "litmuschaos.io/v1alpha1",
+    "kind": "ChaosEngine",
+    "metadata": {
+      "name": "pod-delete-named-pods",
+      "namespace": "adhar-system",
+      "labels": {
+        "app.kubernetes.io/managed-by": "adhar-console",
+        "adhar.io/chaos-fault": "pod-delete",
+        "adhar.io/chaos-target": "shop-test"
+      }
+    },
+    "spec": {
+      "engineState": "active",
+      "annotationCheck": "false",
+      "chaosServiceAccount": "k8s-chaos-admin",
+      "jobCleanUpPolicy": "retain",
+      "appinfo": {
+        "appns": "shop-test",
+        "applabel": "app=cart",
+        "appkind": "deployment"
+      },
+      "experiments": [
+        {
+          "name": "pod-delete",
+          "spec": {
+            "components": {
+              "env": [
+                {
+                  "name": "TOTAL_CHAOS_DURATION",
+                  "value": "30"
+                },
+                {
+                  "name": "CHAOS_INTERVAL",
+                  "value": "10"
+                },
+                {
+                  "name": "FORCE",
+                  "value": "false"
+                },
+                {
+                  "name": "TARGET_PODS",
+                  "value": "cart-7d9f-a,cart-7d9f-b"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

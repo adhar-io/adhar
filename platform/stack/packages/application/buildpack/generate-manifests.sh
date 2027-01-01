@@ -30,7 +30,7 @@ set -e
 #      other knative-framework webhook may run in adhar-system with that Secret
 #      or component name: sigstore's policy-controller (security/cosign) has
 #      both, which is why cosign is disabled, and Knative Serving's webhook has
-#      both, which is why Serving runs in knative-serving (CONFLICTS.md).
+#      both, which is why Serving runs in adhar-serving (CONFLICTS.md).
 #   4. HTTPS-everywhere: the controller resolves and pushes the ClusterBuilder
 #      image to Harbor (harbor-core.adhar-system.svc, TLS). It must trust the
 #      platform `adhar` CA, projected into adhar-system as the `adhar-ca`

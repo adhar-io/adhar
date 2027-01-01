@@ -52,6 +52,10 @@ func TestApplicationStagesVerifyAgainstPrometheusBeforeFreightMovesOn(t *testing
 	for _, want := range []string{
 		"kind: AnalysisTemplate",
 		`rollout_info{namespace=\"%s\",name=\"%s\",phase=\"Degraded\"}`,
+		// rollingUpdate / recreate services are Deployments, with no rollout_info.
+		`kube_deployment_status_condition{namespace=\"%s\",deployment=\"%s\",condition=\"Progressing\",status=\"false\"}`,
+		`kube_deployment_status_replicas_updated{namespace=\"%s\",deployment=\"%s\"} != kube_deployment_spec_replicas{`,
+		`kube_deployment_status_replicas_unavailable{namespace=\"%s\",deployment=\"%s\"} > 0`,
 		"kube_pod_status_ready{",
 		"kube_pod_container_status_restarts_total{",
 		"verification:\n                      analysisTemplates:",
@@ -388,6 +392,10 @@ func TestArgoCDLeavesTheAutoscalersReplicaCountAlone(t *testing.T) {
 	if !strings.Contains(comp, "kind: Rollout\n                        managedFieldsManagers: [kube-controller-manager]") {
 		t.Error("the per-environment Argo CD Application does not ignore Rollout fields the HPA (kube-controller-manager) owns")
 	}
+	// rollingUpdate and recreate render a Deployment, which the HPA scales the same way.
+	if !strings.Contains(comp, "group: apps\n                        kind: Deployment\n                        managedFieldsManagers: [kube-controller-manager]") {
+		t.Error("the per-environment Argo CD Application does not ignore Deployment fields the HPA (kube-controller-manager) owns")
+	}
 	if !strings.Contains(comp, "RespectIgnoreDifferences=true") {
 		t.Error("RespectIgnoreDifferences is off, so a sync would overwrite the HPA's replica count anyway")
 	}
@@ -453,6 +461,11 @@ func TestOnlyTheFirstEnvironmentIsSeededWithAWorkload(t *testing.T) {
 	rollout := func(image string) string {
 		return "apiVersion: argoproj.io/v1alpha1\nkind: Rollout\nmetadata:\n  name: app\nspec:\n  template:\n    spec:\n      containers:\n      - image: " + image + "\n        name: app\n"
 	}
+	// A template rendered with deploymentStrategy rollingUpdate or recreate: the
+	// workload is a Deployment, recognised by its adhar.io/workload label.
+	deployment := func(image string) string {
+		return "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels:\n    adhar.io/workload: app\n  name: app\nspec:\n  template:\n    spec:\n      containers:\n      - image: " + image + "\n        name: app\n"
+	}
 	cache := "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: cache\nspec:\n  template:\n    spec:\n      containers:\n      - image: valkey/valkey:latest\n        name: cache\n"
 	brokenTest := overlays("dev", "prod")
 	brokenTest["deploy/envs/test/kustomization.yaml"] = "BROKEN"
@@ -471,6 +484,9 @@ func TestOnlyTheFirstEnvironmentIsSeededWithAWorkload(t *testing.T) {
 		{"a first Rollout with no tag, behind a registry port", "dev test", "", dev(rollout("registry.example:5000/library/app")), 0, nil, []string{"dev", "test"}},
 		{"a first Rollout pinned by digest", "dev test", "", dev(rollout(image + "@sha256:312ced5e")), 0, []string{"dev"}, []string{"test"}},
 		{"another object's :latest says nothing about the Rollout", "dev test", "", dev(rollout(image+":1.0.0") + cache), 0, []string{"dev"}, []string{"test"}},
+		{"a first workload Deployment on the :latest placeholder", "dev test", "", dev(deployment(image + ":latest")), 0, nil, []string{"dev", "test"}},
+		{"a first workload Deployment on a build", "dev test", "", dev(deployment(image + ":1.0.0")), 0, []string{"dev"}, []string{"test"}},
+		{"an unlabelled Deployment's :latest says nothing about the workload", "dev test", "", dev(deployment(image+":1.0.0") + cache), 0, []string{"dev"}, []string{"test"}},
 		{"existing branches belong to the promotions", "dev test prod", "stage/dev stage/test stage/prod", overlays("dev", "test", "prod"), 0, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -493,7 +509,7 @@ func TestOnlyTheFirstEnvironmentIsSeededWithAWorkload(t *testing.T) {
 			}
 			for _, e := range c.workload {
 				b := pushed["stage/"+e]
-				if objs := argoCDObjects(t, b.manifests); len(objs) == 0 || objs[0].GetKind() != "Rollout" {
+				if objs := argoCDObjects(t, b.manifests); len(objs) == 0 || (objs[0].GetKind() != "Rollout" && objs[0].GetKind() != "Deployment") {
 					t.Errorf("stage/%s was not seeded from its overlay:\n%s", e, b.manifests)
 				}
 				if b.message != "seed stage/"+e+" from main [skip ci]" {

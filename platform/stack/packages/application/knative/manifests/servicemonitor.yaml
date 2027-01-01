@@ -7,14 +7,14 @@
 # The webhook, autoscaler-hpa and Kourier (component net-kourier) Services carry
 # the same name label and are deliberately not selected. Prometheus'
 # serviceMonitorSelector and namespace selector are empty ({}), so a monitor in
-# knative-serving is scraped as-is.
+# adhar-serving is scraped as-is.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "10"
   name: knative-serving
-  namespace: knative-serving
+  namespace: adhar-serving
   labels:
     app.kubernetes.io/name: knative-serving
     app.kubernetes.io/part-of: knative-serving
@@ -24,7 +24,7 @@ spec:
   jobLabel: app
   namespaceSelector:
     matchNames:
-      - knative-serving
+      - adhar-serving
   selector:
     matchLabels:
       app.kubernetes.io/name: knative-serving

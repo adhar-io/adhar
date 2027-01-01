@@ -101,6 +101,12 @@ data:
     OWNER_COOKIE = "adhar_sso_owner"
     SESSION_COOKIE = {"metabase": "metabase.SESSION", "posthog": "sessionid"}[MODE]
     LOGIN_PAGES = {"metabase": ("/auth/login",), "posthog": ("/login",)}[MODE]
+    # Cookies that belong to the proxy in front (its session, split into _0, _1…
+    # once it passes 4 KB, and its CSRF cookie: all named `_adhar_sso_<app>…`) or
+    # to this bridge. The app never reads them, and forwarded they pushed the
+    # request past Metabase's 8 KB header limit: every page answered 431 the moment
+    # a Keycloak session grew beyond one cookie (2027-01-01).
+    PRIVATE_COOKIE_PREFIX = "_adhar_sso_"
     HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
            "te", "trailer", "transfer-encoding", "upgrade", "content-length"}
 
@@ -269,6 +275,18 @@ data:
         return set_cookie.split(";", 1)[0].strip()
 
 
+    def upstream_cookie(header):
+        """The Cookie header the app gets: everything but the proxy's and the bridge's own."""
+        kept = []
+        for part in (header or "").split(";"):
+            part = part.strip()
+            k = part.split("=", 1)[0].strip()
+            if not part or k == OWNER_COOKIE or k.startswith(PRIVATE_COOKIE_PREFIX):
+                continue
+            kept.append(part)
+        return "; ".join(kept)
+
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -334,9 +352,10 @@ data:
 
         def forward(self, data, email, name, admin, cookie_override=None, retried=False):
             conn = http.client.HTTPConnection(UPSTREAM.hostname, UPSTREAM.port or 80, timeout=600)
-            headers = [(k, v) for k, v in self.headers.items() if k.lower() not in HOP]
-            if cookie_override is not None:
-                headers = [(k, v) for k, v in headers if k.lower() != "cookie"] + [("Cookie", cookie_override)]
+            headers = [(k, v) for k, v in self.headers.items() if k.lower() not in HOP and k.lower() != "cookie"]
+            cookie = upstream_cookie(cookie_override if cookie_override is not None else self.headers.get("cookie"))
+            if cookie:
+                headers.append(("Cookie", cookie))
             try:
                 conn.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
                 for k, v in headers:
@@ -434,7 +453,7 @@ spec:
         app: metabase-sso-bridge
         app.kubernetes.io/part-of: metabase
       annotations:
-        adhar.io/bridge-checksum: "faecf3f8b80551b3"
+        adhar.io/bridge-checksum: "ce55b96aabcd3e97"
     spec:
       enableServiceLinks: false
       automountServiceAccountToken: false

@@ -2,7 +2,7 @@
 # (ADR-0027). The operator (operator.yaml, in adhar-system) installs Serving into
 # the namespace of THIS object, so the namespace below is the placement decision.
 #
-# knative-serving, not adhar-system: the one remaining ADR-0011 exception
+# adhar-serving, not adhar-system: the one remaining ADR-0011 exception
 # (packages/CONFLICTS.md). In adhar-system Serving collided with names other
 # packages hardcode, and no manifest rename can fix a name compiled into a binary:
 #   - its webhook and kpack's both run knative.dev/pkg's webhook under the
@@ -14,14 +14,18 @@
 #     reconcile, and Tekton's config webhook then failed Argo CD's diff;
 #   - its Service/webhook injected WEBHOOK_PORT=tcp://... into every platform pod
 #     (the GCP Crossplane providers crash-looped on it);
-#   - Kourier's bootstrap hardcodes the xDS address
+#   - Kourier's bootstrap hardcoded the xDS address
 #     net-kourier-controller.knative-serving, so its gateway never started.
-# Moving an existing install is NOT a plain push: see ADR-0027 "Migration".
+#     Operator v1.24 rewrites that address (and KOURIER_GATEWAY_NAMESPACE) to
+#     the CR's namespace, which is what lets this one be adhar-serving rather
+#     than upstream's knative-serving.
+# Moving an existing install is NOT a plain push: see packages/CONFLICTS.md
+# "Moving Knative's namespaces".
 apiVersion: operator.knative.dev/v1beta1
 kind: KnativeServing
 metadata:
   name: knative-serving
-  namespace: knative-serving
+  namespace: adhar-serving
 spec:
   # The operator re-applies its own copy of the Namespace on every reconcile;
   # this keeps the ADR-0023 placement label on it (namespaces.yaml declares the

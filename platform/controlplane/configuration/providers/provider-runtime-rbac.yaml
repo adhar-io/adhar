@@ -128,7 +128,7 @@ rules:
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # ...and the edge in front of it (compositions/function): a DomainMapping for
   # its public host, the HTTPRoute on adhar-gateway that sends that host to
-  # Kourier, and the ReferenceGrant in knative-serving that lets the route name
+  # Kourier, and the ReferenceGrant in adhar-serving that lets the route name
   # Kourier's Service from the function's namespace.
   - apiGroups: ["serving.knative.dev"]
     resources: ["domainmappings"]

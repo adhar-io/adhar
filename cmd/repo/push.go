@@ -46,6 +46,7 @@ import (
 	"adhar-io/adhar/cmd/helpers"
 	"adhar-io/adhar/globals"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -138,7 +139,11 @@ Examples:
 		if pushBranch != "" {
 			t.Branch = pushBranch
 		}
-		user, pass, err := deliveryCredential(c, client, t.Org, t.Repo)
+		bot, err := deliveryOrganisation(c, client, t.Org)
+		if err != nil {
+			return err
+		}
+		user, pass, err := deliveryCredential(c, client, bot, t.Repo)
 		if err != nil {
 			return err
 		}
@@ -240,6 +245,38 @@ func targetOf(obj *unstructured.Unstructured) (pushTarget, error) {
 var platformRepos = map[string]bool{
 	"adhar": true, "adhar-kit": true, "adhar-ui": true, globals.GitOpsRepoTemplates: true, "templates": true,
 	globals.GitOpsRepoPackages: true, globals.GitOpsRepoEnvironments: true, "performance-tests": true,
+}
+
+// deliveryOrganisation is the organisation whose delivery bot pushes to a
+// repository of Gitea owner `owner`. Usually the owner itself. A project's own
+// Gitea organisation (2026-12-31: a new Project holds its repositories in a
+// Gitea organisation of its NAME) is no tenancy organisation and has no bot of
+// its own: the project composition puts its tenancy organisation's bot in that
+// organisation's `delivery` team, so that bot pushes. As the Repository
+// composition does, the owner counts as a project's organisation only when the
+// Project of that name in adhar-system says so itself (status.giteaOrganisation)
+// and belongs to another organisation. Without that, `repo push` into
+// pariksha/<repo> looked for Secret tenant-pariksha-delivery, which no
+// organisation has (2027-01-01).
+func deliveryOrganisation(c context.Context, client dynamic.Interface, owner string) (string, error) {
+	obj, err := client.Resource(helpers.XRGVR("projects")).Namespace(globals.AdharSystemNamespace).Get(c, owner, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
+		return owner, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading whether %s is a project's Gitea organisation: %w", owner, err)
+	}
+	if gitea, _, _ := unstructured.NestedString(obj.Object, "status", "giteaOrganisation"); gitea != owner {
+		return owner, nil
+	}
+	org, _, _ := unstructured.NestedString(obj.Object, "status", "organisation")
+	if org == "" {
+		org, _, _ = unstructured.NestedString(obj.Object, "spec", "parameters", "organisation")
+	}
+	if org == "" {
+		org = globals.GiteaPlatformOrg
+	}
+	return org, nil
 }
 
 // deliveryCredential reads the organisation's delivery bot with the CALLER's

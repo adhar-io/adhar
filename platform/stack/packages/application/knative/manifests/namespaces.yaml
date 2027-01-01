@@ -1,7 +1,9 @@
-# Knative's data planes run in their own namespaces — the one ADR-0011 exception
-# (packages/CONFLICTS.md, serving.yaml). The operator would create these itself,
-# but declaring them here puts them in place before the CRs that target them and
-# lets them carry the ADR-0023 placement label: `control` is what the plane and
+# Knative's data planes run in their own namespaces, adhar-serving and
+# adhar-eventing — the one ADR-0011 exception (packages/CONFLICTS.md,
+# serving.yaml). The names are the platform's, not upstream's knative-serving /
+# knative-eventing: the operator installs into whatever namespace its CR is in.
+# The operator would create these itself, but declaring them here puts them in
+# place before the CRs that target them and lets them carry the ADR-0023 placement label: `control` is what the plane and
 # supply-chain admission policies key on to treat Knative's system pods as
 # platform services rather than tenant workloads.
 #
@@ -10,7 +12,7 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: knative-serving
+  name: adhar-serving
   labels:
     adhar.io/plane: control
     adhar.io/component: knative
@@ -19,7 +21,7 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: knative-eventing
+  name: adhar-eventing
   labels:
     adhar.io/plane: control
     adhar.io/component: knative

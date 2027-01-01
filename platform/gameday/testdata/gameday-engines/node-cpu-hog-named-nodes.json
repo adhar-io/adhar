@@ -1,0 +1,52 @@
+{
+  "name": "node-cpu-hog-named-nodes",
+  "input": {
+    "fault": "node-cpu-hog",
+    "name": "node-cpu-hog-named-nodes",
+    "targetNamespace": "shop-test",
+    "mode": "one",
+    "node": "worker-1"
+  },
+  "engine": {
+    "apiVersion": "litmuschaos.io/v1alpha1",
+    "kind": "ChaosEngine",
+    "metadata": {
+      "name": "node-cpu-hog-named-nodes",
+      "namespace": "adhar-system",
+      "labels": {
+        "app.kubernetes.io/managed-by": "adhar-console",
+        "adhar.io/chaos-fault": "node-cpu-hog",
+        "adhar.io/chaos-target": "shop-test"
+      }
+    },
+    "spec": {
+      "engineState": "active",
+      "annotationCheck": "false",
+      "chaosServiceAccount": "k8s-chaos-admin",
+      "jobCleanUpPolicy": "retain",
+      "experiments": [
+        {
+          "name": "node-cpu-hog",
+          "spec": {
+            "components": {
+              "env": [
+                {
+                  "name": "TOTAL_CHAOS_DURATION",
+                  "value": "60"
+                },
+                {
+                  "name": "NODE_CPU_CORE",
+                  "value": "1"
+                },
+                {
+                  "name": "TARGET_NODES",
+                  "value": "worker-1"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -19,7 +19,7 @@ the wait only keeps ID-token verification local. It is bounded: if Keycloak
 never answers (SSO switched off), Penpot still starts.
 
 Drop the literal "$PENPOT_FLAGS " the chart prepends to config.flags on the
-backend and the frontend. Kubernetes expands only $(VAR), so the placeholder
+backend, the frontend and (since chart 1.18.0) the exporter. Kubernetes expands only $(VAR), so the placeholder
 reached the env — and the frontend's /js/config.js — verbatim. Both flag
 parsers skip it, but it is not a flag, and reading the live env should show
 exactly what values.yaml asks for (enable-access-tokens included).
@@ -71,7 +71,8 @@ INIT = """      serviceAccountName: penpot
 """
 
 
-# Both Deployments that read PENPOT_FLAGS (backend, frontend) render it as
+# The three Deployments that read PENPOT_FLAGS (backend, frontend and, since
+# chart 1.18.0, the exporter) render it as
 #   - name: PENPOT_FLAGS
 #     value: "$PENPOT_FLAGS <config.flags>"
 FLAGS_ENV = "- name: PENPOT_FLAGS\n"
@@ -87,8 +88,8 @@ def wait_for_keycloak(s, path):
 
 
 def strip_flags_placeholder(s, path):
-    if s.count(FLAGS_ENV) != 2:
-        sys.exit(f"post-render: PENPOT_FLAGS is not set on exactly the backend and the frontend in {path}; the chart changed")
+    if s.count(FLAGS_ENV) != 3:
+        sys.exit(f"post-render: PENPOT_FLAGS is not set on exactly the backend, the frontend and the exporter in {path}; the chart changed")
     s = s.replace(FLAGS_PLACEHOLDER, 'value: "')
     if "$PENPOT_FLAGS" in s:
         sys.exit(f"post-render: a literal $PENPOT_FLAGS is left in {path}; the chart changed how it renders config.flags")

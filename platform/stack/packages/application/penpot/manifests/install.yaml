@@ -8,10 +8,10 @@ metadata:
   name: penpot
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.17.0
+    helm.sh/chart: penpot-1.18.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/version: "2.20.1"
     app.kubernetes.io/managed-by: Helm
 ---
 # Source: penpot/templates/admin-console-service.yml
@@ -21,10 +21,10 @@ metadata:
   name: penpot-admin-console
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.17.0
+    helm.sh/chart: penpot-1.18.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/version: "2.20.1"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -44,10 +44,10 @@ metadata:
   name: penpot-backend
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.17.0
+    helm.sh/chart: penpot-1.18.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/version: "2.20.1"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -67,10 +67,10 @@ metadata:
   name: penpot-exporter
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.17.0
+    helm.sh/chart: penpot-1.18.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/version: "2.20.1"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -90,10 +90,10 @@ metadata:
   name: penpot
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.17.0
+    helm.sh/chart: penpot-1.18.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/version: "2.20.1"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -113,10 +113,10 @@ metadata:
   name: penpot-admin-console
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.17.0
+    helm.sh/chart: penpot-1.18.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/version: "2.20.1"
     app.kubernetes.io/managed-by: Helm
 spec:
   replicas: 1
@@ -138,7 +138,7 @@ spec:
         fsGroup: 1001
       containers:
         - name: penpot-admin-console
-          image: "penpotapp/admin-console:2.20.0"
+          image: "penpotapp/admin-console:2.20.2"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -185,10 +185,10 @@ metadata:
   name: penpot-backend
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.17.0
+    helm.sh/chart: penpot-1.18.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/version: "2.20.1"
     app.kubernetes.io/managed-by: Helm
 spec:
   selector:
@@ -240,7 +240,7 @@ spec:
             capabilities: {drop: [all]}
       containers:
         - name: penpot-backend
-          image: "penpotapp/backend:2.20.0"
+          image: "penpotapp/backend:2.20.2"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -371,10 +371,10 @@ metadata:
   name: penpot-exporter
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.17.0
+    helm.sh/chart: penpot-1.18.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/version: "2.20.1"
     app.kubernetes.io/managed-by: Helm
 spec:
   replicas: 1
@@ -396,7 +396,7 @@ spec:
         fsGroup: 1001
       containers:
         - name: penpot-exporter
-          image: "penpotapp/exporter:2.20.0"
+          image: "penpotapp/exporter:2.20.2"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -407,6 +407,8 @@ spec:
             runAsNonRoot: true
             runAsUser: 1001
           env:
+            - name: PENPOT_FLAGS
+              value: "enable-registration enable-login-with-password enable-login-with-oidc disable-email-verification enable-access-tokens"
             - name: PENPOT_PUBLIC_URI
               value: "https://penpot.adhar.localtest.me:8443"
             - name: PENPOT_INTERNAL_URI
@@ -451,10 +453,10 @@ metadata:
   name: penpot-frontend
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.17.0
+    helm.sh/chart: penpot-1.18.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/version: "2.20.1"
     app.kubernetes.io/managed-by: Helm
 spec:
   selector:
@@ -476,7 +478,7 @@ spec:
         fsGroup: 1001
       containers:
         - name: penpot-frontend
-          image: "penpotapp/frontend:2.20.0"
+          image: "penpotapp/frontend:2.20.2"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -530,10 +532,10 @@ metadata:
   name: "penpot-test-connection"
   namespace: adhar-system
   labels:
-    helm.sh/chart: penpot-1.17.0
+    helm.sh/chart: penpot-1.18.0
     app.kubernetes.io/name: penpot
     app.kubernetes.io/instance: penpot
-    app.kubernetes.io/version: "2.20.0"
+    app.kubernetes.io/version: "2.20.1"
     app.kubernetes.io/managed-by: Helm
   annotations:
     "helm.sh/hook": test

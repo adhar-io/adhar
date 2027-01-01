@@ -59,7 +59,7 @@ func TestKnativeFrameworkPackagesShipEachObjectOnce(t *testing.T) {
 // keeps upstream's names, and nothing else in adhar-system may use them:
 // sigstore's policy-controller (cosign) hardcodes the same Secret, and Knative
 // Serving's webhook the same Secret and leases — which is why Serving runs in
-// knative-serving (TestKnativeComponentsNeverInstallIntoThePlatformNamespace).
+// adhar-serving (TestKnativeComponentsNeverInstallIntoThePlatformNamespace).
 func TestKpackWebhookKeepsTheNamesItsBinaryHardcodes(t *testing.T) {
 	path := filepath.Join(stackPackagesDir(t), "application", "buildpack", "manifests", "install.yaml")
 	var secret, roleGrant bool

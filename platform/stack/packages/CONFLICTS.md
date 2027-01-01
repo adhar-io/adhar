@@ -23,7 +23,7 @@ overwrite each other's content on every sync.
 |---|---|---|
 | `Secret/webhook-certs` | cosign, buildpack (kpack) | RESOLVED by namespace — both binaries hardcode the name (`webhook.Options{SecretName: "webhook-certs"}` in sigstore's and kpack's `cmd/webhook/main.go`), so buildpack is the one package kept in its own `kpack-system` namespace (ADR-0011 exception). Never move it into adhar-system while cosign is enabled. |
 | `Secret/webhook-certs` | cosign, tekton | RESOLVED — tekton reads the name from `WEBHOOK_SECRET_NAME`, so its generator renames it to `tekton-webhook-certs`. |
-| `ConfigMap/config-logging`, `config-observability` | knative, **tekton** | RESOLVED by namespace isolation — Knative runs in `knative-serving` and `knative-eventing`; kpack's copies are renamed `buildpack-config-*` (and its `CONFIG_*_NAME` env vars repointed) by its generator. |
+| `ConfigMap/config-logging`, `config-observability` | knative, **tekton** | RESOLVED by namespace isolation — Knative runs in `adhar-serving` and `adhar-eventing` (see below); kpack's copies are renamed `buildpack-config-*` (and its `CONFIG_*_NAME` env vars repointed) by its generator. |
 | `Service/webhook` → `WEBHOOK_PORT` env | **cosign** (policy-controller) vs. any pod that parses env with a strict decoder | RESOLVED per-consumer — Kubernetes injects `WEBHOOK_PORT=tcp://<ip>:443` for every pod in the namespace, and Litmus's graphql server reads `WEBHOOK_PORT` as an integer, so it crash-looped with `converting 'tcp://10.107.33.255:443' to type int`. cosign hardcodes the Service name in its binary, so the consumer opts out: `enableServiceLinks: false` on affected workloads (applied in each package's generate-manifests.sh). Any future package that decodes env strictly needs the same. |
 | `Deployment/workflow-controller`, `ConfigMap/workflow-controller-configmap`, `ServiceAccount/argo`, `argoproj.io` CRDs | kubeflow, **argo-workflows** | RESOLVED — kubeflow's generator strips its bundled Argo Workflows control plane and runs on the shared controller. Its Workflows run in adhar-system and take that namespace's default artifact repository (`argo-artifacts`, argo-workflows' `artifact-repositories` ConfigMap); there is no controller-wide one (docs/design/0026 D-12). |
 | `Deployment/workflow-controller`, `ConfigMap/workflow-controller-configmap`, `Service/workflow-controller-metrics`, `argoproj.io` workflow CRDs | litmus (a ChaosCenter "chaos infrastructure", 3.33.0, bundles Argo Workflows v3.3.1), **argo-workflows** | REFUSED by policy — never enrol a ChaosCenter chaos infrastructure. Kyverno `adhar-argo-single-controller` (argo-workflows) refuses the Litmus Argo images on any Pod or workload, and any write to the controller, its ConfigMap or the eight CRDs that is not Argo CD's (INV-1). Game days run Litmus faults on the platform's own engine; Litmus is the fault engine only. The platform ships no `workflow-controller-metrics` Service (a PodMonitor scrapes the controller pod), so that name claims nothing of ours. |
@@ -76,6 +76,35 @@ alternates between pointing at `vault` and at `openbao`. **Enable exactly one.**
 Switching backends is not a data migration: OpenBao starts on empty `file`
 storage under `/openbao/data`. Export from Vault and re-import before flipping
 the flags — see `security/openbao/README.md`.
+
+### Knative's namespaces: `adhar-serving` and `adhar-eventing` (2027-01-01)
+
+Knative Serving and Eventing keep namespaces of their own (the collisions above
+and in `application/knative/manifests/serving.yaml`), named by the platform
+rather than upstream's `knative-serving` / `knative-eventing`. The operator
+installs each into the namespace of its CR and rewrites what it knows to be
+namespace-bound: object namespaces, RBAC subjects, webhook services, Kourier's
+`KOURIER_GATEWAY_NAMESPACE` and the xDS address in `kourier-bootstrap`
+(operator v1.24). The one reference it leaves alone is `config-br-defaults`,
+whose default channel names the literal `knative-eventing`;
+`manifests/eventing.yaml` overrides it. `TestKnativeRunsInThePlatformNamedNamespaces`
+holds the package, the Function composition and the broker default together.
+
+**Moving an existing cluster is two halves that must land together.** The
+namespaces, CRs and ServiceMonitor come with the stack push; the Function
+composition (its HTTPRoute backend `kourier.adhar-serving`, the ReferenceGrant
+in `adhar-serving`, the NetworkPolicy admitting `adhar-serving` and `adhar-eventing`) comes with a
+controller RELEASE. `adhar upgrade` does them in that order; between the two a
+public function answers 5xx. What the push does: Argo CD creates the new
+namespaces and CRs, the operator installs a second copy there, then the prune
+deletes the old CRs and namespaces. Cluster-scoped objects survive the old
+CR's finalizer because another CR of the kind still exists, and Knative's CRDs
+are never deleted, so every function's Knative Service, revisions and
+DomainMapping stay and the new controllers adopt them. Check afterwards:
+`kubectl get ns knative-serving knative-eventing` (gone),
+`kubectl -n adhar-serving get deploy` (all available), and that the
+`mutatingwebhookconfiguration webhook.serving.knative.dev` points at
+`adhar-serving`.
 
 ## 2. Service-link environment variable collisions
 

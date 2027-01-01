@@ -151,10 +151,11 @@ func TestSSOStartPagesMatchTheirApps(t *testing.T) {
 		"/login?manual=1",
 		"adhar_sso_penpot=1",
 		"body: JSON.stringify({ provider: 'oidc' })",
-		// Penpot returns to the start page with its route in the fragment; restarting
-		// the login there looped forever.
-		"if (location.hash.length > 1) {",
-		"location.replace('/' + location.hash);",
+		// Penpot returns to the start page with its route in the query string
+		// (2.20) or the fragment (before it); restarting the login there looped
+		// forever. TestPenpotStartPageSignsInWithoutAClick runs both shapes.
+		"if (screen.startsWith('auth-') || legacyAuth) {",
+		"location.replace(here);",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("sso-start.yaml lacks %q", want)

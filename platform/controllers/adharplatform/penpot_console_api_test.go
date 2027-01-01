@@ -130,7 +130,7 @@ func TestPenpotEnablesAccessTokensButNotWebhooks(t *testing.T) {
 	if strings.Contains(install, "$PENPOT_FLAGS") {
 		t.Error("install.yaml still carries the chart's literal $PENPOT_FLAGS (post-render.py strips it)")
 	}
-	for _, d := range []string{"penpot-backend", "penpot-frontend"} {
+	for _, d := range []string{"penpot-backend", "penpot-frontend", "penpot-exporter"} {
 		_, cs := penpotDeployment(t, install, d)
 		got := strings.Fields(penpotLiteral(t, cs[d].env(), "PENPOT_FLAGS"))
 		if !slices.Equal(got, want) {
@@ -153,7 +153,7 @@ func TestPenpotEnablesAccessTokensButNotWebhooks(t *testing.T) {
 	}
 	const flagsValue = "- name: PENPOT_FLAGS\n              value: \""
 	chart := strings.ReplaceAll(install, flagsValue, flagsValue+"$PENPOT_FLAGS ")
-	if strings.Count(chart, "$PENPOT_FLAGS ") != 2 {
+	if strings.Count(chart, "$PENPOT_FLAGS ") != 3 {
 		t.Fatalf("could not rebuild the chart's rendering of PENPOT_FLAGS from install.yaml")
 	}
 	tmp := filepath.Join(t.TempDir(), "install.yaml")

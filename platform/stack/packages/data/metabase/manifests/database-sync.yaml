@@ -21,7 +21,17 @@
 #      application's credentials, which are never read. A cluster that already
 #      declares managed roles of its own is SKIPPED with a reason: that list is
 #      one atomic field, and adding to it would fight the team's GitOps;
-#   3. once CloudNativePG reports the role reconciled, registers the database in
+#   3. grants `bi_reader` CONNECT on the database through a CloudNativePG
+#      `Database` object `<cluster>-bi-reader` (permissions.connect), owned by
+#      the Cluster, reclaim policy `retain` so removing it never drops the
+#      database, with the owner CloudNativePG already gave it. CloudNativePG
+#      1.31 stopped letting PUBLIC connect to a new cluster's application
+#      database (its ACL reads `=T/app`), and pg_read_all_data carries no
+#      CONNECT, so every cluster created since refused bi_reader with "User
+#      does not have CONNECT privilege" (2027-01-01). A database another
+#      Database object already manages is SKIPPED unless that one grants it;
+#   4. once CloudNativePG reports the role reconciled and the grant applied,
+#      registers the database in
 #      Metabase (TLS, `bi_reader`), updates it when its details change, and
 #      deletes it when the Cluster is gone. Only entries this job created are
 #      touched (marked in their description); the Sample Database is removed.
@@ -58,6 +68,10 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create"]
+  # The CONNECT grant (step 3): one Database object per enrolled cluster.
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["databases"]
+    verbs: ["get", "list", "create"]
   # Is the lakehouse engine installed? One Service, by name.
   - apiGroups: [""]
     resources: ["services"]
@@ -183,6 +197,47 @@ data:
         reconciled = ((c.get("status") or {}).get("managedRolesStatus") or {}).get("byStatus", {}).get("reconciled") or []
         return ROLE in reconciled
 
+    def ensure_connect(c, dbname):
+        """True once CloudNativePG reports CONNECT granted to bi_reader; None when skipped."""
+        ns, name, uid = c["metadata"]["namespace"], c["metadata"]["name"], c["metadata"].get("uid")
+        initdb = ((c.get("spec") or {}).get("bootstrap") or {}).get("initdb") or {}
+        owner = initdb.get("owner") or dbname
+        mine = f"{name}-bi-reader"
+        code, lst = k8s("GET", f"/apis/postgresql.cnpg.io/v1/namespaces/{ns}/databases")
+        if code != 200:
+            raise RuntimeError(f"listing Database objects in {ns}: HTTP {code}")
+        existing = None
+        for d in lst.get("items", []):
+            spec = d.get("spec") or {}
+            if (spec.get("cluster") or {}).get("name") != name or spec.get("name") != dbname:
+                continue
+            if d["metadata"]["name"] == mine:
+                existing = d
+                continue
+            perms = spec.get("permissions") or {}
+            granted = [u.get("name") for u in (perms.get("connect") or []) + (perms.get("all") or [])
+                       if u.get("type", "grant") == "grant"]
+            if ROLE in granted:
+                return (d.get("status") or {}).get("applied") is True
+            log(f"skip {ns}/{name}: Database {d['metadata']['name']} already manages {dbname}; "
+                f"grant CONNECT to `{ROLE}` there (permissions.connect) to enrol it")
+            return None
+        if existing is not None:
+            return (existing.get("status") or {}).get("applied") is True
+        body = {"apiVersion": "postgresql.cnpg.io/v1", "kind": "Database",
+                "metadata": {"name": mine, "namespace": ns,
+                             "labels": {"app.kubernetes.io/managed-by": "metabase-database-sync"},
+                             "ownerReferences": [{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",
+                                                  "name": name, "uid": uid}]},
+                "spec": {"cluster": {"name": name}, "name": dbname, "owner": owner, "ensure": "present",
+                         "databaseReclaimPolicy": "retain",
+                         "permissions": {"connect": [{"name": ROLE, "type": "grant"}]}}}
+        code, _ = k8s("POST", f"/apis/postgresql.cnpg.io/v1/namespaces/{ns}/databases", body)
+        if code not in (200, 201):
+            raise RuntimeError(f"granting CONNECT on {ns}/{name}: HTTP {code}")
+        log(f"{ns}/{name}: CONNECT on {dbname} requested for {ROLE}")
+        return False
+
     def main():
         global SESSION
         code, s = mb("POST", "/api/session", {"username": os.environ["MB_USER"], "password": os.environ["MB_PASSWORD"]})
@@ -232,6 +287,13 @@ data:
                     log(f"{key}: waiting for CloudNativePG to create {ROLE}")
                     continue
                 dbname = (((c.get("spec") or {}).get("bootstrap") or {}).get("initdb") or {}).get("database") or "app"
+                connect = ensure_connect(c, dbname)
+                if connect is None:
+                    wanted.discard(key)
+                    continue
+                if not connect:
+                    log(f"{key}: waiting for CloudNativePG to grant {ROLE} CONNECT on {dbname}")
+                    continue
                 env = (c["metadata"].get("labels") or {}).get("adhar.io/environment") or ns
                 display = f"{name} · {env}" if env != name else name
                 details = {"host": f"{name}-rw.{ns}.svc.cluster.local", "port": 5432, "dbname": dbname,

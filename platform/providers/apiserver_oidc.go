@@ -326,9 +326,9 @@ func EnableClusterOIDCFromREST(ctx context.Context, prov Provider, clusterName s
 	if err != nil {
 		return "", fmt.Errorf("listing control-plane nodes: %w", err)
 	}
-	hosts := controlPlaneExternalAddresses(nodes.Items)
+	hosts := controlPlaneSSHAddresses(nodes.Items)
 	if len(hosts) == 0 {
-		return "", fmt.Errorf("no control-plane node with an external address")
+		return "", fmt.Errorf("no control-plane node with an address to reach it over SSH")
 	}
 	issuer, err := keycloakIssuer(ctx, rc)
 	if err != nil {
@@ -359,19 +359,41 @@ func EnableClusterOIDCFromREST(ctx context.Context, prov Provider, clusterName s
 	return line, nil
 }
 
-// controlPlaneExternalAddresses is the first external address of every
-// control-plane node, in the order the API listed them.
-func controlPlaneExternalAddresses(nodes []corev1.Node) []string {
+// controlPlaneSSHAddresses is, for every control-plane node in the order the
+// API listed them, the address to reach it over SSH: its first external
+// address, else its first internal one.
+//
+// The internal fallback is what lets the step run at all where no
+// cloud-controller-manager publishes an ExternalIP — Civo compute and the
+// `custom` bring-your-own hosts. Only reading ExternalIP, the adhar-controlplane
+// manager retried "no control-plane node with an external address" every ten
+// minutes on a Civo cluster for its whole life, the API server never trusted
+// Keycloak, and every Headlamp sign-in ended on its first API call with 401
+// and back at the sign-in screen (2027-01-01). The manager runs INSIDE the
+// cluster, on the nodes' private network, so the internal address is the one
+// it can reach; the CLI reaches it too when run inside the hosts' network,
+// and otherwise fails the dial within 30 s and leaves the job to the manager.
+// It also stops a highly available cluster from skipping a member that lacks
+// an external address — each API server reads its own copy of the file.
+func controlPlaneSSHAddresses(nodes []corev1.Node) []string {
 	var hosts []string
 	for _, n := range nodes {
-		for _, a := range n.Status.Addresses {
-			if a.Type == corev1.NodeExternalIP && a.Address != "" {
-				hosts = append(hosts, a.Address)
-				break
-			}
+		if a := firstNodeAddress(n, corev1.NodeExternalIP); a != "" {
+			hosts = append(hosts, a)
+		} else if a := firstNodeAddress(n, corev1.NodeInternalIP); a != "" {
+			hosts = append(hosts, a)
 		}
 	}
 	return hosts
+}
+
+func firstNodeAddress(n corev1.Node, t corev1.NodeAddressType) string {
+	for _, a := range n.Status.Addresses {
+		if a.Type == t && a.Address != "" {
+			return a.Address
+		}
+	}
+	return ""
 }
 
 // keycloakIssuer is the platform realm's issuer URL, from the hostname of the

@@ -6,16 +6,16 @@
 #
 # Every object is a provider-kubernetes Object because three of them do not live
 # in the XR's namespace (the ClusterDomainClaim is cluster-scoped, the
-# ReferenceGrant sits in knative-serving) and one idiom is easier to read than
+# ReferenceGrant sits in adhar-serving) and one idiom is easier to read than
 # two. Each Object derives its readiness from what the object itself reports,
 # so the Function is Ready when it actually answers, not when the Knative
 # Service was accepted.
 #
-# The edge. Kourier runs ClusterIP-only in knative-serving; nothing reaches a
+# The edge. Kourier runs ClusterIP-only in adhar-serving; nothing reaches a
 # function except through the platform Gateway, so it inherits the Gateway's
 # TLS, external-dns and certificate like every other platform URL:
 #   HTTPRoute (function namespace, on adhar-system/adhar-gateway)
-#     -> Service kourier.knative-serving:80, admitted by a ReferenceGrant there
+#     -> Service kourier.adhar-serving:80, admitted by a ReferenceGrant there
 #     -> DomainMapping <host> -> the Knative Service, which is cluster-local, so
 #        Knative publishes no second public name for it.
 # The DomainMapping needs a ClusterDomainClaim for <host>. It is composed
@@ -67,8 +67,8 @@ spec:
             {{- $observed := default (dict) .observed.resources -}}
             {{- $provider := dig "spec" "providerConfigRef" "name" "kubernetes-provider" $xr -}}
             {{- /* The serving edge (ADR-0027) and the telemetry intake. */ -}}
-            {{- $knativeNS := "knative-serving" -}}
-            {{- $eventingNS := "knative-eventing" -}}
+            {{- $knativeNS := "adhar-serving" -}}
+            {{- $eventingNS := "adhar-eventing" -}}
             {{- $kourier := "kourier" -}}
             {{- $gatewayNS := "adhar-system" -}}
             {{- $gateway := "adhar-gateway" -}}
@@ -393,8 +393,8 @@ spec:
             {{- if $envNamespace }}
             ---
             # An environment namespace denies ingress by default and admits only
-            # itself and adhar-system. Kourier and the activator (knative-serving)
-            # and every event source's dispatcher (knative-eventing) reach the
+            # itself and adhar-system. Kourier and the activator (adhar-serving)
+            # and every event source's dispatcher (adhar-eventing) reach the
             # function's pods from their own namespaces.
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
             kind: Object

@@ -25,11 +25,13 @@ spec:
   # Click-free sign-in (security/keycloak/manifests/sso-start.yaml, penpot.html).
   # Penpot starts OIDC with a POST, which no redirect can make, so a page load of
   # `/` goes to /adhar-sso/penpot.html on this host first. The SPA's own routes
-  # are fragments (#/workspace?…, #/auth/login), so `/` is the only path a page
-  # load ever requests, and the browser carries the fragment through the 302.
+  # are the query string since 2.20 (/?screen=workspace&…) and fragments before
+  # it (#/workspace?…), so `/` is the only path a page load ever requests (a
+  # path match ignores the query), and the 302 keeps both the query string
+  # and the fragment.
   #
   # FRAMING. The Adhar Console embeds Penpot's viewer (a share link,
-  # /#/view?file-id=…&share-id=…) in an iframe. Penpot's nginx sends
+  # /?screen=view&file-id=…&share-id=…) in an iframe. Penpot's nginx sends
   # `X-Frame-Options: SAMEORIGIN` on every response (2.17.2
   # docker/images/files/nginx-security-headers.conf, `always`), and
   # console.<host> is not penpot.<host>'s origin, so the browser refused the

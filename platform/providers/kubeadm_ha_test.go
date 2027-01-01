@@ -584,12 +584,34 @@ func TestRetireControlPlaneRemovesTheMemberBeforeTheNode(t *testing.T) {
 	}
 }
 
-func TestControlPlaneExternalAddressesListsEveryControlPlane(t *testing.T) {
+func TestControlPlaneSSHAddressesListsEveryControlPlane(t *testing.T) {
 	// EnableClusterOIDC must reach every member: each API server reads its
-	// own authentication config.
+	// own authentication config. A member with no external address is reached
+	// on its internal one rather than skipped.
 	nodes := oidcControlPlaneNodes("1.0.0.0", "", "1.0.0.2")
-	if got := strings.Join(controlPlaneExternalAddresses(nodes), ","); got != "1.0.0.0,1.0.0.2" {
+	if got := strings.Join(controlPlaneSSHAddresses(nodes), ","); got != "1.0.0.0,10.0.0.1,1.0.0.2" {
 		t.Errorf("addresses = %s", got)
+	}
+}
+
+func TestControlPlaneWithoutExternalAddressIsReachedOnItsInternalOne(t *testing.T) {
+	// Civo compute and custom hosts run no cloud-controller-manager, so no
+	// node has an ExternalIP. The API server's OIDC trust was never applied
+	// there and Headlamp's sign-in failed with 401 (2027-01-01).
+	nodes := oidcControlPlaneNodes("")
+	nodes[0].Status.Addresses = append([]corev1.NodeAddress{{Type: corev1.NodeHostName, Address: "c-cp-0"}}, nodes[0].Status.Addresses...)
+	if got := strings.Join(controlPlaneSSHAddresses(nodes), ","); got != "10.0.0.0" {
+		t.Errorf("addresses = %q, want the internal address 10.0.0.0", got)
+	}
+	// An entry with no address is not an address: the next one of its type is.
+	blank := oidcControlPlaneNodes("")
+	blank[0].Status.Addresses = append([]corev1.NodeAddress{{Type: corev1.NodeExternalIP}, {Type: corev1.NodeInternalIP}}, blank[0].Status.Addresses...)
+	if got := strings.Join(controlPlaneSSHAddresses(blank), ","); got != "10.0.0.0" {
+		t.Errorf("addresses = %q, want the internal address past the empty entries", got)
+	}
+	none := []corev1.Node{{}}
+	if got := controlPlaneSSHAddresses(none); len(got) != 0 {
+		t.Errorf("a node with no address yielded %v", got)
 	}
 }
 

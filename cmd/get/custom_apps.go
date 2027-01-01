@@ -38,17 +38,22 @@ import (
 // composes one Argo CD Application per environment, labelled
 // adhar.io/application + adhar.io/environment, deploying an Argo Rollout of the
 // same name. Listing Deployments showed every platform service and none of the
-// apps, which are Rollouts (2026-10-17).
+// apps, which are Rollouts (2026-10-17). Since the templates offer a deployment
+// strategy (2027-01-01), rollingUpdate and recreate render a plain Deployment
+// instead; both kinds carry adhar.io/workload, which is how one is told from a
+// platform service.
 
 var (
 	argoApplicationGVR = schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}
 	rolloutGVR         = schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts"}
+	deploymentGVR      = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
 	appXRGVR           = schema.GroupVersionResource{Group: "platform.adhar.io", Version: "v1alpha1", Resource: "applications"}
 )
 
 const (
 	applicationLabel = "adhar.io/application"
 	environmentLabel = "adhar.io/environment"
+	workloadLabel    = "adhar.io/workload"
 )
 
 // listCustomApplications reads the control plane's view of every custom app.
@@ -61,6 +66,9 @@ func listCustomApplications(ctx context.Context, dc dynamic.Interface, names []s
 	if list, err := dc.Resource(rolloutGVR).List(ctx, metav1.ListOptions{}); err == nil {
 		rollouts = list.Items
 	}
+	if list, err := dc.Resource(deploymentGVR).List(ctx, metav1.ListOptions{LabelSelector: workloadLabel}); err == nil {
+		rollouts = append(rollouts, list.Items...)
+	}
 	var xrs []unstructured.Unstructured
 	if list, err := dc.Resource(appXRGVR).Namespace(globals.AdharSystemNamespace).List(ctx, metav1.ListOptions{}); err == nil {
 		xrs = list.Items
@@ -69,12 +77,20 @@ func listCustomApplications(ctx context.Context, dc dynamic.Interface, names []s
 }
 
 // customAppRows is the pure half: one row per application per environment,
+// typed by the workload it found there (a Rollout or a Deployment, whichever
+// the app's deployment strategy renders),
 // plus a Pending row for an Application XR that has not composed its Argo CD
 // apps yet, so a newly created app is never invisible.
 func customAppRows(argoApps, rollouts, xrs []unstructured.Unstructured, names []string, namespace string, now time.Time) []ApplicationInfo {
 	rolloutAt := map[string]unstructured.Unstructured{}
 	for _, r := range rollouts {
-		rolloutAt[r.GetNamespace()+"/"+r.GetName()] = r
+		key := r.GetNamespace() + "/" + r.GetName()
+		// A Rollout wins over a same-named Deployment: it is what the app's
+		// strategy renders, the Deployment a leftover of a strategy change.
+		if prev, ok := rolloutAt[key]; ok && prev.GetKind() == "Rollout" {
+			continue
+		}
+		rolloutAt[key] = r
 	}
 	want := func(app, ns string) bool {
 		if len(names) > 0 && !contains(names, app) {
@@ -108,6 +124,9 @@ func customAppRows(argoApps, rollouts, xrs []unstructured.Unstructured, names []
 			Labels:       map[string]string{applicationLabel: app, environmentLabel: env, "argocd.argoproj.io/sync": syncStatus},
 		}
 		if r, ok := rolloutAt[ns+"/"+app]; ok {
+			if k := r.GetKind(); k != "" {
+				row.Type = k
+			}
 			ready, _, _ := unstructured.NestedInt64(r.Object, "status", "readyReplicas")
 			total, _, _ := unstructured.NestedInt64(r.Object, "status", "replicas")
 			avail, _, _ := unstructured.NestedInt64(r.Object, "status", "availableReplicas")

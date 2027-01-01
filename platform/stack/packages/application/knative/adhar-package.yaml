@@ -17,7 +17,7 @@ license: Apache-2.0
 homepage: https://knative.dev
 adharCompatibility:
   minVersion: "0.1.0"
-  notes: Operator vendored from https://github.com/knative/operator/releases (no upstream Helm chart). The operator runs in adhar-system; Serving and Eventing run in knative-serving and knative-eventing (ADR-0011 exception, ADR-0027).
+  notes: Operator vendored from https://github.com/knative/operator/releases (no upstream Helm chart). The operator runs in adhar-system; Serving and Eventing run in adhar-serving and adhar-eventing (ADR-0011 exception, ADR-0027; packages/CONFLICTS.md).
 dependencies: []
 provenance:
   sourceRepo: https://github.com/adhar-io/adhar

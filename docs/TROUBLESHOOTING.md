@@ -944,7 +944,7 @@ error, someone enabled `cosign` — disable it again rather than moving either
 package to another namespace.
 
 **Before moving any knative-framework webhook** (kpack, cosign, tekton,
-knative-serving) into a shared namespace, check `SecretName`/`ServiceName` in
+Knative Serving) into a shared namespace, check `SecretName`/`ServiceName` in
 its `cmd/webhook/main.go`, and keep
 `platform/stack/packages/CONFLICTS.md` and ADR-0011 in sync.
 

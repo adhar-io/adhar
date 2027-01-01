@@ -18,17 +18,25 @@ import (
 	"github.com/spf13/cobra"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-// restartCmd performs a rolling restart of an application's Deployment.
+// restartCmd restarts an application's workload: the Argo Rollout that the
+// canary and blue/green strategies render, or the Deployment of the rolling
+// update and recreate strategies (deploymentStrategy in the templates).
 var restartCmd = &cobra.Command{
 	Use:   "restart [app-name]",
-	Short: "Rolling-restart an application",
-	Long: `Roll an application's Deployment (equivalent to kubectl rollout restart).
-Pods are recreated one batch at a time so the app stays available.
+	Short: "Restart an application's pods",
+	Long: `Restart an application's pods, the way its deployment strategy replaces them.
+
+A Rollout (canary, blue/green) is restarted through Argo Rollouts (spec.restartAt,
+as kubectl argo rollouts restart), which replaces pods a few at a time. A
+Deployment is restarted as kubectl rollout restart does: a rolling update keeps
+the app available, a Recreate strategy stops every pod first.
 
 Examples:
   adhar application restart my-app
@@ -36,6 +44,8 @@ Examples:
 	Args: cobra.ExactArgs(1),
 	RunE: runRestart,
 }
+
+var rolloutsGVR = schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts"}
 
 func runRestart(cmd *cobra.Command, args []string) error {
 	appName := args[0]
@@ -59,30 +69,65 @@ func runRestart(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("create kubernetes client: %w", err)
 	}
+	dyn, err := dynamic.NewForConfig(config)
+	if err != nil {
+		return fmt.Errorf("create kubernetes client: %w", err)
+	}
 
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	deployments := clientset.AppsV1().Deployments(ns)
-	if _, err := deployments.Get(ctx, appName, metav1.GetOptions{}); err != nil {
-		if k8serrors.IsNotFound(err) {
-			return fmt.Errorf("deployment %q not found in namespace %q", appName, ns)
-		}
-		return fmt.Errorf("get deployment: %w", err)
+	kind, err := restartWorkload(ctx, dyn, clientset, ns, appName, time.Now())
+	if err != nil {
+		return err
 	}
-
-	// The canonical rolling-restart trigger: stamp the pod template with a
-	// restart timestamp so the Deployment controller rolls new pods.
-	patch := fmt.Sprintf(
-		`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":%q}}}}}`,
-		time.Now().Format(time.RFC3339))
-	if _, err := deployments.Patch(ctx, appName, types.StrategicMergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
-		return fmt.Errorf("restart deployment: %w", err)
-	}
-
 	fmt.Println(helpers.CreateSuccess(fmt.Sprintf("Restarting %s in namespace %s", appName, ns)))
-	fmt.Println(helpers.CreateMuted(fmt.Sprintf("   Track it: kubectl -n %s rollout status deployment/%s", ns, appName)))
+	if kind == "Rollout" {
+		fmt.Println(helpers.CreateMuted(fmt.Sprintf("   Track it: kubectl -n %s get rollout %s -w", ns, appName)))
+	} else {
+		fmt.Println(helpers.CreateMuted(fmt.Sprintf("   Track it: kubectl -n %s rollout status deployment/%s", ns, appName)))
+	}
 	return nil
+}
+
+// restartWorkload restarts the application's Rollout, else its Deployment, and
+// returns which kind it restarted. Until 2027-01-01 it looked for a Deployment
+// only, so it failed with "deployment not found" for every application the
+// templates scaffold, because their workload is a Rollout.
+func restartWorkload(ctx context.Context, dyn dynamic.Interface, cs kubernetes.Interface, ns, name string, now time.Time) (string, error) {
+	stamp := now.UTC().Format(time.RFC3339)
+	rollouts := dyn.Resource(rolloutsGVR).Namespace(ns)
+	_, err := rollouts.Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		// Argo Rollouts restarts every pod older than restartAt, respecting
+		// maxUnavailable, and never touches the pod template (which would
+		// start a new canary or blue/green release of the same version).
+		patch := fmt.Sprintf(`{"spec":{"restartAt":%q}}`, stamp)
+		if _, err := rollouts.Patch(ctx, name, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+			return "", fmt.Errorf("restart rollout: %w", err)
+		}
+		return "Rollout", nil
+	case !k8serrors.IsNotFound(err):
+		// NotFound is also what a cluster without Argo Rollouts answers.
+		return "", fmt.Errorf("get rollout: %w", err)
+	}
+
+	deployments := cs.AppsV1().Deployments(ns)
+	if _, err := deployments.Get(ctx, name, metav1.GetOptions{}); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return "", fmt.Errorf("no Rollout or Deployment named %q in namespace %q", name, ns)
+		}
+		return "", fmt.Errorf("get deployment: %w", err)
+	}
+	// The canonical rolling-restart trigger: stamp the pod template with a
+	// restart timestamp so the Deployment controller replaces the pods, in
+	// its own strategy (RollingUpdate or Recreate).
+	patch := fmt.Sprintf(`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":%q}}}}}`, stamp)
+	if _, err := deployments.Patch(ctx, name, types.StrategicMergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+		return "", fmt.Errorf("restart deployment: %w", err)
+	}
+	return "Deployment", nil
 }

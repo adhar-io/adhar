@@ -54,3 +54,38 @@ func TestGetAppsListsCustomApplicationsOnly(t *testing.T) {
 		t.Errorf("name and namespace filters were not applied: %+v", got)
 	}
 }
+
+// rollingUpdate and recreate render a Deployment: the row is typed by what is
+// actually there, and a leftover Deployment of a strategy change never hides
+// the Rollout the strategy renders now.
+func TestGetAppsTypesEachRowByItsWorkload(t *testing.T) {
+	apps := []unstructured.Unstructured{
+		argoApp("adhar-shop-dev", "shop", "dev", "Healthy"),
+		argoApp("adhar-shop-test", "shop", "test", "Healthy"),
+	}
+	workload := func(kind, ns string, ready int64) unstructured.Unstructured {
+		return unstructured.Unstructured{Object: map[string]interface{}{
+			"kind":     kind,
+			"metadata": map[string]interface{}{"name": "shop", "namespace": ns},
+			"status":   map[string]interface{}{"readyReplicas": ready, "replicas": int64(2), "availableReplicas": ready},
+		}}
+	}
+	rows := customAppRows(apps, []unstructured.Unstructured{
+		workload("Deployment", "dev", 2),
+		workload("Rollout", "test", 1),
+		workload("Deployment", "test", 0),
+	}, nil, nil, "", time.Now())
+	if len(rows) != 2 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if rows[0].Type != "Deployment" || rows[0].Replicas.Ready != 2 {
+		t.Errorf("dev: %+v", rows[0])
+	}
+	if rows[1].Type != "Rollout" || rows[1].Replicas.Ready != 1 {
+		t.Errorf("test: %+v", rows[1])
+	}
+	rows = customAppRows(apps, []unstructured.Unstructured{workload("Rollout", "test", 1), workload("Deployment", "test", 0)}, nil, nil, "test", time.Now())
+	if rows[0].Type != "Rollout" {
+		t.Errorf("order decided the kind: %+v", rows[0])
+	}
+}

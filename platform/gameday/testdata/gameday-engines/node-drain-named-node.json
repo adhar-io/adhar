@@ -40,7 +40,7 @@
                   "value": "60"
                 },
                 {
-                  "name": "TARGET_NODES",
+                  "name": "TARGET_NODE",
                   "value": "worker-2"
                 }
               ]

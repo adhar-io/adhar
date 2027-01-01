@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 )
 
 // The console ↔ platform parity fixtures (design 0026 §15.2, G3): one file per
@@ -28,6 +30,12 @@ var adHocCases = []NewChaosEngine{
 	{Name: "container-kill-skips-empty-knob", Fault: "container-kill", TargetNamespace: "shop-test", Label: "app=checkout", Mode: "one"},
 	{Name: "node-drain-named-node", Fault: "node-drain", TargetNamespace: "shop-test", Mode: "one", Node: "worker-2",
 		SteadyState: &SteadyStateProbe{URL: "https://checkout.adhar.localtest.me:8443/?a=1&b=<2>", StatusCode: 204, IntervalSeconds: 5}},
+	{Name: "node-cpu-hog-named-nodes", Fault: "node-cpu-hog", TargetNamespace: "shop-test", Mode: "one", Node: "worker-1"},
+	{Name: "pod-delete-named-pods", Fault: "pod-delete", TargetNamespace: "shop-test", Label: "app=cart", Mode: "percent", Percent: "50",
+		Pods: []string{" cart-7d9f-a ", "", "cart-7d9f-b"}},
+	{Name: "pod-delete-prom-steady-state", Fault: "pod-delete", TargetNamespace: "shop-test", Label: "app=cart", Mode: "one",
+		SteadyState: &SteadyStateProbe{Kind: "prom", Endpoint: "http://prometheus-kube-prometheus-prometheus.adhar-system.svc.cluster.local:9090",
+			Query: `sum(rate(http_requests_total{namespace="shop-test",code=~"5.."}[1m]))`, Criteria: "<=", Value: "0.01", IntervalSeconds: 5}},
 }
 
 type adHocFixture struct {
@@ -128,8 +136,17 @@ func TestAdHocEngineFollowsTheConsoleRules(t *testing.T) {
 	if dig(m, "spec", "appinfo") != nil {
 		t.Error("a node fault carries no appinfo")
 	}
-	if got := strings.Join(envOf(m), ","); !strings.HasSuffix(got, "TARGET_NODES=worker-2") || strings.Contains(got, "PODS_AFFECTED_PERC") {
+	// node-drain reads TARGET_NODE; TARGET_NODES would be ignored.
+	if got := strings.Join(envOf(m), ","); !strings.HasSuffix(got, ",TARGET_NODE=worker-2") || strings.Contains(got, "PODS_AFFECTED_PERC") {
 		t.Errorf("node fault env: %s", got)
+	}
+	m = build(adHocCases[7])
+	if got := strings.Join(envOf(m), ","); !strings.HasSuffix(got, ",TARGET_NODES=worker-1") {
+		t.Errorf("a node stress fault takes TARGET_NODES: %s", got)
+	}
+	m = build(adHocCases[8])
+	if got := strings.Join(envOf(m), ","); !strings.HasSuffix(got, ",TARGET_PODS=cart-7d9f-a,cart-7d9f-b") || strings.Contains(got, "PODS_AFFECTED_PERC") {
+		t.Errorf("named pods replace the share: %s", got)
 	}
 	m = build(adHocCases[3])
 	if got := strings.Join(envOf(m), ","); !strings.Contains(got, "PODS_AFFECTED_PERC=50") {
@@ -149,5 +166,50 @@ func TestAdHocEngineFollowsTheConsoleRules(t *testing.T) {
 	}
 	if !sort.IntsAreSorted(pos) {
 		t.Errorf("key order differs from the console's: %s", b)
+	}
+}
+
+// The node faults' target variables, against the definitions the litmus
+// package installs: a fault sent the variable it does not read ignores it and
+// picks a node itself.
+func TestNodeTargetEnvMatchesTheInstalledDefinitions(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "stack", "packages", "application", "litmus", "manifests", "experiments.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, doc := range strings.Split(string(raw), "\n---") {
+		var exp struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Definition struct {
+					Env []struct {
+						Name string `json:"name"`
+					} `json:"env"`
+				} `json:"definition"`
+			} `json:"spec"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &exp); err != nil || exp.Kind != "ChaosExperiment" {
+			continue
+		}
+		var reads []string
+		for _, e := range exp.Spec.Definition.Env {
+			if e.Name == "TARGET_NODE" || e.Name == "TARGET_NODES" {
+				reads = append(reads, e.Name)
+			}
+		}
+		if len(reads) == 0 {
+			continue
+		}
+		checked++
+		if len(reads) != 1 || NodeTargetEnv(exp.Metadata.Name) != reads[0] {
+			t.Errorf("%s reads %v; NodeTargetEnv says %s", exp.Metadata.Name, reads, NodeTargetEnv(exp.Metadata.Name))
+		}
+	}
+	if checked < 7 {
+		t.Fatalf("checked %d node faults; the definitions moved or stopped naming their target variable", checked)
 	}
 }

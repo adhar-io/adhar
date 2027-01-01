@@ -1,5 +1,5 @@
 # Knative Eventing — what invokes a function besides HTTP (ADR-0027). Installed by
-# the operator into the namespace of THIS object: knative-eventing, for the same
+# the operator into the namespace of THIS object: adhar-eventing, for the same
 # reasons Serving is not in adhar-system (serving.yaml) — in adhar-system its
 # config-features/-logging/-observability/-leader-election overwrote Serving's
 # and Tekton's copies on every reconcile.
@@ -17,7 +17,7 @@ apiVersion: operator.knative.dev/v1beta1
 kind: KnativeEventing
 metadata:
   name: knative-eventing
-  namespace: knative-eventing
+  namespace: adhar-eventing
 spec:
   # Re-applied by the operator on every reconcile; keeps the ADR-0023 placement
   # label on the namespace (namespaces.yaml declares the same).
@@ -26,6 +26,25 @@ spec:
       adhar.io/plane: control
   high-availability:
     replicas: 1
+  config:
+    # Upstream's config-br-defaults names the default channel ConfigMap in the
+    # literal namespace knative-eventing, and the operator moves the ConfigMap
+    # but never rewrites that reference: every Broker created without its own
+    # config would point at a namespace that does not exist here. Upstream's
+    # other defaults (class, delivery) are kept as they are. Setting
+    # brokerClass here also stops the operator writing its own copy over it.
+    br-defaults:
+      default-br-config: |
+        clusterDefault:
+          brokerClass: MTChannelBasedBroker
+          apiVersion: v1
+          kind: ConfigMap
+          name: config-br-default-channel
+          namespace: adhar-eventing
+          delivery:
+            retry: 10
+            backoffPolicy: exponential
+            backoffDelay: PT0.2S
   # Upstream ships minAvailable 80%: with one replica, zero allowed disruptions,
   # which blocks every node drain (serving.yaml has the measurement).
   podDisruptionBudgets:

@@ -1650,7 +1650,7 @@ spec:
                       # 5xx share, unless the application names its own query: what
                       # Knative's activator answered for this function (it fronts a
                       # function scaled to zero and one with little spare capacity;
-                      # knative-serving's ServiceMonitor scrapes it). No traffic is
+                      # adhar-serving's ServiceMonitor scrapes it). No traffic is
                       # no evidence, and passes.
                       - name: {{ quote (printf "%s-error-rate" $app) }}
                         initialDelay: {{ $vd }}
@@ -1670,6 +1670,10 @@ spec:
                       # Argo Rollouts labels a finished canary "Completed" and a stable one "Healthy".
                       # Eventually healthy: Healthy at some point in the settle window of at
                       # least one sample. Failures count only at the end ($vfh, above).
+                      # A service rendered with deploymentStrategy rollingUpdate or recreate
+                      # is a Deployment, which has no rollout_info: it is "not healthy"
+                      # while some replica runs the old template or is unavailable
+                      # (kube-state-metrics), so it cannot pass on silence either.
                       - name: {{ quote (printf "%s-rollout-healthy" $app) }}
                         initialDelay: {{ $vd }}
                         interval: {{ $vi }}
@@ -1679,9 +1683,10 @@ spec:
                         provider:
                           prometheus:
                             address: {{ $prom }}
-                            query: {{ quote (printf "min_over_time(((count(rollout_info{namespace=\"%s\",name=\"%s\",phase!~\"Healthy|Completed\"} == 1)) or vector(0))[%ds:30s])" $ens $app $vs) }}
-                      # Never Degraded: an aborted canary or a missed progress deadline is a
-                      # broken release, and fails the Stage on the strict limit.
+                            query: {{ quote (printf "min_over_time(((count(rollout_info{namespace=\"%s\",name=\"%s\",phase!~\"Healthy|Completed\"} == 1)) or (count((kube_deployment_status_replicas_updated{namespace=\"%s\",deployment=\"%s\"} != kube_deployment_spec_replicas{namespace=\"%s\",deployment=\"%s\"}) or (kube_deployment_status_replicas_unavailable{namespace=\"%s\",deployment=\"%s\"} > 0))) or vector(0))[%ds:30s])" $ens $app $ens $app $ens $app $ens $app $vs) }}
+                      # Never Degraded: an aborted canary or blue/green, or a missed progress
+                      # deadline (a Deployment's Progressing=False), is a broken release,
+                      # and fails the Stage on the strict limit.
                       - name: {{ quote (printf "%s-not-degraded" $app) }}
                         initialDelay: {{ $vd }}
                         interval: {{ $vi }}
@@ -1691,7 +1696,7 @@ spec:
                         provider:
                           prometheus:
                             address: {{ $prom }}
-                            query: {{ quote (printf "count(rollout_info{namespace=\"%s\",name=\"%s\",phase=\"Degraded\"} == 1) or vector(0)" $ens $app) }}
+                            query: {{ quote (printf "count(rollout_info{namespace=\"%s\",name=\"%s\",phase=\"Degraded\"} == 1) or count(kube_deployment_status_condition{namespace=\"%s\",deployment=\"%s\",condition=\"Progressing\",status=\"false\"} == 1) or vector(0)" $ens $app $ens $app) }}
                       - name: {{ quote (printf "%s-pods-ready" $app) }}
                         initialDelay: {{ $vd }}
                         interval: {{ $vi }}
