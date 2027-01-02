@@ -399,3 +399,50 @@ func TestPerfCenterProjectionKeepsLatestForTheConsole(t *testing.T) {
 		t.Errorf("cart: latest must stay set (the Console reads it) and judged be null; got %s", out)
 	}
 }
+
+// An environment Kargo has not promoted to yet syncs an empty stage branch, and
+// Argo CD calls it Healthy. The runner took the first Healthy environment, found
+// no workload there and gave up, so an app running in dev was never tested while
+// its test environment stood empty (every Pariksha app, 2027-01-02). It now takes
+// the first Healthy environment that runs the app.
+func TestTheResilienceRunnerSkipsAHealthyEnvironmentThatRunsNothing(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not installed")
+	}
+	run := configMapData(t, scorecardsDir+"resilience-runner.yaml", "adhar-resilience-script")["run.sh"]
+	start := strings.Index(run, `target_env=""; target_ns=""; wl=""`)
+	end := strings.Index(run, `image="$(printf '%s' "$wl" | jq -r .image)"`)
+	if start < 0 || end < start {
+		t.Fatal("run.sh no longer has the environment choice this test drives")
+	}
+	block := run[start:end]
+	w := t.TempDir()
+	apps := `[{"app":"svc","env":"test","ns":"p-test","health":"Healthy"},{"app":"svc","env":"dev","ns":"p-dev","health":"Healthy"},` +
+		`{"app":"idle","env":"test","ns":"p-test","health":"Healthy"}]`
+	if err := os.WriteFile(filepath.Join(w, "apps.json"), []byte(apps), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w, "results.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `W="$1"; ENVS=test,dev
+log() { echo "LOG $*"; }
+now_iso() { echo 2027-01-02T00:00:00Z; }
+describe_workload() { [ "$1" = p-dev ] && [ "$2" = svc ] && echo '{"image":"i"}'; }
+for app in svc idle; do
+` + block + `
+echo "TARGET $app $target_env $target_ns"
+done
+jq -r '.idle.pending' "$W/results.json"`
+	out, err := exec.Command("bash", "-c", script, "runner", w).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	got := string(out)
+	if !strings.Contains(got, "TARGET svc dev p-dev") {
+		t.Errorf("svc runs only in dev, its test environment is empty: the runner must test dev\n%s", got)
+	}
+	if strings.Contains(got, "TARGET idle") || !strings.Contains(got, "no Rollout or Deployment named idle in p-test") {
+		t.Errorf("idle runs nowhere: recorded as pending, naming the empty environment\n%s", got)
+	}
+}

@@ -336,19 +336,27 @@ data:
     fi
     [ -n "$VERIFY_APP" ] || while read -r app; do
       [ -n "$app" ] || continue
-      target_env=""; target_ns=""
+      # The first environment that is Healthy AND runs the app. An environment
+      # Kargo has not promoted to yet syncs an empty stage branch: Argo CD
+      # calls that Healthy, with nothing in it to test (pariksha-test,
+      # 2027-01-02: every app stopped there and dev, where they ran, was
+      # never tested). Such an environment is skipped for the next one.
+      target_env=""; target_ns=""; wl=""; empty=""
       for e in ${ENVS//,/ }; do
         row="$(jq -c --arg a "$app" --arg e "$e" 'map(select(.app == $a and (.env == $e or .ns == $e) and .health == "Healthy")) | first // empty' "$W/apps.json")"
-        if [ -n "$row" ]; then target_env="$e"; target_ns="$(printf '%s' "$row" | jq -r .ns)"; break; fi
+        [ -n "$row" ] || continue
+        ns_e="$(printf '%s' "$row" | jq -r .ns)"
+        if wl="$(describe_workload "$ns_e" "$app")"; then target_env="$e"; target_ns="$ns_e"; break; fi
+        empty="${empty:+$empty, }$ns_e"
       done
       if [ -z "$target_env" ]; then
-        log "$app: no healthy environment among [$ENVS]; nothing to test yet"
-        jq --arg a "$app" --arg at "$(now_iso)" --arg envs "$ENVS" \
-          '.[$a] = ((.[$a] // {}) + {pending: "no healthy environment among \($envs)", checkedAt: $at})' \
+        why="no healthy environment among [$ENVS] runs it${empty:+ (no Rollout or Deployment named $app in $empty)}"
+        log "$app: $why; nothing to test yet"
+        jq --arg a "$app" --arg at "$(now_iso)" --arg why "$why" \
+          '.[$a] = ((.[$a] // {}) + {pending: $why, checkedAt: $at})' \
           "$W/results.json" >"$W/r.tmp" && mv "$W/r.tmp" "$W/results.json"
         continue
       fi
-      wl="$(describe_workload "$target_ns" "$app")" || { log "$app: no Rollout or Deployment named $app in $target_ns"; continue; }
       image="$(printf '%s' "$wl" | jq -r .image)"
       prev_image="$(jq -r --arg a "$app" '.[$a].image // ""' "$W/prev.json")"
       prev_env="$(jq -r --arg a "$app" '.[$a].environment // ""' "$W/prev.json")"

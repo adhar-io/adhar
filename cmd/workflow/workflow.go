@@ -215,9 +215,14 @@ func (c *clients) argoFail(cx context.Context, err error) error {
 var WorkflowCmd = &cobra.Command{
 	Use:     "workflow",
 	Aliases: []string{"wf", "workflows"},
-	Short:   "Run, watch and operate Argo Workflows runs, templates and schedules",
-	Long: `Workflows are Argo Workflows runs started from saved WorkflowTemplates: ops
-automation, approvals, batch orchestration and game days. Templates and schedules
+	Short:   "Run, watch and operate workflows on both engines: Argo Workflows and durable (Temporal)",
+	Long: `Workflows run on one of two engines behind the same verbs. Argo Workflows runs
+pod-per-step work started from saved WorkflowTemplates: ops automation, approvals,
+batch orchestration and game days. The durable engine (Temporal) runs what must
+survive restarts and wait for days: canvas definitions ("adhar workflow durable",
+run by the platform's interpreter) and code-first workflows a team's own worker
+runs ("adhar workflow worker"). Pick the engine with --engine, or let the
+reference choose it (temporal:NS/SCOPE/WID, --from durable/NAME). Templates and schedules
 are declared in Git; this command starts runs from them, watches them, decides
 their approvals, stops, retries and resubmits them, and reads their history —
 the same actions the console's Workflows area offers, on the same objects.
